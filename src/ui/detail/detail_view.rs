@@ -5,7 +5,7 @@ use crate::ui::detail::body_render::BodyViewCache;
 use crate::ui::detail::body_tab::{self, BodyPanel};
 use crate::ui::detail::detail_tabs::{self, DetailTab};
 use crate::ui::detail::search::{Query, highlight};
-use crate::ui::detail::{headers_tab, image_view, process_tab, timing_tab};
+use crate::ui::detail::{headers_tab, hex_view, image_view, process_tab, timing_tab};
 use crate::ui::dialogs::{body_saving::BodySaving, copy_curl};
 use crate::ui::i18n::{self, Language};
 use crate::ui::requests::outcome_view;
@@ -21,6 +21,7 @@ use http_inspector_exchange::{CaptureSource, Exchange, RecordId};
 pub(crate) struct DetailWidgets {
     body: BodyViewCache,
     image: image_view::ImagePanel,
+    binary: hex_view::BinaryBodies,
     process: process_tab::ProcessPanel,
 }
 
@@ -92,6 +93,7 @@ impl DetailView<'_> {
                             record: record.id(),
                             cache: &mut widgets.body,
                             image: &mut widgets.image,
+                            binary: &mut widgets.binary,
                             saving: self.body_saving,
                             mode: body_mode,
                             search,

@@ -7,10 +7,10 @@ use crate::ui::style::tokens::{Layout, Radius};
 use eframe::egui::{self, TextureHandle, TextureOptions};
 use http_inspector_exchange::{BodyLifecycle, BodySnapshot, ImageFormat, RecordId};
 
+use crate::ui::detail::hex_view;
 use crate::ui::i18n::{self, Language, domain};
 use crate::ui::style::theme::Palette;
 use http_inspector_content::decode as body_view;
-use http_inspector_content::hex::{self, HEX_VIEW_BYTES};
 use http_inspector_content::image::{self as image_decode, PreviewImage};
 use http_inspector_content::image_file::ImageFile;
 
@@ -155,7 +155,13 @@ impl ImagePanel {
             ui.colored_label(Palette::of(ui).warning, text);
         }
         match (view, loaded) {
-            (View::Hex, _) => show_hex(ui, snapshot, lang),
+            (View::Hex, _) => hex_view::show(
+                ui,
+                snapshot.bytes(),
+                !encodings.is_empty(),
+                "image-body-hex",
+                lang,
+            ),
             (_, None) => {
                 if let Some(message) = unavailable {
                     ui.colored_label(Palette::of(ui).warning, message);
@@ -323,32 +329,6 @@ fn texture(
         color,
         TextureOptions::LINEAR,
     ))
-}
-
-fn show_hex(ui: &mut egui::Ui, snapshot: &BodySnapshot, lang: Language) {
-    let bytes = snapshot.bytes();
-    let (shown, _) = bytes.split_at(bytes.len().min(HEX_VIEW_BYTES));
-    let summary = i18n::detail::hex_view_summary(lang, shown.len(), bytes.len());
-    ui.weak(summary);
-    let dump = hex::dump(shown);
-    let mut text = dump.as_str();
-    let font = egui::TextStyle::Monospace.resolve(ui.style());
-    let mut layouter = |ui: &egui::Ui, text: &dyn egui::TextBuffer, _: f32| {
-        ui.painter()
-            .layout_no_wrap(text.as_str().to_owned(), font.clone(), Palette::of(ui).text)
-    };
-    egui::ScrollArea::both()
-        .auto_shrink([false, true])
-        .id_salt("image-body-hex")
-        .max_height(Layout::IMAGE_DISPLAY_HEIGHT)
-        .show(ui, |ui| {
-            ui.add(
-                egui::TextEdit::multiline(&mut text)
-                    .font(egui::TextStyle::Monospace)
-                    .desired_width(f32::INFINITY)
-                    .layouter(&mut layouter),
-            );
-        });
 }
 
 fn checkerboard(ui: &egui::Ui, rect: egui::Rect) {

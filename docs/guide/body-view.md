@@ -24,7 +24,7 @@
 
 ## 본문 정리와 구문 강조
 
-**Body** 탭 위쪽의 **Pretty**·**Raw**·**Tree** 토글로 본문 보기 방식을 고른다. 기본값은 Pretty이며, 고른 방식은 다른 요청을 선택해도 유지된다. 요청·응답 본문마다 **Request body**·**Response body** 머리줄이 있고, 머리줄에 `Content-Type`으로 판별한 형식과 크기(`JSON 119 B`)와 그 본문의 **Save ▼** 메뉴가 있다. 본문이 없거나 비어 있으면 머리줄만 보인다.
+**Body** 탭 위쪽의 **Pretty**·**Raw**·**Tree** 토글로 본문 보기 방식을 고른다. 기본값은 Pretty이며, 고른 방식은 다른 요청을 선택해도 유지된다. 요청·응답 본문마다 **Request body**·**Response body** 머리줄이 있고, 머리줄에 `Content-Type`으로 판별한 형식과 크기(`JSON 119 B`)와 그 본문의 **Save ▼** 메뉴가 있다. 본문이 없거나 다 받은 본문이 비어 있으면 머리줄만 보인다(`0 B`). 아직 받는 중인데 받은 바이트가 없으면 `Receiving; no bytes yet`, 바이트를 받기 전에 끊겼으면 `Ended before any bytes arrived`를 머리줄 아래에 표시한다. 미리보기를 보관하지 않은 본문은 머리줄에 **Preview omitted**를 표시한다.
 
 본문은 원시 뷰어로 보여 준다. 왼쪽 줄 번호 열은 원문 줄마다 번호를 붙이고, 접혀 넘어간 줄에는 번호를 붙이지 않는다. 글자 색은 키·태그는 Cat-1, 문자열·속성 값은 Cat-3, 숫자·속성 이름과 `true`/`false`/`null`은 Cat-4, 괄호·구두점과 주석은 보조 글자색이다.
 
@@ -88,6 +88,19 @@ CSS 실제 화면 캡처는 macOS 접근성 권한이 없는 환경에서 추가
 
 ![Query·Request·Response 묶음으로 나눈 키-값 트리](../screenshots/headers-query-highlight.png)
 
+## 바이너리 본문
+
+텍스트로 보면 깨지는 본문은 Pretty·Raw·Tree 대신 16진수로 표시한다. 바이너리 여부는 [검색](search.md)과 같은 규칙으로 정한다. 이미지·오디오·비디오·폰트와 `application/octet-stream`, `pdf`, `zip`, `wasm`, `protobuf` 등 바이너리 `Content-Type`이거나, `Content-Type`이 없거나 텍스트 형식이라도 압축을 푼 앞 1KiB에 NUL 바이트가 있으면 바이너리로 본다. 미리보기로 그리는 이미지는 [이미지 응답 미리보기](#이미지-응답-미리보기)를 따른다.
+
+- 머리줄에 `Content-Type`(`audio/mpeg`)과 받은 크기를 표시한다. `Content-Type`이 없으면 `Binary`로 표시한다.
+- 각 줄은 오프셋, 16바이트의 두 자리 16진수, ASCII 열이다. 출력할 수 없는 바이트는 ASCII 열에서 `.`으로 보인다.
+- 보관한 바이트를 압축을 풀지 않은 수신 원본 그대로 보여 준다. `Content-Encoding`이 있으면 그 사실을 위에 한 줄로 표시한다.
+- 8KiB보다 긴 본문은 `Showing the first 8 KiB captured`, 받는 중인 본문은 `Still receiving; showing what arrived`, 중간에 끊긴 본문은 `Ended early; showing what arrived`를 위에 표시한다.
+
+![MP3와 Content-Type 없는 바이너리 응답의 이전 텍스트 보기와 Hex 보기](../screenshots/body-hex-before-after.png)
+
+![알려진 48바이트, 8KiB를 넘는 본문, 중간에 끊긴 본문, 받는 중인 빈 본문](../screenshots/body-hex-states.png)
+
 ## 이미지 응답 미리보기
 
 `Content-Type`이 다음 형식인 응답은 **Body** 탭의 **Response body**에서 이미지로 그린다. 이미지를 그리려면 본문 전체가 필요하므로 이미지 응답을 응답당 최대 8MiB까지 메모리에 보관한다. 모든 이미지 응답이 함께 쓰는 보관 한도는 64MiB이며, 기록을 삭제하거나 오래된 기록이 밀려나면 그만큼 다시 쓸 수 있다. `Content-Length`가 8MiB를 넘는 이미지 응답은 공용 한도를 쓰지 않고 다른 본문처럼 앞 8KiB만 보관한다. 한도를 넘은 응답은 이미지 대신 보관한 바이트 수와 한도를 안내한다.
@@ -102,7 +115,7 @@ CSS 실제 화면 캡처는 macOS 접근성 권한이 없는 환경에서 추가
 | BMP | `image/bmp` | |
 | ICO | `image/x-icon`, `image/vnd.microsoft.icon` | 여러 크기 중 가장 큰 이미지 |
 
-AVIF(`image/avif`)는 지원하지 않는다. Rust만으로 된 AV1 디코더(`rav1d`)는 `unsafe` C ABI만 공개하고, 그 밖의 디코더는 C 라이브러리 `dav1d`나 `libaom`이 필요하다. AVIF 응답은 일반 본문처럼 텍스트 미리보기로 표시한다.
+AVIF(`image/avif`)는 지원하지 않는다. Rust만으로 된 AV1 디코더(`rav1d`)는 `unsafe` C ABI만 공개하고, 그 밖의 디코더는 C 라이브러리 `dav1d`나 `libaom`이 필요하다. AVIF 응답은 다른 바이너리 본문처럼 [Hex](#바이너리-본문)로 표시한다.
 
 - `Content-Encoding`이 있으면 텍스트 미리보기와 같은 방식으로 압축을 푼 뒤 디코딩한다.
 - 본문 앞부분의 시그니처가 `Content-Type`과 다른 형식이면 시그니처 기준으로 그리고, 그 사실을 경고로 표시한다. 시그니처를 알 수 없으면 `Content-Type`의 형식으로 디코딩한다.
