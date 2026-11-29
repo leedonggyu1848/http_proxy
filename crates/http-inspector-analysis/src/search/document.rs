@@ -9,14 +9,14 @@ use std::sync::Arc;
 
 use super::SearchScope;
 use super::text_search::Matcher;
+use http_inspector_content::binary;
 use http_inspector_content::decode as body_view;
 use http_inspector_exchange::{
     BodyLifecycle, BodyPreview, BodySide, Exchange, HeaderPreview, MediaType, Outcome, RecordId,
 };
 
-/// Bytes at the start of a decoded body that are checked for NUL when the
-/// media type does not say whether the body is text.
-const SNIFF_BYTES: usize = 1024;
+/// The command line uses the same rule to decide when a body is printed as text.
+pub use http_inspector_content::binary::is_binary_media_type;
 
 /// Why a body that did not match may still contain the query.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -260,48 +260,12 @@ fn searchable(
     let Ok(decoded) = body_view::decode_prefix(bytes, encodings) else {
         return BodyText::Undecodable;
     };
-    let sniffed = decoded.bytes.get(..SNIFF_BYTES).unwrap_or(&decoded.bytes);
-    if memchr::memchr(0, sniffed).is_some() {
+    if binary::has_binary_head(&decoded.bytes) {
         return BodyText::Binary;
     }
     BodyText::Searchable {
         partial: decoded.cut || incomplete,
         bytes: decoded.bytes,
-    }
-}
-
-/// Media types whose bodies are not text. SVG is an image written as XML,
-/// so it is searched. The command line uses the same rule to decide when a
-/// body is printed as text.
-#[must_use]
-pub fn is_binary_media_type(media_type: &MediaType) -> bool {
-    match media_type.kind() {
-        "image" => media_type.subtype() != "svg+xml",
-        "audio" | "video" | "font" => true,
-        "application" => {
-            let subtype = media_type.subtype();
-            matches!(
-                subtype,
-                "octet-stream"
-                    | "pdf"
-                    | "zip"
-                    | "gzip"
-                    | "x-gzip"
-                    | "zstd"
-                    | "x-tar"
-                    | "x-7z-compressed"
-                    | "x-rar-compressed"
-                    | "wasm"
-                    | "protobuf"
-                    | "x-protobuf"
-                    | "vnd.google.protobuf"
-                    | "msgpack"
-                    | "x-msgpack"
-                    | "cbor"
-                    | "vnd.ms-fontobject"
-            ) || subtype.starts_with("grpc")
-        }
-        _ => false,
     }
 }
 
