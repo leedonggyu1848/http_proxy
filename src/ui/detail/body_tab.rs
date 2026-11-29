@@ -2,6 +2,7 @@
 //! header (name, format, size, and its Save menu) over the raw viewer.
 
 use eframe::egui;
+use http_inspector_content::audio::{self, AudioFormat};
 use http_inspector_content::detect;
 use http_inspector_content::format::{BodyFormat, ViewMode};
 use http_inspector_exchange::{
@@ -12,8 +13,8 @@ use http_inspector_exchange::{
 use crate::ui::AppAction;
 use crate::ui::detail::body_cache::{BodySource, Capture};
 use crate::ui::detail::body_render::BodyViewCache;
-use crate::ui::detail::image_view;
 use crate::ui::detail::search::Query;
+use crate::ui::detail::{audio_view, image_view};
 use crate::ui::dialogs::body_saving::BodySaving;
 use crate::ui::i18n::{Language, domain};
 use crate::ui::style::fonts;
@@ -27,6 +28,7 @@ pub(super) struct BodyPanel<'a> {
     pub(super) record: RecordId,
     pub(super) cache: &'a mut BodyViewCache,
     pub(super) image: &'a mut image_view::ImagePanel,
+    pub(super) audio: &'a mut audio_view::AudioPanel,
     pub(super) saving: &'a BodySaving,
     /// How text bodies are shown.
     pub(super) mode: ViewMode,
@@ -51,8 +53,11 @@ pub(super) fn show(
         Outcome::Response(response) => Some(response),
         _ => None,
     };
-    let response_body = response
-        .map(|response| Body::new(response.body(), response.headers(), response.media_type()));
+    let response_body = response.map(|response| {
+        let mut body = Body::new(response.body(), response.headers(), response.media_type());
+        body.audio = response.media_type().is_some_and(audio::is_audio);
+        body
+    });
     let mode_bodies: Vec<&Body<'_>> = [request_body.as_ref(), response_body.as_ref()]
         .into_iter()
         .flatten()
@@ -85,6 +90,8 @@ struct Body<'a> {
     snapshot: Option<BodySnapshot>,
     headers: &'a HeaderPreview,
     media_type: Option<&'a MediaType>,
+    /// A response whose `Content-Type` names audio, shown as a player.
+    audio: bool,
 }
 
 impl<'a> Body<'a> {
@@ -97,6 +104,7 @@ impl<'a> Body<'a> {
             snapshot: body.snapshot(),
             headers,
             media_type,
+            audio: false,
         }
     }
 
@@ -104,8 +112,13 @@ impl<'a> Body<'a> {
         self.media_type.and_then(ImageFormat::from_media_type)
     }
 
+    /// Whether the body is shown as a picture or a player rather than text.
+    fn is_media(&self) -> bool {
+        self.audio || self.image().is_some()
+    }
+
     fn uses_view_mode(&self) -> bool {
-        self.image().is_none()
+        !self.is_media()
             && self.snapshot.as_ref().is_some_and(|snapshot| {
                 snapshot.retention() != BodyRetention::Omitted && !snapshot.bytes().is_empty()
             })
@@ -167,7 +180,7 @@ fn section(
         let snapshot = body.snapshot.as_ref()?;
         (snapshot.retention() != BodyRetention::Omitted
             && !snapshot.bytes().is_empty()
-            && body.image().is_none())
+            && !body.is_media())
         .then_some((snapshot, body))
     });
     let encodings: Vec<&str> = body.map_or_else(Vec::new, |body| {
@@ -188,6 +201,25 @@ fn section(
     let Some(snapshot) = body.snapshot.as_ref() else {
         return action;
     };
+    // The whole audio file is read from the body store, so it is played even
+    // when the in-memory preview kept no bytes.
+    if body.audio && snapshot.observed_bytes() > 0 {
+        egui::Frame::new()
+            .inner_margin(Layout::PANE_ROW_MARGIN)
+            .show(ui, |ui| {
+                panel.audio.show(
+                    ui,
+                    &audio_view::AudioBody {
+                        record,
+                        snapshot,
+                        declared: body.media_type.and_then(AudioFormat::from_media_type),
+                        store: panel.saving.store(),
+                    },
+                    lang,
+                );
+            });
+        return action;
+    }
     if snapshot.retention() == BodyRetention::Omitted || snapshot.bytes().is_empty() {
         return action;
     }

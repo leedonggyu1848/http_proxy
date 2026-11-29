@@ -2,6 +2,7 @@
 
 #![forbid(unsafe_code)]
 
+pub mod audio;
 pub mod decode;
 pub mod detect;
 pub mod format;

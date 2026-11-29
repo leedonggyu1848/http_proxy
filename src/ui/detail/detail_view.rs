@@ -5,7 +5,7 @@ use crate::ui::detail::body_render::BodyViewCache;
 use crate::ui::detail::body_tab::{self, BodyPanel};
 use crate::ui::detail::detail_tabs::{self, DetailTab};
 use crate::ui::detail::search::{Query, highlight};
-use crate::ui::detail::{headers_tab, image_view, process_tab, timing_tab};
+use crate::ui::detail::{audio_view, headers_tab, image_view, process_tab, timing_tab};
 use crate::ui::dialogs::{body_saving::BodySaving, copy_curl};
 use crate::ui::i18n::{self, Language};
 use crate::ui::requests::outcome_view;
@@ -21,7 +21,25 @@ use http_inspector_exchange::{CaptureSource, Exchange, RecordId};
 pub(crate) struct DetailWidgets {
     body: BodyViewCache,
     image: image_view::ImagePanel,
+    audio: audio_view::AudioPanel,
     process: process_tab::ProcessPanel,
+}
+
+impl DetailWidgets {
+    /// Ends a frame: audio stops when its body was not shown in it.
+    pub(crate) fn finish_frame(&mut self) {
+        self.audio.finish_frame();
+    }
+
+    /// Stops audio playback, for example when the app closes.
+    pub(crate) fn stop_audio(&mut self) {
+        self.audio.stop();
+    }
+
+    #[cfg(test)]
+    pub(crate) const fn holds_audio(&self) -> bool {
+        self.audio.holds_clip()
+    }
 }
 
 pub(crate) struct DetailView<'a> {
@@ -92,6 +110,7 @@ impl DetailView<'_> {
                             record: record.id(),
                             cache: &mut widgets.body,
                             image: &mut widgets.image,
+                            audio: &mut widgets.audio,
                             saving: self.body_saving,
                             mode: body_mode,
                             search,

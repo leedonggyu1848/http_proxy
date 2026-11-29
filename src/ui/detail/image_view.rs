@@ -325,7 +325,7 @@ fn texture(
     ))
 }
 
-fn show_hex(ui: &mut egui::Ui, snapshot: &BodySnapshot, lang: Language) {
+pub(super) fn show_hex(ui: &mut egui::Ui, snapshot: &BodySnapshot, lang: Language) {
     let bytes = snapshot.bytes();
     let (shown, _) = bytes.split_at(bytes.len().min(HEX_VIEW_BYTES));
     let summary = i18n::detail::hex_view_summary(lang, shown.len(), bytes.len());

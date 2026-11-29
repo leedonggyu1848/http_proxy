@@ -1,3 +1,5 @@
+mod audio_player;
+pub(super) mod audio_view;
 mod body_cache;
 pub(super) mod body_matches;
 pub(super) mod body_render;

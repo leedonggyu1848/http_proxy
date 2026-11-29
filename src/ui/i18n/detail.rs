@@ -1,5 +1,8 @@
-//! Request detail panel, headers, body preview, image viewer, tree view, and search UI text catalog.
+//! Request detail panel, headers, body preview, image viewer, audio player, tree view, and search UI text catalog.
 
+use http_inspector_content::audio::{
+    AUDIO_PLAYBACK_BYTES, AudioError, AudioInfo, AudioUnavailable,
+};
 use http_inspector_content::format::{BodyFormat, FormatError, Notice};
 use http_inspector_content::image_file;
 use http_inspector_content::view;
@@ -41,6 +44,12 @@ define_catalog! {
         source,
         show_svg_source,
         show_bytes_as_hex,
+        audio,
+        play,
+        pause,
+        audio_position,
+        audio_loading,
+        audio_no_device,
         search_matches_in_text_views,
         notice_first_8kib_retained,
         notice_first_8kib_decoded,
@@ -91,6 +100,12 @@ define_catalog! {
         source: "Source",
         show_svg_source: "Show SVG source",
         show_bytes_as_hex: "Show bytes as hex",
+        audio: "Audio",
+        play: "Play",
+        pause: "Pause",
+        audio_position: "Position",
+        audio_loading: "Loading audio…",
+        audio_no_device: "No audio output device is available.",
         search_matches_in_text_views: "Search matches are marked in Pretty and Raw.",
         notice_first_8kib_retained: "first 8 KiB of retained bytes",
         notice_first_8kib_decoded: "first 8 KiB of decoded bytes",
@@ -141,6 +156,12 @@ define_catalog! {
         source: "소스",
         show_svg_source: "SVG 소스 보기",
         show_bytes_as_hex: "바이트를 Hex로 보기",
+        audio: "오디오",
+        play: "재생",
+        pause: "일시정지",
+        audio_position: "재생 위치",
+        audio_loading: "오디오 불러오는 중…",
+        audio_no_device: "사용할 수 있는 오디오 출력 장치가 없습니다.",
         search_matches_in_text_views: "검색 일치 항목은 서식 및 원문 보기에서 표시됩니다.",
         notice_first_8kib_retained: "보관된 바이트의 처음 8 KiB",
         notice_first_8kib_decoded: "디코딩된 바이트의 처음 8 KiB",
@@ -372,6 +393,77 @@ pub(crate) fn image_unavailable_reason(lang: Language, snapshot: &BodySnapshot) 
                 )
             })
         }
+    }
+}
+
+/// Why an audio body is not played, as one line.
+#[must_use]
+pub(crate) fn audio_unavailable(lang: Language, reason: AudioUnavailable) -> String {
+    let limit_mib = AUDIO_PLAYBACK_BYTES / (1024 * 1024);
+    match (lang, reason) {
+        (Language::English, AudioUnavailable::Receiving { observed_bytes }) => {
+            format!("Playable when the body finishes ({observed_bytes} bytes so far).")
+        }
+        (Language::Korean, AudioUnavailable::Receiving { observed_bytes }) => {
+            format!("본문 수신이 끝나면 재생할 수 있습니다(현재 {observed_bytes}바이트 수신됨).")
+        }
+        (Language::English, AudioUnavailable::EndedEarly) => {
+            "The audio body ended early, so it is not a complete file.".to_owned()
+        }
+        (Language::Korean, AudioUnavailable::EndedEarly) => {
+            "오디오 본문이 중간에 끊겨 완전한 파일이 아닙니다.".to_owned()
+        }
+        (Language::English, AudioUnavailable::PartlyStored) => {
+            "Only part of the audio body was kept, so it cannot be played.".to_owned()
+        }
+        (Language::Korean, AudioUnavailable::PartlyStored) => {
+            "오디오 본문의 일부만 보관되어 재생할 수 없습니다.".to_owned()
+        }
+        (Language::English, AudioUnavailable::TooLarge) => {
+            format!("Audio larger than {limit_mib} MiB is not played here.")
+        }
+        (Language::Korean, AudioUnavailable::TooLarge) => {
+            format!("{limit_mib} MiB보다 큰 오디오는 여기서 재생하지 않습니다.")
+        }
+        (Language::English, AudioUnavailable::Encoding) => {
+            "The Content-Encoding could not be removed, so the audio cannot be played.".to_owned()
+        }
+        (Language::Korean, AudioUnavailable::Encoding) => {
+            "Content-Encoding을 제거할 수 없어 오디오를 재생할 수 없습니다.".to_owned()
+        }
+        (Language::English, AudioUnavailable::Unreadable) => {
+            "The kept audio body could not be read.".to_owned()
+        }
+        (Language::Korean, AudioUnavailable::Unreadable) => {
+            "보관된 오디오 본문을 읽을 수 없습니다.".to_owned()
+        }
+        (Language::English, AudioUnavailable::Audio(AudioError::Unsupported)) => {
+            "This audio format cannot be played; only MP3 and WAV can.".to_owned()
+        }
+        (Language::Korean, AudioUnavailable::Audio(AudioError::Unsupported)) => {
+            "MP3와 WAV가 아닌 오디오 형식은 재생할 수 없습니다.".to_owned()
+        }
+        (Language::English, AudioUnavailable::Audio(AudioError::Damaged(format))) => {
+            format!(
+                "The {} data is damaged and cannot be played.",
+                format.name()
+            )
+        }
+        (Language::Korean, AudioUnavailable::Audio(AudioError::Damaged(format))) => {
+            format!("{} 데이터가 손상되어 재생할 수 없습니다.", format.name())
+        }
+    }
+}
+
+/// Format, sample rate, and channel count of a playable audio file.
+#[must_use]
+pub(crate) fn audio_meta(lang: Language, info: &AudioInfo) -> String {
+    let format = info.format.name();
+    let rate = info.sample_rate;
+    let channels = info.channels;
+    match lang {
+        Language::English => format!("{format} · {rate} Hz · {channels} ch"),
+        Language::Korean => format!("{format} · {rate} Hz · {channels}채널"),
     }
 }
 
