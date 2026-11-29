@@ -1654,6 +1654,10 @@ fn shell_tabs_are_announced_as_tab_lists() -> Result<(), Box<dyn std::error::Err
             selected("Process", false),
         ]
     );
+    // The drag handle between the list and the details is a named separator.
+    assert!(tree.nodes.iter().any(|(_, node)| {
+        node.role() == egui::Role::Splitter && node.label() == Some("Resize panes")
+    }));
     Ok(())
 }
 

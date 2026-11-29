@@ -151,10 +151,22 @@ fn render(
             .layouter(&mut layouter)
             .show(ui)
     });
+    // Screen readers and the AT-SPI driver read the text from this node;
+    // nothing visible inside the pane names it.
+    egui::Response::clone(&output.response).accessible_name(side_title(side, lang));
     if let Some(hit) = scroll {
         scroll_to_hit(ui, &output, &job.text, &hit);
     }
     None
+}
+
+/// "Request body" or "Response body": the pane header, and the accessible
+/// name of the text inside it.
+pub(crate) const fn side_title(side: BodySide, lang: Language) -> &'static str {
+    match side {
+        BodySide::Request => lang.detail().request_body,
+        BodySide::Response => lang.detail().response_body,
+    }
 }
 
 /// Runs `add` inside the padding of a one-line pane row.

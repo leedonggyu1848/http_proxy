@@ -112,6 +112,15 @@ define_catalog! {
     }
 }
 
+/// Accessible name of the drag handle on the right edge of the `column` header.
+#[must_use]
+pub(crate) fn column_resize_name(lang: Language, column: &str) -> String {
+    match lang {
+        Language::English => format!("Resize {column} column"),
+        Language::Korean => format!("{column} 열 너비 조절"),
+    }
+}
+
 /// Retention count next to the active URL map filter chip.
 #[must_use]
 pub(crate) fn map_retention_label(

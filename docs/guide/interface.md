@@ -92,7 +92,7 @@
 
 ## 화면 읽기 프로그램
 
-AccessKit을 활성화해 요청 행과 기본 egui 컨트롤의 이름, 역할, 선택 상태를 접근성 트리에 제공합니다. Linux에서는 AT-SPI를 사용합니다. 요청 행은 메서드, 전체 URL, 상태와 상태 분류를 함께 읽도록 이름을 제공합니다(예: `GET http://… · 404 Not Found (client error)`). 툴바의 **Requests**·**Map**은 `View` 탭 목록, 목록 머리줄의 **All**·**Responses**·**Failures**·**Tunnels**는 `Request outcome` 탭 목록, 상세 패널의 **Headers**·**Body**·**Timing**·**Process**는 `Request details` 탭 목록, Map의 **Tree**·**Graph**는 `Map view` 탭 목록 안의 탭 역할과 선택 상태로 제공합니다. Headers 탭과 URL 맵 트리의 행은 트리 항목 역할과 펼침 상태로 제공합니다. 탭은 `Tab`으로 포커스를 옮기고 `Enter`나 `Space`로 고르며, 포커스가 있는 탭에는 파란 테두리가 보입니다.
+AccessKit을 활성화해 요청 행과 기본 egui 컨트롤의 이름, 역할, 선택 상태를 접근성 트리에 제공합니다. Linux에서는 AT-SPI를 사용합니다. 요청 행은 메서드, 전체 URL, 상태와 상태 분류를 함께 읽도록 이름을 제공합니다(예: `GET http://… · 404 Not Found (client error)`). 툴바의 **Requests**·**Map**은 `View` 탭 목록, 목록 머리줄의 **All**·**Responses**·**Failures**·**Tunnels**는 `Request outcome` 탭 목록, 상세 패널의 **Headers**·**Body**·**Timing**·**Process**는 `Request details` 탭 목록, Map의 **Tree**·**Graph**는 `Map view` 탭 목록 안의 탭 역할과 선택 상태로 제공합니다. Headers 탭과 URL 맵 트리의 행은 트리 항목 역할과 펼침 상태로 제공하고, Headers 행의 이름에는 값도 넣습니다(예: `content-type: application/json`). **Body** 탭의 Pretty·Raw 본문은 `Request body`·`Response body`라는 이름의 읽기 전용 텍스트로 제공해 본문 텍스트를 읽을 수 있고, **Timing** 탭의 각 행은 단계와 시간을 함께 읽습니다(예: `Wait (TTFB): 0.8 ms`). 목록과 상세 패널 사이, 요청 목록 열 머리 사이의 크기 조절 손잡이는 `Resize panes`, `Resize Path column` 같은 이름의 구분선으로 제공합니다. 탭은 `Tab`으로 포커스를 옮기고 `Enter`나 `Space`로 고르며, 포커스가 있는 탭에는 파란 테두리가 보입니다.
 
 상태는 색에만 의존하지 않습니다. 메서드와 상태는 글자 그대로 표시하고, 상태 글자 앞의 세로 표시는 상태 글자와 같은 내용을 강조할 뿐입니다. HTTP 응답은 숫자와 이유 문구(예: `200 OK`, `404 Not Found`)를 표시하고, 상태 칸에 마우스를 올리거나 상세 패널의 응답 헤더 제목에서 `success`, `redirect`, `client error`, `server error` 같은 분류를 글자로 확인할 수 있습니다. 실패, 취소, 터널 상태도 글자로 표시합니다.
 
