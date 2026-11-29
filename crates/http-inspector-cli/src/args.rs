@@ -108,14 +108,15 @@ pub(crate) struct InspectionArgs {
     /// so requests to local servers are captured too.
     #[arg(long)]
     pub(crate) keep_no_proxy: bool,
-    /// Use this proxy instead of asking the daemon (used by the app).
+    /// Use this proxy instead of asking the daemon, such as one the
+    /// desktop app runs.
     #[arg(long, hide = true)]
     pub(crate) proxy: Option<std::net::SocketAddr>,
-    /// Trust the CA in this directory (used by the app with `--proxy`).
+    /// Trust the CA in this directory (with `--proxy`).
     #[arg(long, hide = true, requires = "proxy")]
     pub(crate) ca_directory: Option<PathBuf>,
-    /// Wait for Enter after a setup error, so a new terminal window does
-    /// not close before the error is read (used by the app).
+    /// Wait for Enter after a setup error, so a terminal window opened
+    /// just for this command does not close before the error is read.
     #[arg(long, hide = true)]
     pub(crate) hold_on_error: bool,
 }

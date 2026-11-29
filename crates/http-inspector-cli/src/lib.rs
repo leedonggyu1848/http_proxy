@@ -94,8 +94,6 @@ use error::{CliError, ErrorCode};
 use output::{Kind, Output};
 use protocol::Request;
 
-pub use shell::terminal_arguments;
-
 /// First arguments that select the command line instead of the desktop app.
 const COMMANDS: [&str; 14] = [
     "proxy",

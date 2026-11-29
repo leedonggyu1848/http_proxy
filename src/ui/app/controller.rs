@@ -7,11 +7,13 @@ use crate::ui::detail::search::SearchSettings;
 use crate::ui::dialogs::range_merge::RangeAction;
 use crate::ui::dialogs::save::SaveMenuAction;
 use crate::ui::requests::toolbar::AuthorizationNotice;
+use crate::ui::terminal::TerminalAction;
 use eframe::egui;
 use http_inspector_analysis::filter::RecordFilter;
 use http_inspector_content::format::ViewMode;
 use http_inspector_core::recording::SaveFormat;
 use http_inspector_core::settings::port::PortOrigin;
+use http_inspector_core::terminal::ShellTarget;
 use http_inspector_exchange::Exchange;
 use http_inspector_exchange::ProcessIdentity;
 use http_inspector_exchange::{BodySide, RecordId};
@@ -45,7 +47,7 @@ pub(crate) enum AppAction {
     SetLanguage(LanguagePreference),
     SetBodyStorageLimit(u64),
     Browser(BrowserAction),
-    OpenTerminal,
+    Terminal(TerminalAction),
     Ca(ca_panel::Action),
     Har(har_dialog::HarAction),
     Replay(ReplayAction),
@@ -86,7 +88,7 @@ impl InspectorApp {
         self.dialogs.hls.poll(context);
         self.session.body_saving.poll(context);
         self.poll_range_plan(context);
-        self.dialogs.terminal.receive();
+        self.terminal.poll();
         if self.dialogs.browsers.receive() {
             self.dialogs.ca_panel.refresh();
         }
@@ -141,7 +143,15 @@ impl InspectorApp {
             }
             AppAction::SetBodyStorageLimit(limit) => self.session.body_saving.set_limit(limit),
             AppAction::Browser(action) => self.apply_browser(action),
-            AppAction::OpenTerminal => self.open_terminal(),
+            AppAction::Terminal(TerminalAction::Toggle) => {
+                let target = self.shell_target();
+                self.terminal.toggle(target, context);
+            }
+            AppAction::Terminal(TerminalAction::Restart) => {
+                if let Some(target) = self.shell_target() {
+                    self.terminal.restart(target, context);
+                }
+            }
             AppAction::Ca(action) => {
                 if let Some(directory) = self.session.capture.ca_directory.as_deref() {
                     self.dialogs.ca_panel.start(action, directory, context);
@@ -219,17 +229,18 @@ impl InspectorApp {
         );
     }
 
-    fn open_terminal(&mut self) {
+    /// The proxy a new inspection shell uses, while it runs.
+    pub(super) fn shell_target(&self) -> Option<ShellTarget> {
         let capture = &self.session.capture;
-        if let Some(proxy) = capture.proxy.as_ref() {
-            self.dialogs.terminal.open(
+        capture.proxy.as_ref().map(|proxy| {
+            ShellTarget::new(
                 proxy.local_addr(),
                 capture
                     .ca_directory
                     .as_deref()
                     .filter(|_| capture.https_inspection),
-            );
-        }
+            )
+        })
     }
 
     fn apply_save_menu(&mut self, context: &egui::Context, action: SaveMenuAction) {
@@ -273,6 +284,7 @@ impl InspectorApp {
 
     pub(crate) fn stop_proxy(&mut self) {
         self.dialogs.close_proxy_controls();
+        self.terminal.clear_error();
         self.session.capture.stop(&mut self.requests.records);
     }
 

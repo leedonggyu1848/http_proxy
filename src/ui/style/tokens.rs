@@ -198,6 +198,11 @@ impl Layout {
     pub(crate) const WINDOW: [f32; 2] = [1_280.0, 820.0];
     pub(crate) const MIN_WINDOW: [f32; 2] = [640.0, 420.0];
     pub(crate) const MIN_MAIN_HEIGHT: f32 = 280.0;
+    /// Height of the docked terminal pane, header included, until the user
+    /// drags its top edge.
+    pub(crate) const TERMINAL_DEFAULT_HEIGHT: f32 = 260.0;
+    /// Smallest docked terminal pane: its header and about five lines.
+    pub(crate) const TERMINAL_MIN_HEIGHT: f32 = 120.0;
     pub(crate) const MIN_TABLE_WIDTH: f32 = 320.0;
     pub(crate) const MIN_DETAIL_WIDTH: f32 = 280.0;
     /// Share of the split given to the inspector pane by default.

@@ -143,6 +143,7 @@ INTRA_CRATE_SPECS: tuple[CrateBoundarySpec, ...] = (
             "launcher": frozenset({"https", "process", "settings"}),
             "process": frozenset(),
             "shell": frozenset({"https"}),
+            "terminal": frozenset({"https", "shell"}),
             "recording": frozenset(),
             "hls": frozenset({"https", "recording"}),
             "interception": frozenset({"https", "process", "recording"}),

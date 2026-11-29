@@ -16,6 +16,7 @@ use crate::ui::requests::{filter::ListView, request_table::RequestTable};
 use crate::ui::style::fonts;
 use crate::ui::style::theme::{self, Palette};
 use crate::ui::style::tokens::{Layout, Radius, Space, StrokeWidth};
+use crate::ui::terminal::TerminalPanel;
 
 use eframe::egui;
 use http_inspector_analysis::pipeline::AnalysisPipeline;
@@ -58,6 +59,7 @@ pub(super) struct InspectorApp {
     pub(super) map: MapState,
     pub(super) dialogs: Dialogs,
     pub(super) layout: LayoutState,
+    pub(super) terminal: TerminalPanel,
     context: egui::Context,
 }
 
@@ -77,6 +79,7 @@ impl InspectorApp {
             map: MapState::new(analysis),
             dialogs: Dialogs::new(),
             layout,
+            terminal: TerminalPanel::default(),
             context,
         };
         app.start_proxy();
@@ -95,6 +98,7 @@ impl eframe::App for InspectorApp {
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
         self.detail.widgets.stop_audio();
+        self.terminal.close();
     }
 }
 
@@ -107,6 +111,7 @@ impl InspectorApp {
             || self.dialogs.har.is_open()
             || self.dialogs.hls.is_open()
             || self.detail.replay_is_open();
+        self.terminal.take_input(ui.ctx());
         self.update(ui.ctx());
         let actions = self.view(ui, body_dialog_open, dialog_open);
         self.detail.widgets.finish_frame();
@@ -125,7 +130,9 @@ impl InspectorApp {
     ) -> Vec<AppAction> {
         let mut actions = Vec::new();
         self.dialog_actions(ui.ctx(), body_dialog_open, &mut actions);
-        let shortcuts_allowed = !dialog_open && request_shortcuts_allowed(ui.ctx());
+        let shortcuts_allowed = !dialog_open
+            && request_shortcuts_allowed(ui.ctx())
+            && !self.terminal.has_focus(ui.ctx());
         let viewport_height = ui.available_height();
         let mut pending_map_action: Option<MapAction> = None;
         egui::ScrollArea::vertical()
@@ -137,23 +144,28 @@ impl InspectorApp {
                 let top = ui.cursor().top();
                 self.toolbar(ui, dialog_open, &mut actions);
                 self.notices(ui, &mut actions);
+                let used = ui.cursor().top() - top;
+                let space = viewport_height - used - Layout::STATUS_BAR_HEIGHT;
+                let terminal_height = self.terminal.docked_height(space);
+                let height = main_height(
+                    viewport_height,
+                    used,
+                    Layout::STATUS_BAR_HEIGHT + terminal_height,
+                );
                 let shown = match self.layout.main_view {
-                    MainView::Requests => Some(self.request_area(
-                        ui,
-                        viewport_height,
-                        top,
-                        shortcuts_allowed,
-                        &mut actions,
-                    )),
+                    MainView::Requests => {
+                        Some(self.request_area(ui, height, shortcuts_allowed, &mut actions))
+                    }
                     MainView::Map => {
-                        let used = ui.cursor().top() - top;
-                        let height = main_height(viewport_height, used, Layout::STATUS_BAR_HEIGHT);
                         if let Some(action) = self.map_area(ui, height, shortcuts_allowed) {
                             pending_map_action = Some(action);
                         }
                         None
                     }
                 };
+                if terminal_height > 0.0 {
+                    self.terminal_area(ui, terminal_height, space, &mut actions);
+                }
                 self.status_bar(ui, shown, &mut actions);
             });
 
@@ -165,8 +177,7 @@ impl InspectorApp {
     fn request_area(
         &mut self,
         ui: &mut egui::Ui,
-        viewport_height: f32,
-        top: f32,
+        height: f32,
         shortcuts_allowed: bool,
         actions: &mut Vec<AppAction>,
     ) -> usize {
@@ -185,8 +196,6 @@ impl InspectorApp {
             saving_body: self.session.body_saving.is_busy(),
             lang,
         };
-        let used = ui.cursor().top() - top;
-        let height = main_height(viewport_height, used, Layout::STATUS_BAR_HEIGHT);
         split_panes(
             ui,
             height,
@@ -229,6 +238,23 @@ impl InspectorApp {
             },
         );
         shown
+    }
+
+    /// The docked terminal pane between the main area and the status bar.
+    fn terminal_area(
+        &mut self,
+        ui: &mut egui::Ui,
+        height: f32,
+        space: f32,
+        actions: &mut Vec<AppAction>,
+    ) {
+        let lang = self.language();
+        let current = self.shell_target();
+        actions.extend(
+            self.terminal
+                .show(ui, height, space, current.as_ref(), lang)
+                .map(AppAction::Terminal),
+        );
     }
 
     /// Map main area: split tree + detail panes in Tree sub-view, or full-width
