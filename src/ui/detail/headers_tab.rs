@@ -124,11 +124,14 @@ impl Rows<'_> {
         } else {
             palette.text
         };
+        // Assistive technology reads the row as one item, so its name
+        // carries the value too, as the row shows it.
+        let name = format!("{key}: {value}");
         // The row takes clicks so that its context menu offers filter terms;
         // drags still select the text inside.
         tree::row(
             ui,
-            tree::TreeRow::new(1, key).clickable(),
+            tree::TreeRow::new(1, &name).clickable(),
             |ui| match self.search {
                 Some(query) => {
                     let colors = MatchColors::for_theme(ui.ctx().theme());
@@ -182,4 +185,43 @@ fn tunnel_group(ui: &mut egui::Ui, rows: &Rows<'_>, tunnel: &TunnelPreview) {
         }
     });
     header.on_hover_text(lang.shared().tooltips.tunnel_hint);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use http::{HeaderName, HeaderValue, Method, StatusCode};
+    use http_inspector_exchange::{ExchangeBuilder, ResponseFixture};
+
+    #[test]
+    fn header_rows_announce_name_and_value() -> Result<(), Box<dyn std::error::Error>> {
+        let record = ExchangeBuilder::http(Method::GET, "http://example.test/a")?
+            .header(
+                HeaderName::from_static("accept"),
+                HeaderValue::from_static("application/json"),
+            )
+            .respond(ResponseFixture::new(StatusCode::OK).header(
+                HeaderName::from_static("content-type"),
+                HeaderValue::from_static("text/plain"),
+            ))?;
+        let ctx = egui::Context::default();
+        ctx.enable_accesskit();
+        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            let _ = show(ui, &record, None, true, Language::English);
+        });
+        output.textures_delta.clear();
+        let tree = output
+            .platform_output
+            .accesskit_update
+            .ok_or("missing accessibility tree")?;
+        for name in ["accept: application/json", "content-type: text/plain"] {
+            assert!(
+                tree.nodes.iter().any(|(_, node)| {
+                    node.role() == egui::Role::TreeItem && node.label() == Some(name)
+                }),
+                "missing tree item {name}"
+            );
+        }
+        Ok(())
+    }
 }

@@ -11,7 +11,7 @@ use http_inspector_exchange::{
 
 use crate::ui::AppAction;
 use crate::ui::detail::body_cache::{BodySource, Capture};
-use crate::ui::detail::body_render::BodyViewCache;
+use crate::ui::detail::body_render::{self, BodyViewCache};
 use crate::ui::detail::search::Query;
 use crate::ui::detail::{hex_view, image_view};
 use crate::ui::dialogs::body_saving::BodySaving;
@@ -342,10 +342,7 @@ fn section_header(
     format: Option<BodyFormat>,
 ) -> Option<AppAction> {
     let lang = panel.lang;
-    let title = match side {
-        BodySide::Request => lang.detail().request_body,
-        BodySide::Response => lang.detail().response_body,
-    };
+    let title = body_render::side_title(side, lang);
     let top = ui.cursor().top();
     let action = chrome::pane_header(ui, side_salt(side), |ui| {
         ui.label(

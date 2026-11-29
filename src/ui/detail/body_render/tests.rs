@@ -1074,3 +1074,41 @@ fn numbered_lines_view_copies_code_without_line_numbers() -> Result<(), String> 
     assert_eq!(copied_texts(&copied), vec!["a{\n  color:red;".to_owned()]);
     Ok(())
 }
+
+#[test]
+fn body_text_is_named_and_readable_by_assistive_technology() -> Result<(), String> {
+    let ctx = egui::Context::default();
+    ctx.enable_accesskit();
+    let mut cache = BodyViewCache::default();
+    let request = BodySource {
+        side: BodySide::Request,
+        ..source(36, br#"{"req":"alpha"}"#)
+    };
+    let response = BodySource {
+        side: BodySide::Response,
+        ..source(36, br#"{"resp":"gamma"}"#)
+    };
+    let output = run_frame(&ctx, 0.0, Vec::new(), |ui| {
+        let _ = cache.show(ui, &request, ViewMode::Raw, Language::English);
+        let _ = cache.show(ui, &response, ViewMode::Raw, Language::English);
+    });
+    let tree = output
+        .platform_output
+        .accesskit_update
+        .as_ref()
+        .ok_or("missing accessibility tree")?;
+    for (name, text) in [
+        ("Request body", r#"{"req":"alpha"}"#),
+        ("Response body", r#"{"resp":"gamma"}"#),
+    ] {
+        let (_, node) = tree
+            .nodes
+            .iter()
+            .find(|(_, node)| node.label() == Some(name))
+            .ok_or_else(|| format!("no node named {name}"))?;
+        assert_eq!(node.role(), egui::Role::MultilineTextInput);
+        assert!(node.is_read_only());
+        assert_eq!(node.value(), Some(text));
+    }
+    Ok(())
+}

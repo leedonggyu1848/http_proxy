@@ -31,6 +31,7 @@ define_catalog! {
         edit_and_resend,
         failed,
         pending,
+        resize_panes,
     }
     tooltips: pub(crate) struct SharedTooltips {
         tunnel_hint,
@@ -65,6 +66,7 @@ define_catalog! {
         edit_and_resend: "Edit and Resend",
         failed: "Failed",
         pending: "Pending",
+        resize_panes: "Resize panes",
     }
     en_tooltips = {
         tunnel_hint: "Forwarded without decryption, so only the host, port, bytes, and duration are recorded.",
@@ -99,6 +101,7 @@ define_catalog! {
         edit_and_resend: "편집 후 재전송",
         failed: "실패",
         pending: "대기 중",
+        resize_panes: "창 크기 조절",
     }
     ko_tooltips = {
         tunnel_hint: "복호화 없이 전달되어 호스트·포트·전송량·소요 시간만 기록됩니다.",
