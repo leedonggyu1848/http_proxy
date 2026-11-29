@@ -7,6 +7,7 @@ mod body_tab;
 pub(super) mod detail_tabs;
 pub(super) mod detail_view;
 mod headers_tab;
+mod hex_view;
 pub(super) mod highlight;
 pub(super) mod image_view;
 mod process_tab;

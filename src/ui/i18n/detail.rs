@@ -29,6 +29,9 @@ define_catalog! {
         response_body,
         updating,
         preview_omitted,
+        binary,
+        receiving_no_bytes,
+        ended_no_bytes,
         previous,
         next,
         no_matches,
@@ -85,6 +88,9 @@ define_catalog! {
         response_body: "Response body",
         updating: "Updating…",
         preview_omitted: "Preview omitted",
+        binary: "Binary",
+        receiving_no_bytes: "Receiving; no bytes yet",
+        ended_no_bytes: "Ended before any bytes arrived",
         previous: "Previous",
         next: "Next",
         no_matches: "No matches",
@@ -141,6 +147,9 @@ define_catalog! {
         response_body: "응답 본문",
         updating: "업데이트 중…",
         preview_omitted: "미리보기 생략됨",
+        binary: "바이너리",
+        receiving_no_bytes: "수신 중, 아직 받은 바이트 없음",
+        ended_no_bytes: "바이트를 받기 전에 종료됨",
         previous: "이전",
         next: "다음",
         no_matches: "일치 없음",
@@ -467,7 +476,7 @@ pub(crate) fn audio_meta(lang: Language, info: &AudioInfo) -> String {
     }
 }
 
-/// Header summary for the raw hex view of an image body.
+/// Summary over the hexadecimal view of an image or binary body.
 #[must_use]
 pub(crate) fn hex_view_summary(lang: Language, shown_bytes: usize, total_bytes: usize) -> String {
     match lang {

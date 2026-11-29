@@ -14,7 +14,7 @@ use crate::ui::AppAction;
 use crate::ui::detail::body_cache::{BodySource, Capture};
 use crate::ui::detail::body_render::BodyViewCache;
 use crate::ui::detail::search::Query;
-use crate::ui::detail::{audio_view, image_view};
+use crate::ui::detail::{audio_view, hex_view, image_view};
 use crate::ui::dialogs::body_saving::BodySaving;
 use crate::ui::i18n::{Language, domain};
 use crate::ui::style::fonts;
@@ -28,6 +28,7 @@ pub(super) struct BodyPanel<'a> {
     pub(super) record: RecordId,
     pub(super) cache: &'a mut BodyViewCache,
     pub(super) image: &'a mut image_view::ImagePanel,
+    pub(super) binary: &'a mut hex_view::BinaryBodies,
     pub(super) audio: &'a mut audio_view::AudioPanel,
     pub(super) saving: &'a BodySaving,
     /// How text bodies are shown.
@@ -46,22 +47,32 @@ pub(super) fn show(
     actions: &mut Vec<AppAction>,
 ) {
     let request = record.request();
-    let request_body = request
-        .body()
-        .map(|body| Body::new(body, request.headers(), request.media_type()));
+    let request_body = request.body().map(|body| {
+        Body::new(
+            panel,
+            BodySide::Request,
+            body,
+            request.headers(),
+            request.media_type(),
+        )
+    });
     let response = match record.outcome() {
         Outcome::Response(response) => Some(response),
         _ => None,
     };
     let response_body = response.map(|response| {
-        let mut body = Body::new(response.body(), response.headers(), response.media_type());
-        body.audio = response.media_type().is_some_and(audio::is_audio);
-        body
+        Body::new(
+            panel,
+            BodySide::Response,
+            response.body(),
+            response.headers(),
+            response.media_type(),
+        )
     });
     let mode_bodies: Vec<&Body<'_>> = [request_body.as_ref(), response_body.as_ref()]
         .into_iter()
         .flatten()
-        .filter(|body| body.uses_view_mode())
+        .filter(|body| body.shown == Shown::Text)
         .collect();
     if !mode_bodies.is_empty() {
         let has_tree = mode_bodies.iter().any(|body| has_tree(body.media_type));
@@ -88,40 +99,108 @@ pub(super) fn show(
 /// One body as captured.
 struct Body<'a> {
     snapshot: Option<BodySnapshot>,
-    headers: &'a HeaderPreview,
     media_type: Option<&'a MediaType>,
-    /// A response whose `Content-Type` names audio, shown as a player.
-    audio: bool,
+    /// `Content-Encoding` tokens in the order they were applied.
+    encodings: Vec<&'a str>,
+    shown: Shown,
 }
 
 impl<'a> Body<'a> {
     fn new(
+        panel: &mut BodyPanel<'_>,
+        side: BodySide,
         body: &BodyPreview,
         headers: &'a HeaderPreview,
         media_type: Option<&'a MediaType>,
     ) -> Self {
+        let snapshot = body.snapshot();
+        let encodings: Vec<&str> = headers.get("content-encoding").collect();
+        let image = media_type.and_then(ImageFormat::from_media_type);
+        // Only responses get the player: one panel serves the selected record.
+        let audio = side == BodySide::Response && media_type.is_some_and(audio::is_audio);
+        let shown = Shown::of(snapshot.as_ref(), image, audio, |snapshot| {
+            panel.binary.is_binary(&hex_view::BodyBytes {
+                record: panel.record,
+                side,
+                bytes: snapshot.bytes(),
+                encodings: &encodings,
+                media_type,
+                capture: Capture::of(snapshot),
+            })
+        });
         Self {
-            snapshot: body.snapshot(),
-            headers,
+            snapshot,
             media_type,
-            audio: false,
+            encodings,
+            shown,
         }
     }
+}
 
-    fn image(&self) -> Option<ImageFormat> {
-        self.media_type.and_then(ImageFormat::from_media_type)
+/// How the retained bytes of one body are shown under its header.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Shown {
+    /// No snapshot yet, or no bytes kept; the header says which.
+    Nothing,
+    /// No bytes retained; the state line says whether more may come.
+    Empty(Capture),
+    /// An audio response, played from the whole stored file, with a
+    /// hexadecimal view of the kept bytes.
+    Audio,
+    /// An image with image, source, and hexadecimal views.
+    Image(ImageFormat),
+    /// Binary data that would be garbled as text.
+    Hex,
+    /// Text in the selected view mode.
+    Text,
+}
+
+impl Shown {
+    /// `binary` is asked only for a non-empty, non-image, non-audio body.
+    fn of(
+        snapshot: Option<&BodySnapshot>,
+        image: Option<ImageFormat>,
+        audio: bool,
+        binary: impl FnOnce(&BodySnapshot) -> bool,
+    ) -> Self {
+        let Some(snapshot) = snapshot else {
+            return Self::Nothing;
+        };
+        // Audio comes before the binary check, which would show it as Hex.
+        // The whole file is read from the body store, so it is played even
+        // when the in-memory preview kept no bytes.
+        if audio && snapshot.observed_bytes() > 0 {
+            return Self::Audio;
+        }
+        if snapshot.retention() == BodyRetention::Omitted {
+            return Self::Nothing;
+        }
+        if snapshot.bytes().is_empty() {
+            return Self::Empty(Capture::of(snapshot));
+        }
+        if let Some(format) = image {
+            return Self::Image(format);
+        }
+        if binary(snapshot) {
+            Self::Hex
+        } else {
+            Self::Text
+        }
     }
+}
 
-    /// Whether the body is shown as a picture or a player rather than text.
-    fn is_media(&self) -> bool {
-        self.audio || self.image().is_some()
-    }
-
-    fn uses_view_mode(&self) -> bool {
-        !self.is_media()
-            && self.snapshot.as_ref().is_some_and(|snapshot| {
-                snapshot.retention() != BodyRetention::Omitted && !snapshot.bytes().is_empty()
-            })
+/// The line shown under the header of a body with no retained bytes, and
+/// whether it is a warning. A finished empty body needs none: its header
+/// reads `0 B`. One still receiving and one that ended early say so.
+fn empty_state(capture: Capture, lang: Language) -> Option<(String, bool)> {
+    let detail = lang.detail();
+    match capture {
+        Capture::Whole => None,
+        Capture::Streaming => Some((detail.receiving_no_bytes.to_owned(), false)),
+        Capture::Ended => Some((detail.ended_no_bytes.to_owned(), true)),
+        Capture::Truncated => capture
+            .notice()
+            .map(|notice| (domain::localize_content_notice(lang, &notice.text), true)),
     }
 }
 
@@ -178,21 +257,12 @@ fn section(
     let lang = panel.lang;
     let source = body.and_then(|body| {
         let snapshot = body.snapshot.as_ref()?;
-        (snapshot.retention() != BodyRetention::Omitted
-            && !snapshot.bytes().is_empty()
-            && !body.is_media())
-        .then_some((snapshot, body))
-    });
-    let encodings: Vec<&str> = body.map_or_else(Vec::new, |body| {
-        body.headers.get("content-encoding").collect()
+        (body.shown == Shown::Text).then_some((snapshot, body))
     });
     let format = source.and_then(|(snapshot, body)| {
-        panel.cache.prepare(
-            ui,
-            &body_source(panel, side, snapshot, body, &encodings),
-            mode,
-            lang,
-        )
+        panel
+            .cache
+            .prepare(ui, &body_source(panel, side, snapshot, body), mode, lang)
     });
     let action = section_header(ui, record, panel, side, body, format);
     let Some(body) = body else {
@@ -201,63 +271,87 @@ fn section(
     let Some(snapshot) = body.snapshot.as_ref() else {
         return action;
     };
-    // The whole audio file is read from the body store, so it is played even
-    // when the in-memory preview kept no bytes.
-    if body.audio && snapshot.observed_bytes() > 0 {
-        egui::Frame::new()
-            .inner_margin(Layout::PANE_ROW_MARGIN)
-            .show(ui, |ui| {
-                panel.audio.show(
-                    ui,
-                    &audio_view::AudioBody {
-                        record,
-                        snapshot,
-                        declared: body.media_type.and_then(AudioFormat::from_media_type),
-                        store: panel.saving.store(),
-                    },
-                    lang,
-                );
+    match body.shown {
+        Shown::Nothing => {}
+        Shown::Empty(capture) => {
+            let Some((text, warning)) = empty_state(capture, lang) else {
+                return action;
+            };
+            row(ui, |ui| {
+                if warning {
+                    ui.colored_label(Palette::of(ui).warning, text);
+                } else {
+                    ui.weak(text);
+                }
             });
-        return action;
-    }
-    if snapshot.retention() == BodyRetention::Omitted || snapshot.bytes().is_empty() {
-        return action;
-    }
-    if let Some(format) = body.image() {
-        egui::Frame::new()
-            .inner_margin(Layout::PANE_ROW_MARGIN)
-            .show(ui, |ui| {
-                panel.image.show(
-                    ui,
-                    &image_view::ImageBody {
-                        record: panel.record,
-                        snapshot,
-                        encodings: &encodings,
-                        declared: format,
-                    },
-                    lang,
+        }
+        Shown::Audio => row(ui, |ui| {
+            panel.audio.show(
+                ui,
+                &audio_view::AudioBody {
+                    record,
+                    snapshot,
+                    declared: body.media_type.and_then(AudioFormat::from_media_type),
+                    store: panel.saving.store(),
+                    encoded: !body.encodings.is_empty(),
+                },
+                lang,
+            );
+        }),
+        Shown::Image(format) => row(ui, |ui| {
+            panel.image.show(
+                ui,
+                &image_view::ImageBody {
+                    record: panel.record,
+                    snapshot,
+                    encodings: &body.encodings,
+                    declared: format,
+                },
+                lang,
+            );
+        }),
+        Shown::Hex => row(ui, |ui| {
+            if let Some(notice) = Capture::of(snapshot).notice() {
+                ui.colored_label(
+                    Palette::of(ui).warning,
+                    domain::localize_content_notice(lang, &notice.text),
                 );
-            });
-        return action;
-    }
-    if let Some(text) = panel.cache.render(ui, side, mode, lang) {
-        panel.copied = Some(text);
+            }
+            hex_view::show(
+                ui,
+                snapshot.bytes(),
+                !body.encodings.is_empty(),
+                hex_salt(side),
+                lang,
+            );
+        }),
+        Shown::Text => {
+            if let Some(text) = panel.cache.render(ui, side, mode, lang) {
+                panel.copied = Some(text);
+            }
+        }
     }
     action
+}
+
+/// Content under a section header, inset like the other pane rows.
+fn row(ui: &mut egui::Ui, content: impl FnOnce(&mut egui::Ui)) {
+    egui::Frame::new()
+        .inner_margin(Layout::PANE_ROW_MARGIN)
+        .show(ui, content);
 }
 
 fn body_source<'a>(
     panel: &BodyPanel<'a>,
     side: BodySide,
     snapshot: &'a BodySnapshot,
-    body: &Body<'a>,
-    encodings: &'a [&'a str],
+    body: &'a Body<'a>,
 ) -> BodySource<'a> {
     BodySource {
         record: panel.record.value(),
         side,
         bytes: snapshot.bytes(),
-        encodings,
+        encodings: &body.encodings,
         media_type: body.media_type,
         capture: Capture::of(snapshot),
         search: panel.search.filter(|query| query.scope.covers_body(side)),
@@ -308,7 +402,15 @@ const fn side_salt(side: BodySide) -> &'static str {
     }
 }
 
-/// The format and size of a body, or why there is nothing to show.
+const fn hex_salt(side: BodySide) -> &'static str {
+    match side {
+        BodySide::Request => "body-hex-request",
+        BodySide::Response => "body-hex-response",
+    }
+}
+
+/// The format (the `Content-Type` of a binary body) and size of a body, or
+/// why there is nothing to show.
 fn meta(ui: &mut egui::Ui, body: Option<&Body<'_>>, format: Option<BodyFormat>, lang: Language) {
     let secondary = Palette::of(ui).secondary;
     let data = |ui: &mut egui::Ui, text: &str| {
@@ -326,7 +428,13 @@ fn meta(ui: &mut egui::Ui, body: Option<&Body<'_>>, format: Option<BodyFormat>, 
         data(ui, lang.detail().updating);
         return;
     };
-    if let Some(format) = format {
+    if body.shown == Shown::Hex {
+        data(
+            ui,
+            body.media_type
+                .map_or_else(|| lang.detail().binary, MediaType::essence),
+        );
+    } else if let Some(format) = format {
         data(ui, domain::body_format(lang, format));
     }
     data(ui, &ByteSize::new(snapshot.observed_bytes()).to_string());
@@ -334,5 +442,95 @@ fn meta(ui: &mut egui::Ui, body: Option<&Body<'_>>, format: Option<BodyFormat>, 
         let detail = lang.detail();
         indicator::dot_label(ui, Tone::Warning, detail.preview_omitted)
             .on_hover_text(detail.tooltips.preview_omitted_hint);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::error::Error;
+
+    use http_inspector_exchange::{BodyPreviewWriter, BodySnapshot, ImageFormat};
+
+    use super::{Capture, Shown, empty_state};
+    use crate::ui::i18n::Language;
+
+    fn snapshot(write: impl FnOnce(&BodyPreviewWriter)) -> Result<BodySnapshot, Box<dyn Error>> {
+        let writer = BodyPreviewWriter::new(16);
+        write(&writer);
+        Ok(writer.preview().snapshot().ok_or("missing snapshot")?)
+    }
+
+    fn shown(snapshot: &BodySnapshot, binary: bool) -> Shown {
+        Shown::of(Some(snapshot), None, false, |_| binary)
+    }
+
+    #[test]
+    fn routes_binary_bodies_to_hex_and_images_to_the_image_panel() -> Result<(), Box<dyn Error>> {
+        let mp3 = snapshot(|body| {
+            body.observe(b"ID3\x04\x00\x00");
+            body.complete();
+        })?;
+        assert_eq!(shown(&mp3, true), Shown::Hex);
+        assert_eq!(shown(&mp3, false), Shown::Text);
+        assert_eq!(
+            Shown::of(Some(&mp3), Some(ImageFormat::Png), false, |_| true),
+            Shown::Image(ImageFormat::Png)
+        );
+        // Audio is played, never routed to Hex by the binary sniff.
+        assert_eq!(Shown::of(Some(&mp3), None, true, |_| true), Shown::Audio);
+        Ok(())
+    }
+
+    #[test]
+    fn tells_empty_receiving_partial_and_unread_bodies_apart() -> Result<(), Box<dyn Error>> {
+        let empty = snapshot(BodyPreviewWriter::complete)?;
+        let receiving = snapshot(|_| {})?;
+        let ended = snapshot(BodyPreviewWriter::interrupt)?;
+        let partial = snapshot(|body| {
+            body.observe(&[0xab; 20]);
+            body.complete();
+        })?;
+        let unread = {
+            let writer = BodyPreviewWriter::new(16);
+            let preview = writer.preview();
+            preview.with_locked_prefix_for_test(|| writer.observe(b"\x00\x01"));
+            preview.snapshot().ok_or("missing snapshot")?
+        };
+        // A sniff would answer binary, so `Empty` shows it was not asked.
+        let never = |_: &BodySnapshot| true;
+
+        assert_eq!(
+            Shown::of(Some(&empty), None, false, never),
+            Shown::Empty(Capture::Whole)
+        );
+        assert_eq!(
+            Shown::of(Some(&receiving), None, false, never),
+            Shown::Empty(Capture::Streaming)
+        );
+        assert_eq!(
+            Shown::of(Some(&ended), None, false, never),
+            Shown::Empty(Capture::Ended)
+        );
+        assert_eq!(Shown::of(Some(&unread), None, false, never), Shown::Nothing);
+        assert_eq!(Shown::of(None, None, false, never), Shown::Nothing);
+        assert_eq!(shown(&partial, true), Shown::Hex);
+        assert_eq!(Capture::of(&partial), Capture::Truncated);
+        assert_eq!(partial.bytes(), &[0xab; 16]);
+
+        let lines = [Capture::Whole, Capture::Streaming, Capture::Ended]
+            .map(|capture| empty_state(capture, Language::English));
+        assert_eq!(
+            lines,
+            [
+                None,
+                Some(("Receiving; no bytes yet".to_owned(), false)),
+                Some(("Ended before any bytes arrived".to_owned(), true)),
+            ]
+        );
+        assert_eq!(
+            empty_state(Capture::Ended, Language::Korean).map(|(text, _)| text),
+            Some("바이트를 받기 전에 종료됨".to_owned())
+        );
+        Ok(())
     }
 }

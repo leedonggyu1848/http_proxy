@@ -19,7 +19,7 @@ use http_inspector_exchange::{
 };
 
 use crate::ui::detail::audio_player::{Playback, PlaybackError};
-use crate::ui::detail::image_view;
+use crate::ui::detail::hex_view;
 use crate::ui::dialogs::background_task::{BackgroundTask, TaskPoll};
 use crate::ui::i18n::{self, Language};
 use crate::ui::style::fonts;
@@ -95,6 +95,8 @@ pub(super) struct AudioBody<'a> {
     /// The format `Content-Type` names, if it is playable.
     pub(super) declared: Option<AudioFormat>,
     pub(super) store: Option<&'a BodyStore>,
+    /// Whether the kept bytes still carry `Content-Encoding`.
+    pub(super) encoded: bool,
 }
 
 impl AudioPanel {
@@ -125,7 +127,13 @@ impl AudioPanel {
         });
         ui.add_space(Space::XS);
         match view {
-            View::Hex => image_view::show_hex(ui, body.snapshot, lang),
+            View::Hex => hex_view::show(
+                ui,
+                body.snapshot.bytes(),
+                body.encoded,
+                "audio-body-hex",
+                lang,
+            ),
             View::Player => self.show_player(ui, lang),
         }
         self.view = Some((key.record, view));
@@ -186,11 +194,18 @@ impl AudioPanel {
             Some(ClipState::Unavailable(reason)) => {
                 let reason = *reason;
                 let palette = Palette::of(ui);
-                // Still arriving is progress, not a failure (D2).
-                let color = if matches!(reason, AudioUnavailable::Receiving { .. }) {
-                    palette.secondary
-                } else {
-                    palette.error
+                // Like the image view: a body that cannot be played yet or
+                // here is a warning; bytes that fail to decode or read are an
+                // error (S8, D2).
+                let color = match reason {
+                    AudioUnavailable::Receiving { .. }
+                    | AudioUnavailable::EndedEarly
+                    | AudioUnavailable::PartlyStored
+                    | AudioUnavailable::TooLarge
+                    | AudioUnavailable::Audio(audio::AudioError::Unsupported) => palette.warning,
+                    AudioUnavailable::Encoding
+                    | AudioUnavailable::Unreadable
+                    | AudioUnavailable::Audio(audio::AudioError::Damaged(_)) => palette.error,
                 };
                 ui.colored_label(color, i18n::detail::audio_unavailable(lang, reason));
                 return;
