@@ -29,7 +29,7 @@ cargo build --release
 
 ### 일괄 실행
 
-`scripts/verify-pr.py`는 위 검사를 다음 순서로 실행한다. 앞 단계가 실패하면 뒤 단계를 실행하지 않는다.
+`scripts/verify-pr.py`는 위 검사를 다음 순서로 실행한다. 앞 단계가 실패하면 뒤 단계를 실행하지 않는다. `--keep-going`을 주면 실패해도 선택한 단계를 모두 실행하고 실패를 모두 보고한다.
 
 | 순서 | 단계 | 명령 | `--quick` |
 | --- | --- | --- | --- |
@@ -43,8 +43,8 @@ cargo build --release
 | 8 | `build-release` | `cargo build --release` | 생략 |
 
 ```bash
-python3 scripts/verify-pr.py --quick   # 개발 중 반복 검사
-python3 scripts/verify-pr.py           # PR 전 전체 검사
+python3 scripts/verify-pr.py --quick --keep-going   # 개발 중 반복 검사
+python3 scripts/verify-pr.py                        # PR 전 전체 검사
 ```
 
 `diff-check`는 `origin/main`(없으면 `main`)과 `HEAD`의 merge base를 작업 트리와 비교해 브랜치의 커밋과 미커밋 변경의 공백 오류를 함께 검사한다. 다른 기준이 필요하면 `--base <rev>`를 준다. 추적하지 않는 새 파일은 검사하지 않으므로 먼저 스테이징한다.
@@ -53,6 +53,7 @@ python3 scripts/verify-pr.py           # PR 전 전체 검사
 
 - 각 단계의 전체 출력은 `/tmp/verify-pr-*/NN-<step>.log`에 저장된다. 성공하면 단계마다 `PASS: <step> (<elapsed>s)` 한 줄과 마지막 `OK:` 요약만 출력한다.
 - 실패하면 `FAIL: <step>`, 핵심 오류 줄(최대 20줄), 로그 마지막 40줄, `Full log:` 경로를 출력하고 그 단계의 종료 코드로 끝난다.
+- `--keep-going`이면 실패한 단계마다 같은 보고를 출력하고 다음 단계로 넘어간다. 마지막에 `FAILED: <실패 수> of <전체 수> ... (<단계 이름>)` 요약을 출력하고 첫 실패 단계의 종료 코드로 끝난다. 개발 중에는 이 보고로 `fmt`·`clippy`·`test` 오류를 한 번에 고친다.
 - 출력만으로 원인을 알 수 없을 때만 `Full log:` 파일에서 필요한 오류 라인을 `grep`으로 찾아 읽는다. 로그 전체를 읽거나 성공한 단계의 로그를 열지 않는다.
 
 ## 컴파일러 규칙
