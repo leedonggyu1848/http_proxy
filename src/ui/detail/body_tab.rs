@@ -501,4 +501,102 @@ mod tests {
         );
         Ok(())
     }
+
+    /// Renders the real Body tab headlessly with `egui_kittest` and reads
+    /// what it shows from the AccessKit tree, so the check needs no display
+    /// or screenshot.
+    mod rendered {
+        use std::error::Error;
+
+        use egui_kittest::Harness;
+        use egui_kittest::kittest::Queryable;
+        use http::header::CONTENT_TYPE;
+        use http::{HeaderValue, Method, StatusCode};
+        use http_inspector_content::format::ViewMode;
+        use http_inspector_exchange::{BodyLifecycle, Exchange, ExchangeBuilder, ResponseFixture};
+
+        use super::super::{BodyPanel, show};
+        use crate::ui::detail::body_render::BodyViewCache;
+        use crate::ui::detail::{hex_view, image_view};
+        use crate::ui::dialogs::body_saving::BodySaving;
+        use crate::ui::i18n::Language;
+        use crate::ui::style::fonts;
+
+        fn response(
+            content_type: &'static str,
+            body: &[u8],
+            end: BodyLifecycle,
+        ) -> Result<Exchange, Box<dyn Error>> {
+            Ok(
+                ExchangeBuilder::http(Method::GET, "http://fixture.test/body")?.respond(
+                    ResponseFixture::new(StatusCode::OK)
+                        .header(CONTENT_TYPE, HeaderValue::from_static(content_type))
+                        .body(body.to_vec(), end),
+                )?,
+            )
+        }
+
+        /// Draws the Body tab of `record` for a few frames.
+        fn harness(record: &Exchange) -> Harness<'_> {
+            let mut cache = BodyViewCache::default();
+            let mut image = image_view::ImagePanel::default();
+            let mut binary = hex_view::BinaryBodies::default();
+            let saving = BodySaving::without_store();
+            let mut harness = Harness::builder()
+                // `▼` in the Save menu comes only from a system CJK font.
+                .allow_missing_glyphs()
+                .with_context_setup(fonts::configure_fonts)
+                .build_ui(move |ui| {
+                    let mut panel = BodyPanel {
+                        record: record.id(),
+                        cache: &mut cache,
+                        image: &mut image,
+                        binary: &mut binary,
+                        saving: &saving,
+                        mode: ViewMode::default(),
+                        search: None,
+                        copied: None,
+                        lang: Language::English,
+                    };
+                    show(ui, record, &mut panel, &mut Vec::new());
+                });
+            harness.run();
+            harness
+        }
+
+        #[test]
+        fn shows_an_mp3_body_as_hex_with_its_content_type() -> Result<(), Box<dyn Error>> {
+            let record = response(
+                "audio/mpeg",
+                b"ID3\x04\x00\x00\x00\x00\x00\x23",
+                BodyLifecycle::Complete,
+            )?;
+            let harness = harness(&record);
+
+            let hex = "49 44 33 04 00 00 00 00 00 23";
+            assert!(
+                harness
+                    .query_all_by(|node| node.value().is_some_and(|value| value.contains(hex)))
+                    .next()
+                    .is_some(),
+                "the captured bytes appear as two-digit hex"
+            );
+            assert!(harness.query_by_label_contains("audio/mpeg").is_some());
+            assert!(
+                harness.query_by_label("Raw").is_none(),
+                "no text view modes"
+            );
+            Ok(())
+        }
+
+        #[test]
+        fn says_a_body_is_still_arriving_instead_of_showing_nothing() -> Result<(), Box<dyn Error>>
+        {
+            let record = response("application/octet-stream", b"", BodyLifecycle::Streaming)?;
+            let harness = harness(&record);
+
+            assert!(harness.query_by_label("Receiving; no bytes yet").is_some());
+            Ok(())
+        }
+    }
 }

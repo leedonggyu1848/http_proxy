@@ -30,6 +30,7 @@ eframe = { version = "0.37", default-features = false, features = [
 	"glow",
 ] }
 egui_extras = { version = "0.37", default-features = false }
+egui_kittest = { version = "0.37", default-features = false }
 flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
 fs2 = "0.4"
 gif = { version = "0.14", default-features = false, features = ["std"] }
@@ -153,6 +154,7 @@ tracing-subscriber.workspace = true
 aho-corasick.workspace = true
 bytes.workspace = true
 criterion.workspace = true
+egui_kittest.workspace = true
 flate2.workspace = true
 http-body.workspace = true
 http-body-util.workspace = true

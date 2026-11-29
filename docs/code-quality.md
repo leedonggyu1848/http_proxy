@@ -138,6 +138,16 @@ poison 처리는 잠금이 보호하는 불변식에 따라 다음 두 방식 �
 
 각 버그 수정은 재현 가능한 회귀 테스트를 포함한다. 시간이나 네트워크 상태에 의존하는 테스트에는 명시적인 제한 시간을 둔다.
 
+### UI 렌더 테스트
+
+화면에 실제로 그려지는 글자와 값은 스크린샷 대신 `egui_kittest` 렌더 테스트로 확인한다. 하니스는 디스플레이 없이 실제 위젯 코드를 그리고, 앱이 AccessKit으로 내보내는 이름(`label`)과 값(`value`)으로 위젯을 찾는다. 일반 `cargo test`로 돌아 CI에서도 실행된다.
+
+- 무엇을 보여 줄지(분기, 상태 구분, 값 형식)는 뷰모델 단위 테스트로 확인하고, 렌더 테스트는 그 결과가 위젯에 실제로 나타나는지만 확인한다.
+- 하니스는 `Harness::builder().allow_missing_glyphs().with_context_setup(fonts::configure_fonts).build_ui(...)`로 만든다. 앱 글꼴을 첫 프레임 전에 설치하고, 시스템 CJK 글꼴에만 있는 글리프(예: 저장 메뉴의 `▼`)가 없는 CI에서도 실패하지 않게 한다.
+- 위젯은 `query_by_label`, `query_by_label_contains`, `query_all_by(|node| node.value() …)`로 찾는다. 이름은 앱 언어를 따르므로 테스트는 `Language::English`로 그린다.
+- 예: `src/ui/detail/body_tab.rs`의 `tests::rendered`는 MP3 응답의 HEX 덤프, Content-Type, 수신 중 문구가 Body 탭에 그려지는지 확인한다.
+- 색·배치·잘림처럼 육안 판정이 필요한 것만 캡처로 확인한다(`.agents/skills/ui-capture/SKILL.md`).
+
 ## 의존성 기준
 
 새 의존성은 표준 라이브러리나 기존 의존성으로 해결할 수 없는 기능에만 추가한다. PR 설명은 새 크레이트의 역할을 적는다.
