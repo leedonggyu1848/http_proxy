@@ -33,6 +33,7 @@ fn test_app(context: egui::Context) -> InspectorApp {
         map: MapState::new(AnalysisPipeline::disabled()),
         dialogs: Dialogs::new(),
         layout,
+        terminal: crate::ui::terminal::TerminalPanel::default(),
         context,
     }
 }
@@ -2586,5 +2587,88 @@ fn audio_responses_show_a_player_or_why_they_cannot_play() -> Result<(), Box<dyn
     app.requests.selected = Some(text_id);
     render_until(&mut app, "Pretty")?;
     assert!(!app.detail.widgets.holds_audio());
+    Ok(())
+}
+
+/// The text announced for the terminal: its text runs, one per line.
+fn terminal_value(output: &egui::FullOutput) -> Option<String> {
+    let nodes = &output.platform_output.accesskit_update.as_ref()?.nodes;
+    let (_, terminal) = nodes
+        .iter()
+        .find(|(_, node)| node.role() == egui::Role::Terminal)?;
+    let lines: Vec<&str> = terminal
+        .children()
+        .iter()
+        .filter_map(|id| nodes.iter().find(|(node_id, _)| node_id == id))
+        .filter_map(|(_, node)| node.value())
+        .collect();
+    Some(lines.join("\n"))
+}
+
+#[test]
+fn docked_terminal_sits_above_the_status_bar_and_takes_the_keys()
+-> Result<(), Box<dyn std::error::Error>> {
+    use http_inspector_core::terminal::ShellTarget;
+
+    let mut app = test_app(egui::Context::default());
+    app.context.enable_accesskit();
+    let size = Layout::WINDOW;
+    // `render_frame` wraps the app in a CentralPanel with an 8px margin.
+    let margin = 8.0;
+    let status_top = size[1] - margin - Layout::STATUS_BAR_HEIGHT;
+    let hidden = render_settled(&mut app, size);
+    let count_y = text_center_y(&hidden, "0 requests")?;
+    assert!(!hidden.iter().any(|item| item.text == "Restart"));
+
+    let context = app.context.clone();
+    let target = ShellTarget::new("127.0.0.1:18080".parse()?, None);
+    app.terminal.toggle(Some(target), &context);
+    assert!(app.terminal.is_visible());
+    let shown = render_settled(&mut app, size);
+    let header_top = status_top - Layout::TERMINAL_DEFAULT_HEIGHT + StrokeWidth::STRUCTURAL;
+    let restart = text_center_y(&shown, "Restart")?;
+    assert!(
+        (header_top..=header_top + Layout::PANE_HEADER_HEIGHT).contains(&restart),
+        "Restart at y={restart}, outside the terminal header from {header_top}"
+    );
+    // The status bar stays put; the main panes give up the height.
+    assert!((text_center_y(&shown, "0 requests")? - count_y).abs() < 0.5);
+    assert!(app.terminal.has_focus(&context));
+
+    // Typed keys reach the shell, not the request list.
+    let mut time = 1.0;
+    let mut events = vec![
+        egui::Event::Text("echo ok$((1+1))".to_owned()),
+        egui::Event::Key {
+            key: egui::Key::Enter,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        },
+    ];
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    loop {
+        time += 0.02;
+        let output = run_app_frame(&mut app, size, time, std::mem::take(&mut events));
+        let value = terminal_value(&output).unwrap_or_default();
+        if value.lines().any(|line| line.trim_end() == "ok2") {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "no shell output; screen:\n{value}"
+        );
+    }
+
+    app.terminal.toggle(None, &context);
+    assert!(!app.terminal.is_visible());
+    let hidden_again = render_settled(&mut app, size);
+    assert!(!hidden_again.iter().any(|item| item.text == "Restart"));
+    // Showing it again keeps the same shell.
+    app.terminal.toggle(None, &context);
+    assert!(app.terminal.is_visible());
+    app.terminal.close();
+    assert!(!app.terminal.is_visible());
     Ok(())
 }

@@ -259,7 +259,7 @@ http-proxy proxy stop
 
 - `--keep-no-proxy`: 물려받은 `NO_PROXY`·`no_proxy`를 유지한다. 기본값은 두 변수를 지워 `localhost`의 테스트 서버도 캡처한다. 프록시 자신의 주소로 가는 요청은 프록시가 루프로 막는다.
 - 이미 연 셸의 변수는 바뀌지 않는다. 프록시를 멈추거나 다른 포트로 다시 시작하면 셸을 나와 새로 연다. 셸 안에서는 `HTTP_INSPECTOR_PROXY`가 프록시 주소를 담으므로 프롬프트나 스크립트가 검사 셸인지 확인할 수 있다.
-- 앱의 **Open Terminal**도 같은 명령을 새 터미널 창에서 실행한다.
+- 앱의 **Terminal**은 같은 변수와 CA 묶음을 쓰는 셸을 앱 안의 터미널 패널에서 실행한다.
 
 설정하는 변수:
 
@@ -385,7 +385,7 @@ http-proxy exec -- python3 -c 'import requests; requests.get("https://example.te
 | 프록시 시작·포트 변경, 중지, 상태 | `proxy start --port N`, `proxy stop`, `proxy status` |
 | HTTPS 복호화 켜기·끄기 | `proxy start --https-inspection`, `proxy set --https-inspection on\|off` |
 | 프록시 URL·환경 변수 복사 | `proxy env` |
-| **Open Terminal** | `shell`, 명령 하나는 `exec` |
+| **Terminal** 패널 | `shell`, 명령 하나는 `exec` |
 | CA 상세(경로·지문) | `ca info` |
 | 요청 목록·결과 종류 탭·필터 | `records list --filter … --kind …` |
 | 새 요청 따라가기 | `records watch`, `records wait` |

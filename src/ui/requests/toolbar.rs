@@ -11,6 +11,7 @@ use crate::ui::style::{
     fonts, indicator,
     tokens::{Layout, Space, StrokeWidth, Tone, TypeScale},
 };
+use crate::ui::terminal::TerminalAction;
 use crate::ui::workbench::field::{self, Field};
 use crate::ui::workbench::{chrome, controls};
 use crate::ui::{AppAction, InspectorApp};
@@ -349,8 +350,9 @@ impl InspectorApp {
     /// The one Primary button (S9): Start while the proxy is stopped, since
     /// nothing is captured until it runs, and Open Browser while it runs,
     /// since an inspection browser is the shortest way to send traffic
-    /// through it. Open Terminal, a Ghost button, follows; it stays visible
-    /// but disabled while the proxy is stopped, with the reason as tooltip.
+    /// through it. The Terminal toggle, a Ghost button, follows; without a
+    /// running shell it stays visible but disabled while the proxy is
+    /// stopped, with the reason as tooltip.
     fn primary_action(&self, ui: &mut egui::Ui, actions: &mut Vec<AppAction>) {
         let lang = self.language();
         let running = self.session.capture.proxy.is_some();
@@ -379,8 +381,8 @@ impl InspectorApp {
     }
 
     fn terminal_button(&self, ui: &mut egui::Ui, running: bool, actions: &mut Vec<AppAction>) {
-        if self.dialogs.terminal.toolbar(ui, running, self.language()) {
-            actions.push(AppAction::OpenTerminal);
+        if self.terminal.toolbar(ui, running, self.language()) {
+            actions.push(AppAction::Terminal(TerminalAction::Toggle));
         }
     }
 
@@ -442,7 +444,7 @@ impl InspectorApp {
                 indicator::dot_label(ui, Tone::Danger, &error);
             });
         }
-        if let Some(error) = self.dialogs.terminal.error(lang) {
+        if let Some(error) = self.terminal.error(lang) {
             line(ui, &mut |ui| {
                 indicator::dot_label(ui, Tone::Danger, &error);
             });

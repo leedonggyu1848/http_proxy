@@ -33,22 +33,6 @@ pub(crate) const NOT_EXECUTABLE: u8 = 126;
 /// Exit code for a command that was not found, as in POSIX shells.
 pub(crate) const NOT_FOUND: u8 = 127;
 
-/// Arguments after the program name that make `http-proxy` open an
-/// inspection shell for a proxy it does not manage, such as the desktop
-/// app's. `ca_directory` turns on the CA variables.
-#[must_use]
-pub fn terminal_arguments(proxy: SocketAddr, ca_directory: Option<&Path>) -> Vec<OsString> {
-    let mut args: Vec<OsString> = ["shell", "--hold-on-error", "--proxy"]
-        .map(OsString::from)
-        .into();
-    args.push(proxy.to_string().into());
-    if let Some(directory) = ca_directory {
-        args.push("--ca-directory".into());
-        args.push(directory.as_os_str().to_owned());
-    }
-    args
-}
-
 /// Runs `$SHELL` interactively and returns its exit code.
 pub(crate) fn shell(
     args: &ShellArgs,
@@ -299,13 +283,13 @@ mod tests {
     type TestResult = Result<(), Box<dyn std::error::Error>>;
 
     fn inspection(proxy: &str, ca_directory: Option<&Path>) -> Result<InspectionArgs, CliError> {
-        let mut args = vec![OsString::from("http-proxy")];
-        args.extend(terminal_arguments(
-            proxy
-                .parse()
-                .map_err(|_| CliError::new(ErrorCode::Usage, "address"))?,
-            ca_directory,
-        ));
+        let mut args: Vec<OsString> = ["http-proxy", "shell", "--hold-on-error", "--proxy", proxy]
+            .map(OsString::from)
+            .into();
+        if let Some(directory) = ca_directory {
+            args.push("--ca-directory".into());
+            args.push(directory.as_os_str().to_owned());
+        }
         match Cli::try_parse_from(args).map(|cli| cli.command) {
             Ok(Command::Shell(shell)) => Ok(shell.options),
             _ => Err(CliError::new(ErrorCode::Usage, "not a shell command")),
@@ -313,7 +297,7 @@ mod tests {
     }
 
     #[test]
-    fn terminal_arguments_parse_back_into_the_shell_command() -> TestResult {
+    fn hidden_target_options_parse_into_the_shell_command() -> TestResult {
         let ca = Path::new("/home/user/.local/share/http-inspector/ca");
         let options = inspection("127.0.0.1:18080", Some(ca))?;
         assert_eq!(options.proxy, Some("127.0.0.1:18080".parse()?));
