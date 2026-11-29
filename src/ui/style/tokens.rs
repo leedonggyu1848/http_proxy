@@ -183,6 +183,14 @@ impl Layout {
     pub(crate) const REQUEST_LINE_MARGIN: egui::Margin = egui::Margin::symmetric(12, 8);
     /// Width of the time column of the Timing tab, enough for `99999.9 ms…`.
     pub(crate) const TIMING_VALUE_WIDTH: f32 = 96.0;
+    /// Width the audio player keeps right of its seek bar for the time and
+    /// format: `0:00 / 0:00` in the data font (about 80) and
+    /// `MP3 · 44100 Hz · 2 ch` in the status font (about 140), plus the
+    /// gaps between them.
+    pub(crate) const AUDIO_SEEK_RESERVED_WIDTH: f32 = 260.0;
+    /// Narrowest audio seek bar, still long enough to drag to a position in
+    /// a narrow inspector.
+    pub(crate) const AUDIO_SEEK_MIN_WIDTH: f32 = 120.0;
     /// Padding of a one-line notice under the toolbar.
     pub(crate) const NOTICE_MARGIN: egui::Margin = egui::Margin::symmetric(12, 2);
     /// Width of the request filter input on the toolbar.

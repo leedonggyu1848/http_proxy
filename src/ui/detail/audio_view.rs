@@ -29,10 +29,6 @@ use crate::ui::workbench::controls;
 
 /// How often the position is redrawn while playing.
 const PLAYING_REPAINT: Duration = Duration::from_millis(200);
-/// Width left for the time and format after the seek bar.
-const SEEK_RESERVED_WIDTH: f32 = 260.0;
-/// Narrowest seek bar.
-const SEEK_MIN_WIDTH: f32 = 120.0;
 
 /// Which body the loaded clip belongs to.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -281,8 +277,8 @@ impl AudioPanel {
     fn seek_bar(&mut self, ui: &mut egui::Ui, info: &AudioInfo, lang: Language) {
         let total = info.duration.as_secs_f32();
         let mut seconds = self.scrub.unwrap_or(self.position).as_secs_f32();
-        ui.spacing_mut().slider_width =
-            (ui.available_width() - SEEK_RESERVED_WIDTH).max(SEEK_MIN_WIDTH);
+        ui.spacing_mut().slider_width = (ui.available_width() - Layout::AUDIO_SEEK_RESERVED_WIDTH)
+            .max(Layout::AUDIO_SEEK_MIN_WIDTH);
         let response = ui
             .add(egui::Slider::new(&mut seconds, 0.0..=total).show_value(false))
             .on_hover_text(lang.detail().audio_position);
