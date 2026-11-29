@@ -434,14 +434,17 @@ mod tests {
     fn interrupt_stops_the_running_command() -> TestResult {
         let mut shell = Shell::start(target()?, TerminalSize::new(24, 80))?;
         // The arithmetic keeps the typed line from matching the output.
-        // `&&` prints only if sleep was not interrupted: after `;` some
-        // shells (macOS /bin/sh) run the rest of the list anyway.
+        // The child prints the marker and then becomes `sleep`, so once
+        // it is shown the interrupt cannot reach the shell between the
+        // two commands. `&&` prints only if sleep was not interrupted:
+        // after `;` some shells (macOS /bin/sh) run the rest anyway.
         shell
             .session
-            .write(b"echo ready$((40+2)); sleep 30 && echo slept\n");
+            .write(b"/bin/sh -c 'echo ready$((40+2)); exec sleep 30' && echo slept\n");
         shell.wait_for("ready42")?;
         let started = Instant::now();
         shell.session.write(&[0x03]);
+        shell.wait_for("^C")?;
         shell.session.write(b"echo after$((1+1))\n");
         shell.wait_for("after2")?;
         assert!(started.elapsed() < Duration::from_secs(5));
