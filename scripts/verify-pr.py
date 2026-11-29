@@ -4,11 +4,15 @@ Each step's combined stdout and stderr is written to its own log file in a
 fresh temporary directory. A passing step prints a single
 `PASS: <step> (<elapsed>s)` line. The first failing step prints its key error
 lines, the last lines of its log and the log path, then the script exits with
-that step's exit code (or 1) without running later steps.
+that step's exit code (or 1) without running later steps. With
+`--keep-going` every selected step runs, each failure is reported, and the
+script exits with the first failing step's code, so all fmt, clippy, doc and
+test errors can be fixed in one pass.
 
 Usage:
     python3 scripts/verify-pr.py            # full PR verification
     python3 scripts/verify-pr.py --quick    # diff-check, boundaries, fmt, clippy, test
+    python3 scripts/verify-pr.py --quick --keep-going  # report every failing step
     python3 scripts/verify-pr.py --base origin/main
 """
 
@@ -139,6 +143,11 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
         help="run only diff-check, check-boundaries, fmt, clippy and test",
     )
     parser.add_argument(
+        "--keep-going",
+        action="store_true",
+        help="run every selected step and report all failures instead of stopping at the first",
+    )
+    parser.add_argument(
         "--base",
         help="revision whose merge base with HEAD git diff --check compares against "
         "(default: origin/main, then main)",
@@ -151,6 +160,7 @@ def main(argv: list[str]) -> int:
     selected = [step for step in steps(diff_base(args.base)) if step.quick or not args.quick]
     log_dir = Path(tempfile.mkdtemp(prefix="verify-pr-"))
     started = time.monotonic()
+    failures: list[tuple[str, int]] = []
     for index, step in enumerate(selected, start=1):
         log_path = log_dir / f"{index:02d}-{step.name}.log"
         step_started = time.monotonic()
@@ -158,10 +168,17 @@ def main(argv: list[str]) -> int:
         elapsed = time.monotonic() - step_started
         if code != 0:
             report_failure(step, log_path, code, elapsed)
-            return code if 0 < code < 256 else 1
+            failures.append((step.name, code if 0 < code < 256 else 1))
+            if not args.keep_going:
+                return failures[0][1]
+            continue
         print(f"PASS: {step.name} ({elapsed:.1f}s)", flush=True)
     mode = "quick" if args.quick else "full"
     total = time.monotonic() - started
+    if failures:
+        names = ", ".join(name for name, _ in failures)
+        print(f"FAILED: {len(failures)} of {len(selected)} {mode} steps ({names}). Logs: {log_dir}")
+        return failures[0][1]
     print(f"OK: {len(selected)} {mode} steps passed ({total:.1f}s). Logs: {log_dir}")
     return 0
 

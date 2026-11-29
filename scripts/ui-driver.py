@@ -1,6 +1,6 @@
 """Drive the desktop app on a private Xvfb display through its AT-SPI accessibility tree.
 
-Usage: python3 scripts/ui-driver.py start|tree|click|type|key|shot|status|stop [options]
+Usage: python3 scripts/ui-driver.py start|tree|click|type|key|shot|sheet|status|stop [options]
 
 `start` launches Xvfb on a free display and the app with isolated XDG directories,
 then records the PIDs in a state file so later commands find the same session.
@@ -372,6 +372,46 @@ def command_shot(args):
     return 0
 
 
+SHEET_CELL_WIDTH = 960
+SHEET_LABEL_HEIGHT = 28
+SHEET_GAP = 8
+
+
+def command_sheet(args):
+    """Combine screenshots into one labelled grid so a reviewer opens one image."""
+    try:
+        from PIL import Image, ImageDraw
+    except ImportError:
+        raise DriverError("sheet needs Pillow; install python3-pil") from None
+    cells = []
+    for path in args.images:
+        image = Image.open(path).convert("RGB")
+        if image.width > args.cell_width:
+            image = image.resize((args.cell_width, round(image.height * args.cell_width / image.width)),
+                                 Image.LANCZOS)
+        cells.append((path.stem, image))
+    cols = max(1, min(args.cols, len(cells)))
+    rows = [cells[index:index + cols] for index in range(0, len(cells), cols)]
+    cell_width = max(image.width for _, image in cells)
+    heights = [SHEET_LABEL_HEIGHT + max(image.height for _, image in row) for row in rows]
+    width = cols * cell_width + (cols + 1) * SHEET_GAP
+    height = sum(heights) + (len(rows) + 1) * SHEET_GAP
+    canvas = Image.new("RGB", (width, height), (128, 128, 128))
+    draw = ImageDraw.Draw(canvas)
+    top = SHEET_GAP
+    for row, row_height in zip(rows, heights):
+        left = SHEET_GAP
+        for label, image in row:
+            draw.text((left + 4, top + 6), label, fill=(0, 0, 0))
+            canvas.paste(image, (left, top + SHEET_LABEL_HEIGHT))
+            left += cell_width + SHEET_GAP
+        top += row_height + SHEET_GAP
+    args.path.parent.mkdir(parents=True, exist_ok=True)
+    canvas.save(args.path, optimize=True)
+    print(f"saved {args.path} ({len(cells)} images, {width}x{height})")
+    return 0
+
+
 def terminate(pid):
     if not pid_alive(pid):
         return
@@ -459,6 +499,13 @@ def parse_args(argv):
     shot = commands.add_parser("shot", help="save the private display as PNG")
     shot.add_argument("path", type=Path)
     shot.set_defaults(handler=command_shot)
+
+    sheet = commands.add_parser("sheet", help="combine PNGs into one labelled grid (no session needed)")
+    sheet.add_argument("path", type=Path, help="output PNG")
+    sheet.add_argument("images", type=Path, nargs="+", help="PNG files; labels come from file names")
+    sheet.add_argument("--cols", type=int, default=2, help="columns (default 2)")
+    sheet.add_argument("--cell-width", type=int, default=SHEET_CELL_WIDTH, help="max cell width in pixels")
+    sheet.set_defaults(handler=command_sheet)
 
     commands.add_parser("stop", help="stop the app and Xvfb").set_defaults(handler=command_stop)
     return parser.parse_args(argv)

@@ -11,7 +11,7 @@ description: "HTTP Inspector 데스크톱 앱을 Xvfb 가상 디스플레이에 
 
 1. **데이터**(요청·응답 헤더, 본문, 상태, 타이밍 값)는 먼저 명령줄 `--json`으로 확인한다([http-inspector-cli](../http-inspector-cli/SKILL.md)). 화면을 거치지 않아 가장 정확하고 싸다.
 2. **화면 상태**(어느 탭이 선택됐는지, 목록에 보이는 행, 상태 바 문구, 본문 뷰어에 보이는 텍스트)는 `tree` 출력으로 확인한다.
-3. **스크린샷**(`shot`)은 색·배치·잘림처럼 육안 확인이 꼭 필요할 때만 찍는다. 찍으면 필요한 장수만 연다.
+3. **스크린샷**(`shot`)은 색·배치·잘림처럼 육안 확인이 꼭 필요할 때만 찍는다. 여러 장이면 `sheet`로 합쳐 합성 시트만 연다.
 
 ## 준비
 
@@ -37,6 +37,7 @@ python3 scripts/ui-driver.py click Raw --exact --role "toggle button"
 python3 scripts/ui-driver.py type "Filter requests" "status:404"   # 입력란 내용을 바꾼다
 python3 scripts/ui-driver.py key ctrl+f Escape           # xdotool 키 이름, 가상 디스플레이에만 보낸다
 python3 scripts/ui-driver.py shot /tmp/…/screen.png      # 필요할 때만
+python3 scripts/ui-driver.py sheet /tmp/…/sheet.png /tmp/…/a.png /tmp/…/b.png --cols 2   # 여러 장을 한 장으로
 python3 scripts/ui-driver.py stop                        # 앱·Xvfb 종료, 임시 디렉터리 삭제
 ```
 
