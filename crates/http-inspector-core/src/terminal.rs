@@ -434,9 +434,11 @@ mod tests {
     fn interrupt_stops_the_running_command() -> TestResult {
         let mut shell = Shell::start(target()?, TerminalSize::new(24, 80))?;
         // The arithmetic keeps the typed line from matching the output.
+        // `&&` prints only if sleep was not interrupted: after `;` some
+        // shells (macOS /bin/sh) run the rest of the list anyway.
         shell
             .session
-            .write(b"echo ready$((40+2)); sleep 30; echo slept\n");
+            .write(b"echo ready$((40+2)); sleep 30 && echo slept\n");
         shell.wait_for("ready42")?;
         let started = Instant::now();
         shell.session.write(&[0x03]);

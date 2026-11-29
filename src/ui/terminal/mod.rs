@@ -37,12 +37,18 @@ pub(crate) enum TerminalAction {
     Restart,
 }
 
+/// A failure shown below the toolbar, by what was being done.
+enum PanelError {
+    Start(TerminalError),
+    Resize(TerminalError),
+}
+
 pub(crate) struct TerminalPanel {
     session: Option<TerminalSession>,
     visible: bool,
     /// Preferred pane height; clamped to the room left each frame.
     height: f32,
-    error: Option<TerminalError>,
+    error: Option<PanelError>,
     focus_requested: bool,
     /// Wheel movement not yet turned into whole scrollback lines.
     scroll_remainder: f32,
@@ -134,7 +140,7 @@ impl TerminalPanel {
                 self.session = Some(session);
                 self.error = None;
             }
-            Err(error) => self.error = Some(error),
+            Err(error) => self.error = Some(PanelError::Start(error)),
         }
     }
 
@@ -152,11 +158,12 @@ impl TerminalPanel {
         self.visible = false;
     }
 
-    /// The last start error, shown below the toolbar.
+    /// The last start or resize error, shown below the toolbar.
     pub(crate) fn error(&self, lang: Language) -> Option<String> {
-        self.error
-            .as_ref()
-            .map(|error| domain::terminal_error(lang, error))
+        self.error.as_ref().map(|error| match error {
+            PanelError::Start(error) => domain::terminal_start_error(lang, error),
+            PanelError::Resize(error) => domain::terminal_resize_error(lang, error),
+        })
     }
 
     /// Forgets the last error, as when the proxy stops.
@@ -348,8 +355,10 @@ impl TerminalPanel {
         let Some(session) = self.session.as_mut() else {
             return;
         };
-        if let Err(error) = session.resize(metrics.grid(inner.size())) {
-            self.error = Some(error);
+        match session.resize(metrics.grid(inner.size())) {
+            Ok(()) if matches!(self.error, Some(PanelError::Resize(_))) => self.error = None,
+            Ok(()) => {}
+            Err(error) => self.error = Some(PanelError::Resize(error)),
         }
         if scroll != 0 {
             session.scroll(scroll);

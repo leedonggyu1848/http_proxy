@@ -448,16 +448,30 @@ pub(crate) fn browser_launch_error(lang: Language, error: &BrowserLaunchError) -
 }
 
 /// Localized text for an inspection shell that did not start.
-pub(crate) fn terminal_error(lang: Language, error: &TerminalError) -> String {
-    let reason = match error {
+pub(crate) fn terminal_start_error(lang: Language, error: &TerminalError) -> String {
+    let reason = terminal_error_reason(lang, error);
+    match lang {
+        Language::English => format!("The terminal did not start: {reason}"),
+        Language::Korean => format!("터미널을 시작하지 못했습니다: {reason}"),
+    }
+}
+
+/// Localized text for a terminal pane whose new size did not reach the
+/// shell.
+pub(crate) fn terminal_resize_error(lang: Language, error: &TerminalError) -> String {
+    let reason = terminal_error_reason(lang, error);
+    match lang {
+        Language::English => format!("The terminal size did not change: {reason}"),
+        Language::Korean => format!("터미널 크기를 바꾸지 못했습니다: {reason}"),
+    }
+}
+
+fn terminal_error_reason(lang: Language, error: &TerminalError) -> String {
+    match error {
         TerminalError::Ca(error) => https_setup_error(lang, error),
         TerminalError::Environment(error) => error.to_string(),
         TerminalError::Pty(message) => message.clone(),
         TerminalError::Io(error) => error.to_string(),
-    };
-    match lang {
-        Language::English => format!("The terminal did not start: {reason}"),
-        Language::Korean => format!("터미널을 시작하지 못했습니다: {reason}"),
     }
 }
 
