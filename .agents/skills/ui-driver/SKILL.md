@@ -5,7 +5,7 @@ description: "HTTP Inspector 데스크톱 앱을 Xvfb 가상 디스플레이에 
 
 # 앱 화면 조작(AT-SPI 드라이버)
 
-`scripts/ui-driver.py`는 앱을 비어 있는 X 디스플레이 번호(`:99`부터)의 Xvfb에 띄우고, 앱이 AccessKit으로 내보내는 AT-SPI 트리에서 위젯을 이름으로 찾는다. 사용자의 `DISPLAY`, 마우스, CA, 설정은 쓰지 않는다. 앱은 임시 `XDG_DATA_HOME`·`XDG_CONFIG_HOME`·`XDG_CACHE_HOME`과 비어 있는 프록시 포트로 실행된다.
+`scripts/ui-driver.py`는 앱을 Xvfb가 직접 고른 빈 X 디스플레이 번호(`-displayfd`)에 띄우고, 앱이 AccessKit으로 내보내는 AT-SPI 트리에서 위젯을 이름으로 찾는다. 사용자의 `DISPLAY`, 마우스, CA, 설정은 쓰지 않는다. 앱은 임시 `XDG_DATA_HOME`·`XDG_CONFIG_HOME`·`XDG_CACHE_HOME`·`XDG_STATE_HOME`과 비어 있는 프록시 포트로 실행된다.
 
 ## 무엇으로 확인할지
 
@@ -19,7 +19,7 @@ description: "HTTP Inspector 데스크톱 앱을 Xvfb 가상 디스플레이에 
 
 ```bash
 cargo build                                        # target/debug/http-proxy
-python3 scripts/ui-driver.py start                 # {"display": ":99", "proxy": "127.0.0.1:PORT", ...}
+python3 scripts/ui-driver.py start                 # {"display": ":N", "proxy": "127.0.0.1:PORT", ...}
 ```
 
 `start`는 앱이 AT-SPI 데스크톱에 나타날 때까지 기다린 뒤(기본 60초, `--timeout`) 한 줄 JSON을 출력한다. `.proxy`가 앱 프록시 주소다. `--binary`로 다른 바이너리(예: `target/release/http-proxy`), `--size 1400x900`으로 화면 크기, `--port`로 프록시 포트를 지정한다. 세션 정보는 상태 디렉터리(기본 `$TMPDIR/http-inspector-ui-driver-<uid>`, `--state-dir`로 변경)의 `session.json`에 남아 이후 명령이 같은 앱을 찾는다.

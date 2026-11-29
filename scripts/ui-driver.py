@@ -12,6 +12,7 @@ import difflib
 import json
 import os
 from pathlib import Path
+import select
 import shutil
 import signal
 import socket
@@ -50,6 +51,12 @@ def load_session(state_dir):
 
 
 def pid_alive(pid):
+    # A child of this process that exited stays a zombie until reaped.
+    try:
+        if os.waitpid(pid, os.WNOHANG)[0] == pid:
+            return False
+    except ChildProcessError:
+        pass
     try:
         os.kill(pid, 0)
     except ProcessLookupError:
@@ -59,11 +66,23 @@ def pid_alive(pid):
     return True
 
 
-def free_display():
-    for number in range(99, 200):
-        if not Path(f"/tmp/.X11-unix/X{number}").exists() and not Path(f"/tmp/.X{number}-lock").exists():
-            return number
-    raise DriverError("no free X display number between :99 and :199")
+def launch_xvfb(width, height, log, state_dir):
+    """Starts Xvfb on a display number it picks itself (`-displayfd`), so two
+    concurrent starts cannot race for the same number. Returns (pid, ":N")."""
+    read_end, write_end = os.pipe()
+    try:
+        xvfb = subprocess.Popen(["Xvfb", "-displayfd", str(write_end), "-screen", "0", f"{width}x{height}x24",
+                                 "-nolisten", "tcp"],
+                                stdout=log, stderr=log, pass_fds=(write_end,), start_new_session=True)
+    finally:
+        os.close(write_end)
+    with os.fdopen(read_end) as reader:
+        ready, _, _ = select.select([reader], [], [], 10)
+        number = reader.readline().strip() if ready else ""
+    if not number.isdigit():
+        terminate(xvfb.pid)
+        raise DriverError(f"Xvfb did not report a display within 10s; see {state_dir / 'xvfb.log'}")
+    return xvfb.pid, f":{number}"
 
 
 def free_port():
@@ -233,37 +252,30 @@ def command_start(args):
         if shutil.which(tool) is None:
             raise DriverError(f"{tool} not found; install xvfb")
     state_dir.mkdir(parents=True, exist_ok=True)
-    home = Path(tempfile.mkdtemp(prefix="home-", dir=state_dir))
-    number = free_display()
-    display = f":{number}"
     width, height = args.size
-    xvfb_log = (state_dir / "xvfb.log").open("w")
-    xvfb = subprocess.Popen(["Xvfb", display, "-screen", "0", f"{width}x{height}x24", "-nolisten", "tcp"],
-                            stdout=xvfb_log, stderr=xvfb_log, start_new_session=True)
-    deadline = time.monotonic() + 10
-    while not Path(f"/tmp/.X11-unix/X{number}").exists():
-        if xvfb.poll() is not None or time.monotonic() > deadline:
-            raise DriverError(f"Xvfb failed to start on {display}; see {state_dir / 'xvfb.log'}")
-        time.sleep(0.05)
-    port = args.port or free_port()
-    environment = dict(os.environ, DISPLAY=display,
-                       XDG_DATA_HOME=str(home / "data"), XDG_CONFIG_HOME=str(home / "config"),
-                       XDG_CACHE_HOME=str(home / "cache"), XDG_STATE_HOME=str(home / "state"))
-    environment.pop("WAYLAND_DISPLAY", None)
-    log = state_dir / "app.log"
-    with log.open("w") as app_log:
-        app = subprocess.Popen([str(binary), "--port", str(port)], env=environment, cwd=home,
-                               stdout=app_log, stderr=app_log, start_new_session=True)
-    session = {"display": display, "xvfb_pid": xvfb.pid, "app_pid": app.pid, "port": port,
-               "home": str(home), "log": str(log), "size": [width, height]}
-    state_file(state_dir).write_text(json.dumps(session))
+    home = Path(tempfile.mkdtemp(prefix="home-", dir=state_dir))
+    session = {"display": None, "xvfb_pid": None, "app_pid": None, "port": args.port or free_port(),
+               "home": str(home), "log": str(state_dir / "app.log"), "size": [width, height]}
     try:
+        with (state_dir / "xvfb.log").open("w") as xvfb_log:
+            session["xvfb_pid"], session["display"] = launch_xvfb(width, height, xvfb_log, state_dir)
+        environment = dict(os.environ, DISPLAY=session["display"],
+                           XDG_DATA_HOME=str(home / "data"), XDG_CONFIG_HOME=str(home / "config"),
+                           XDG_CACHE_HOME=str(home / "cache"), XDG_STATE_HOME=str(home / "state"))
+        environment.pop("WAYLAND_DISPLAY", None)
+        with open(session["log"], "w") as app_log:
+            app = subprocess.Popen([str(binary), "--port", str(session["port"])], env=environment, cwd=home,
+                                   stdout=app_log, stderr=app_log, start_new_session=True)
+        session["app_pid"] = app.pid
+        state_file(state_dir).write_text(json.dumps(session))
         wait_for_app(atspi(), app.pid, args.timeout)
-    except DriverError:
+    except BaseException:
+        # Leave nothing behind: no Xvfb, no app, no isolated home, no stale state.
         stop_session(session)
         state_file(state_dir).unlink(missing_ok=True)
         raise
-    print(json.dumps({"display": display, "proxy": f"127.0.0.1:{port}", "app_pid": app.pid,
+    display, port = session["display"], session["port"]
+    print(json.dumps({"display": display, "proxy": f"127.0.0.1:{port}", "app_pid": session["app_pid"],
                       "state": str(state_file(state_dir))}))
     return 0
 
@@ -379,8 +391,9 @@ def terminate(pid):
 
 
 def stop_session(session):
-    terminate(session["app_pid"])
-    terminate(session["xvfb_pid"])
+    for pid in (session.get("app_pid"), session.get("xvfb_pid")):
+        if pid is not None:
+            terminate(pid)
     # The isolated home holds the throwaway CA; remove it without reading it.
     shutil.rmtree(session["home"], ignore_errors=True)
 

@@ -518,8 +518,6 @@ struct RowContext {
     menus: TableMenus,
 }
 
-/// Horizontal extent of a cell including half the column gap on each side,
-/// so that neighboring bands join. The last band reaches the right edge.
 /// Names the drag handle on the right edge of each column header so
 /// assistive technology reports a separator instead of an unnamed node.
 /// `egui_extras` creates the handles with ids derived from `table_id`; a
@@ -541,6 +539,8 @@ fn announce_column_handles(ui: &egui::Ui, table_id: egui::Id, lang: Language) {
     }
 }
 
+/// Horizontal extent of a cell including half the column gap on each side,
+/// so that neighboring bands join. The last band reaches the right edge.
 fn cell_band(ui: &egui::Ui, last: bool) -> egui::Rect {
     let mut band = ui
         .max_rect()
