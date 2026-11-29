@@ -2487,3 +2487,104 @@ fn graph_legend_toggle_and_labels_are_accessible() -> Result<(), Box<dyn std::er
 
     Ok(())
 }
+
+/// Renders frames until `label` is drawn, letting background work finish.
+fn render_until(app: &mut InspectorApp, label: &str) -> Result<Vec<DrawnText>, String> {
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    while std::time::Instant::now() < deadline {
+        let (drawn, _) = render_frame(app, Layout::WINDOW, Vec::new());
+        if drawn.iter().any(|item| item.text == label) {
+            return Ok(drawn);
+        }
+        std::thread::yield_now();
+    }
+    Err(format!("{label:?} was never drawn"))
+}
+
+#[test]
+fn audio_responses_show_a_player_or_why_they_cannot_play() -> Result<(), Box<dyn std::error::Error>>
+{
+    use http::header::CONTENT_TYPE;
+    use http::{HeaderValue, Method, StatusCode};
+    use http_inspector_exchange::{BodyLifecycle, ExchangeBuilder, ResponseFixture};
+
+    const MP3: &[u8] = include_bytes!("../../../tests/fixtures/audio/tone.mp3");
+    const OGG: &[u8] = include_bytes!("../../../tests/fixtures/audio/tone.ogg");
+    let respond = |path: &str, media: &'static str, body: &[u8], end: BodyLifecycle| {
+        ExchangeBuilder::http(Method::GET, format!("http://fixture.test/{path}"))?.respond(
+            ResponseFixture::new(StatusCode::OK)
+                .header(CONTENT_TYPE, HeaderValue::from_static(media))
+                .body(body, end),
+        )
+    };
+    let (head, _) = MP3.split_at(40);
+    let mut damaged = head.to_vec();
+    damaged.extend(std::iter::repeat_n(0x5a, 2048));
+    let (partial, _) = MP3.split_at(MP3.len() / 2);
+    // Without a body store only the 8 KiB preview is kept.
+    let mut long = MP3.to_vec();
+    long.resize(16 * 1024, 0);
+    let cases = [
+        (
+            respond("tone.mp3", "audio/mpeg", MP3, BodyLifecycle::Complete)?,
+            "0:00 / 0:01",
+        ),
+        (
+            respond("tone.ogg", "audio/ogg", OGG, BodyLifecycle::Complete)?,
+            "This audio format cannot be played; only MP3 and WAV can.",
+        ),
+        (
+            respond(
+                "broken.mp3",
+                "audio/mpeg",
+                &damaged,
+                BodyLifecycle::Complete,
+            )?,
+            "The MP3 data is damaged and cannot be played.",
+        ),
+        (
+            respond("live.mp3", "audio/mpeg", partial, BodyLifecycle::Streaming)?,
+            "Playable when the body finishes (1180 bytes so far).",
+        ),
+        (
+            respond("cut.mp3", "audio/mpeg", partial, BodyLifecycle::Interrupted)?,
+            "The audio body ended early, so it is not a complete file.",
+        ),
+        (
+            respond("long.mp3", "audio/mpeg", &long, BodyLifecycle::Complete)?,
+            "Only part of the audio body was kept, so it cannot be played.",
+        ),
+    ];
+    let text = respond("notes.txt", "text/plain", b"plain", BodyLifecycle::Complete)?;
+    let text_id = text.id();
+
+    let mut app = test_app(egui::Context::default());
+    app.detail.tab = DetailTab::Body;
+    for (record, _) in &cases {
+        let _evicted = app.requests.records.push(record.clone());
+    }
+    let _evicted = app.requests.records.push(text);
+    for (record, expected) in &cases {
+        app.requests.selected = Some(record.id());
+        let drawn = render_until(&mut app, expected)?;
+        text_top(&drawn, "Audio")?;
+        text_top(&drawn, "Hex")?;
+        assert!(
+            text_top(&drawn, "Pretty").is_err(),
+            "audio has no text view modes"
+        );
+        let playable = *expected == "0:00 / 0:01";
+        assert_eq!(text_top(&drawn, "Play").is_ok(), playable, "{expected}");
+        assert!(
+            text_top(&drawn, "Show bytes as hex").is_err(),
+            "Hex is the one raw view"
+        );
+        assert!(app.detail.widgets.holds_audio());
+    }
+
+    // Another request releases the player and the decoded file.
+    app.requests.selected = Some(text_id);
+    render_until(&mut app, "Pretty")?;
+    assert!(!app.detail.widgets.holds_audio());
+    Ok(())
+}

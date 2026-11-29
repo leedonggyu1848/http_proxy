@@ -2,6 +2,7 @@
 //! header (name, format, size, and its Save menu) over the raw viewer.
 
 use eframe::egui;
+use http_inspector_content::audio::{self, AudioFormat};
 use http_inspector_content::detect;
 use http_inspector_content::format::{BodyFormat, ViewMode};
 use http_inspector_exchange::{
@@ -13,7 +14,7 @@ use crate::ui::AppAction;
 use crate::ui::detail::body_cache::{BodySource, Capture};
 use crate::ui::detail::body_render::{self, BodyViewCache};
 use crate::ui::detail::search::Query;
-use crate::ui::detail::{hex_view, image_view};
+use crate::ui::detail::{audio_view, hex_view, image_view};
 use crate::ui::dialogs::body_saving::BodySaving;
 use crate::ui::i18n::{Language, domain};
 use crate::ui::style::fonts;
@@ -28,6 +29,7 @@ pub(super) struct BodyPanel<'a> {
     pub(super) cache: &'a mut BodyViewCache,
     pub(super) image: &'a mut image_view::ImagePanel,
     pub(super) binary: &'a mut hex_view::BinaryBodies,
+    pub(super) audio: &'a mut audio_view::AudioPanel,
     pub(super) saving: &'a BodySaving,
     /// How text bodies are shown.
     pub(super) mode: ViewMode,
@@ -114,7 +116,9 @@ impl<'a> Body<'a> {
         let snapshot = body.snapshot();
         let encodings: Vec<&str> = headers.get("content-encoding").collect();
         let image = media_type.and_then(ImageFormat::from_media_type);
-        let shown = Shown::of(snapshot.as_ref(), image, |snapshot| {
+        // Only responses get the player: one panel serves the selected record.
+        let audio = side == BodySide::Response && media_type.is_some_and(audio::is_audio);
+        let shown = Shown::of(snapshot.as_ref(), image, audio, |snapshot| {
             panel.binary.is_binary(&hex_view::BodyBytes {
                 record: panel.record,
                 side,
@@ -140,6 +144,9 @@ enum Shown {
     Nothing,
     /// No bytes retained; the state line says whether more may come.
     Empty(Capture),
+    /// An audio response, played from the whole stored file, with a
+    /// hexadecimal view of the kept bytes.
+    Audio,
     /// An image with image, source, and hexadecimal views.
     Image(ImageFormat),
     /// Binary data that would be garbled as text.
@@ -149,15 +156,22 @@ enum Shown {
 }
 
 impl Shown {
-    /// `binary` is asked only for a non-empty, non-image body.
+    /// `binary` is asked only for a non-empty, non-image, non-audio body.
     fn of(
         snapshot: Option<&BodySnapshot>,
         image: Option<ImageFormat>,
+        audio: bool,
         binary: impl FnOnce(&BodySnapshot) -> bool,
     ) -> Self {
         let Some(snapshot) = snapshot else {
             return Self::Nothing;
         };
+        // Audio comes before the binary check, which would show it as Hex.
+        // The whole file is read from the body store, so it is played even
+        // when the in-memory preview kept no bytes.
+        if audio && snapshot.observed_bytes() > 0 {
+            return Self::Audio;
+        }
         if snapshot.retention() == BodyRetention::Omitted {
             return Self::Nothing;
         }
@@ -271,6 +285,19 @@ fn section(
                 }
             });
         }
+        Shown::Audio => row(ui, |ui| {
+            panel.audio.show(
+                ui,
+                &audio_view::AudioBody {
+                    record,
+                    snapshot,
+                    declared: body.media_type.and_then(AudioFormat::from_media_type),
+                    store: panel.saving.store(),
+                    encoded: !body.encodings.is_empty(),
+                },
+                lang,
+            );
+        }),
         Shown::Image(format) => row(ui, |ui| {
             panel.image.show(
                 ui,
@@ -431,7 +458,7 @@ mod tests {
     }
 
     fn shown(snapshot: &BodySnapshot, binary: bool) -> Shown {
-        Shown::of(Some(snapshot), None, |_| binary)
+        Shown::of(Some(snapshot), None, false, |_| binary)
     }
 
     #[test]
@@ -443,9 +470,11 @@ mod tests {
         assert_eq!(shown(&mp3, true), Shown::Hex);
         assert_eq!(shown(&mp3, false), Shown::Text);
         assert_eq!(
-            Shown::of(Some(&mp3), Some(ImageFormat::Png), |_| true),
+            Shown::of(Some(&mp3), Some(ImageFormat::Png), false, |_| true),
             Shown::Image(ImageFormat::Png)
         );
+        // Audio is played, never routed to Hex by the binary sniff.
+        assert_eq!(Shown::of(Some(&mp3), None, true, |_| true), Shown::Audio);
         Ok(())
     }
 
@@ -468,19 +497,19 @@ mod tests {
         let never = |_: &BodySnapshot| true;
 
         assert_eq!(
-            Shown::of(Some(&empty), None, never),
+            Shown::of(Some(&empty), None, false, never),
             Shown::Empty(Capture::Whole)
         );
         assert_eq!(
-            Shown::of(Some(&receiving), None, never),
+            Shown::of(Some(&receiving), None, false, never),
             Shown::Empty(Capture::Streaming)
         );
         assert_eq!(
-            Shown::of(Some(&ended), None, never),
+            Shown::of(Some(&ended), None, false, never),
             Shown::Empty(Capture::Ended)
         );
-        assert_eq!(Shown::of(Some(&unread), None, never), Shown::Nothing);
-        assert_eq!(Shown::of(None, None, never), Shown::Nothing);
+        assert_eq!(Shown::of(Some(&unread), None, false, never), Shown::Nothing);
+        assert_eq!(Shown::of(None, None, false, never), Shown::Nothing);
         assert_eq!(shown(&partial, true), Shown::Hex);
         assert_eq!(Capture::of(&partial), Capture::Truncated);
         assert_eq!(partial.bytes(), &[0xab; 16]);

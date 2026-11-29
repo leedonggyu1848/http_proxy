@@ -4,20 +4,20 @@ use std::thread;
 
 use eframe::egui;
 
-pub(super) enum TaskPoll<T> {
+pub(crate) enum TaskPoll<T> {
     Pending,
     Ready(io::Result<T>),
     Disconnected,
 }
 
-pub(super) struct BackgroundTask<T>(Receiver<io::Result<T>>);
+pub(crate) struct BackgroundTask<T>(Receiver<io::Result<T>>);
 
 impl<T> BackgroundTask<T> {
     pub(super) const fn track(receiver: Receiver<io::Result<T>>) -> Self {
         Self(receiver)
     }
 
-    pub(super) fn poll(&self) -> TaskPoll<T> {
+    pub(crate) fn poll(&self) -> TaskPoll<T> {
         match self.0.try_recv() {
             Ok(result) => TaskPoll::Ready(result),
             Err(TryRecvError::Empty) => TaskPoll::Pending,
@@ -27,7 +27,7 @@ impl<T> BackgroundTask<T> {
 }
 
 impl<T: Send + 'static> BackgroundTask<T> {
-    pub(super) fn start(
+    pub(crate) fn start(
         name: &str,
         context: &egui::Context,
         work: impl FnOnce() -> io::Result<T> + Send + 'static,

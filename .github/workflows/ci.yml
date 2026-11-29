@@ -64,6 +64,7 @@ jobs:
             libxcursor-dev \
             libxi-dev \
             libxrandr-dev \
+            libasound2-dev \
             libnss3-tools \
             pkg-config
       - name: Validate release tag
@@ -167,6 +168,7 @@ jobs:
             libxcursor1 \
             libxi6 \
             libxrandr2 \
+            libasound2t64 \
             libnss3-tools \
             xvfb
       - name: Run downloaded binary (Linux X11)

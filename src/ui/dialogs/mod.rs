@@ -1,4 +1,4 @@
-mod background_task;
+pub(crate) mod background_task;
 pub(super) mod body_saving;
 pub(super) mod browser_panel;
 pub(super) mod bulk_save;

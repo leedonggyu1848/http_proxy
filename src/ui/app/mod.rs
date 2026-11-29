@@ -92,6 +92,10 @@ impl eframe::App for InspectorApp {
     fn ui(&mut self, ui: &mut eframe::egui::Ui, _frame: &mut eframe::Frame) {
         self.render_ui(ui);
     }
+
+    fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        self.detail.widgets.stop_audio();
+    }
 }
 
 impl InspectorApp {
@@ -105,6 +109,7 @@ impl InspectorApp {
             || self.detail.replay_is_open();
         self.update(ui.ctx());
         let actions = self.view(ui, body_dialog_open, dialog_open);
+        self.detail.widgets.finish_frame();
         self.dispatch(ui.ctx(), actions);
     }
 

@@ -6,6 +6,7 @@
 
 ### 추가
 
+- `audio/*` 응답의 **Body** 탭에 오디오 플레이어를 추가한다. MP3와 WAV(PCM)는 본문 저장소의 전체 파일을 읽어 **Play**(**재생**)·**Pause**(**일시정지**), 위치 막대로 이동, 현재 위치와 전체 길이를 표시하며, 누르기 전에는 소리를 내지 않는다. 다른 요청·탭·보기로 옮기거나 앱을 끄면 재생을 멈춘다. 수신 중, 중간에 끊긴 본문, 일부만 보관한 본문, 지원하지 않는 형식, 손상된 데이터는 이유 한 줄로 구분하고 **Hex**로 받은 바이트를 확인한다. 파일은 기존 **Save** 메뉴로 받은 바이트 그대로 저장한다. Linux 빌드에 `libasound2-dev`, 실행에 `libasound2t64`가 필요하다. [오디오 응답 재생](docs/guide/body-view.md#오디오-응답-재생)
 - 화면 읽기 프로그램이 **Body** 탭의 요청·응답 본문 텍스트(`Request body`·`Response body`), **Headers** 행의 값(`content-type: application/json`), **Timing** 탭의 단계별 시간(`Wait (TTFB): 0.8 ms`)을 읽을 수 있다. 목록·상세 패널 사이와 요청 목록 열 머리의 크기 조절 손잡이도 이름 없는 노드 대신 `Resize panes`(`창 크기 조절`), `Resize Path column`(`경로 열 너비 조절`) 같은 이름의 구분선으로 알린다. [화면 읽기 프로그램](docs/guide/interface.md#화면-읽기-프로그램)
 - 개발용 `scripts/ui-driver.py`를 추가한다. 앱을 Xvfb 가상 디스플레이와 격리한 XDG 디렉터리로 띄우고, AT-SPI 접근성 트리에서 위젯을 이름으로 찾아 클릭·입력·키 입력하고 트리를 텍스트·JSON으로 출력한다. 사용자 화면과 마우스, CA, 설정은 쓰지 않는다. AI 에이전트용 안내는 `.agents/skills/ui-driver/SKILL.md`에 있다.
 - 텍스트로 보면 깨지는 바이너리 본문(MP3, `application/octet-stream`, NUL 바이트가 있는 본문 등)을 **Body** 탭에서 오프셋·16진수·ASCII 열로 표시한다. 머리줄에 `Content-Type`과 받은 크기를 보이고, 8KiB를 넘어 잘린 본문, 받는 중인 본문, 중간에 끊긴 본문을 구분해 알린다. 받은 바이트가 없는 본문도 다 받은 빈 본문(`0 B`)과 받는 중·끊김을 구분한다. 바이너리 판별은 검색·명령줄과 같은 규칙을 쓴다. [바이너리 본문](docs/guide/body-view.md#바이너리-본문)

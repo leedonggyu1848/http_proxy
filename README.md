@@ -27,7 +27,7 @@ HTTP Inspector는 로컬 HTTP 프록시를 거치는 요청과 응답을 기록�
 파일 이름은 `http-proxy-v버전-대상.tar.gz`이며 개발 빌드에는 버전 뒤에 전체 커밋 ID가 붙는다. Linux는 glibc 2.39 이상인 Ubuntu 24.04 환경을 기준으로 제공한다. 다른 배포판과 이전 macOS의 실행은 보장하지 않는다. Linux에는 X11 디스플레이와 다음 런타임 라이브러리가 필요하다.
 
 ```bash
-sudo apt-get install --yes libgl1 libegl1 libx11-6 libxkbcommon0 libxkbcommon-x11-0 libxcursor1 libxi6 libxrandr2 libnss3-tools
+sudo apt-get install --yes libgl1 libegl1 libx11-6 libxkbcommon0 libxkbcommon-x11-0 libxcursor1 libxi6 libxrandr2 libasound2t64 libnss3-tools
 ```
 
 Ubuntu 24.04 계열 x86_64에서는 `.deb` 패키지(`http-inspector_버전-1_amd64.deb`)로 설치할 수도 있다. apt가 위 런타임 라이브러리를 함께 설치하고, 애플리케이션 메뉴에 **HTTP Inspector** 항목과 아이콘을 등록한다. 실행 파일은 `/usr/bin/http-proxy`에 설치된다. 아래 파일 이름은 실제 받은 이름으로 바꾼다.
@@ -84,6 +84,7 @@ sudo apt-get install --yes \
 	libxcursor-dev \
 	libxi-dev \
 	libxrandr-dev \
+	libasound2-dev \
 	libnss3-tools \
 	pkg-config
 # 선택: 한자·가나 표시
