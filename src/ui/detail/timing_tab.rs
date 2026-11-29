@@ -43,13 +43,17 @@ fn row(ui: &mut egui::Ui, phase: &TimingEntry, label_width: f32, lang: Language)
     } else {
         palette.secondary
     };
+    let name = format!("{}: {value}", phase.label);
     let value_galley = ui
         .painter()
         .layout_no_wrap(value, fonts::data(), value_color);
-    let (rect, _) = ui.allocate_exact_size(
+    let (rect, response) = ui.allocate_exact_size(
         egui::vec2(ui.available_width(), Layout::TREE_ROW_HEIGHT),
         egui::Sense::hover(),
     );
+    // The row is painted, not built from labels, so it names itself for
+    // assistive technology: the phase and its time.
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, &name));
     if !ui.is_rect_visible(rect) {
         return;
     }
@@ -76,4 +80,40 @@ fn row(ui: &mut egui::Ui, phase: &TimingEntry, label_width: f32, lang: Language)
         rect.bottom() - StrokeWidth::STRUCTURAL / 2.0,
         egui::Stroke::new(StrokeWidth::STRUCTURAL, palette.borders.subtle),
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use http::{Method, StatusCode};
+    use http_inspector_exchange::{ExchangeBuilder, ResponseFixture};
+
+    #[test]
+    fn timing_rows_announce_phase_and_time() -> Result<(), Box<dyn std::error::Error>> {
+        let record = ExchangeBuilder::http(Method::GET, "http://example.test/a")?
+            .connect_time(std::time::Duration::from_millis(5))
+            .respond(ResponseFixture::new(StatusCode::OK))?;
+        let ctx = egui::Context::default();
+        ctx.enable_accesskit();
+        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            show(ui, &record, Language::English);
+        });
+        output.textures_delta.clear();
+        let tree = output
+            .platform_output
+            .accesskit_update
+            .ok_or("missing accessibility tree")?;
+        let rows: Vec<&str> = tree
+            .nodes
+            .iter()
+            .filter(|(_, node)| node.role() == egui::Role::Label)
+            .filter_map(|(_, node)| node.value())
+            .collect();
+        assert!(rows.contains(&"Connect: 5.0 ms"), "rows: {rows:?}");
+        assert!(
+            rows.iter().any(|row| row.starts_with("Total: ")),
+            "rows: {rows:?}"
+        );
+        Ok(())
+    }
 }

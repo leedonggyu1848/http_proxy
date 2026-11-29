@@ -192,6 +192,7 @@ impl InspectorApp {
             height,
             &mut self.layout.detail_share,
             ("main-area", "main-split", "requests-pane", "details-pane"),
+            lang,
             |left_ui, right_ui| {
                 requests.header(left_ui, &mut self.request_table, actions);
                 let selected = requests
@@ -256,6 +257,7 @@ impl InspectorApp {
                 "map-tree-pane",
                 "map-detail-pane",
             ),
+            lang,
             |left_ui, right_ui| {
                 let header =
                     self.map
@@ -313,6 +315,7 @@ impl InspectorApp {
                 &mut main,
                 body_rect,
                 &mut legend_width,
+                lang,
                 |canvas_ui, legend_ui| {
                     self.map.panel.show_graph_pane(canvas_ui, url_map, lang);
                     MapPanel::show_graph_legend(legend_ui, lang);
@@ -361,7 +364,7 @@ fn read_dragged_right_width(
 fn render_split_rect<R>(
     main: &mut egui::Ui,
     rect: egui::Rect,
-    split_id: egui::Id,
+    splitter: Splitter,
     right_width: f32,
     pane_ids: (&str, &str),
     render: impl FnOnce(&mut egui::Ui, &mut egui::Ui) -> R,
@@ -406,7 +409,8 @@ fn render_split_rect<R>(
             ..=(line_x + Layout::SPLITTER_HIT / 2.0).min(rect.right()),
         rect.y_range(),
     );
-    let handle = main.interact(handle_rect, split_id, egui::Sense::drag());
+    let handle = main.interact(handle_rect, splitter.id, egui::Sense::drag());
+    splitter.announce(&handle);
     if handle.dragged() || handle.dragged_by(egui::PointerButton::Primary) || handle.drag_stopped()
     {
         main.ctx().request_repaint();
@@ -420,11 +424,29 @@ fn render_split_rect<R>(
     result
 }
 
+/// The drag handle between two panes: its widget id and its language.
+#[derive(Clone, Copy)]
+struct Splitter {
+    id: egui::Id,
+    lang: Language,
+}
+
+impl Splitter {
+    /// Names `handle` so assistive technology reports a separator instead
+    /// of an unnamed node.
+    fn announce(self, handle: &egui::Response) {
+        handle.widget_info(|| {
+            egui::WidgetInfo::labeled(egui::Role::Splitter, true, self.lang.shared().resize_panes)
+        });
+    }
+}
+
 fn split_panes<R>(
     ui: &mut egui::Ui,
     height: f32,
     detail_share: &mut f32,
     ids: (&str, &str, &str, &str),
+    lang: Language,
     render: impl FnOnce(&mut egui::Ui, &mut egui::Ui) -> R,
 ) -> R {
     let size = egui::vec2(ui.available_width(), height);
@@ -450,7 +472,7 @@ fn split_panes<R>(
     render_split_rect(
         &mut main,
         rect,
-        split_id,
+        Splitter { id: split_id, lang },
         detail_width,
         (ids.2, ids.3),
         render,
@@ -461,6 +483,7 @@ fn split_graph_legend<R>(
     parent: &mut egui::Ui,
     rect: egui::Rect,
     legend_width: &mut f32,
+    lang: Language,
     render: impl FnOnce(&mut egui::Ui, &mut egui::Ui) -> R,
 ) -> R {
     let mut body = parent.new_child(
@@ -484,7 +507,7 @@ fn split_graph_legend<R>(
     render_split_rect(
         &mut body,
         rect,
-        split_id,
+        Splitter { id: split_id, lang },
         clamped,
         ("map-graph-canvas", "map-graph-legend"),
         render,

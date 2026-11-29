@@ -27,6 +27,9 @@ pub(super) struct TableMenus {
     pub(super) lang: Language,
 }
 
+/// Salt of the request table; its column drag handles hang off this id.
+const TABLE_ID_SALT: &str = "requests";
+
 /// Space before the method, kept free for the selection bar of the row.
 const ROW_LEAD: f32 = Layout::SELECTION_BAR_WIDTH + Space::S;
 /// Space before the status text, kept for the failure tick.
@@ -359,8 +362,12 @@ impl RequestTable {
     ) -> f32 {
         // Rows touch each other; the row line separates them.
         ui.spacing_mut().item_spacing.y = 0.0;
+        // `egui_extras` keys its column drag handles off this id; it salts
+        // the scope with the wrapped `IdSalt`, not with the string.
+        let table_id = ui.scope_id().with(egui::IdSalt::new(TABLE_ID_SALT));
+        let lang = menus.lang;
         let mut table = TableBuilder::new(ui)
-            .id_salt("requests")
+            .id_salt(TABLE_ID_SALT)
             .striped(false)
             .resizable(true)
             .sense(egui::Sense::click())
@@ -429,6 +436,7 @@ impl RequestTable {
                     }
                 });
             });
+        announce_column_handles(ui, table_id, lang);
         body.inner_rect.height()
     }
 
@@ -508,6 +516,27 @@ struct RowContext {
     timeline: Option<TimelineWindow>,
     now: Instant,
     menus: TableMenus,
+}
+
+/// Names the drag handle on the right edge of each column header so
+/// assistive technology reports a separator instead of an unnamed node.
+/// `egui_extras` creates the handles with ids derived from `table_id`; a
+/// handle it did not create is skipped.
+fn announce_column_handles(ui: &egui::Ui, table_id: egui::Id, lang: Language) {
+    for (index, field) in Field::ALL.into_iter().enumerate() {
+        let handle = table_id.with("resize_column").with(index);
+        // An unknown id would otherwise get a fresh node under the window root.
+        if ui.ctx().read_response(handle).is_none() {
+            continue;
+        }
+        ui.ctx().accesskit_node_builder(handle, |node| {
+            node.set_role(egui::Role::Splitter);
+            node.set_label(crate::ui::i18n::requests::column_resize_name(
+                lang,
+                field.title(lang),
+            ));
+        });
+    }
 }
 
 /// Horizontal extent of a cell including half the column gap on each side,
@@ -1056,6 +1085,16 @@ mod tests {
         assert!(tree.nodes.iter().any(|(_, node)| {
             node.role() == egui::Role::ListBoxOption && node.is_selected() == Some(true)
         }));
+        // Every column drag handle is a named separator, not an unknown node.
+        for column in ["Method", "Path", "Waterfall"] {
+            let name = format!("Resize {column} column");
+            assert!(
+                tree.nodes.iter().any(|(_, node)| {
+                    node.role() == egui::Role::Splitter && node.label() == Some(name.as_str())
+                }),
+                "missing {name}"
+            );
+        }
         Ok(())
     }
 
