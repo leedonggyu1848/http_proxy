@@ -30,7 +30,7 @@ HTTP Inspector는 개발 도구다. 디자인 시스템은 정밀 도킹 워크�
 
 - **D10.** 영역은 `borders.structural` 1px 선으로 나눈 도킹 패널이다(S12).
 - **D11.** 패널, 툴바, 표, 분할 영역, 상세 패널의 모서리는 0(`Radius::PANE`)이다. 버튼, 입력, 드롭다운, 팝업, 메뉴는 4pt(`Radius::CONTROL`)다. 단축키 칩과 스크롤바 썸만 2pt(`Radius::MICRO`)다. 양 끝이 반원인 pill 모양은 쓰지 않는다.
-- **D12.** 간격, 모서리, 글자 크기, 치수, 선 굵기는 `tokens.rs`의 `Space`, `Radius`, `TypeScale`, `Layout`, `StrokeWidth` 값만 쓴다. 토큰 값이 다른 규칙을 어기면 화면 코드에서 우회하지 말고 `tokens.rs`의 값을 고친다. 새 값이 필요하면 `tokens.rs`에 더하고 PR 본문에 이유를 적는다. Clippy의 `disallowed_methods`가 `FontId` 생성자를 검사한다. 화면에서는 테마의 글자 스타일이나 `style::fonts`의 함수를 쓴다.
+- **D12.** 간격, 모서리, 글자 크기, 치수, 선 굵기는 `Space`, `Radius`, `TypeScale`, `StrokeWidth`(`tokens/scale.rs`)와 `Layout`(`tokens/layout.rs`) 값만 쓴다. 토큰 값이 다른 규칙을 어기면 화면 코드에서 우회하지 말고 해당 토큰 파일의 값을 고친다. 새 값이 필요하면 해당 토큰 파일에 더하고 PR 본문에 이유를 적는다. Clippy의 `disallowed_methods`가 `FontId` 생성자를 검사한다. 화면에서는 테마의 글자 스타일이나 `style::fonts`의 함수를 쓴다.
 
 ### 글
 
@@ -156,7 +156,7 @@ ui-unslop 스킬의 PR 전 점검 절차에 아래 항목을 더한다. 결과�
 
 ## 대비
 
-WCAG 2 대비비를 계산했다. 반투명 배경은 `--bg-pane` 위에 합성했다. 글자는 4.5:1, 도트·틱·바·포커스 링 같은 글자 아닌 표시는 3:1이 기준이다. `src/ui/style/tokens.rs`의 `contrast_ratio`와 같은 공식이다.
+WCAG 2 대비비를 계산했다. 반투명 배경은 `--bg-pane` 위에 합성했다. 글자는 4.5:1, 도트·틱·바·포커스 링 같은 글자 아닌 표시는 3:1이 기준이다. `src/ui/style/tokens/colors.rs`의 `contrast_ratio`와 같은 공식이다.
 
 | 토큰 | Dark 최솟값 | Light 최솟값 | 글자 4.5:1 | 허용 용도 |
 | --- | --- | --- | --- | --- |
@@ -215,7 +215,7 @@ UI 글자는 sans, 데이터는 mono로 나눈다. egui의 `FontFamily::Proporti
 
 ## 레이아웃 치수
 
-원문이 범위로 준 값은 원문 템플릿 값이나 범위 안의 한 값으로 고정했다. 모든 값은 `tokens.rs`의 `Layout`에 둔다. 주 패널 기본 폭은 처음 0.6으로 정했다가, 사용자가 승인한 워크벤치 컨셉 화면의 62%에 맞춰 범위 안의 0.62로 바꿨다.
+원문이 범위로 준 값은 원문 템플릿 값이나 범위 안의 한 값으로 고정했다. 모든 값은 `tokens/layout.rs`의 `Layout`에 둔다. 주 패널 기본 폭은 처음 0.6으로 정했다가, 사용자가 승인한 워크벤치 컨셉 화면의 62%에 맞춰 범위 안의 0.62로 바꿨다.
 
 | 요소 | 원문 | 값 | Rust 이름 |
 | --- | --- | --- | --- |
