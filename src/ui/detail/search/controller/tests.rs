@@ -1,0 +1,263 @@
+use super::*;
+
+fn settings(text: &str, case_sensitive: bool, regex: bool) -> SearchSettings {
+    SearchSettings {
+        text: text.to_owned(),
+        scope: SearchScope::All,
+        options: MatchOptions {
+            case_sensitive,
+            regex,
+        },
+    }
+}
+
+#[test]
+fn adding_letters_narrows_but_removing_them_does_not() -> Result<(), Box<dyn std::error::Error>> {
+    let previous_settings = settings("Ord", false, false);
+    let previous_terms = FilterQuery::parse(&previous_settings.text).text;
+    let terms = TextTerms::compile(&previous_terms, previous_settings.options)?;
+    let previous = Active {
+        settings: previous_settings,
+        terms: previous_terms,
+        query: Arc::new(Query {
+            generation: 0,
+            terms,
+            scope: SearchScope::All,
+        }),
+    };
+    let narrows =
+        |next: &SearchSettings| next.narrows(&FilterQuery::parse(&next.text).text, &previous);
+    assert!(narrows(&settings("xorder", false, false)));
+    assert!(!narrows(&settings("Or", false, false)));
+    assert!(!narrows(&settings("order", true, false)));
+    assert!(!narrows(&settings("Order", false, true)));
+    assert!(!narrows(&settings("-Order", false, false)));
+    assert!(!narrows(&settings("Or der", false, false)));
+    let mut other_scope = settings("Order", false, false);
+    other_scope.scope = SearchScope::Url;
+    assert!(!narrows(&other_scope));
+    Ok(())
+}
+
+#[test]
+fn adds_cell_filters_before_an_unclosed_term() -> Result<(), Box<dyn std::error::Error>> {
+    use http::{Method, StatusCode};
+    use http_inspector_exchange::{ExchangeBuilder, ResponseFixture};
+
+    let captured = |status| {
+        ExchangeBuilder::http(Method::POST, "http://localhost:8080/api")?
+            .respond(ResponseFixture::new(status))
+    };
+    let forbidden = captured(StatusCode::FORBIDDEN)?;
+    let not_found = captured(StatusCode::NOT_FOUND)?;
+    // Start after a multi-byte separator so the insertion offset is a byte index.
+    let original = "method:POST\u{2003}\"unfinished text";
+    let context = egui::Context::default();
+    let mut search = RequestSearch::new(&context);
+    for (term, keeps_forbidden) in [("status:403", true), ("-status:403", false)] {
+        search.set_settings(settings(original, false, false));
+        search.append_filter(term);
+        assert_eq!(
+            (search.matches(&forbidden), search.matches(&not_found)),
+            (keeps_forbidden, !keeps_forbidden),
+            "{term}"
+        );
+        let input = &search.settings().text;
+        assert_eq!(
+            input,
+            &format!("method:POST\u{2003}{term} \"unfinished text")
+        );
+        let warnings: Vec<_> = search
+            .parsed()
+            .diagnostics
+            .iter()
+            .filter_map(|warning| input.get(warning.span.clone()))
+            .collect();
+        assert_eq!(warnings, ["\"unfinished text"]);
+    }
+    for text in [
+        "method:POST",
+        "method:POST \"finished text\"",
+        "status:abc ",
+    ] {
+        search.set_settings(settings(text, false, false));
+        search.append_filter("status:403");
+        assert_eq!(
+            search.settings().text,
+            format!("{} status:403", text.trim_end())
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn coverage_lists_only_what_was_not_fully_searched() {
+    assert!(coverage_text(Summary::default(), Language::English).is_none());
+    let text = coverage_text(
+        Summary {
+            partial: 2,
+            binary: 1,
+            ..Summary::default()
+        },
+        Language::English,
+    )
+    .map_or_default(|text| text.detail);
+    assert!(
+        text.contains("2 only in their first 8 KiB, 1 binary, skipped"),
+        "{text}"
+    );
+}
+
+#[test]
+fn a_locked_request_preview_is_rechecked_while_the_response_streams()
+-> Result<(), Box<dyn std::error::Error>> {
+    use http::{Method, StatusCode};
+    use http_inspector_exchange::{BodyLifecycle, ExchangeBuilder, ResponseFixture};
+
+    let record = ExchangeBuilder::http(Method::POST, "http://api.example.test/")?
+        .request_body("search needle", BodyLifecycle::Complete)
+        .respond(ResponseFixture::new(StatusCode::OK).body(Vec::new(), BodyLifecycle::Streaming))?;
+    assert!(!document::is_settled(&record));
+    let id = record.id();
+    let preview = record
+        .request()
+        .body()
+        .ok_or("missing request body")?
+        .clone();
+    let mut records = RecordList::new(1);
+    let _evicted = records.push(record);
+    let mut search = RequestSearch::new(&egui::Context::default());
+    search.backend = SearchBackend::Inline {
+        reason: String::new(),
+        cache: BodyCache::default(),
+    };
+    let mut query = settings("needle", false, false);
+    query.scope = SearchScope::RequestBody;
+    search.set_settings(query);
+    search.apply();
+    let active_query = search.active_query().ok_or("missing active query")?.clone();
+    let now = Instant::now();
+
+    preview.with_locked_prefix_for_test(|| {
+        assert!(!search.submit(&records, now));
+    });
+    let deadline = search
+        .results
+        .get(&id)
+        .and_then(|result| result.retry_at)
+        .ok_or("missing retry deadline")?;
+    assert!(!search.shows(id));
+    assert!(deadline >= now + RETRY);
+    assert!(!search.submit(&records, now + RETRY / 2));
+    assert!(!search.shows(id));
+    assert!(search.submit(&records, deadline));
+    assert!(search.shows(id));
+    assert!(
+        search
+            .results
+            .get(&id)
+            .is_some_and(|result| result.retry_at.is_none() && !result.checked.settled)
+    );
+    assert!(
+        search
+            .active_query()
+            .is_some_and(|query| Arc::ptr_eq(query, &active_query))
+    );
+    Ok(())
+}
+
+#[test]
+fn coverage_tooltip_is_single_sentence_in_both_languages() {
+    let summary = Summary {
+        partial: 2,
+        binary: 1,
+        undecodable: 1,
+        ..Summary::default()
+    };
+    for lang in [Language::English, Language::Korean] {
+        let coverage = coverage_text(summary, lang);
+        assert!(coverage.is_some());
+        if let Some(coverage) = coverage {
+            assert!(
+                !coverage.detail.contains(". "),
+                "tooltip must stay one sentence (S1): {}",
+                coverage.detail
+            );
+        }
+    }
+}
+
+/// The list filter and the shared [`filter::RequestQuery`] used by the
+/// command line select the same records for the same text.
+#[test]
+fn list_filter_matches_the_shared_request_query() -> Result<(), Box<dyn std::error::Error>> {
+    use http::header::CONTENT_TYPE;
+    use http::{HeaderValue, Method, StatusCode};
+    use http_inspector_analysis::filter::RequestQuery;
+    use http_inspector_exchange::{BodyLifecycle, ExchangeBuilder, ResponseFixture};
+
+    let json = HeaderValue::from_static("application/json");
+    let fixtures = [
+        ExchangeBuilder::http(Method::GET, "http://api.example.test/api/users?page=2")?.respond(
+            ResponseFixture::new(StatusCode::OK)
+                .header(CONTENT_TYPE, json.clone())
+                .body("{\"name\":\"alice\"}", BodyLifecycle::Complete),
+        )?,
+        ExchangeBuilder::http(Method::POST, "http://api.example.test/api/users")?
+            .request_body("name=bob", BodyLifecycle::Complete)
+            .respond(ResponseFixture::new(StatusCode::CREATED).header(CONTENT_TYPE, json))?,
+        ExchangeBuilder::http(Method::DELETE, "http://cdn.example.test/img/logo.png")?
+            .respond(ResponseFixture::new(StatusCode::NOT_FOUND))?,
+        ExchangeBuilder::http(Method::GET, "http://cdn.example.test/down")?
+            .fail(http_inspector_exchange::FailureStage::Connect, "refused")?,
+        ExchangeBuilder::connect("secure.example.test:443").inspection_established()?,
+    ];
+    let mut records = RecordList::new(fixtures.len());
+    for record in fixtures {
+        let _evicted = records.push(record);
+    }
+    let context = egui::Context::default();
+    let mut search = RequestSearch::new(&context);
+    let plain = MatchOptions::default();
+    let regex = MatchOptions {
+        case_sensitive: false,
+        regex: true,
+    };
+    for (text, scope, options) in [
+        ("", SearchScope::All, plain),
+        ("method:POST", SearchScope::All, plain),
+        ("status:4xx", SearchScope::All, plain),
+        ("-status:2xx", SearchScope::All, plain),
+        ("host:api.example.test alice", SearchScope::All, plain),
+        ("bob", SearchScope::RequestBody, plain),
+        ("bob", SearchScope::ResponseBody, plain),
+        ("type:json -method:GET", SearchScope::All, plain),
+        ("is:tunnel", SearchScope::All, plain),
+        ("refused", SearchScope::All, plain),
+        (
+            "ALICE",
+            SearchScope::All,
+            MatchOptions {
+                case_sensitive: true,
+                regex: false,
+            },
+        ),
+        ("users/?$", SearchScope::Url, regex),
+    ] {
+        search.search_now((text, scope, options), &records, &context);
+        let shown: Vec<_> = records
+            .iter()
+            .filter(|record| search.matches(record))
+            .map(Exchange::id)
+            .collect();
+        let query = RequestQuery::compile(text, scope, options)?;
+        let mut cache = BodyCache::default();
+        let shared: Vec<_> = records
+            .iter()
+            .filter(|record| query.check(record, &mut cache).matched)
+            .map(Exchange::id)
+            .collect();
+        assert_eq!(shown, shared, "{text:?} in {scope:?}");
+    }
+    Ok(())
+}
