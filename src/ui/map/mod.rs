@@ -3,16 +3,17 @@
 mod detail_pane;
 mod endpoint_view;
 mod graph_pane;
+mod header_controls;
 mod legend_pane;
 mod tree_pane;
 
 pub(crate) use detail_pane::RecordMatchCache;
 
-use crate::ui::i18n::{self, Language, domain};
+use crate::ui::i18n::Language;
 use crate::ui::style::theme::Palette;
 use crate::ui::style::tokens::{Layout, Space, StrokeWidth};
-use crate::ui::workbench::field::{self, Field};
-use crate::ui::workbench::{chrome, controls, text};
+
+use crate::ui::workbench::{chrome, controls};
 use std::collections::{HashMap, HashSet};
 
 use eframe::egui;
@@ -424,211 +425,6 @@ impl MapPanel {
         }
         self.rows_dirty = true;
     }
-
-    fn sub_view_tabs(&mut self, ui: &mut egui::Ui, lang: Language) {
-        let map = lang.map();
-        controls::tab_list(ui, map.map_view, |ui| {
-            for (view, label) in [
-                (MapSubView::Tree, lang.shared().tree),
-                (MapSubView::Graph, map.graph),
-            ] {
-                if controls::text_tab(ui, self.sub_view == view, label).clicked() {
-                    self.sub_view = view;
-                }
-            }
-        });
-    }
-
-    fn tree_controls(&mut self, ui: &mut egui::Ui, lang: Language) {
-        let map = lang.map();
-        let shared = lang.shared();
-        let width = Layout::MAP_SEARCH_WIDTH.fit(ui.available_width());
-        let field = Field::new(width)
-            .hint(map.filter_hosts)
-            .search_icon()
-            .monospace();
-        let _ = field::single_line(ui, &mut self.filter.host_query, field, |_| {});
-        choice_menu(ui, &mut self.filter.status, &StatusFilter::ALL, |option| {
-            domain::status_filter(lang, option)
-        });
-        choice_menu(
-            ui,
-            &mut self.filter.content_type,
-            &ContentTypeFilter::ALL,
-            |option| domain::content_type_filter(lang, option),
-        );
-        choice_menu(ui, &mut self.filter.party, &PartyFilter::ALL, |option| {
-            domain::party_filter(lang, option)
-        });
-        let fold = controls::ghost_toggle(
-            ui,
-            self.filter.fold_ids,
-            map.fold_ids,
-            Layout::PANE_BUTTON_HEIGHT,
-        )
-        .on_hover_text(map.tooltips.fold_ids_hint);
-        if fold.clicked() {
-            self.filter.fold_ids = !self.filter.fold_ids;
-        }
-        let sort = i18n::map::sort_label(lang, domain::tree_sort_field(lang, self.sort));
-        let _ = controls::ghost_menu(
-            ui,
-            text::menu_label(&sort),
-            Layout::PANE_BUTTON_HEIGHT,
-            |ui| {
-                for option in TreeSortField::ALL {
-                    ui.selectable_value(
-                        &mut self.sort,
-                        option,
-                        domain::tree_sort_field(lang, option),
-                    );
-                }
-            },
-        );
-        let direction = match self.direction {
-            SortDirection::Asc => map.tooltips.ascending,
-            SortDirection::Desc => map.tooltips.descending,
-        };
-        if ui
-            .add(controls::ghost(
-                self.direction.arrow(),
-                Layout::PANE_BUTTON_HEIGHT,
-            ))
-            .on_hover_text(direction)
-            .clicked()
-        {
-            self.direction = self.direction.toggled();
-        }
-        for (label, expanded) in [(shared.expand_all, true), (shared.collapse_all, false)] {
-            if ui
-                .add(controls::ghost(label, Layout::PANE_BUTTON_HEIGHT))
-                .clicked()
-            {
-                self.set_all_expanded(expanded);
-            }
-        }
-    }
-
-    /// Legend toggle, edge kind toggles, the domain limit, and Relayout,
-    /// laid out right to left in the graph's pane header.
-    fn graph_actions(&mut self, ui: &mut egui::Ui, lang: Language) {
-        let map = lang.map();
-        if ui
-            .add(controls::ghost(map.relayout, Layout::PANE_BUTTON_HEIGHT))
-            .on_hover_text(map.tooltips.relayout_hint)
-            .clicked()
-        {
-            self.layout = ForceLayout::new(self.layout.max_domains());
-        }
-        let mut limit = self.layout.max_domains();
-        let _ = controls::ghost_menu(
-            ui,
-            text::menu_label(&i18n::map::top_domains(lang, limit)),
-            Layout::PANE_BUTTON_HEIGHT,
-            |ui| {
-                for count in [15_usize, 40, 80, 150] {
-                    ui.selectable_value(&mut limit, count, i18n::map::top_domains(lang, count));
-                }
-            },
-        );
-        self.layout.set_max_domains(limit);
-        let _ = controls::ghost_menu(
-            ui,
-            text::menu_label(map.edges),
-            Layout::PANE_BUTTON_HEIGHT,
-            |ui| graph_pane::edges_menu(ui, &mut self.edge_visibility, lang),
-        );
-        let legend =
-            controls::ghost_toggle(ui, self.legend_open, map.legend, Layout::PANE_BUTTON_HEIGHT)
-                .on_hover_text(map.tooltips.legend_hint);
-        if legend.clicked() {
-            self.legend_open = !self.legend_open;
-        }
-    }
-
-    fn export_menu(
-        ui: &mut egui::Ui,
-        map: &UrlMap,
-        save_busy: bool,
-        lang: Language,
-    ) -> Option<MapAction> {
-        let text_cat = lang.map();
-        let has_data = map.node_count() > 0;
-        ui.add_enabled_ui(!save_busy && has_data, |ui| {
-            controls::ghost_menu(
-                ui,
-                text::menu_label(text_cat.export),
-                Layout::PANE_BUTTON_HEIGHT,
-                |ui| {
-                    let mut action = None;
-                    for (separator, label, chosen) in [
-                        (
-                            false,
-                            text_cat.save_tree_text,
-                            MapAction::Export(MapExportFormat::TreeText),
-                        ),
-                        (
-                            false,
-                            text_cat.save_map_json,
-                            MapAction::Export(MapExportFormat::TreeJson),
-                        ),
-                        (
-                            true,
-                            text_cat.save_graph_mermaid,
-                            MapAction::Export(MapExportFormat::GraphMermaid),
-                        ),
-                        (
-                            false,
-                            text_cat.save_graph_dot,
-                            MapAction::Export(MapExportFormat::GraphDot),
-                        ),
-                        (
-                            true,
-                            text_cat.copy_mermaid,
-                            MapAction::Copy(MapExportFormat::GraphMermaid),
-                        ),
-                        (
-                            false,
-                            text_cat.copy_dot,
-                            MapAction::Copy(MapExportFormat::GraphDot),
-                        ),
-                    ] {
-                        if separator {
-                            ui.separator();
-                        }
-                        if ui.button(label).clicked() {
-                            action = Some(chosen);
-                            ui.close();
-                        }
-                    }
-                    action
-                },
-            )
-            .inner
-            .flatten()
-        })
-        .inner
-    }
-}
-
-/// A Ghost menu that shows the current choice of `value` and lists the
-/// others.
-fn choice_menu<T: Copy + PartialEq>(
-    ui: &mut egui::Ui,
-    value: &mut T,
-    options: &[T],
-    label: impl Fn(T) -> &'static str,
-) {
-    let _ = controls::ghost_menu(
-        ui,
-        text::menu_label(label(*value)),
-        Layout::PANE_BUTTON_HEIGHT,
-        |ui| {
-            for &option in options {
-                ui.selectable_value(value, option, label(option));
-            }
-        },
-    );
 }
 
 fn collect_branch_keys(nodes: &[ViewNode], out: &mut HashSet<ViewNodeKey>) {
