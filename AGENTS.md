@@ -51,7 +51,7 @@ cargo deny check
 cargo build --release
 ```
 
-- 검증은 `scripts/verify-pr.py`로 한 번에 실행한다. 기본 모드는 위 전체 검증과 `git diff --check`, `python3 scripts/check-boundaries.py`를 순서대로 실행하고, `--quick`은 개발 중 반복용으로 `git diff --check`, 경계 검사, `fmt`, `clippy`, `test`만 실행한다.
+- 검증은 `scripts/verify-pr.py`로 한 번에 실행한다. 기본 모드는 위 전체 검증과 `git diff --check`, `python3 scripts/check-boundaries.py`를 순서대로 실행하고, `--quick`은 개발 중 반복용으로 `git diff --check`, 경계 검사, 스크립트 테스트(`script-tests`), `fmt`, `clippy`, `test`만 실행한다.
 
 ```bash
 python3 scripts/verify-pr.py --quick --keep-going   # 개발 중

@@ -34,6 +34,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
+import subprocess
 import sys
 import tomllib
 
@@ -164,6 +165,18 @@ NO_WRITER_CRATE_SRCS: tuple[str, ...] = (
     "crates/http-inspector-cli/src",
     "src",
 )
+
+
+# Line limits for `.rs` files, counted as raw lines of the whole file.
+PRODUCTION_LINE_LIMIT = 600
+TEST_LINE_LIMIT = 1000
+
+# Files allowed above their limit: repository-relative path -> reason.
+# Keep this empty unless a file is generated or is a data table; split the file
+# instead. Every entry needs a reason and must be mentioned in the PR.
+FILE_LENGTH_EXCEPTIONS: dict[str, str] = {}
+
+SKIPPED_DIRS = frozenset({"target", ".git", ".worktrees", "node_modules"})
 
 
 @dataclass(frozen=True)
@@ -518,34 +531,46 @@ def annotate_scopes(
 
 
 def discover_cfg_test_files(src_dir: Path) -> set[Path]:
-    """Find files loaded via `#[cfg(test)] mod <name>;`."""
+    """Find files loaded via `#[cfg(test)] mod <name>;`.
+
+    Descendants are included: a plain `mod <name>;` declared inside a test file
+    loads another test file, so the search repeats until no new file is found.
+    """
     test_files: set[Path] = set()
+    parsed: dict[Path, list[Token]] = {}
     for rs_file in sorted(src_dir.rglob("*.rs")):
-        tokens = annotate_scopes(
+        parsed[rs_file] = annotate_scopes(
             tokenize_rust(rs_file.read_text()),
             False,
             module_path_for(src_dir, rs_file),
         )
-        for idx in range(len(tokens) - 2):
-            tok = tokens[idx]
-            if (
-                tok.in_test
-                and tok.kind == "IDENT"
-                and tok.text == "mod"
-                and tokens[idx + 1].kind == "IDENT"
-                and tokens[idx + 2].text == ";"
-            ):
-                child = tokens[idx + 1].text
-                if rs_file.name in ("mod.rs", "lib.rs", "main.rs"):
-                    parent_dir = rs_file.parent
-                else:
-                    parent_dir = rs_file.parent / rs_file.stem
-                for candidate in (
-                    parent_dir / f"{child}.rs",
-                    parent_dir / child / "mod.rs",
+    changed = True
+    while changed:
+        changed = False
+        for rs_file, tokens in parsed.items():
+            file_is_test = rs_file.resolve() in test_files
+            for idx in range(len(tokens) - 2):
+                tok = tokens[idx]
+                if (
+                    (tok.in_test or file_is_test)
+                    and tok.kind == "IDENT"
+                    and tok.text == "mod"
+                    and tokens[idx + 1].kind == "IDENT"
+                    and tokens[idx + 2].text == ";"
                 ):
-                    if candidate.exists():
-                        test_files.add(candidate.resolve())
+                    child = tokens[idx + 1].text
+                    if rs_file.name in ("mod.rs", "lib.rs", "main.rs"):
+                        parent_dir = rs_file.parent
+                    else:
+                        parent_dir = rs_file.parent / rs_file.stem
+                    for candidate in (
+                        parent_dir / f"{child}.rs",
+                        parent_dir / child / "mod.rs",
+                    ):
+                        resolved = candidate.resolve()
+                        if candidate.exists() and resolved not in test_files:
+                            test_files.add(resolved)
+                            changed = True
     return test_files
 
 
@@ -1053,6 +1078,76 @@ def check_ui_i18n_boundary(root: Path) -> list[Violation]:
     return violations
 
 
+def tracked_rs_files(root: Path) -> list[Path]:
+    """Return git-tracked `.rs` files, so build output and worktrees are skipped."""
+    try:
+        out = subprocess.run(
+            ["git", "-C", str(root), "ls-files", "-z", "--", "*.rs"],
+            check=True,
+            capture_output=True,
+            text=True,
+        ).stdout
+        names = [name for name in out.split("\0") if name]
+        if names:
+            return sorted(root / name for name in names)
+    except (OSError, subprocess.CalledProcessError):
+        pass
+    # Not a git checkout: walk the tree, skipping build output.
+    return sorted(
+        path
+        for path in root.rglob("*.rs")
+        if not SKIPPED_DIRS.intersection(path.relative_to(root).parts)
+    )
+
+
+def is_test_file(root: Path, rs_file: Path, cfg_test_files: set[Path]) -> bool:
+    """Classify a file as test code by location, name or `#[cfg(test)]` loading."""
+    rel = rs_file.relative_to(root)
+    return (
+        "tests" in rel.parts[:-1]
+        or rel.name == "tests.rs"
+        or rel.name.endswith("_tests.rs")
+        or rs_file.resolve() in cfg_test_files
+    )
+
+
+def check_file_lengths(
+    root: Path,
+    files: list[Path],
+    exceptions: dict[str, str] | None = None,
+    production_limit: int = PRODUCTION_LINE_LIMIT,
+    test_limit: int = TEST_LINE_LIMIT,
+) -> list[Violation]:
+    """Fail files over the production or test line limit unless allow-listed."""
+    allowed = FILE_LENGTH_EXCEPTIONS if exceptions is None else exceptions
+    src_dirs = [root / "src", *sorted(root.glob("crates/*/src"))]
+    cfg_test_files: set[Path] = set()
+    for src_dir in src_dirs:
+        if src_dir.is_dir():
+            cfg_test_files |= discover_cfg_test_files(src_dir)
+
+    violations: list[Violation] = []
+    for rs_file in files:
+        rel = rs_file.relative_to(root).as_posix()
+        if rel in allowed:
+            continue
+        is_test = is_test_file(root, rs_file, cfg_test_files)
+        limit = test_limit if is_test else production_limit
+        lines = len(rs_file.read_text().splitlines())
+        if lines > limit:
+            kind = "test" if is_test else "production"
+            violations.append(
+                Violation(
+                    rs_file,
+                    1,
+                    f"{lines} lines exceeds the {kind} file limit of {limit}; "
+                    f"split the file by responsibility (or, for generated code or "
+                    f"data tables, add it to FILE_LENGTH_EXCEPTIONS with a reason)",
+                )
+            )
+    return violations
+
+
 def check_repository(root: Path) -> list[Violation]:
     violations: list[Violation] = []
     violations.extend(check_manifest_deps(root))
@@ -1077,6 +1172,7 @@ def check_repository(root: Path) -> list[Violation]:
             )
 
     violations.extend(check_ui_i18n_boundary(root))
+    violations.extend(check_file_lengths(root, tracked_rs_files(root)))
 
     return violations
 
@@ -1096,7 +1192,7 @@ def main(argv: list[str]) -> int:
 
     print(
         f"Boundary check passed ({len(FORBIDDEN_NORMAL_DEPS)} workspace crates, "
-        f"{len(INTRA_CRATE_SPECS)} intra-crate module graphs, and UI i18n boundary verified, 0 violations)."
+        f"{len(INTRA_CRATE_SPECS)} intra-crate module graphs, and UI i18n boundary and file length limits verified, 0 violations)."
     )
     return 0
 

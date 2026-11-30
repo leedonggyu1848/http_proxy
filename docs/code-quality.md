@@ -35,12 +35,13 @@ cargo build --release
 | --- | --- | --- | --- |
 | 1 | `diff-check` | `git diff --check <merge-base>` | 실행 |
 | 2 | `check-boundaries` | `python3 scripts/check-boundaries.py` | 실행 |
-| 3 | `fmt` | `cargo fmt --all --check` | 실행 |
-| 4 | `clippy` | `cargo clippy --workspace --all-targets --all-features -- -D warnings` | 실행 |
-| 5 | `test` | `cargo test --workspace --all-features` | 실행 |
-| 6 | `doc` | `RUSTDOCFLAGS="-D warnings" cargo doc --workspace --all-features --no-deps` | 생략 |
-| 7 | `deny` | `cargo deny check` | 생략 |
-| 8 | `build-release` | `cargo build --release` | 생략 |
+| 3 | `script-tests` | `python3 -m unittest discover -s scripts/tests` | 실행 |
+| 4 | `fmt` | `cargo fmt --all --check` | 실행 |
+| 5 | `clippy` | `cargo clippy --workspace --all-targets --all-features -- -D warnings` | 실행 |
+| 6 | `test` | `cargo test --workspace --all-features` | 실행 |
+| 7 | `doc` | `RUSTDOCFLAGS="-D warnings" cargo doc --workspace --all-features --no-deps` | 생략 |
+| 8 | `deny` | `cargo deny check` | 생략 |
+| 9 | `build-release` | `cargo build --release` | 생략 |
 
 ```bash
 python3 scripts/verify-pr.py --quick --keep-going   # 개발 중 반복 검사
@@ -105,6 +106,17 @@ poison 처리는 잠금이 보호하는 불변식에 따라 다음 두 방식 �
 
 검토 신호는 자동 면제 사유가 아니다. 먼저 타입이나 소유권을 다시 설계한다.
 
+### 파일 길이 상한
+
+`python3 scripts/check-boundaries.py`가 `git ls-files '*.rs'`로 추적되는 모든 `.rs` 파일의 줄 수를 검사한다. 줄 수는 파일 전체의 원시 줄 수(`wc -l`)이고, 파일 안의 짧은 인라인 테스트 모듈도 포함한다. `target/`과 `.worktrees/` 같은 미추적 디렉터리는 검사하지 않는다. 상한을 넘으면 `경로:1: N lines exceeds ...`를 출력하고 실패한다. 이 검사는 `verify-pr.py --quick`과 CI의 경계 검사 단계에 포함된다.
+
+| 구분 | 상한 | 대상 |
+| --- | --- | --- |
+| 동작 코드 | 600줄 | 아래 테스트 파일이 아닌 모든 `.rs` 파일(`benches/`, `build.rs` 포함) |
+| 테스트 파일 | 1000줄 | `tests/` 디렉터리 아래 파일, `tests.rs`, `*_tests.rs`, `#[cfg(test)] mod x;`로 불러오는 파일과 그 안에서 `mod y;`로 이어지는 모든 하위 파일 |
+
+상한을 넘는 파일은 책임별로 나눈다. 생성 코드나 데이터 표처럼 나누는 것이 맞지 않을 때만 `scripts/check-boundaries.py`의 `FILE_LENGTH_EXCEPTIONS`에 `"저장소 기준 경로": "사유"`를 추가한다. 사유는 필수이고, PR 본문에 예외를 추가한 이유와 제거 조건을 적는다. 이 사전이 비어 있는 상태가 기본이다. 검사 로직은 `scripts/tests/test_check_boundaries.py`로 검증한다.
+
 ## 주석과 문서
 
 코드가 이름과 타입만으로 설명할 수 없는 제약이 있을 때만 주석을 작성한다. 주석은 코드가 무엇을 하는지 반복하지 않는다.
@@ -138,7 +150,7 @@ poison 처리는 잠금이 보호하는 불변식에 따라 다음 두 방식 �
 
 각 버그 수정은 재현 가능한 회귀 테스트를 포함한다. 시간이나 네트워크 상태에 의존하는 테스트에는 명시적인 제한 시간을 둔다.
 
-테스트 모듈이 약 100줄을 넘으면 본문 파일에 인라인으로 두지 않고 `foo/tests.rs`(디렉터리 모듈이면 `tests.rs`)로 분리하며, 본문에는 `#[cfg(test)] mod tests;`만 남긴다. 그보다 짧은 모듈은 인라인으로 둘 수 있다.
+테스트 모듈이 약 100줄을 넘으면 본문 파일에 인라인으로 두지 않고 `foo/tests.rs`(디렉터리 모듈이면 `tests.rs`)로 분리하며, 본문에는 `#[cfg(test)] mod tests;`만 남긴다. 그보다 짧은 모듈은 인라인으로 둘 수 있다. 테스트 파일에도 1000줄 상한이 있다. 자세한 기준과 예외 절차는 "함수와 모듈"의 "파일 길이 상한"을 따른다.
 
 ## 의존성 기준
 
@@ -154,6 +166,8 @@ poison 처리는 잠금이 보호하는 불변식에 따라 다음 두 방식 �
 기본 기능은 필요한 경우에만 사용한다. 사용하지 않는 기능을 끄면 빌드 시간과 공격 가능한 코드가 줄어든다.
 
 ## CI와 병합 기준
+
+CI는 경계 검사 단계에서 파일 길이 상한을 검사하고, 바로 다음 단계에서 `scripts/tests`의 스크립트 테스트(`python3 -m unittest discover -s scripts/tests`)를 실행한다. 로컬에서는 `verify-pr.py`의 `script-tests` 단계가 같은 일을 한다.
 
 CI가 실패한 PR은 병합하지 않는다. 검사 비활성화, 광범위한 `allow`, 테스트 삭제로 CI를 통과시키지 않는다.
 

@@ -79,6 +79,11 @@ def steps(base: str) -> list[Step]:
     return [
         Step("diff-check", ["git", "diff", "--check", base], quick=True),
         Step("check-boundaries", [sys.executable, "scripts/check-boundaries.py"], quick=True),
+        Step(
+            "script-tests",
+            [sys.executable, "-m", "unittest", "discover", "-s", "scripts/tests"],
+            quick=True,
+        ),
         Step("fmt", ["cargo", "fmt", "--all", "--check"], quick=True),
         Step(
             "clippy",
