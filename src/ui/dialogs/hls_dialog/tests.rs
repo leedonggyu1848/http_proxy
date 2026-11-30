@@ -1,7 +1,10 @@
 use http::{HeaderName, HeaderValue, Method, StatusCode};
-use http_inspector_core::hls::HlsDownloadSummary;
+use http_inspector_core::hls::{
+    HlsDownloadError, HlsDownloadSummary, MediaDownloadPlan, VariantMediaState,
+};
 use http_inspector_exchange::{BodyLifecycle, ExchangeBuilder, ResponseFixture, SessionId};
 
+use super::segments::segments_summary_text;
 use super::*;
 
 const CHROME_UA: &str = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";

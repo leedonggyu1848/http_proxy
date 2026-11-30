@@ -7,7 +7,7 @@ fn status_context_filter_uses_numeric_code() -> Result<(), Box<dyn std::error::E
     let record = ExchangeBuilder::http(Method::GET, "http://fixture.test/")?
         .respond(ResponseFixture::new(StatusCode::NOT_FOUND))?;
     let (key, value) =
-        super::field_filter(super::Field::Status, &record).ok_or("missing filter")?;
+        super::row_menu::field_filter(super::Field::Status, &record).ok_or("missing filter")?;
     let term = super::filter_menu::field_term(key, &value, false);
     assert_eq!(term, "status:404");
     let parsed = FilterQuery::parse(&term);
@@ -16,7 +16,12 @@ fn status_context_filter_uses_numeric_code() -> Result<(), Box<dyn std::error::E
     Ok(())
 }
 
+use super::keyboard::move_selection;
 use super::*;
+use crate::ui::requests::outcome_view::status_rank;
+use eframe::egui::Key;
+use http_inspector_exchange::Outcome;
+use std::time::Duration;
 
 #[test]
 fn moves_within_the_visible_row_order() {

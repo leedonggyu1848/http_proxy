@@ -1,3 +1,4 @@
+use super::pairs::{PairRow, join_pairs};
 use super::*;
 
 fn edit(table: &mut PairTable, index: usize, change: impl FnOnce(&mut PairRow)) {
