@@ -1,7 +1,8 @@
 use http::header::{AUTHORIZATION, CONTENT_TYPE};
+use http::{StatusCode, Version};
 
 use super::*;
-use crate::exchange::{BodyPreview, BodyRetention, CapturedResponse, Timing};
+use crate::exchange::{BodyPreview, BodyRetention, CapturedResponse, Timing, TunnelState};
 
 type TestResult = Result<(), FixtureError>;
 
