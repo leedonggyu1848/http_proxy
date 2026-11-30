@@ -13,6 +13,17 @@ mod file_name;
 mod index;
 mod location;
 mod ranges;
+#[expect(
+    clippy::redundant_pub_crate,
+    reason = "crate-wide items of a private module; `pub` would trip `unreachable_pub`"
+)]
+mod recorder;
+mod save_body;
+#[expect(
+    clippy::redundant_pub_crate,
+    reason = "crate-wide items of a private module; `pub` would trip `unreachable_pub`"
+)]
+mod source;
 mod writer;
 
 use std::fmt;
@@ -20,12 +31,12 @@ use std::fs::File;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::mpsc::{self, Receiver, SyncSender, TrySendError};
+use std::sync::mpsc::{self, Receiver, SyncSender};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
-use self::export::{CopyPlan, decode_complete_bytes, read_decoded_segments, storage_encodings};
+use self::export::{CopyPlan, read_decoded_segments, storage_encodings};
 use self::file_name::NameSource;
 use self::index::{BodyKey, Index};
 use self::location::SessionDirectory;
@@ -33,102 +44,15 @@ use self::writer::Command;
 use super::lock_recovering;
 use http_inspector_encoding::{EmptyTokens, Encodings, tokens};
 use http_inspector_exchange::BodySide;
-use http_inspector_exchange::{
-    BodyLifecycle, BodySource, Exchange, MediaType, Outcome, ReadBodyOutcome, RecordId,
-};
+use http_inspector_exchange::{MediaType, ReadBodyOutcome, RecordId};
 
 pub use bulk::{BodyLayout, BulkProgress, BulkSave, BulkSummary};
 pub use export::SaveFormat;
 pub use index::{StoreGap, StoredBody};
 pub use ranges::{ContentRange, RangePlan};
-
-/// Reduces an untrusted file name candidate to one safe path component.
-pub(crate) fn sanitize_file_name(name: &str) -> Option<String> {
-    file_name::sanitize(name)
-}
-
-/// Persists `file` into `directory` under `name`, or a numbered variant when
-/// `name` already exists, without overwriting existing files.
-pub(crate) fn persist_unique_file(
-    file: tempfile::NamedTempFile,
-    directory: &Path,
-    name: &str,
-) -> io::Result<PathBuf> {
-    export::persist_unique(file, directory, name, 0).map(|(path, _)| path)
-}
-
-/// Returns the byte range of a captured `206` response, if one is present.
-#[must_use]
-pub fn response_range(record: &Exchange) -> Option<ContentRange> {
-    SaveBody::new(
-        record,
-        BodySide::Response,
-        SaveFormat::AsReceived,
-        PathBuf::new(),
-    )?
-    .content_range()
-}
-
-/// Reads complete bodies from the in-memory preview only, for sessions
-/// without a body store.
-///
-/// A body whose preview kept only a prefix is reported as
-/// [`ReadBodyOutcome::Incomplete`].
-#[derive(Clone, Copy, Debug, Default)]
-pub struct PreviewBodies;
-
-impl BodySource for PreviewBodies {
-    fn read(&self, record: &Exchange, side: BodySide, max_decoded_bytes: usize) -> ReadBodyOutcome {
-        read_captured_body(record, side, None, max_decoded_bytes)
-    }
-}
-
-/// Reads from the in-memory preview when it kept every byte, and otherwise
-/// from the stored file.
-impl BodySource for BodyStore {
-    fn read(&self, record: &Exchange, side: BodySide, max_decoded_bytes: usize) -> ReadBodyOutcome {
-        read_captured_body(record, side, Some(self), max_decoded_bytes)
-    }
-}
-
-/// Reads one complete body of a finished exchange, decoded and bounded by
-/// `max_decoded_bytes`.
-///
-/// The in-memory preview is used when it kept every byte; otherwise the
-/// body is read from `store`. Reading from the store waits for its writer
-/// and reads a file, so call this only from a background thread.
-fn read_captured_body(
-    exchange: &Exchange,
-    side: BodySide,
-    store: Option<&BodyStore>,
-    max_decoded_bytes: usize,
-) -> ReadBodyOutcome {
-    let (preview, headers) = match (side, exchange.outcome()) {
-        (BodySide::Request, _) => (exchange.request().body(), exchange.request().headers()),
-        (BodySide::Response, Outcome::Response(response)) => {
-            (Some(response.body()), response.headers())
-        }
-        (BodySide::Response, _) => return ReadBodyOutcome::NotFound,
-    };
-    let Some(preview) = preview else {
-        return ReadBodyOutcome::Complete(Vec::new());
-    };
-    if preview.lifecycle() != BodyLifecycle::Complete {
-        return ReadBodyOutcome::Incomplete;
-    }
-    let encodings: Vec<String> = headers.get("content-encoding").map(str::to_owned).collect();
-    if let Some(snapshot) = preview.snapshot()
-        && snapshot.is_complete()
-    {
-        if snapshot.bytes().is_empty() {
-            return ReadBodyOutcome::Complete(Vec::new());
-        }
-        return decode_complete_bytes(snapshot.bytes(), &encodings, max_decoded_bytes);
-    }
-    store.map_or(ReadBodyOutcome::Incomplete, |store| {
-        store.read_complete_decoded(exchange.id(), side, &encodings, max_decoded_bytes)
-    })
-}
+pub(crate) use recorder::BodyRecorder;
+pub use source::{PreviewBodies, response_range};
+pub(crate) use source::{persist_unique_file, sanitize_file_name};
 
 /// Default limit on body bytes one session stores.
 pub const BODY_STORE_LIMIT_BYTES: u64 = 2 * 1024 * 1024 * 1024;
@@ -538,46 +462,6 @@ impl BodyStore {
             )
         })
     }
-
-    /// Queues a copy of `data` without waiting for the writer.
-    fn offer(&self, key: BodyKey, data: &[u8]) -> Result<(), StoreGap> {
-        let shared = &self.shared;
-        if shared.closing.load(Ordering::Acquire) {
-            return Err(StoreGap::StoreClosed);
-        }
-        if shared.failed.load(Ordering::Acquire) {
-            return Err(StoreGap::WriteFailed);
-        }
-        if shared.disk_low.load(Ordering::Acquire) {
-            return Err(StoreGap::LowDiskSpace);
-        }
-        let length = u64::try_from(data.len()).unwrap_or(u64::MAX);
-        if !shared.reserve(length) {
-            return Err(StoreGap::SessionLimit);
-        }
-        let release = |gap| {
-            shared.used_bytes.fetch_sub(length, Ordering::AcqRel);
-            shared.queued_bytes.fetch_sub(length, Ordering::AcqRel);
-            gap
-        };
-        let queued = shared.queued_bytes.fetch_add(length, Ordering::AcqRel);
-        if queued.saturating_add(length) > QUEUE_BYTES {
-            return Err(release(StoreGap::QueueFull));
-        }
-        let command = Command::Chunk {
-            key,
-            bytes: data.to_vec(),
-        };
-        match self.sender.try_send(command) {
-            Ok(()) => Ok(()),
-            Err(TrySendError::Full(_)) => Err(release(StoreGap::QueueFull)),
-            Err(TrySendError::Disconnected(_)) => Err(release(StoreGap::StoreClosed)),
-        }
-    }
-
-    fn update_index(&self, update: impl FnOnce(&mut Index)) {
-        update(&mut lock_recovering(&self.shared.index));
-    }
 }
 
 /// The next numbering attempt for each intended file path.
@@ -588,49 +472,6 @@ fn encoding_layers(values: &[String]) -> Vec<String> {
     tokens(values.iter().map(String::as_str), EmptyTokens::Skip)
         .map(str::to_ascii_lowercase)
         .collect()
-}
-
-/// Copies one forwarded body into the store.
-///
-/// After the first chunk that cannot be stored, later chunks are skipped so
-/// the stored bytes are always an exact prefix of the body.
-pub(crate) struct BodyRecorder {
-    store: BodyStore,
-    key: BodyKey,
-    stopped: bool,
-    ended: bool,
-}
-
-impl BodyRecorder {
-    pub(crate) fn new(store: BodyStore, record: u64, side: BodySide) -> Self {
-        let key = BodyKey { record, side };
-        store.update_index(|index| index.begin(key));
-        Self {
-            store,
-            key,
-            stopped: false,
-            ended: false,
-        }
-    }
-
-    pub(crate) fn observe(&mut self, data: &[u8]) {
-        if self.stopped || data.is_empty() {
-            return;
-        }
-        if let Err(gap) = self.store.offer(self.key, data) {
-            self.stopped = true;
-            self.store.shared.mark_gap(self.key, gap);
-        }
-    }
-
-    /// Records how the body ended. Only the first call has an effect.
-    pub(crate) fn end(&mut self, lifecycle: BodyLifecycle) {
-        if !self.ended {
-            self.ended = true;
-            let key = self.key;
-            self.store.update_index(|index| index.end(key, lifecycle));
-        }
-    }
 }
 
 /// One body to save, with the captured headers its file name comes from.
@@ -652,63 +493,6 @@ pub struct SaveBody {
     validator: Option<String>,
 }
 
-impl SaveBody {
-    /// Returns the byte range of a `206 Partial Content` response body.
-    #[must_use]
-    pub const fn content_range(&self) -> Option<ContentRange> {
-        self.content_range
-    }
-
-    /// Describes saving one body of `exchange` into `directory`.
-    ///
-    /// Returns `None` for a response body when no response was received.
-    #[must_use]
-    pub fn new(
-        exchange: &Exchange,
-        side: BodySide,
-        format: SaveFormat,
-        directory: PathBuf,
-    ) -> Option<Self> {
-        let request = exchange.request();
-        let status = match exchange.outcome() {
-            Outcome::Response(response) => Some(response.status().as_u16()),
-            _ => None,
-        };
-        let (headers, media_type) = match (side, exchange.outcome()) {
-            (BodySide::Request, _) => (request.headers(), request.media_type()),
-            (BodySide::Response, Outcome::Response(response)) => {
-                (response.headers(), response.media_type())
-            }
-            (BodySide::Response, _) => return None,
-        };
-        Some(Self {
-            record: exchange.id(),
-            side,
-            format,
-            directory,
-            target: request.target().to_owned(),
-            method: request.method().as_str().to_owned(),
-            status,
-            disposition: headers.get("content-disposition").next().map(str::to_owned),
-            media_type: media_type.cloned(),
-            encodings: headers.get("content-encoding").map(str::to_owned).collect(),
-            content_range: (side == BodySide::Response && status == Some(206))
-                .then(|| {
-                    headers
-                        .get("content-range")
-                        .next()
-                        .and_then(ContentRange::parse)
-                })
-                .flatten(),
-            validator: headers
-                .get("etag")
-                .next()
-                .or_else(|| headers.get("last-modified").next())
-                .map(str::to_owned),
-        })
-    }
-}
-
 /// A body file written by [`BodyStore::save`].
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct SavedBody {
@@ -717,36 +501,6 @@ pub struct SavedBody {
     sha256: String,
     complete: bool,
     incomplete_reason: Option<String>,
-}
-
-impl SavedBody {
-    #[must_use]
-    pub fn path(&self) -> &Path {
-        &self.path
-    }
-
-    #[must_use]
-    pub const fn bytes(&self) -> u64 {
-        self.bytes
-    }
-
-    /// Returns the SHA-256 of the written bytes in lowercase hexadecimal.
-    #[must_use]
-    pub fn sha256(&self) -> &str {
-        &self.sha256
-    }
-
-    /// Explains why the saved body is incomplete, or `None` when it is complete.
-    #[must_use]
-    pub fn incomplete_reason(&self) -> Option<&str> {
-        self.incomplete_reason.as_deref()
-    }
-
-    /// Reports whether the whole body was saved; otherwise the name ends in `.partial`.
-    #[must_use]
-    pub const fn complete(&self) -> bool {
-        self.complete
-    }
 }
 
 #[cfg(test)]
