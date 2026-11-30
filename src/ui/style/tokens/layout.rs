@@ -1,0 +1,264 @@
+//! Fixed sizes of the workbench layout, size limits, and table column widths.
+
+use eframe::egui;
+
+use super::scale::Space;
+
+/// Bounds a dimension after reserving space for the surrounding UI.
+pub(crate) struct SizeLimit {
+    margin: f32,
+    min: f32,
+    max: f32,
+}
+
+impl SizeLimit {
+    const fn new(margin: f32, min: f32, max: f32) -> Self {
+        Self { margin, min, max }
+    }
+
+    pub(crate) fn fit(&self, available: f32) -> f32 {
+        (available - self.margin).clamp(self.min, self.max)
+    }
+}
+
+/// Fixed and minimum widths of the request list columns in points.
+pub(crate) struct RequestColumns {
+    pub(crate) method: f32,
+    pub(crate) path_min: f32,
+    pub(crate) path_compact: SizeLimit,
+    pub(crate) status_wide: f32,
+    pub(crate) status_compact: f32,
+    pub(crate) kind: f32,
+    pub(crate) size: f32,
+    pub(crate) duration: f32,
+    pub(crate) waterfall: f32,
+    pub(crate) method_min: f32,
+    pub(crate) path_resize_min: f32,
+    pub(crate) status_min: f32,
+    pub(crate) kind_min: f32,
+    pub(crate) size_min: f32,
+    pub(crate) duration_min: f32,
+    pub(crate) waterfall_min: f32,
+}
+
+/// Fixed and minimum widths of the HLS variant table columns in points.
+pub(crate) struct HlsVariantColumns {
+    pub(crate) quality: f32,
+    pub(crate) bitrate: f32,
+    pub(crate) status: f32,
+    pub(crate) playlist_min: f32,
+}
+
+/// Fixed and minimum widths of the HLS segment table columns in points.
+pub(crate) struct HlsSegmentColumns {
+    pub(crate) index: f32,
+    pub(crate) duration: f32,
+    pub(crate) status: f32,
+    pub(crate) name_min: f32,
+}
+
+/// Fixed sizes of the workbench layout in points.
+pub(crate) struct Layout;
+
+impl Layout {
+    /// Height of a table data row.
+    pub(crate) const TABLE_ROW_HEIGHT: f32 = 26.0;
+    /// Height of a sticky table header.
+    pub(crate) const TABLE_HEADER_HEIGHT: f32 = 28.0;
+    /// Width of the scrollbar.
+    pub(crate) const SCROLLBAR_WIDTH: f32 = 6.0;
+    /// Room for the dot or spinner before a status bar entry.
+    pub(crate) const STATUS_MARK_WIDTH: f32 = 10.0;
+    /// Diameter of a status or category dot.
+    pub(crate) const DOT_SIZE: f32 = 6.0;
+    /// Width of the left tick that marks a failed status.
+    pub(crate) const TICK_WIDTH: f32 = 2.0;
+    /// Height of the left tick that marks a failed status.
+    pub(crate) const TICK_HEIGHT: f32 = 12.0;
+    /// Width of the bar at the left edge of a selected row.
+    pub(crate) const SELECTION_BAR_WIDTH: f32 = 2.0;
+    /// Height of the toolbar row at the top of the window.
+    pub(crate) const TOOLBAR_HEIGHT: f32 = 42.0;
+    /// Height of the header at the top of each split pane.
+    pub(crate) const PANE_HEADER_HEIGHT: f32 = 28.0;
+    /// Height of the status bar at the bottom of the window.
+    pub(crate) const STATUS_BAR_HEIGHT: f32 = 24.0;
+    /// Width of the pointer target around a 1px splitter line.
+    pub(crate) const SPLITTER_HIT: f32 = 5.0;
+    /// Height of buttons on the toolbar.
+    pub(crate) const TOOLBAR_BUTTON_HEIGHT: f32 = 28.0;
+    /// Height of buttons inside a pane, including pane headers.
+    pub(crate) const PANE_BUTTON_HEIGHT: f32 = 24.0;
+    /// Height of text inputs.
+    pub(crate) const INPUT_HEIGHT: f32 = 28.0;
+    /// Small line icon, such as the magnifier in the filter input.
+    pub(crate) const ICON_SMALL: f32 = 14.0;
+    /// Height of the vertical line between toolbar groups.
+    pub(crate) const TOOLBAR_SEPARATOR_HEIGHT: f32 = 20.0;
+    /// Default share of the window width given to the primary pane (the
+    /// request list or the URL tree).
+    pub(crate) const PRIMARY_PANE_FRACTION: f32 = 0.62;
+    /// Narrowest window that fits the toolbar on one row. Narrower windows
+    /// move the view switch and the filter to a second toolbar row.
+    pub(crate) const TOOLBAR_ONE_ROW_MIN_WIDTH: f32 = 1_080.0;
+    /// Padding of a one-line row inside a pane, such as the Map filter row.
+    pub(crate) const PANE_ROW_MARGIN: egui::Margin = egui::Margin::symmetric(12, 4);
+    /// Padding around the request line at the top of the inspector.
+    pub(crate) const REQUEST_LINE_MARGIN: egui::Margin = egui::Margin::symmetric(12, 8);
+    /// Width of the time column of the Timing tab, enough for `99999.9 ms…`.
+    pub(crate) const TIMING_VALUE_WIDTH: f32 = 96.0;
+    /// Width the audio player keeps right of its seek bar for the time and
+    /// format: `0:00 / 0:00` in the data font (about 80) and
+    /// `MP3 · 44100 Hz · 2 ch` in the status font (about 140), plus the
+    /// gaps between them.
+    pub(crate) const AUDIO_SEEK_RESERVED_WIDTH: f32 = 260.0;
+    /// Narrowest audio seek bar, still long enough to drag to a position in
+    /// a narrow inspector.
+    pub(crate) const AUDIO_SEEK_MIN_WIDTH: f32 = 120.0;
+    /// Padding of a one-line notice under the toolbar.
+    pub(crate) const NOTICE_MARGIN: egui::Margin = egui::Margin::symmetric(12, 2);
+    /// Width of the request filter input on the toolbar.
+    pub(crate) const TOOLBAR_FILTER_WIDTH: SizeLimit = SizeLimit::new(0.0, 120.0, 460.0);
+    pub(crate) const WINDOW: [f32; 2] = [1_280.0, 820.0];
+    pub(crate) const MIN_WINDOW: [f32; 2] = [640.0, 420.0];
+    pub(crate) const MIN_MAIN_HEIGHT: f32 = 280.0;
+    /// Height of the docked terminal pane, header included, until the user
+    /// drags its top edge.
+    pub(crate) const TERMINAL_DEFAULT_HEIGHT: f32 = 260.0;
+    /// Smallest docked terminal pane: its header and about five lines.
+    pub(crate) const TERMINAL_MIN_HEIGHT: f32 = 120.0;
+    pub(crate) const MIN_TABLE_WIDTH: f32 = 320.0;
+    pub(crate) const MIN_DETAIL_WIDTH: f32 = 280.0;
+    /// Share of the split given to the inspector pane by default.
+    pub(crate) const DEFAULT_DETAIL_SHARE: f32 = 1.0 - Self::PRIMARY_PANE_FRACTION;
+    /// Height of a tree or key-value row whose value fits on one line.
+    pub(crate) const TREE_ROW_HEIGHT: f32 = 24.0;
+    /// Indentation of each tree level.
+    pub(crate) const TREE_INDENT: f32 = Space::LG;
+    /// Expand and collapse chevrons.
+    pub(crate) const CHEVRON_SIZE: f32 = 12.0;
+    /// Padding of free-form content under a tree group: it starts where the
+    /// group's depth-1 rows start their content (`Space::SM` + one indent +
+    /// chevron + `Space::XS`).
+    pub(crate) const GROUP_BODY_MARGIN: egui::Margin = egui::Margin {
+        left: 40,
+        right: 12,
+        top: 0,
+        bottom: 4,
+    };
+    /// Width of a right-aligned count column in a URL map tree row.
+    pub(crate) const MAP_COUNT_WIDTH: f32 = 64.0;
+    pub(crate) const GRAPH_CANVAS_MIN: f32 = 120.0;
+    pub(crate) const GRAPH_CANVAS_PADDING: f32 = 56.0;
+    pub(crate) const GRAPH_AXIS_MIN: f32 = 20.0;
+    pub(crate) const GRAPH_MIN_NODE_RADIUS: f32 = 12.0;
+    pub(crate) const GRAPH_MAX_NODE_RADIUS: f32 = 28.0;
+    pub(crate) const GRAPH_ARROW_LENGTH: f32 = 9.0;
+    pub(crate) const GRAPH_ARROW_HALF_WIDTH: f32 = 4.5;
+    pub(crate) const GRAPH_LOOP_OFFSET: f32 = Space::MD;
+    pub(crate) const GRAPH_LOOP_RADIUS: f32 = 10.0;
+    pub(crate) const GRAPH_EDGE_CLEARANCE: f32 = 6.0;
+    pub(crate) const GRAPH_EDGE_SEPARATION: f32 = 9.0;
+    pub(crate) const GRAPH_ARROW_TIP_PADDING: f32 = 3.0;
+    /// Dash and gap of a secondary graph path (D19).
+    pub(crate) const GRAPH_DASH: f32 = 3.0;
+    /// Default width of the docked graph legend panel.
+    pub(crate) const GRAPH_LEGEND_DEFAULT_WIDTH: f32 = 260.0;
+    /// Minimum preferred width of the docked graph legend panel when space allows.
+    pub(crate) const GRAPH_LEGEND_MIN_WIDTH: f32 = 180.0;
+    /// Maximum width of the docked graph legend panel.
+    pub(crate) const GRAPH_LEGEND_MAX_WIDTH: f32 = 360.0;
+    /// Width of the left visual swatch / action key column in the graph legend.
+    pub(crate) const GRAPH_LEGEND_SWATCH_WIDTH: f32 = 44.0;
+    /// Height of one visual swatch inside the graph legend panel.
+    pub(crate) const GRAPH_LEGEND_SWATCH_HEIGHT: f32 = 20.0;
+    /// Radius of the standard and large node swatches in the graph legend.
+    pub(crate) const GRAPH_LEGEND_NODE_RADIUS: f32 = 7.5;
+    /// Radius of the smaller node in the node-size swatch.
+    pub(crate) const GRAPH_LEGEND_SMALL_RADIUS: f32 = 3.5;
+    /// Radius of the 1st-party and 3rd-party node outline swatches.
+    pub(crate) const GRAPH_LEGEND_PARTY_RADIUS: f32 = 6.0;
+    /// Radius of the compact node/loop circles in the active and self-loop swatches.
+    pub(crate) const GRAPH_LEGEND_COMPACT_RADIUS: f32 = 4.5;
+    pub(crate) const GRAPH_LABEL_PADDING: egui::Vec2 = egui::vec2(3.0, 1.0);
+    pub(crate) const BODY_MIN_WRAP_TEXT: f32 = 80.0;
+    pub(crate) const BODY_LINE_VIEW_HEIGHT: f32 = 480.0;
+    pub(crate) const PORT_INPUT_WIDTH: f32 = 56.0;
+    pub(crate) const DETAIL_TREE_HEIGHT: f32 = 350.0;
+    pub(crate) const IMAGE_DISPLAY_HEIGHT: f32 = 480.0;
+    pub(crate) const IMAGE_CHECKER_TILE: f32 = Space::MD;
+    pub(crate) const BULK_PROGRESS_WIDTH: f32 = 120.0;
+    /// Height of primary waterfall bars (Wait and Receive).
+    pub(crate) const WATERFALL_BAR_HEIGHT: f32 = 8.0;
+    /// Height of the hollow Connect phase bar in the waterfall column.
+    pub(crate) const WATERFALL_HOLLOW_HEIGHT: f32 = 6.0;
+    /// Height of the compact Send phase bar in the waterfall column.
+    pub(crate) const WATERFALL_THIN_HEIGHT: f32 = 4.0;
+    /// Height of the start and end ticks drawn for unobserved waterfall ranges.
+    pub(crate) const WATERFALL_TICK_HEIGHT: f32 = 6.0;
+    /// Narrowest painted width for an observed non-zero phase so sub-pixel phases stay visible.
+    pub(crate) const WATERFALL_MIN_BAR_WIDTH: f32 = 2.0;
+    /// Width of one phase bar sample inside the waterfall hover table.
+    pub(crate) const WATERFALL_LEGEND_WIDTH: f32 = 12.0;
+    pub(crate) const REQUEST_COLUMNS: RequestColumns = RequestColumns {
+        method: 72.0,
+        path_min: 140.0,
+        path_compact: SizeLimit::new(0.0, 84.0, 220.0),
+        status_wide: 136.0,
+        status_compact: 104.0,
+        kind: 48.0,
+        size: 68.0,
+        duration: 68.0,
+        waterfall: 120.0,
+        method_min: 40.0,
+        path_resize_min: 60.0,
+        status_min: 64.0,
+        kind_min: 32.0,
+        size_min: 40.0,
+        duration_min: 52.0,
+        waterfall_min: 72.0,
+    };
+    pub(crate) const HLS_DIALOG_WIDTH: SizeLimit = SizeLimit::new(32.0, 360.0, 680.0);
+    pub(crate) const HLS_DIALOG_HEIGHT: SizeLimit = SizeLimit::new(48.0, 260.0, 640.0);
+    pub(crate) const HLS_VARIANTS_HEIGHT: f32 = 132.0;
+    pub(crate) const HLS_SEGMENTS_HEIGHT: f32 = 220.0;
+    pub(crate) const HLS_PROGRESS_WIDTH: f32 = 180.0;
+    pub(crate) const HLS_VARIANT_COLUMNS: HlsVariantColumns = HlsVariantColumns {
+        quality: 112.0,
+        bitrate: 100.0,
+        status: 124.0,
+        playlist_min: 140.0,
+    };
+    pub(crate) const HLS_SEGMENT_COLUMNS: HlsSegmentColumns = HlsSegmentColumns {
+        index: 48.0,
+        duration: 80.0,
+        status: 112.0,
+        name_min: 160.0,
+    };
+    pub(crate) const REPLAY_WIDTH: SizeLimit = SizeLimit::new(24.0, 280.0, f32::INFINITY);
+    pub(crate) const REPLAY_HEIGHT: SizeLimit = SizeLimit::new(48.0, 220.0, f32::INFINITY);
+    pub(crate) const REPLAY_URL_WIDTH: SizeLimit = SizeLimit::new(0.0, 120.0, f32::INFINITY);
+    pub(crate) const REPLAY_FILE_WIDTH: SizeLimit = SizeLimit::new(180.0, 140.0, 320.0);
+    pub(crate) const REPLAY_PAIR_LABEL_WIDTH: SizeLimit = SizeLimit::new(0.0, 72.0, 200.0);
+    pub(crate) const REPLAY_PAIR_CONTROL_WIDTH: f32 = 64.0;
+    pub(crate) const REPLAY_PAIR_MIN_WIDTH: f32 = 140.0;
+    pub(crate) const REPLAY_PAIR_MIN_VALUE: f32 = 72.0;
+    pub(crate) const HAR_WIDTH: SizeLimit = SizeLimit::new(32.0, 240.0, 460.0);
+    pub(crate) const HAR_HEIGHT: SizeLimit = SizeLimit::new(48.0, 200.0, f32::INFINITY);
+    pub(crate) const HAR_PATH_WIDTH: SizeLimit = SizeLimit::new(0.0, 180.0, 420.0);
+    pub(crate) const SAVE_DIRECTORY_WIDTH: SizeLimit = SizeLimit::new(48.0, 160.0, 320.0);
+    pub(crate) const BODY_EXPORT_WIDTH: SizeLimit = SizeLimit::new(48.0, 240.0, 460.0);
+    pub(crate) const BODY_EXPORT_HEIGHT: SizeLimit = SizeLimit::new(140.0, 120.0, f32::INFINITY);
+    pub(crate) const CA_DETAILS_WIDTH: SizeLimit = SizeLimit::new(32.0, 240.0, 560.0);
+    pub(crate) const SCOPE_HELP_WIDTH: SizeLimit = SizeLimit::new(32.0, 240.0, 520.0);
+    pub(crate) const TOOLBAR_POPOVER_HEIGHT: SizeLimit = SizeLimit::new(80.0, 160.0, f32::INFINITY);
+    pub(crate) const BODY_CONFIRM_WIDTH: SizeLimit = SizeLimit::new(48.0, 240.0, 420.0);
+    pub(crate) const BODY_SETTINGS_WIDTH: SizeLimit = SizeLimit::new(48.0, 220.0, 380.0);
+    pub(crate) const MAP_SEARCH_WIDTH: SizeLimit = SizeLimit::new(0.0, 90.0, 150.0);
+    pub(crate) const TREE_SEARCH_WIDTH: SizeLimit = SizeLimit::new(0.0, 100.0, 180.0);
+    pub(crate) const DETAIL_KEY_WIDTH: SizeLimit = SizeLimit::new(0.0, 72.0, 180.0);
+    /// Narrowest value column of a key-value row before it wraps under a
+    /// very long key.
+    pub(crate) const DETAIL_VALUE_MIN_WIDTH: f32 = 48.0;
+    pub(crate) const REPLAY_DIALOG: egui::Vec2 = egui::vec2(650.0, 600.0);
+}
