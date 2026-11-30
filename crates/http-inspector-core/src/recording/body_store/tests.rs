@@ -1,4 +1,5 @@
 use super::*;
+use http_inspector_exchange::{BodyLifecycle, BodySource, Outcome};
 
 fn stored(store: &BodyStore, record: u64) -> Option<StoredBody> {
     store.wait_for_writer().ok()?;
