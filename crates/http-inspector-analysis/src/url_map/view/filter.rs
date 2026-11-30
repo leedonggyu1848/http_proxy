@@ -1,0 +1,257 @@
+//! Sort keys and filters applied to the projected URL map tree.
+
+use crate::url_map::stats::NodeStats;
+
+/// Sort key for siblings in the URL map tree.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum TreeSortField {
+    /// Lexicographic order by display label.
+    #[default]
+    Name,
+    /// Total requests in the node's subtree.
+    Requests,
+    /// Total errors (`4xx + 5xx + failed`) in the node's subtree.
+    Errors,
+    /// Total transferred bytes in the node's subtree.
+    Bytes,
+}
+
+impl TreeSortField {
+    /// All selectable sort fields in toolbar order.
+    pub const ALL: [Self; 4] = [Self::Name, Self::Requests, Self::Errors, Self::Bytes];
+
+    /// Display name shown in the sort selector.
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Name => "Name",
+            Self::Requests => "Requests",
+            Self::Errors => "Errors",
+            Self::Bytes => "Size",
+        }
+    }
+}
+
+/// Sort direction for the URL map tree.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum SortDirection {
+    /// Ascending order.
+    #[default]
+    Asc,
+    /// Descending order.
+    Desc,
+}
+
+impl SortDirection {
+    /// Flips ascending to descending and vice versa.
+    #[must_use]
+    pub const fn toggled(self) -> Self {
+        match self {
+            Self::Asc => Self::Desc,
+            Self::Desc => Self::Asc,
+        }
+    }
+
+    /// Compact arrow indicator.
+    #[must_use]
+    pub const fn arrow(self) -> &'static str {
+        match self {
+            Self::Asc => "▲",
+            Self::Desc => "▼",
+        }
+    }
+}
+
+/// Status filter applied to URL map nodes.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum StatusFilter {
+    /// Include all statuses.
+    #[default]
+    All,
+    /// Include nodes with `2xx` responses.
+    S2xx,
+    /// Include nodes with `3xx` responses.
+    S3xx,
+    /// Include nodes with `4xx` responses.
+    S4xx,
+    /// Include nodes with `5xx` responses.
+    S5xx,
+    /// Include nodes with failed/cancelled/incomplete requests.
+    Failed,
+    /// Include nodes with opaque tunnels.
+    Tunnel,
+}
+
+impl StatusFilter {
+    /// All status filter options.
+    pub const ALL: [Self; 7] = [
+        Self::All,
+        Self::S2xx,
+        Self::S3xx,
+        Self::S4xx,
+        Self::S5xx,
+        Self::Failed,
+        Self::Tunnel,
+    ];
+
+    /// Display label.
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::All => "All status",
+            Self::S2xx => "2xx",
+            Self::S3xx => "3xx",
+            Self::S4xx => "4xx",
+            Self::S5xx => "5xx",
+            Self::Failed => "Failed",
+            Self::Tunnel => "Tunnel",
+        }
+    }
+
+    pub(super) const fn matches(self, stats: &NodeStats) -> bool {
+        match self {
+            Self::All => true,
+            Self::S2xx => stats.status.s2xx > 0,
+            Self::S3xx => stats.status.s3xx > 0,
+            Self::S4xx => stats.status.s4xx > 0,
+            Self::S5xx => stats.status.s5xx > 0,
+            Self::Failed => stats.status.failed > 0,
+            Self::Tunnel => stats.status.tunnel > 0 || stats.has_tunnel,
+        }
+    }
+}
+
+/// Coarse Content-Type category filter for URL map nodes.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum ContentTypeFilter {
+    /// Include all Content-Types.
+    #[default]
+    All,
+    /// HTML documents (`text/html`, `application/xhtml+xml`).
+    Html,
+    /// JSON payloads (`application/json`, `*+json`).
+    Json,
+    /// JavaScript assets.
+    Script,
+    /// CSS stylesheets.
+    Style,
+    /// Image assets (`image/*`).
+    Image,
+    /// All other Content-Types.
+    Other,
+}
+
+impl ContentTypeFilter {
+    /// All Content-Type filter options.
+    pub const ALL: [Self; 7] = [
+        Self::All,
+        Self::Html,
+        Self::Json,
+        Self::Script,
+        Self::Style,
+        Self::Image,
+        Self::Other,
+    ];
+
+    /// Display label.
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::All => "All types",
+            Self::Html => "HTML",
+            Self::Json => "JSON",
+            Self::Script => "Script",
+            Self::Style => "CSS",
+            Self::Image => "Image",
+            Self::Other => "Other",
+        }
+    }
+
+    pub(super) fn matches(self, stats: &NodeStats) -> bool {
+        if self == Self::All {
+            return true;
+        }
+        stats
+            .content_types
+            .keys()
+            .any(|essence| classify_content_type(essence) == self)
+    }
+}
+
+fn classify_content_type(essence: &str) -> ContentTypeFilter {
+    if essence == "text/html" || essence == "application/xhtml+xml" {
+        ContentTypeFilter::Html
+    } else if essence == "application/json" || essence.ends_with("+json") {
+        ContentTypeFilter::Json
+    } else if essence.contains("javascript") || essence == "text/ecmascript" {
+        ContentTypeFilter::Script
+    } else if essence == "text/css" {
+        ContentTypeFilter::Style
+    } else if essence.starts_with("image/") {
+        ContentTypeFilter::Image
+    } else {
+        ContentTypeFilter::Other
+    }
+}
+
+/// First-party / third-party filter for URL map nodes.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum PartyFilter {
+    /// Include both first-party and third-party nodes.
+    #[default]
+    All,
+    /// Include only first-party nodes (no third-party hits).
+    FirstParty,
+    /// Include only nodes observed as third-party dependencies.
+    ThirdParty,
+}
+
+impl PartyFilter {
+    /// All party filter options.
+    pub const ALL: [Self; 3] = [Self::All, Self::FirstParty, Self::ThirdParty];
+
+    /// Display label.
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::All => "All parties",
+            Self::FirstParty => "1st-party",
+            Self::ThirdParty => "3rd-party",
+        }
+    }
+
+    pub(super) const fn matches(self, stats: &NodeStats) -> bool {
+        match self {
+            Self::All => true,
+            Self::FirstParty => stats.has_first_party(),
+            Self::ThirdParty => stats.is_third_party(),
+        }
+    }
+}
+
+/// Active filter and folding settings for the URL map tree view.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct TreeFilter {
+    /// Case-insensitive substring filter applied to origin/host names.
+    pub host_query: String,
+    /// Status distribution filter.
+    pub status: StatusFilter,
+    /// Content-Type filter.
+    pub content_type: ContentTypeFilter,
+    /// First-party vs third-party filter.
+    pub party: PartyFilter,
+    /// Whether sibling ID-like path segments are folded into `{id}`.
+    pub fold_ids: bool,
+}
+
+impl Default for TreeFilter {
+    fn default() -> Self {
+        Self {
+            host_query: String::new(),
+            status: StatusFilter::All,
+            content_type: ContentTypeFilter::All,
+            party: PartyFilter::All,
+            fold_ids: true,
+        }
+    }
+}

@@ -1,9 +1,11 @@
 use std::pin::pin;
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::task::{Context, Wake, Waker};
 
+use http::{Method, StatusCode, Version};
+
 use super::*;
-use crate::exchange::{BodyPreviewWriter, TunnelWriter};
+use crate::exchange::{BodyPreviewWriter, FailureStage, HeaderPreview, MediaType, TunnelWriter};
 
 fn start() -> ExchangeWriter {
     ExchangeWriter::start(

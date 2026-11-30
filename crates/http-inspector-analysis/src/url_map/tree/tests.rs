@@ -1,4 +1,5 @@
 use super::*;
+use crate::url::{parse_origin_header, parse_url};
 
 fn sample_input(url: &str, status: StatusBucket, bytes: u64) -> ObservedInput {
     let Some(target) = parse_url(url) else {

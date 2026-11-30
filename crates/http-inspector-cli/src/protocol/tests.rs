@@ -1,3 +1,7 @@
+use http_inspector_analysis::filter::RecordFilter;
+use http_inspector_analysis::search::{MatchOptions, SearchScope};
+use http_inspector_exchange::BodySide;
+
 use super::*;
 
 #[test]
