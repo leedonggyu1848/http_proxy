@@ -14,7 +14,7 @@ use crate::exchange::{
 /// Request head and connection timing shared by every kind of fixture.
 #[derive(Clone, Debug)]
 pub(super) struct RequestHead {
-    pub(super) source: CaptureSource,
+    source: CaptureSource,
     pub(super) method: Method,
     pub(super) target: String,
     pub(super) headers: HeaderMap,

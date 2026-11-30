@@ -226,7 +226,7 @@ impl Request {
     }
 }
 
-pub(super) fn invalid(message: &str) -> CliError {
+fn invalid(message: &str) -> CliError {
     CliError::new(ErrorCode::Usage, message)
 }
 
