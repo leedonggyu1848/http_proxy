@@ -3,7 +3,7 @@ use std::time::{Duration, SystemTime};
 use http::Method;
 
 use super::super::stats::StatusBucket;
-use super::super::tree::ObservedInput;
+use super::super::tree::{ObservedInput, UrlMap};
 use super::*;
 use crate::url::{IdKind, parse_url};
 
