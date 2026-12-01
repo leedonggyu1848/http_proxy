@@ -26,10 +26,10 @@ alone does not guarantee:
    `TunnelWriter`) may be used in production code only inside
    `http-inspector-exchange` and `http-inspector-core`'s `interception` and
    `replay` modules.
-5. UI translation boundary: production code outside `src/ui/i18n/` must not
+5. UI translation boundary: production code outside `crates/http-inspector-ui/src/i18n/` must not
    call `.pick(...)` or branch on `Language::English` / `Language::Korean`
    directly; all localized UI copy belongs in screen catalogs under
-   `src/ui/i18n/`.
+   `crates/http-inspector-ui/src/i18n/`.
 """
 
 from __future__ import annotations
@@ -40,6 +40,7 @@ import subprocess
 import sys
 import tomllib
 
+UI_CRATE_SRC = "crates/http-inspector-ui/src"
 UI_CRATES: frozenset[str] = frozenset({"eframe", "egui", "egui_extras"})
 RUNTIME_CRATES: frozenset[str] = frozenset({"tokio", "hyper", "hyper-util"})
 
@@ -72,6 +73,7 @@ ALLOWED_WORKSPACE_DEPS: dict[str, frozenset[str]] = {
             "http-inspector-core",
         }
     ),
+    "http-inspector-ui": frozenset({"http-inspector-app"}),
     "http-inspector-cli": frozenset(
         {
             "http-inspector-encoding",
@@ -95,6 +97,7 @@ FORBIDDEN_NORMAL_DEPS: dict[str, frozenset[str]] = {
     "http-inspector-core": UI_CRATES,
     "http-inspector-app": UI_CRATES,
     "http-inspector-cli": UI_CRATES,
+    "http-inspector-ui": frozenset(),
 }
 
 FORBIDDEN_DEV_DEPS: dict[str, frozenset[str]] = {
@@ -117,6 +120,7 @@ FORBIDDEN_DEV_DEPS: dict[str, frozenset[str]] = {
     "http-inspector-core": UI_CRATES,
     "http-inspector-app": UI_CRATES,
     "http-inspector-cli": UI_CRATES,
+    "http-inspector-ui": frozenset(),
 }
 
 WRITER_HANDLES: frozenset[str] = frozenset(
@@ -179,6 +183,7 @@ NO_WRITER_CRATE_SRCS: tuple[str, ...] = (
     "crates/http-inspector-interop/src",
     "crates/http-inspector-app/src",
     "crates/http-inspector-cli/src",
+    UI_CRATE_SRC,
     "src",
 )
 
@@ -1008,11 +1013,10 @@ LANGUAGE_VARIANTS: frozenset[str] = frozenset({"English", "Korean"})
 
 
 def check_ui_i18n_boundary(root: Path) -> list[Violation]:
-    """Ensure production UI code outside `src/ui/i18n/` contains no inline translations."""
-    src_dir = root / "src"
-    ui_dir = src_dir / "ui"
-    i18n_dir = (ui_dir / "i18n").resolve()
-    if not ui_dir.exists():
+    """Ensure production UI code outside `crates/http-inspector-ui/src/i18n/` contains no inline translations."""
+    src_dir = root / UI_CRATE_SRC
+    i18n_dir = (src_dir / "i18n").resolve()
+    if not src_dir.exists():
         return []
 
     violations: list[Violation] = []
@@ -1043,8 +1047,8 @@ def check_ui_i18n_boundary(root: Path) -> list[Violation]:
                     Violation(
                         rs_file,
                         tokens[idx + 1].line,
-                        "inline translation `.pick(...)` is forbidden outside `src/ui/i18n/`; "
-                        "move strings into a screen catalog under `src/ui/i18n/`",
+                        "inline translation `.pick(...)` is forbidden outside `crates/http-inspector-ui/src/i18n/`; "
+                        "move strings into a screen catalog under `crates/http-inspector-ui/src/i18n/`",
                     )
                 )
             elif (
@@ -1060,8 +1064,8 @@ def check_ui_i18n_boundary(root: Path) -> list[Violation]:
                             rs_file,
                             tok.line,
                             f"direct `Language::{next_tok.text}` branching is forbidden in "
-                            f"production code outside `src/ui/i18n/`; move localized copy "
-                            f"or formatting into `src/ui/i18n/`",
+                            f"production code outside `crates/http-inspector-ui/src/i18n/`; move localized copy "
+                            f"or formatting into `crates/http-inspector-ui/src/i18n/`",
                         )
                     )
                 elif next_tok.text == "*":
@@ -1070,7 +1074,7 @@ def check_ui_i18n_boundary(root: Path) -> list[Violation]:
                             rs_file,
                             next_tok.line,
                             "glob-importing `Language::*` is forbidden in production code "
-                            "outside `src/ui/i18n/`",
+                            "outside `crates/http-inspector-ui/src/i18n/`",
                         )
                     )
                 elif next_tok.text == "{":
@@ -1086,7 +1090,7 @@ def check_ui_i18n_boundary(root: Path) -> list[Violation]:
                                     rs_file,
                                     tokens[j].line,
                                     f"importing `Language::{tokens[j].text}` is forbidden in "
-                                    f"production code outside `src/ui/i18n/`",
+                                    f"production code outside `crates/http-inspector-ui/src/i18n/`",
                                 )
                             )
                         j += 1

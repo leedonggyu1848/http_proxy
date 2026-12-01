@@ -55,8 +55,8 @@ class FileLengthTests(TempRepo):
 
     def test_test_named_files_use_test_limit(self):
         files = [
-            self.write("src/ui/tests.rs", 900),
-            self.write("src/ui/layout_tests.rs", 900),
+            self.write("crates/http-inspector-ui/src/tests.rs", 900),
+            self.write("crates/http-inspector-ui/src/layout_tests.rs", 900),
         ]
         self.assertEqual(self.lengths(*files), [])
 
@@ -67,6 +67,34 @@ class FileLengthTests(TempRepo):
 
     def test_repository_allowlist_is_empty(self):
         self.assertEqual(cb.FILE_LENGTH_EXCEPTIONS, {})
+
+
+class UiI18nBoundaryTests(TempRepo):
+    def test_inline_pick_in_ui_crate_outside_i18n_fails(self):
+        self.write("crates/http-inspector-ui/src/lib.rs", text="mod screen;\nmod i18n;\n")
+        screen = self.write(
+            "crates/http-inspector-ui/src/screen.rs",
+            text="fn f(l: L) { l.pick(\"a\", \"b\"); }\n",
+        )
+        self.write(
+            "crates/http-inspector-ui/src/i18n/mod.rs",
+            text="fn g(l: L) { l.pick(\"a\", \"b\"); }\n",
+        )
+        [violation] = cb.check_ui_i18n_boundary(self.root)
+        self.assertEqual(violation.path, screen)
+        self.assertIn("crates/http-inspector-ui/src/i18n/", violation.message)
+
+    def test_language_variant_branch_outside_i18n_fails(self):
+        self.write("crates/http-inspector-ui/src/lib.rs", text="mod screen;\n")
+        self.write(
+            "crates/http-inspector-ui/src/screen.rs",
+            text="fn f(l: Language) { let _ = Language::Korean; }\n",
+        )
+        [violation] = cb.check_ui_i18n_boundary(self.root)
+        self.assertIn("Language::Korean", violation.message)
+
+    def test_missing_ui_crate_skips_the_rule(self):
+        self.assertEqual(cb.check_ui_i18n_boundary(self.root), [])
 
 
 class CfgTestDiscoveryTests(TempRepo):

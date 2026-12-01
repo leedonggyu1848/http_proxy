@@ -1,0 +1,379 @@
+//! Applies actions to the application and advances capture between frames.
+
+use std::time::Duration;
+
+use crate::detail::detail_tabs::DetailTab;
+use crate::detail::search::SearchSettings;
+use crate::dialogs::range_merge::RangeAction;
+use crate::dialogs::save::SaveMenuAction;
+use crate::requests::toolbar::AuthorizationNotice;
+use crate::terminal::TerminalAction;
+use eframe::egui;
+use http_inspector_app::analysis::filter::RecordFilter;
+use http_inspector_app::content::format::ViewMode;
+use http_inspector_app::exchange::Exchange;
+use http_inspector_app::exchange::ProcessIdentity;
+use http_inspector_app::exchange::{BodySide, RecordId};
+use http_inspector_app::host::{ShellTarget, shell_target};
+use http_inspector_app::interop::curl::RedactedHeaders;
+use http_inspector_app::storage::SaveFormat;
+use http_inspector_app::storage::map_export_text;
+
+use super::state::{HlsSessionError, SessionError};
+use super::{InspectorApp, MainView};
+use crate::dialogs::{
+    browser_panel::BrowserAction, bulk_save::BulkAction, ca_panel, har_dialog,
+    hls_dialog::HlsAction, replay_panel::ReplayAction,
+};
+use crate::i18n::LanguagePreference;
+use crate::map::{MapAction, MapExportFormat};
+
+const LIVE_REPAINT: Duration = Duration::from_millis(250);
+const IDLE_REPAINT: Duration = Duration::from_secs(1);
+
+pub(crate) enum AppAction {
+    StartProxy,
+    StopProxy,
+    SetPort(String),
+    SetHttpsInspection(bool),
+    DismissAuthorization,
+    DismissCaNotice,
+    SaveMenu(SaveMenuAction),
+    SetTheme(egui::ThemePreference),
+    SetLanguage(LanguagePreference),
+    SetBodyStorageLimit(u64),
+    Browser(BrowserAction),
+    Terminal(TerminalAction),
+    Ca(ca_panel::Action),
+    Har(har_dialog::HarAction),
+    Replay(ReplayAction),
+    ConfirmBodySave(bool),
+    BulkSave(BulkAction),
+    CancelBulkSave,
+    SwitchView(MainView),
+    ClearSession,
+    ClearMapFilter,
+    ProcessFilter(Option<ProcessIdentity>),
+    Filter(RecordFilter),
+    SelectRecord(RecordId),
+    DetailTab(DetailTab),
+    BodyMode(ViewMode),
+    OpenReplay(RecordId),
+    OpenHls(RecordId),
+    Hls(HlsAction),
+    CopyCurl(RecordId),
+    CopyText(String),
+    SetCurlRedactions(RedactedHeaders),
+    DismissCurlNotice,
+    SaveBody(RecordId, BodySide, SaveFormat),
+    PlanRanges(RecordId),
+    Range(RangeAction),
+    Search(SearchSettings),
+    AppendFilter(String),
+    Map(MapAction),
+}
+
+impl InspectorApp {
+    pub(super) fn update(&mut self, context: &egui::Context) {
+        self.update_capture();
+        if self.layout.main_view == MainView::Requests {
+            self.requests
+                .update_filters(self.session.records(), context);
+        }
+        self.detail.curl.expire_notice();
+        self.dialogs.save.poll();
+        self.dialogs.hls.poll(context);
+        self.session.body_saving.poll(context);
+        self.poll_range_plan(context);
+        self.terminal.poll();
+        if self.dialogs.browsers.receive() {
+            self.dialogs.ca_panel.refresh();
+        }
+        if self.session.capture().https_inspection() {
+            self.dialogs
+                .ca_panel
+                .poll(context, self.session.capture().ca_directory());
+        }
+        // The proxy wakes the UI on capture events. Check periodically for
+        // in-flight values and engine failures with no event of their own.
+        if self.session.records().iter().any(Exchange::is_live) {
+            context.request_repaint_after(LIVE_REPAINT);
+        } else if self.session.capture().is_running() {
+            context.request_repaint_after(IDLE_REPAINT);
+        }
+    }
+
+    pub(super) fn dispatch(&mut self, context: &egui::Context, actions: Vec<AppAction>) {
+        if !actions.is_empty() {
+            context.request_repaint();
+        }
+        for action in actions {
+            self.apply_action(context, action);
+        }
+    }
+
+    fn apply_action(&mut self, context: &egui::Context, action: AppAction) {
+        match action {
+            AppAction::StartProxy => self.start_proxy(),
+            AppAction::StopProxy => self.stop_proxy(),
+            AppAction::SetPort(text) => {
+                self.session.capture_mut().set_port_text(text);
+            }
+            AppAction::SetHttpsInspection(enabled) => {
+                self.session.capture_mut().set_https_inspection(enabled);
+                if enabled {
+                    self.dialogs.authorization_notice =
+                        self.dialogs.authorization_notice.inspection_enabled();
+                }
+            }
+            AppAction::DismissAuthorization => {
+                self.dialogs.authorization_notice = AuthorizationNotice::Dismissed;
+            }
+            AppAction::DismissCaNotice => self.dialogs.ca_panel.dismiss_notice(),
+            AppAction::SaveMenu(action) => self.apply_save_menu(context, action),
+            AppAction::SetTheme(preference) => {
+                self.layout.theme.set_preference(context, preference);
+            }
+            AppAction::SetLanguage(preference) => {
+                self.layout.language.set_preference(context, preference);
+            }
+            AppAction::SetBodyStorageLimit(limit) => self.session.body_saving.set_limit(limit),
+            AppAction::Browser(action) => self.apply_browser(action),
+            AppAction::Terminal(TerminalAction::Toggle) => {
+                let target = self.shell_target();
+                self.terminal.toggle(target, context);
+            }
+            AppAction::Terminal(TerminalAction::Restart) => {
+                if let Some(target) = self.shell_target() {
+                    self.terminal.restart(target, context);
+                }
+            }
+            AppAction::Ca(action) => {
+                if let Some(directory) = self.session.capture().ca_directory() {
+                    self.dialogs.ca_panel.start(action, directory, context);
+                }
+            }
+            AppAction::Har(action) => self.apply_har_action(context, action),
+            AppAction::Replay(action) => self.detail.apply_replay(action, self.session.capture()),
+            AppAction::ConfirmBodySave(choice) => {
+                self.session.body_saving.apply_confirmation(choice);
+            }
+            AppAction::BulkSave(action) => self.apply_bulk_action(action),
+            AppAction::CancelBulkSave => self.session.body_saving.cancel_bulk(),
+            AppAction::SwitchView(view) => self.layout.main_view = view,
+            AppAction::ClearSession => self.clear_session(),
+            AppAction::ClearMapFilter => self.requests.clear_map_filter(),
+            AppAction::ProcessFilter(filter) => self.requests.process_filter = filter,
+            AppAction::Filter(filter) => self.requests.record_filter = filter,
+            AppAction::Search(settings) => self.requests.search.set_settings(settings),
+            AppAction::AppendFilter(term) => self.requests.search.append_filter(&term),
+            AppAction::SelectRecord(id) => self.requests.selected = Some(id),
+            AppAction::DetailTab(tab) => self.detail.tab = tab,
+            AppAction::BodyMode(mode) => self.detail.body_mode = mode,
+            AppAction::OpenReplay(id) => self.open_replay_record(id),
+            AppAction::OpenHls(id) => self.open_hls(context, id),
+            AppAction::Hls(action) => self.apply_hls_action(context, action),
+            AppAction::CopyText(text) => context.copy_text(text),
+            AppAction::CopyCurl(id) => {
+                if let Some(record) = self.record(id).cloned() {
+                    self.detail.curl.copy(context, &record);
+                }
+            }
+            AppAction::SetCurlRedactions(redactions) => self.detail.curl.set_redactions(redactions),
+            AppAction::DismissCurlNotice => self.detail.curl.dismiss_notice(),
+            AppAction::SaveBody(id, side, format) => self.save_body(id, side, format),
+            AppAction::PlanRanges(id) => {
+                if let Some(record) = self.record(id).cloned() {
+                    self.start_range_plan(&record);
+                }
+            }
+            AppAction::Range(action) => self.apply_range_action(action),
+            AppAction::Map(action) => self.handle_map_action(context, action),
+        }
+    }
+
+    fn open_replay_record(&mut self, id: RecordId) {
+        if let Some(record) = self.record(id).cloned()
+            && let Err(error) = self.detail.open_replay(record)
+        {
+            self.report_error(SessionError::Replay(error));
+        }
+    }
+
+    fn save_body(&mut self, id: RecordId, side: BodySide, format: SaveFormat) {
+        if let Some(record) = self.record(id).cloned() {
+            self.session
+                .body_saving
+                .request(&record, side, format, self.dialogs.save.directory());
+        }
+    }
+
+    fn apply_browser(&mut self, action: BrowserAction) {
+        if matches!(action, BrowserAction::Close) {
+            self.dialogs.ca_panel.refresh();
+        }
+        let capture = self.session.capture();
+        self.dialogs.browsers.apply(
+            action,
+            capture.proxy_addr(),
+            capture
+                .ca_directory()
+                .filter(|_| capture.https_inspection()),
+        );
+    }
+
+    /// The proxy a new inspection shell uses, while it runs.
+    pub(super) fn shell_target(&self) -> Option<ShellTarget> {
+        let capture = self.session.capture();
+        capture.proxy_addr().map(|address| {
+            shell_target(
+                address,
+                capture
+                    .ca_directory()
+                    .filter(|_| capture.https_inspection()),
+            )
+        })
+    }
+
+    fn apply_save_menu(&mut self, context: &egui::Context, action: SaveMenuAction) {
+        match action {
+            SaveMenuAction::Directory(directory) => self.dialogs.save.set_directory(directory),
+            SaveMenuAction::SavePng => self.dialogs.save.start_screenshot(context),
+            SaveMenuAction::SaveLogs => {
+                if self.session.capture().has_session_log() {
+                    self.dialogs.save.save_logs(self.session.capture());
+                }
+            }
+            SaveMenuAction::ExportHar => self
+                .dialogs
+                .har
+                .open(self.dialogs.save.suggested_path("har")),
+            SaveMenuAction::SaveBodies => self.session.body_saving.open_bulk(),
+        }
+    }
+
+    pub(crate) fn report_error(&mut self, error: SessionError) {
+        self.session.error = Some(error);
+        self.session.capture_mut().clear_notice();
+    }
+
+    fn record(&self, id: RecordId) -> Option<&Exchange> {
+        self.session.service.record(id)
+    }
+
+    pub(super) fn start_proxy(&mut self) {
+        self.session.error = None;
+        self.session
+            .service
+            .start_proxy(self.session.body_saving.storage());
+    }
+
+    pub(crate) fn stop_proxy(&mut self) {
+        self.dialogs.close_proxy_controls();
+        self.terminal.clear_error();
+        self.session.service.stop_proxy();
+    }
+
+    fn update_capture(&mut self) {
+        let events = self.session.service.poll();
+        self.requests.records_evicted(&events.evicted);
+    }
+
+    pub(crate) fn clear_session(&mut self) {
+        self.dialogs.hls.close();
+        self.session.service.clear();
+        self.requests.clear();
+        self.map.clear();
+    }
+
+    fn open_hls(&mut self, context: &egui::Context, id: RecordId) {
+        let Some(record) = self.record(id).cloned() else {
+            return;
+        };
+        let records: Vec<Exchange> = self.session.records().iter().cloned().collect();
+        let store = self.session.body_saving.storage().clone();
+        self.dialogs.hls.open(record, records, store, context);
+    }
+
+    fn apply_hls_action(&mut self, context: &egui::Context, action: HlsAction) {
+        match action {
+            HlsAction::SelectVariant(index) => self.dialogs.hls.select_variant(index),
+            HlsAction::Refresh => {
+                if let Some(id) = self.dialogs.hls.source_record_id() {
+                    self.open_hls(context, id);
+                }
+            }
+            HlsAction::Download => match self.dialogs.save.directory() {
+                Ok(directory) => {
+                    let store = self.session.body_saving.storage().clone();
+                    let proxy_addr = self.session.capture().proxy_addr();
+                    self.dialogs
+                        .hls
+                        .start_download(directory, &store, proxy_addr, context);
+                }
+                Err(error) => {
+                    self.report_error(SessionError::HlsDownload(HlsSessionError::Directory(error)));
+                }
+            },
+            HlsAction::CancelDownload => self.dialogs.hls.cancel_download(),
+            HlsAction::Close => self.dialogs.hls.close(),
+        }
+    }
+
+    pub(super) fn handle_map_action(&mut self, ctx: &egui::Context, action: MapAction) {
+        match action {
+            MapAction::ShowInRequests(key) => {
+                self.requests.show_map_scope(key, self.session.records());
+                self.layout.main_view = MainView::Requests;
+                ctx.request_repaint();
+            }
+            MapAction::SelectRequest(id) => {
+                self.requests.selected = Some(id);
+                self.layout.main_view = MainView::Requests;
+                ctx.request_repaint();
+            }
+            MapAction::Export(format) => {
+                let content = self.map_export_text(format);
+                self.dialogs.save.save_text_file(
+                    ctx,
+                    format.file_prefix(),
+                    format.extension(),
+                    content,
+                );
+            }
+            MapAction::Copy(format) => ctx.copy_text(self.map_export_text(format)),
+            MapAction::ClearAll => {
+                self.clear_session();
+                ctx.request_repaint();
+            }
+        }
+    }
+
+    fn map_export_text(&self, format: MapExportFormat) -> String {
+        map_export_text(
+            self.session.analysis().url_map(),
+            self.map.panel.fold_ids(),
+            self.map.panel.max_graph_domains(),
+            format,
+        )
+    }
+
+    fn apply_har_action(&mut self, context: &egui::Context, action: har_dialog::HarAction) {
+        self.dialogs.har.close();
+        if let har_dialog::HarAction::Export(export) = action {
+            self.export_har(context, export);
+        }
+    }
+
+    fn export_har(&mut self, context: &egui::Context, export: har_dialog::HarExport) {
+        let records: Vec<Exchange> = match export.scope {
+            har_dialog::HarScope::All => self.session.records().iter().cloned().collect(),
+            har_dialog::HarScope::Filtered => {
+                self.filtered_records().into_iter().cloned().collect()
+            }
+        };
+        self.dialogs
+            .save
+            .export_har(context, records, export.options, export.path);
+    }
+}
