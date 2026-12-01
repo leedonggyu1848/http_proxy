@@ -26,6 +26,28 @@ env:
   CARGO_PROFILE_DEV_DEBUG: line-tables-only
 
 jobs:
+  cli-only:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Show Rust version
+        run: rustc --version --verbose
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: cli-only
+          save-if: ${{ github.ref == 'refs/heads/main' && github.event_name != 'pull_request' }}
+      - name: Build CLI-only binary
+        run: cargo build --release --locked --no-default-features
+      - name: Lint CLI-only targets
+        run: cargo clippy -p http-proxy --no-default-features --all-targets -- -D warnings
+      - name: Test without the UI crate
+        run: cargo test --workspace --exclude http-inspector-ui --no-default-features
+      - name: Check CLI-only dependency tree
+        run: |
+          cargo tree -p http-proxy --no-default-features -e normal > /tmp/http-proxy-cli-tree.txt
+          ! grep -Ei '(^|[[:space:]])(eframe|egui|winit|x11|alsa|rodio|cpal)(-|[[:space:]]|$)' /tmp/http-proxy-cli-tree.txt
+
   quality:
     # package 값을 넣어도 작업 이름이 바뀌지 않도록 기존 이름을 명시한다.
     name: quality (${{ matrix.os }}, ${{ matrix.target }})
@@ -204,7 +226,7 @@ jobs:
 
   release:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [quality, package-smoke, dependencies]
+    needs: [quality, package-smoke, dependencies, cli-only]
     runs-on: ubuntu-24.04
     permissions:
       contents: write

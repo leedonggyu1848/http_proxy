@@ -144,9 +144,13 @@ license.workspace = true
 repository.workspace = true
 publish.workspace = true
 
+[features]
+default = ["gui"]
+gui = ["dep:http-inspector-ui"]
+
 [dependencies]
 http-inspector-cli.workspace = true
-http-inspector-ui.workspace = true
+http-inspector-ui = { workspace = true, optional = true }
 
 [dev-dependencies]
 aho-corasick.workspace = true
