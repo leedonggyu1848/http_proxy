@@ -5,13 +5,11 @@ use crate::ui::dialogs::body_saving::privacy_notice;
 use crate::ui::i18n::{self, Language, domain};
 use crate::ui::style::theme::Palette;
 use crate::ui::style::tokens::Layout;
-use std::path::PathBuf;
 use std::time::Duration;
 
 use eframe::egui;
-use http_inspector_core::recording::body_store::response_range;
-use http_inspector_core::recording::{RangePlan, SaveBody, SaveFormat};
-use http_inspector_exchange::{BodySide, Exchange};
+use http_inspector_app::storage::{RangePlan, Storage};
+use http_inspector_exchange::Exchange;
 
 use crate::ui::InspectorApp;
 
@@ -44,7 +42,7 @@ impl MergeControls {
 /// Adds the byte range and `Merge ranges…` to a response save menu.
 /// Returns whether the menu should close.
 pub(super) fn menu_items(ui: &mut egui::Ui, record: &Exchange, lang: Language) -> bool {
-    let Some(range) = response_range(record) else {
+    let Some(range) = Storage::response_range(record) else {
         return false;
     };
     let text = lang.range_merge();
@@ -164,11 +162,12 @@ impl InspectorApp {
                 return;
             }
         };
-        let Some(store) = self.session.body_saving.store() else {
+        let storage = self.session.body_saving.storage();
+        if !storage.is_available() {
             self.report_error(SessionError::RangeMerge(RangeMergeError::SavingUnavailable));
             return;
-        };
-        match store.save_ranges(plan, directory) {
+        }
+        match storage.merge_ranges(plan, directory) {
             Ok(receiver) => self
                 .session
                 .body_saving
@@ -181,27 +180,16 @@ impl InspectorApp {
 impl InspectorApp {
     /// Starts planning a merge for `record` on a background thread.
     pub(crate) fn start_range_plan(&mut self, record: &Exchange) {
-        let Some(store) = self.session.body_saving.store() else {
+        let storage = self.session.body_saving.storage();
+        if !storage.is_available() {
             return;
-        };
-        let directory = PathBuf::new();
-        let response = |exchange: &Exchange| {
-            SaveBody::new(
-                exchange,
-                BodySide::Response,
-                SaveFormat::AsReceived,
-                directory.clone(),
-            )
-        };
-        let Some(target) = response(record) else {
-            return;
-        };
-        let candidates: Vec<SaveBody> =
-            self.session.records().iter().filter_map(response).collect();
-        match store.plan_ranges_in_background(target, candidates) {
-            Ok(receiver) => {
+        }
+        let candidates = self.session.records().iter();
+        match storage.plan_ranges(record, candidates) {
+            Ok(Some(receiver)) => {
                 self.session.body_saving.merge.planning = Some(BackgroundTask::track(receiver));
             }
+            Ok(None) => {}
             Err(error) => self.report_error(SessionError::RangeMerge(RangeMergeError::Io(error))),
         }
     }

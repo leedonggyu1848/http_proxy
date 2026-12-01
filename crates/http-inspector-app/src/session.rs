@@ -5,11 +5,11 @@ use std::sync::Arc;
 
 use http_inspector_analysis::filter::RecordList;
 use http_inspector_analysis::pipeline::AnalysisPipeline;
-use http_inspector_core::recording::BodyStore;
 use http_inspector_exchange::{BodySource, Exchange, RecordId};
 
 use crate::Wake;
 use crate::capture::Capture;
+use crate::storage::Storage;
 
 /// Records a session keeps before the oldest is evicted for each new one.
 pub const MAX_RECORDS: usize = 2_000;
@@ -72,10 +72,10 @@ impl Session {
         events
     }
 
-    /// Starts the proxy on the typed port, storing bodies in `store`.
-    pub fn start_proxy(&mut self, store: Option<&BodyStore>) {
+    /// Starts the proxy on the typed port, storing bodies in `storage`.
+    pub fn start_proxy(&mut self, storage: &Storage) {
         let wake = Arc::clone(&self.wake);
-        self.capture.start(store, move || wake());
+        self.capture.start(storage, move || wake());
     }
 
     pub fn stop_proxy(&mut self) {

@@ -1,14 +1,11 @@
-use std::sync::Arc;
-
 use eframe::egui;
 use http_inspector_analysis::filter::{RecordFilter, RecordList};
 use http_inspector_analysis::pipeline::AnalysisPipeline;
 use http_inspector_analysis::url_map::RequestScope;
 use http_inspector_app::replay::ReplayError;
 use http_inspector_content::format::ViewMode;
-use http_inspector_core::recording::PreviewBodies;
 use http_inspector_exchange::ProcessIdentity;
-use http_inspector_exchange::{BodySource, Exchange, RecordId};
+use http_inspector_exchange::{Exchange, RecordId};
 
 use crate::ui::detail::detail_tabs::DetailTab;
 use crate::ui::detail::{detail_view::DetailWidgets, search::RequestSearch};
@@ -60,10 +57,7 @@ pub(crate) struct SessionState {
 impl SessionState {
     pub(super) fn new(wake: Wake) -> Self {
         let body_saving = BodySaving::open();
-        let bodies: Arc<dyn BodySource> = match body_saving.store() {
-            Some(store) => Arc::new(store.clone()),
-            None => Arc::new(PreviewBodies),
-        };
+        let bodies = body_saving.storage().body_source();
         Self {
             service: Session::open(bodies, wake),
             body_saving,

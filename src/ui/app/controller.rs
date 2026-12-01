@@ -267,7 +267,7 @@ impl InspectorApp {
         self.session.error = None;
         self.session
             .service
-            .start_proxy(self.session.body_saving.store());
+            .start_proxy(self.session.body_saving.storage());
     }
 
     pub(crate) fn stop_proxy(&mut self) {
@@ -293,7 +293,7 @@ impl InspectorApp {
             return;
         };
         let records: Vec<Exchange> = self.session.records().iter().cloned().collect();
-        let store = self.session.body_saving.store().cloned();
+        let store = self.session.body_saving.storage().clone();
         self.dialogs.hls.open(record, records, store, context);
     }
 
@@ -307,11 +307,11 @@ impl InspectorApp {
             }
             HlsAction::Download => match self.dialogs.save.directory() {
                 Ok(directory) => {
-                    let store = self.session.body_saving.store().cloned();
+                    let store = self.session.body_saving.storage().clone();
                     let proxy_addr = self.session.capture().proxy_addr();
                     self.dialogs
                         .hls
-                        .start_download(directory, store, proxy_addr, context);
+                        .start_download(directory, &store, proxy_addr, context);
                 }
                 Err(error) => {
                     self.report_error(SessionError::HlsDownload(HlsSessionError::Directory(error)));

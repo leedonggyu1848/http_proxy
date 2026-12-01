@@ -6,11 +6,11 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use eframe::egui::{self, Key, RichText};
+use http_inspector_app::storage::Storage;
 use http_inspector_core::hls::{
-    HlsDownloadConfig, HlsDownloadHandle, HlsDownloadOutcome, HlsDownloadProgress, HlsInspectError,
-    HlsSessionPlan, HlsVariantEntry, SegmentStatus, inspect_hls_session, start_hls_download,
+    HlsDownloadHandle, HlsDownloadOutcome, HlsDownloadProgress, HlsInspectError, HlsSessionPlan,
+    HlsVariantEntry, SegmentStatus,
 };
-use http_inspector_core::recording::BodyStore;
 use http_inspector_exchange::{Exchange, RecordId};
 
 use super::background_task::{BackgroundTask, TaskPoll};
@@ -96,7 +96,7 @@ impl HlsDialog {
         &mut self,
         playlist_record: Exchange,
         records: Vec<Exchange>,
-        body_store: Option<BodyStore>,
+        storage: Storage,
         context: &egui::Context,
     ) {
         let same_record = self.source_record_id == Some(playlist_record.id());
@@ -112,11 +112,7 @@ impl HlsDialog {
             self.last_result = None;
         }
         let task = BackgroundTask::start("hls-inspect", context, move || {
-            Ok(inspect_hls_session(
-                &playlist_record,
-                &records,
-                body_store.as_ref(),
-            ))
+            Ok(storage.inspect_hls(&playlist_record, &records))
         });
         self.inspecting = Some(task);
         if let Some(index) = previous_variant {
@@ -153,7 +149,7 @@ impl HlsDialog {
     pub(crate) fn start_download(
         &mut self,
         output_directory: PathBuf,
-        body_store: Option<BodyStore>,
+        storage: &Storage,
         proxy_addr: Option<SocketAddr>,
         context: &egui::Context,
     ) {
@@ -167,10 +163,10 @@ impl HlsDialog {
         else {
             return;
         };
-        let config = HlsDownloadConfig::new(media_plan, output_directory, body_store)
-            .with_proxy_addr(proxy_addr);
         let wake_ctx = context.clone();
-        match start_hls_download(config, move || wake_ctx.request_repaint()) {
+        match storage.start_hls_download(media_plan, output_directory, proxy_addr, move || {
+            wake_ctx.request_repaint();
+        }) {
             Ok(handle) => {
                 let progress = handle.progress();
                 self.last_result = None;

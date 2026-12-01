@@ -7,8 +7,8 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use eframe::egui;
-use http_inspector_core::recording::{
-    BodyLayout, BodyStore, BulkSave, BulkSummary, SaveBody, SaveFormat,
+use http_inspector_app::storage::{
+    BodyLayout, BulkSave, BulkSummary, SaveBody, SaveFormat, Storage,
 };
 use http_inspector_exchange::{BodySide, Exchange};
 use http_inspector_file::save::{BODIES_FOLDER_PREFIX, new_folder_path};
@@ -238,13 +238,13 @@ impl BulkControls {
 
     fn start(
         &mut self,
-        store: &BodyStore,
+        storage: &Storage,
         bodies: Vec<SaveBody>,
         layout: BodyLayout,
         folder: PathBuf,
     ) {
         self.result = None;
-        match store.save_all(bodies, layout, folder) {
+        match storage.save_all(bodies, layout, folder) {
             Ok(running) => self.running = Some(running),
             Err(error) => {
                 self.result = Some(BulkResult::Failed(BulkFailure::Io(error.to_string())));
@@ -315,7 +315,7 @@ fn confirm_buttons(ui: &mut egui::Ui, lang: Language) -> Option<bool> {
 pub(super) fn bodies_to_save(
     records: &[&Exchange],
     choice: BulkChoice,
-    store: &BodyStore,
+    storage: &Storage,
     folder: &Path,
 ) -> Vec<SaveBody> {
     records
@@ -328,7 +328,7 @@ pub(super) fn bodies_to_save(
                 .map(move |&side| (*record, side))
         })
         .filter(|(record, side)| {
-            store
+            storage
                 .body(record.id(), *side)
                 .is_none_or(|stored| stored.stored_bytes() > 0 || !stored.is_complete())
         })
@@ -365,11 +365,12 @@ impl InspectorApp {
                 return;
             }
         };
-        let Some(store) = self.session.body_saving.store().cloned() else {
+        let storage = self.session.body_saving.storage().clone();
+        if !storage.is_available() {
             self.session.body_saving.bulk.result =
                 Some(BulkResult::Failed(BulkFailure::Unavailable));
             return;
-        };
+        }
         let records: Vec<&Exchange> = match choice.scope {
             BulkScope::All => self.session.records().iter().collect(),
             BulkScope::Filtered => self.filtered_records(),
@@ -381,11 +382,11 @@ impl InspectorApp {
                 .collect(),
         };
         let folder = new_folder_path(&directory, BODIES_FOLDER_PREFIX);
-        let bodies = bodies_to_save(&records, choice, &store, &folder);
+        let bodies = bodies_to_save(&records, choice, &storage, &folder);
         self.session
             .body_saving
             .bulk
-            .start(&store, bodies, choice.layout, folder);
+            .start(&storage, bodies, choice.layout, folder);
     }
 }
 
