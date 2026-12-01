@@ -315,11 +315,9 @@ impl InspectorApp {
         let lang = self.language();
         let running = self.session.capture().is_running();
         let width = toggle_width(ui, lang);
-        let button = controls::primary(ui, toggle_label(running, lang));
-        if ui
-            .add_sized([width, Layout::TOOLBAR_BUTTON_HEIGHT], button)
-            .clicked()
-        {
+        let button = controls::primary(ui, toggle_label(running, lang))
+            .min_size(egui::vec2(width, Layout::TOOLBAR_BUTTON_HEIGHT));
+        if ui.add(button).clicked() {
             actions.push(toggle_action(running));
         }
     }
@@ -490,9 +488,24 @@ const fn toggle_action(running: bool) -> AppAction {
 }
 
 /// Width of the toggle: the wider of its two labels.
-fn toggle_width(ui: &egui::Ui, lang: Language) -> f32 {
-    controls::button_width(ui, toggle_label(false, lang))
-        .max(controls::button_width(ui, toggle_label(true, lang)))
+fn toggle_width(ui: &mut egui::Ui, lang: Language) -> f32 {
+    // Laying out the real buttons off screen is the only way to get the
+    // width egui gives them, padding and frame included.
+    let buttons = [false, true].map(|running| controls::primary(ui, toggle_label(running, lang)));
+    let mut probe = ui.new_child(
+        egui::UiBuilder::new()
+            .id_salt("toggle-width-probe")
+            .max_rect(egui::Rect::from_min_size(
+                ui.max_rect().min,
+                egui::vec2(f32::INFINITY, Layout::TOOLBAR_BUTTON_HEIGHT),
+            ))
+            .invisible(),
+    );
+    let width = buttons
+        .into_iter()
+        .map(|button| probe.add(button).rect.width())
+        .fold(0.0, f32::max);
+    width.ceil()
 }
 
 /// Copy actions for the running proxy at `address`.

@@ -35,3 +35,31 @@ fn menu_rows_fill_the_menu_width() -> Result<(), &'static str> {
     assert!((available - row).abs() < 0.5, "row {row} of {available}");
     Ok(())
 }
+
+#[test]
+fn toggle_button_has_the_same_width_in_both_states() {
+    let ctx = egui::Context::default();
+    for lang in [Language::English, Language::Korean] {
+        let mut widths = Vec::new();
+        // The first frame lays text out before the fonts exist.
+        for _ in 0..3 {
+            widths.clear();
+            let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+                let width = super::toggle_width(ui, lang);
+                for running in [false, true] {
+                    let button =
+                        crate::workbench::controls::primary(ui, toggle_label(running, lang))
+                            .min_size(egui::vec2(width, 0.0));
+                    widths.push(ui.add(button).rect.width());
+                }
+                widths.push(width);
+            });
+            output.textures_delta.clear();
+        }
+        let first = widths.first().copied().unwrap_or_default();
+        assert!(
+            widths.iter().all(|w| (w - first).abs() < 0.01),
+            "{lang:?}: {widths:?}"
+        );
+    }
+}
