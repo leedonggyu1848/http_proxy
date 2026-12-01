@@ -1,0 +1,410 @@
+//! URL Map panel: Tree view (host -> path hierarchy) and Relationship Graph view.
+
+mod detail_pane;
+mod endpoint_view;
+mod graph_pane;
+mod header_controls;
+mod legend_pane;
+mod tree_pane;
+
+pub(crate) use detail_pane::RecordMatchCache;
+
+use crate::i18n::Language;
+use crate::style::theme::Palette;
+use crate::style::tokens::{Layout, Space, StrokeWidth};
+
+use crate::workbench::{chrome, controls};
+use std::collections::{HashMap, HashSet};
+
+use eframe::egui;
+use http_inspector_app::analysis::endpoint_schema::EndpointSchemas;
+use http_inspector_app::analysis::filter::RecordList;
+use http_inspector_app::analysis::url_map::{
+    ContentTypeFilter, DEFAULT_MAX_GRAPH_DOMAINS, EdgeKind, ForceLayout, PartyFilter, RequestScope,
+    SortDirection, StatusFilter, TreeFilter, TreeSortField, UrlMap, ViewNode, ViewNodeKey,
+    VisibleRow, build_view_roots, find_view_node, flatten_visible,
+};
+use http_inspector_app::exchange::{Exchange, RecordId};
+pub(super) use http_inspector_app::storage::MapExportFormat;
+
+/// Active sub-view inside the Map tab.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub(super) enum MapSubView {
+    /// Host -> path segment tree with inline metrics and right detail pane.
+    #[default]
+    Tree,
+    /// Force-directed domain relationship graph (`Referer`, `Origin`, `Redirect`).
+    Graph,
+}
+
+/// Actions emitted by [`MapPanel`] for [`crate::InspectorApp`] to handle.
+#[derive(Clone, Debug)]
+pub(super) enum MapAction {
+    /// Filter the Requests view to a node's subtree or one endpoint and switch to it.
+    ShowInRequests(RequestScope),
+    /// Select a specific retained exchange and switch to the Requests view.
+    SelectRequest(RecordId),
+    /// Save an exported representation into the configured `Save directory`.
+    Export(MapExportFormat),
+    /// Copy an exported representation to the clipboard.
+    Copy(MapExportFormat),
+    /// Clear captured records and the URL map.
+    ClearAll,
+}
+
+/// Edge visibility flags for the relationship graph.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) struct EdgeVisibility {
+    pub(super) referer: bool,
+    pub(super) origin: bool,
+    pub(super) redirect: bool,
+}
+
+impl Default for EdgeVisibility {
+    fn default() -> Self {
+        Self {
+            referer: true,
+            origin: true,
+            redirect: true,
+        }
+    }
+}
+
+impl EdgeVisibility {
+    pub(super) const fn allows(self, kind: EdgeKind) -> bool {
+        match kind {
+            EdgeKind::Referer => self.referer,
+            EdgeKind::Origin => self.origin,
+            EdgeKind::Redirect => self.redirect,
+        }
+    }
+}
+
+/// UI state and cached view projection for the URL Map tab.
+pub(super) struct MapPanel {
+    pub(super) sub_view: MapSubView,
+    pub(super) filter: TreeFilter,
+    pub(super) sort: TreeSortField,
+    pub(super) direction: SortDirection,
+    pub(super) selected: Option<ViewNodeKey>,
+    expanded_overrides: HashMap<ViewNodeKey, bool>,
+    cached_roots: Vec<ViewNode>,
+    cached_rows: Vec<VisibleRow>,
+    cached_version: u64,
+    cached_filter: TreeFilter,
+    cached_sort: TreeSortField,
+    cached_direction: SortDirection,
+    rows_dirty: bool,
+    keyboard_scroll_to: Option<usize>,
+    page_rows: usize,
+    layout: ForceLayout,
+    edge_visibility: EdgeVisibility,
+    dragged_node: Option<usize>,
+    pub(super) legend_open: bool,
+    pub(super) legend_width: f32,
+    detail_match_cache: RecordMatchCache,
+    endpoint_cache: endpoint_view::EndpointCache,
+}
+
+impl Default for MapPanel {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl MapPanel {
+    pub(super) fn new() -> Self {
+        Self {
+            sub_view: MapSubView::Tree,
+            filter: TreeFilter::default(),
+            sort: TreeSortField::Name,
+            direction: SortDirection::Asc,
+            selected: None,
+            expanded_overrides: HashMap::new(),
+            cached_roots: Vec::new(),
+            cached_rows: Vec::new(),
+            cached_version: u64::MAX,
+            cached_filter: TreeFilter::default(),
+            cached_sort: TreeSortField::Name,
+            cached_direction: SortDirection::Asc,
+            rows_dirty: true,
+            keyboard_scroll_to: None,
+            page_rows: 10,
+            layout: ForceLayout::new(DEFAULT_MAX_GRAPH_DOMAINS),
+            edge_visibility: EdgeVisibility::default(),
+            dragged_node: None,
+            legend_open: false,
+            legend_width: Layout::GRAPH_LEGEND_DEFAULT_WIDTH,
+            detail_match_cache: RecordMatchCache::default(),
+            endpoint_cache: endpoint_view::EndpointCache::default(),
+        }
+    }
+
+    /// Resets transient selection, caches, and graph state after `Clear`.
+    pub(super) fn clear(&mut self) {
+        self.selected = None;
+        self.expanded_overrides.clear();
+        self.cached_roots.clear();
+        self.cached_rows.clear();
+        self.cached_version = u64::MAX;
+        self.rows_dirty = true;
+        self.detail_match_cache.clear();
+        self.endpoint_cache.clear();
+        self.keyboard_scroll_to = None;
+        self.dragged_node = None;
+        self.layout = ForceLayout::new(self.layout.max_domains());
+    }
+
+    /// Returns the currently configured top-N domain limit for graph exports.
+    pub(super) const fn max_graph_domains(&self) -> usize {
+        self.layout.max_domains()
+    }
+
+    /// Reports whether ID folding is currently active.
+    pub(super) const fn fold_ids(&self) -> bool {
+        self.filter.fold_ids
+    }
+
+    /// Rebuilds the cached projected tree and flattened rows only when inputs changed.
+    pub(super) fn ensure_projection(&mut self, map: &UrlMap) {
+        let needs_rebuild = self.cached_version != map.version()
+            || self.cached_filter != self.filter
+            || self.cached_sort != self.sort
+            || self.cached_direction != self.direction;
+
+        if needs_rebuild {
+            self.cached_roots = build_view_roots(map, &self.filter, self.sort, self.direction);
+            self.cached_version = map.version();
+            self.cached_filter = self.filter.clone();
+            self.cached_sort = self.sort;
+            self.cached_direction = self.direction;
+            self.rows_dirty = true;
+        }
+
+        if self.rows_dirty {
+            let overrides = &self.expanded_overrides;
+            self.cached_rows = flatten_visible(&self.cached_roots, &|key, depth| {
+                overrides.get(key).copied().unwrap_or(depth == 0)
+            });
+            self.rows_dirty = false;
+        }
+    }
+
+    /// The pane header of the tree pane, or of the whole graph: the Tree
+    /// and Graph tabs on the left and the pane's actions on the right (D22).
+    pub(super) fn header(
+        &mut self,
+        ui: &mut egui::Ui,
+        map: &UrlMap,
+        save_busy: bool,
+        lang: Language,
+    ) -> Option<MapAction> {
+        chrome::pane_header(ui, "map-header", |ui| {
+            self.sub_view_tabs(ui, lang);
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                controls::ghost_style(ui);
+                let clear = ui
+                    .add(controls::ghost(
+                        lang.shared().clear,
+                        Layout::PANE_BUTTON_HEIGHT,
+                    ))
+                    .on_hover_text(lang.map().tooltips.clear_hint)
+                    .clicked()
+                    .then_some(MapAction::ClearAll);
+                let action = Self::export_menu(ui, map, save_busy, lang).or(clear);
+                if self.sub_view == MapSubView::Graph {
+                    self.graph_actions(ui, lang);
+                }
+                action
+            })
+            .inner
+        })
+    }
+
+    /// The host filter, filter menus, sort, and expansion of the tree, in
+    /// one pane row under the header. Wraps when the pane is narrow.
+    pub(super) fn tree_filters(&mut self, ui: &mut egui::Ui, lang: Language) {
+        egui::Frame::new()
+            .inner_margin(Layout::PANE_ROW_MARGIN)
+            .show(ui, |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    controls::ghost_style(ui);
+                    ui.spacing_mut().item_spacing = egui::vec2(Space::XS, Space::XS);
+                    self.tree_controls(ui, lang);
+                });
+            });
+        ui.painter().hline(
+            ui.max_rect().x_range(),
+            ui.cursor().top() - StrokeWidth::STRUCTURAL / 2.0,
+            egui::Stroke::new(StrokeWidth::STRUCTURAL, Palette::of(ui).borders.subtle),
+        );
+    }
+
+    /// Renders the left tree pane (used when `sub_view == MapSubView::Tree`).
+    pub(super) fn show_tree_pane(
+        &mut self,
+        ui: &mut egui::Ui,
+        map: &UrlMap,
+        shortcuts_allowed: bool,
+        lang: Language,
+    ) {
+        self.ensure_projection(map);
+        tree_pane::show(self, ui, map, shortcuts_allowed, lang);
+    }
+
+    /// Renders the right detail pane for the selected tree node.
+    pub(super) fn show_detail_pane(
+        &mut self,
+        ui: &mut egui::Ui,
+        map: &UrlMap,
+        records: &RecordList<Exchange>,
+        schemas: &EndpointSchemas,
+        lang: Language,
+    ) -> Option<MapAction> {
+        self.ensure_projection(map);
+        let selected_node = self
+            .selected
+            .as_ref()
+            .and_then(|key| find_view_node(&self.cached_roots, key));
+        let endpoints = detail_pane::Endpoints {
+            merged: selected_node.map_or(&[], |node| self.endpoint_cache.sync(node, schemas)),
+            skipped: schemas.skipped_requests(),
+        };
+        detail_pane::show(
+            ui,
+            selected_node,
+            records,
+            &mut self.detail_match_cache,
+            &endpoints,
+            lang,
+        )
+    }
+
+    /// Renders the interactive domain relationship graph.
+    pub(super) fn show_graph_pane(&mut self, ui: &mut egui::Ui, map: &UrlMap, lang: Language) {
+        let selected_host = self
+            .selected
+            .as_ref()
+            .map(|key| key.origin.host().to_owned());
+        let view = graph_pane::GraphView {
+            graph: map.graph(),
+            visibility: self.edge_visibility,
+            selected_host: selected_host.as_deref(),
+            lang,
+        };
+        if let Some(host) = graph_pane::show(ui, &view, &mut self.layout, &mut self.dragged_node) {
+            self.jump_to_host(map, &host);
+        }
+    }
+
+    /// Renders the docked relationship graph legend panel.
+    pub(super) fn show_graph_legend(ui: &mut egui::Ui, lang: Language) {
+        legend_pane::show(ui, lang);
+    }
+
+    #[cfg(test)]
+    pub(super) fn graph_node_coords(&self) -> Vec<(String, f32, f32)> {
+        self.layout
+            .nodes()
+            .iter()
+            .map(|node| (node.host.clone(), node.x, node.y))
+            .collect()
+    }
+
+    #[cfg(test)]
+    pub(super) const fn edge_visibility(&self) -> EdgeVisibility {
+        self.edge_visibility
+    }
+
+    #[cfg(test)]
+    pub(super) const fn set_edge_visibility(&mut self, visibility: EdgeVisibility) {
+        self.edge_visibility = visibility;
+    }
+
+    #[cfg(test)]
+    pub(super) const fn dragged_node(&self) -> Option<usize> {
+        self.dragged_node
+    }
+
+    #[cfg(test)]
+    pub(super) const fn set_dragged_node(&mut self, node: Option<usize>) {
+        self.dragged_node = node;
+    }
+
+    /// Domains and edges the graph shows, and whether the domain limit hid
+    /// some, for the status bar.
+    pub(super) fn graph_summary(&self, lang: Language) -> (String, bool) {
+        graph_pane::summary_text(&self.layout, self.edge_visibility, lang)
+    }
+
+    /// Jumps from the relationship graph to the first origin matching `host` in Tree view.
+    ///
+    /// Keeps active tree filters when a matching origin is already visible in the
+    /// projected tree. If `host` exists in `map` but is hidden by the active tree
+    /// filters, first clears only `host_query` to preserve matching status,
+    /// content-type, and party filters; if still hidden, clears the remaining
+    /// blocking filters. If `host` is absent from `map`, leaves active filters
+    /// unchanged.
+    pub(super) fn jump_to_host(&mut self, map: &UrlMap, host: &str) {
+        self.sub_view = MapSubView::Tree;
+        self.ensure_projection(map);
+
+        let mut target_key = self.first_root_for_host(host);
+        if target_key.is_none() && map.origins().keys().any(|origin| origin.host() == host) {
+            if !self.filter.host_query.is_empty() {
+                self.filter.host_query.clear();
+                self.ensure_projection(map);
+                target_key = self.first_root_for_host(host);
+            }
+
+            if target_key.is_none() {
+                self.filter.status = StatusFilter::All;
+                self.filter.content_type = ContentTypeFilter::All;
+                self.filter.party = PartyFilter::All;
+                self.ensure_projection(map);
+                target_key = self.first_root_for_host(host);
+            }
+        }
+
+        if let Some(key) = target_key {
+            let _ = self.expanded_overrides.insert(key.clone(), true);
+            self.selected = Some(key.clone());
+            self.rows_dirty = true;
+            self.ensure_projection(map);
+            self.keyboard_scroll_to = self.cached_rows.iter().position(|row| row.key == key);
+        }
+    }
+
+    fn first_root_for_host(&self, host: &str) -> Option<ViewNodeKey> {
+        self.cached_roots
+            .iter()
+            .find(|root| root.key.origin.host() == host)
+            .map(|root| root.key.clone())
+    }
+
+    pub(super) fn set_expanded(&mut self, key: ViewNodeKey, expanded: bool) {
+        let _ = self.expanded_overrides.insert(key, expanded);
+        self.rows_dirty = true;
+    }
+
+    fn set_all_expanded(&mut self, expanded: bool) {
+        let mut keys = HashSet::new();
+        collect_branch_keys(&self.cached_roots, &mut keys);
+        for key in keys {
+            let _ = self.expanded_overrides.insert(key, expanded);
+        }
+        self.rows_dirty = true;
+    }
+}
+
+fn collect_branch_keys(nodes: &[ViewNode], out: &mut HashSet<ViewNodeKey>) {
+    for node in nodes {
+        if !node.children.is_empty() {
+            let _ = out.insert(node.key.clone());
+            collect_branch_keys(&node.children, out);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

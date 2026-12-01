@@ -2017,14 +2017,32 @@ dependencies = [
 ]
 
 [[package]]
+name = "http-inspector-ui"
+version = "0.1.0"
+dependencies = [
+ "eframe",
+ "egui_extras",
+ "flate2",
+ "http",
+ "http-inspector-app",
+ "rodio",
+ "serde_json",
+ "skrifa",
+ "tempfile",
+ "thiserror 2.0.21",
+ "time",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
+]
+
+[[package]]
 name = "http-proxy"
 version = "0.1.0"
 dependencies = [
  "aho-corasick",
  "bytes",
  "criterion",
- "eframe",
- "egui_extras",
  "flate2",
  "http",
  "http-body",
@@ -2036,21 +2054,17 @@ dependencies = [
  "http-inspector-core",
  "http-inspector-exchange",
  "http-inspector-interop",
+ "http-inspector-ui",
  "hyper",
  "hyper-util",
  "rcgen",
- "rodio",
  "rustls",
  "serde_json",
  "sha2",
- "skrifa",
  "tempfile",
- "thiserror 2.0.21",
  "time",
  "tokio",
  "tokio-rustls",
- "tracing",
- "tracing-subscriber",
 ]
 
 [[package]]

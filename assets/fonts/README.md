@@ -1,6 +1,6 @@
 # 내장 폰트
 
-`NotoSansKR-Regular-subset.otf`는 앱이 OS와 폰트 설치 여부와 관계없이 한글을 표시하도록 바이너리에 `include_bytes!`로 넣는 폰트다. `src/ui/fonts.rs`가 egui 기본 폰트 뒤, 시스템 CJK 폰트 앞에 등록한다.
+`NotoSansKR-Regular-subset.otf`는 앱이 OS와 폰트 설치 여부와 관계없이 한글을 표시하도록 바이너리에 `include_bytes!`로 넣는 폰트다. `crates/http-inspector-ui/src/fonts.rs`가 egui 기본 폰트 뒤, 시스템 CJK 폰트 앞에 등록한다.
 
 ## 원본
 
