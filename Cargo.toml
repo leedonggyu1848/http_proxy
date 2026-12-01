@@ -45,6 +45,7 @@ http-inspector-encoding = { path = "crates/http-inspector-encoding" }
 http-inspector-exchange = { path = "crates/http-inspector-exchange" }
 http-inspector-file = { path = "crates/http-inspector-file" }
 http-inspector-hls = { path = "crates/http-inspector-hls" }
+http-inspector-host = { path = "crates/http-inspector-host" }
 http-inspector-interop = { path = "crates/http-inspector-interop" }
 http-inspector-settings = { path = "crates/http-inspector-settings" }
 http-inspector-store = { path = "crates/http-inspector-store" }
@@ -167,6 +168,7 @@ http-inspector-analysis.workspace = true
 http-inspector-content.workspace = true
 http-inspector-core.workspace = true
 http-inspector-hls.workspace = true
+http-inspector-host.workspace = true
 http-inspector-trust.workspace = true
 http-inspector-app = { workspace = true, features = ["test-support"] }
 http-inspector-exchange = { workspace = true, features = ["test-support"] }

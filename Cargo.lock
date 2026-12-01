@@ -1894,6 +1894,7 @@ dependencies = [
  "http-inspector-exchange",
  "http-inspector-file",
  "http-inspector-hls",
+ "http-inspector-host",
  "http-inspector-interop",
  "http-inspector-settings",
  "http-inspector-store",
@@ -1917,6 +1918,7 @@ dependencies = [
  "http-inspector-core",
  "http-inspector-exchange",
  "http-inspector-hls",
+ "http-inspector-host",
  "http-inspector-interop",
  "http-inspector-settings",
  "http-inspector-store",
@@ -1962,7 +1964,6 @@ dependencies = [
  "http-inspector-trust",
  "hyper",
  "hyper-util",
- "portable-pty",
  "rcgen",
  "rustix 1.1.6",
  "rustls",
@@ -1972,7 +1973,6 @@ dependencies = [
  "tokio",
  "tokio-rustls",
  "tracing",
- "vt100",
 ]
 
 [[package]]
@@ -2022,6 +2022,20 @@ dependencies = [
  "tokio",
  "tokio-rustls",
  "tracing",
+]
+
+[[package]]
+name = "http-inspector-host"
+version = "0.1.0"
+dependencies = [
+ "http-inspector-core",
+ "http-inspector-settings",
+ "http-inspector-trust",
+ "portable-pty",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "vt100",
 ]
 
 [[package]]
@@ -2124,6 +2138,7 @@ dependencies = [
  "http-inspector-core",
  "http-inspector-exchange",
  "http-inspector-hls",
+ "http-inspector-host",
  "http-inspector-interop",
  "http-inspector-store",
  "http-inspector-trust",

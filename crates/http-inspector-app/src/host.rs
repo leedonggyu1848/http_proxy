@@ -7,15 +7,15 @@ use std::io;
 use std::net::SocketAddr;
 use std::path::Path;
 
-use http_inspector_core::launcher::BrowserSession;
-use http_inspector_core::terminal::TerminalSession;
 use http_inspector_exchange::ProcessIdentity;
+use http_inspector_host::launcher::BrowserSession;
+use http_inspector_host::terminal::TerminalSession;
 
 use crate::Wake;
 
-pub use http_inspector_core::launcher::{Browser, BrowserEvent, BrowserLaunchError};
 pub use http_inspector_core::process::ProcessStatus;
-pub use http_inspector_core::terminal::{
+pub use http_inspector_host::launcher::{Browser, BrowserEvent, BrowserLaunchError};
+pub use http_inspector_host::terminal::{
     Cell, Color, Screen, ShellTarget, TerminalError, TerminalSize,
 };
 

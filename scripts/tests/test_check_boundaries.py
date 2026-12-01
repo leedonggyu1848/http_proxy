@@ -283,6 +283,32 @@ class TrustCrateManifestTests(TempRepo):
         self.assertEqual(sum("may not consume http-inspector-trust" in m for m in messages), 2)
 
 
+class HostCrateManifestTests(TempRepo):
+    manifest = AppCrateManifestTests.manifest
+    violations = AppCrateManifestTests.violations
+
+    def test_host_may_use_core_settings_and_trust_but_not_ui(self):
+        self.manifest(
+            "http-inspector-host",
+            deps=(
+                'http-inspector-core = { path = "c" }\n'
+                'http-inspector-settings = { path = "s" }\n'
+                'http-inspector-trust = { path = "t" }\n'
+            ),
+        )
+        for name in ("http-inspector-core", "http-inspector-settings", "http-inspector-trust"):
+            self.manifest(name)
+        self.assertEqual(self.violations(), [])
+        self.manifest("http-inspector-host", deps='egui = "0.37"\n')
+        self.assertTrue(any("egui" in m for m in self.violations()))
+
+    def test_host_source_may_not_use_write_handles(self):
+        self.assertIn("crates/http-inspector-host/src", cb.NO_WRITER_CRATE_SRCS)
+
+    def test_host_dev_deps_may_not_use_ui(self):
+        self.manifest("http-inspector-host", dev_deps='egui = "0.37"\n')
+        self.assertTrue(any("egui" in m for m in self.violations()))
+
 class UiCrateManifestTests(TempRepo):
     manifest = AppCrateManifestTests.manifest
     violations = AppCrateManifestTests.violations

@@ -9,10 +9,14 @@ use http_inspector_exchange::ProcessIdentity;
 )]
 mod linux;
 #[cfg(target_os = "linux")]
-pub(crate) use linux::{Lookup, register_browser};
+pub(crate) use linux::Lookup;
+#[cfg(target_os = "linux")]
+pub use linux::register_browser;
 
 #[cfg(not(target_os = "linux"))]
-pub(crate) use unsupported::{Lookup, register_browser};
+pub(crate) use unsupported::Lookup;
+#[cfg(not(target_os = "linux"))]
+pub use unsupported::register_browser;
 
 /// Whether a captured process is still running with the same PID and start time.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -66,9 +70,9 @@ mod unsupported {
         }
     }
 
-    pub(crate) struct BrowserRegistration;
+    pub struct BrowserRegistration;
 
-    pub(crate) const fn register_browser(
+    pub const fn register_browser(
         _pid: Option<u32>,
         _proxy: SocketAddr,
     ) -> Option<BrowserRegistration> {
