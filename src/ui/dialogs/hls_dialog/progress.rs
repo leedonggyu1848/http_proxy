@@ -1,7 +1,7 @@
 //! Download progress row and final outcome line.
 
 use eframe::egui::{self, RichText};
-use http_inspector_core::hls::{
+use http_inspector_app::hls::{
     HlsDownloadError, HlsDownloadOutcome, HlsDownloadPhase, HlsDownloadProgress,
 };
 use http_inspector_exchange::ByteSize;

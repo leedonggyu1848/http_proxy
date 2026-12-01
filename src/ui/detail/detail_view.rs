@@ -204,7 +204,7 @@ fn header_actions(
         }
     };
     let hls = |ui: &mut egui::Ui, actions: &mut Vec<AppAction>| {
-        if http_inspector_core::hls::is_hls_playlist_record(record)
+        if http_inspector_app::hls::is_hls_playlist_record(record)
             && ui
                 .add(controls::ghost(
                     lang.detail().hls_media,
@@ -232,7 +232,7 @@ fn header_actions_width(ui: &egui::Ui, record: &Exchange, lang: Language) -> f32
         .iter()
         .map(|label| controls::button_width(ui, label) + ui.spacing().item_spacing.x)
         .sum();
-    if http_inspector_core::hls::is_hls_playlist_record(record) {
+    if http_inspector_app::hls::is_hls_playlist_record(record) {
         width += controls::button_width(ui, lang.detail().hls_media) + ui.spacing().item_spacing.x;
     }
     width

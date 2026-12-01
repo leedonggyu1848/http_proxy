@@ -6,17 +6,18 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use eframe::egui::{self, Key, RichText};
-use http_inspector_app::storage::Storage;
-use http_inspector_core::hls::{
-    HlsDownloadHandle, HlsDownloadOutcome, HlsDownloadProgress, HlsInspectError, HlsSessionPlan,
+use http_inspector_app::hls::{
+    self, HlsDownload, HlsDownloadOutcome, HlsDownloadProgress, HlsInspectError, HlsSessionPlan,
     HlsVariantEntry, SegmentStatus,
 };
+use http_inspector_app::storage::Storage;
 use http_inspector_exchange::{Exchange, RecordId};
 
-use super::background_task::{BackgroundTask, TaskPoll};
+use super::background_task::TaskPoll;
 use crate::ui::i18n::{Language, domain};
 use crate::ui::style::theme::Palette;
 use crate::ui::style::tokens::{Layout, Space, TypeScale};
+use http_inspector_app::task::BackgroundTask;
 
 const POLL_INTERVAL: Duration = Duration::from_millis(100);
 
@@ -68,7 +69,7 @@ pub(crate) struct HlsDialog {
 
 struct ActiveDownload {
     variant_index: usize,
-    handle: HlsDownloadHandle,
+    handle: HlsDownload,
     progress: HlsDownloadProgress,
 }
 
@@ -111,9 +112,8 @@ impl HlsDialog {
         } else if !self.is_downloading() {
             self.last_result = None;
         }
-        let task = BackgroundTask::start("hls-inspect", context, move || {
-            Ok(storage.inspect_hls(&playlist_record, &records))
-        });
+        let wake = super::background_task::wake(context);
+        let task = hls::inspect(playlist_record, records, storage, &wake);
         self.inspecting = Some(task);
         if let Some(index) = previous_variant {
             self.selected_variant = index;
@@ -163,10 +163,8 @@ impl HlsDialog {
         else {
             return;
         };
-        let wake_ctx = context.clone();
-        match storage.start_hls_download(media_plan, output_directory, proxy_addr, move || {
-            wake_ctx.request_repaint();
-        }) {
+        let wake = super::background_task::wake(context);
+        match hls::start_download(media_plan, output_directory, proxy_addr, storage, wake) {
             Ok(handle) => {
                 let progress = handle.progress();
                 self.last_result = None;
