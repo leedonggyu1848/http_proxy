@@ -5,11 +5,17 @@ use crate::ui::app::{InspectorApp, Layout, MAX_RECORDS, MainView};
 use eframe::egui;
 use http_inspector_analysis::pipeline::AnalysisPipeline;
 use http_inspector_analysis::url_map::UrlMap;
-use http_inspector_core::interception::{ProxyConfig, ProxyHandle};
 use http_inspector_exchange::Exchange;
 use std::time::Duration;
-use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
-use tokio::net::{TcpListener, TcpStream};
+
+fn bulk_fixture(
+    count: usize,
+) -> Result<(Vec<Exchange>, http_inspector_analysis::url::OriginKey), Box<dyn std::error::Error>> {
+    use http_inspector_app::test_support::{FIXTURE_HOST, FIXTURE_PORT, bulk_exchanges};
+    let origin =
+        http_inspector_analysis::url::OriginKey::new("http", FIXTURE_HOST, Some(FIXTURE_PORT));
+    Ok((bulk_exchanges(count)?, origin))
+}
 
 fn seed_scale_workload(map: &mut UrlMap, count: usize) -> Duration {
     use http_inspector_analysis::url::{parse_origin_header, parse_url};
@@ -82,74 +88,12 @@ fn measure_frames(app: &mut InspectorApp, time: &mut f64, frames: usize) -> Vec<
     samples
 }
 
-async fn capture_bulk_exchanges(
-    count: usize,
-) -> Result<(Vec<Exchange>, http_inspector_analysis::url::OriginKey), Box<dyn std::error::Error>> {
-    let upstream = TcpListener::bind("127.0.0.1:0").await?;
-    let address = upstream.local_addr()?;
-    let server_task = tokio::spawn(async move {
-        let Ok((mut socket, _)) = upstream.accept().await else {
-            return;
-        };
-        let body = b"{\"ok\":true}";
-        let response = format!(
-            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: keep-alive\r\n\r\n",
-            body.len()
-        );
-        let mut head = Vec::with_capacity(512);
-        let mut byte = [0; 1];
-        for _ in 0..count {
-            head.clear();
-            while !head.ends_with(b"\r\n\r\n") {
-                if socket.read_exact(&mut byte).await.is_err() {
-                    return;
-                }
-                head.extend_from_slice(&byte);
-            }
-            if socket.write_all(response.as_bytes()).await.is_err()
-                || socket.write_all(body).await.is_err()
-            {
-                return;
-            }
-        }
-    });
-
-    let mut proxy = ProxyHandle::start(ProxyConfig::loopback(0))?;
-    let mut client = TcpStream::connect(proxy.local_addr()).await?;
-    let mut captured = Vec::with_capacity(count);
-    let mut resp_buf = Vec::with_capacity(256);
-    let mut byte = [0; 1];
-    for i in 0..count {
-        let req = format!(
-            "GET http://{address}/api/v1/users/{i}/orders?page={} HTTP/1.1\r\nHost: {address}\r\nConnection: keep-alive\r\n\r\n",
-            i % 10
-        );
-        client.write_all(req.as_bytes()).await?;
-        resp_buf.clear();
-        while !resp_buf.ends_with(b"\r\n\r\n") {
-            client.read_exact(&mut byte).await?;
-            resp_buf.extend_from_slice(&byte);
-        }
-        let mut body_sink = [0; 11];
-        client.read_exact(&mut body_sink).await?;
-        if let Some(record) = proxy.receive().await {
-            captured.push(record);
-        }
-    }
-    drop(client);
-    let _ = server_task.await;
-    proxy.stop()?;
-    let origin =
-        http_inspector_analysis::url::OriginKey::new("http", "127.0.0.1", Some(address.port()));
-    Ok((captured, origin))
-}
-
-#[tokio::test]
+#[test]
 #[ignore = "manual performance measurement; run in release mode with --ignored --nocapture"]
 #[allow(clippy::print_stderr, reason = "manual performance measurement output")]
-async fn measure_map_ui_frame_time_at_scale() -> Result<(), Box<dyn std::error::Error>> {
+fn measure_map_ui_frame_time_at_scale() -> Result<(), Box<dyn std::error::Error>> {
     let mut app = test_app(egui::Context::default());
-    let (exchanges, local_origin) = capture_bulk_exchanges(MAX_RECORDS).await?;
+    let (exchanges, local_origin) = bulk_fixture(MAX_RECORDS)?;
     let mut url_map = UrlMap::new();
     for record in exchanges {
         let _ = url_map.observe_exchange(&record);

@@ -1,68 +1,13 @@
 //! Keyboard shortcut and dialog focus tests, including body-tab copy.
 
 use super::support::{
-    assert_no_text_overlap, collect_text_shapes, press_key, read_head, run_app_frame, test_app,
+    assert_no_text_overlap, collect_text_shapes, json_body_exchanges, press_key, run_app_frame,
+    test_app,
 };
 use crate::ui::app::{DetailState, InspectorApp, Layout};
 use crate::ui::detail::detail_tabs::DetailTab;
 use eframe::egui;
 use http_inspector_content::format as body_format;
-use http_inspector_core::interception::{ProxyConfig, ProxyHandle};
-use http_inspector_exchange::Exchange;
-use std::time::Duration;
-use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
-use tokio::net::{TcpListener, TcpStream};
-use tokio::time::timeout;
-
-async fn capture_post_with_json_bodies() -> Result<Vec<Exchange>, Box<dyn std::error::Error>> {
-    let upstream = TcpListener::bind("127.0.0.1:0").await?;
-    let address = upstream.local_addr()?;
-    let mut proxy = ProxyHandle::start(ProxyConfig::loopback(0))?;
-    let mut captured = Vec::new();
-
-    // First exchange so ArrowUp can switch away from the second exchange.
-    let cases: [(&str, &str, &str, &str); 2] = [
-        (
-            "GET",
-            "/api/v2/health",
-            "",
-            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 15\r\nConnection: close\r\n\r\n{\"status\":\"ok\"}",
-        ),
-        (
-            "POST",
-            "/api/v2/messages",
-            "{\"sender\":\"alice\",\"text\":\"hello  world\"}",
-            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 39\r\nConnection: close\r\n\r\n{\"accepted\":true,\"reply\":\"saved  item\"}",
-        ),
-    ];
-
-    for (method, path, req_body, response) in cases {
-        let mut client = TcpStream::connect(proxy.local_addr()).await?;
-        let request = format!(
-            "{method} http://{address}{path} HTTP/1.1\r\nHost: {address}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{req_body}",
-            req_body.len()
-        );
-        client.write_all(request.as_bytes()).await?;
-        let (mut server, _) = upstream.accept().await?;
-        let record = proxy.receive().await.ok_or("missing captured exchange")?;
-        read_head(&mut server).await?;
-        if !req_body.is_empty() {
-            let mut body_buf = vec![0; req_body.len()];
-            server.read_exact(&mut body_buf).await?;
-        }
-        server.write_all(response.as_bytes()).await?;
-        drop(server);
-        let mut sink = Vec::new();
-        client.read_to_end(&mut sink).await?;
-        while record.outcome().is_in_flight() {
-            tokio::time::sleep(Duration::from_millis(1)).await;
-        }
-        captured.push(record);
-    }
-
-    proxy.stop()?;
-    Ok(captured)
-}
 
 fn find_galley(
     shapes: &[egui::epaint::ClippedShape],
@@ -245,10 +190,9 @@ fn dialogs_suspend_request_shortcuts_until_they_close() -> Result<(), Box<dyn st
     Ok(())
 }
 
-#[tokio::test]
-async fn body_tab_copy_and_focus_shortcuts_do_not_conflict()
--> Result<(), Box<dyn std::error::Error>> {
-    let exchanges = timeout(Duration::from_secs(5), capture_post_with_json_bodies()).await??;
+#[test]
+fn body_tab_copy_and_focus_shortcuts_do_not_conflict() -> Result<(), Box<dyn std::error::Error>> {
+    let exchanges = json_body_exchanges()?;
     let first_id = exchanges.first().ok_or("missing first exchange")?.id();
     let post_id = exchanges.get(1).ok_or("missing post exchange")?.id();
 
