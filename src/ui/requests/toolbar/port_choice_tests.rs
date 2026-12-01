@@ -1,15 +1,18 @@
 use super::start_error_text;
 use crate::ui::i18n::Language;
-use http_inspector_app::capture::{Capture, CaptureNotice};
+use http_inspector_app::capture::CaptureNotice;
+use http_inspector_app::session::Session;
 use std::io;
 
 #[test]
 fn explains_an_occupied_port() -> io::Result<()> {
     let occupied = std::net::TcpListener::bind("127.0.0.1:0")?;
-    let mut capture = Capture::detached();
-    capture.set_port_text(occupied.local_addr()?.port().to_string());
-    capture.start(None, || {});
-    let Some(CaptureNotice::Start { port, error }) = capture.notice() else {
+    let mut session = Session::detached(1);
+    session
+        .capture_mut()
+        .set_port_text(occupied.local_addr()?.port().to_string());
+    session.start_proxy(None);
+    let Some(CaptureNotice::Start { port, error }) = session.capture().notice() else {
         return Err(io::Error::other("binding an occupied port succeeded"));
     };
     let text = start_error_text(error, *port, Language::English);

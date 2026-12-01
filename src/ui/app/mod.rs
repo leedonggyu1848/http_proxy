@@ -18,9 +18,9 @@ use crate::ui::style::tokens::{Layout, Radius, Space, StrokeWidth};
 use crate::ui::terminal::TerminalPanel;
 
 use eframe::egui;
-use http_inspector_analysis::pipeline::AnalysisPipeline;
+use http_inspector_exchange::Exchange;
 
-pub(super) const MAX_RECORDS: usize = 2_000;
+pub(super) use http_inspector_app::session::MAX_RECORDS;
 pub fn main() -> eframe::Result {
     init_tracing();
     let options = eframe::NativeOptions {
@@ -34,7 +34,7 @@ pub fn main() -> eframe::Result {
         options,
         Box::new(|context| {
             fonts::configure_fonts(&context.egui_ctx);
-            Ok(Box::new(InspectorApp::new(context.egui_ctx.clone())))
+            Ok(Box::new(InspectorApp::new(&context.egui_ctx)))
         }),
     )
 }
@@ -58,27 +58,26 @@ pub(super) struct InspectorApp {
     pub(super) dialogs: Dialogs,
     pub(super) layout: LayoutState,
     pub(super) terminal: TerminalPanel,
+    /// Tests drive frames through the app's own context.
+    #[cfg(test)]
     context: egui::Context,
 }
 
 impl InspectorApp {
-    fn new(context: egui::Context) -> Self {
-        let layout = LayoutState::new(&context);
-        let session = SessionState::new();
-        let wake_context = context.clone();
-        let analysis = AnalysisPipeline::start(session.body_source(), move || {
-            wake_context.request_repaint();
-        });
+    fn new(context: &egui::Context) -> Self {
+        let layout = LayoutState::new(context);
+        let session = SessionState::new(crate::ui::dialogs::background_task::wake(context));
         let mut app = Self {
             session,
-            requests: RequestsState::new(&context),
+            requests: RequestsState::new(context),
             request_table: RequestTable::new(),
             detail: DetailState::default(),
-            map: MapState::new(analysis),
+            map: MapState::new(),
             dialogs: Dialogs::new(),
             layout,
             terminal: TerminalPanel::default(),
-            context,
+            #[cfg(test)]
+            context: context.clone(),
         };
         app.start_proxy();
         app
@@ -114,6 +113,11 @@ impl InspectorApp {
         let actions = self.view(ui, body_dialog_open, dialog_open);
         self.detail.widgets.finish_frame();
         self.dispatch(ui.ctx(), actions);
+    }
+
+    /// Retained records that pass the list's filters, in arrival order.
+    pub(crate) fn filtered_records(&self) -> Vec<&Exchange> {
+        self.requests.filtered_records(self.session.records())
     }
 
     pub(crate) const fn language(&self) -> crate::ui::i18n::Language {
@@ -180,12 +184,13 @@ impl InspectorApp {
         actions: &mut Vec<AppAction>,
     ) -> usize {
         let lang = self.language();
-        let rows = self.requests.filtered_records();
+        let rows = self.requests.filtered_records(self.session.records());
         let shown = rows.len();
         let requests = ListView {
             requests: &self.requests,
-            analysis: &self.map.analysis,
-            proxy: self.session.capture.proxy_addr(),
+            records: self.session.records(),
+            analysis: self.session.analysis(),
+            proxy: self.session.capture().proxy_addr(),
             saving_body: self.session.body_saving.is_busy(),
             lang,
         };
@@ -206,12 +211,7 @@ impl InspectorApp {
                         actions,
                     )
                     .or(self.requests.selected);
-                let record = selected.and_then(|id| {
-                    self.requests
-                        .records
-                        .iter()
-                        .find(|record| record.id() == id)
-                });
+                let record = selected.and_then(|id| self.session.service.record(id));
                 let detail = DetailView {
                     record,
                     search: self.requests.search.active_query().map(AsRef::as_ref),
@@ -278,22 +278,24 @@ impl InspectorApp {
             ),
             lang,
             |left_ui, right_ui| {
-                let header =
-                    self.map
-                        .panel
-                        .header(left_ui, self.map.analysis.url_map(), save_busy, lang);
+                let header = self.map.panel.header(
+                    left_ui,
+                    self.session.analysis().url_map(),
+                    save_busy,
+                    lang,
+                );
                 self.map.panel.tree_filters(left_ui, lang);
                 self.map.panel.show_tree_pane(
                     left_ui,
-                    self.map.analysis.url_map(),
+                    self.session.analysis().url_map(),
                     shortcuts_allowed,
                     lang,
                 );
                 let detail = self.map.panel.show_detail_pane(
                     right_ui,
-                    self.map.analysis.url_map(),
-                    &self.requests.records,
-                    self.map.analysis.endpoint_schemas(),
+                    self.session.analysis().url_map(),
+                    self.session.records(),
+                    self.session.analysis().endpoint_schemas(),
                     lang,
                 );
                 detail.or(header)
@@ -321,13 +323,15 @@ impl InspectorApp {
         main.shrink_clip_rect(rect);
         main.spacing_mut().item_spacing.y = 0.0;
         paint_pane_surfaces(&main, [rect, egui::Rect::NOTHING]);
-        let action = self
-            .map
-            .panel
-            .header(&mut main, self.map.analysis.url_map(), save_busy, lang);
+        let action = self.map.panel.header(
+            &mut main,
+            self.session.analysis().url_map(),
+            save_busy,
+            lang,
+        );
         let body_rect =
             egui::Rect::from_min_max(egui::pos2(rect.left(), main.cursor().top()), rect.max);
-        let url_map = self.map.analysis.url_map();
+        let url_map = self.session.analysis().url_map();
         if self.map.panel.legend_open && can_dock_graph_legend(body_rect.width()) {
             let mut legend_width = self.map.panel.legend_width;
             split_graph_legend(

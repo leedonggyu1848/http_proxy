@@ -186,8 +186,8 @@ fn dialogs_suspend_request_shortcuts_until_they_close() -> Result<(), Box<dyn st
     let second = ExchangeBuilder::http(Method::GET, "http://fixture.test/second")?.in_flight()?;
     let first_id = first.id();
     let second_id = second.id();
-    let _ = app.requests.record_added(first);
-    let _ = app.requests.record_added(second.clone());
+    let _ = app.session.service.push_record(first);
+    let _ = app.session.service.push_record(second.clone());
     app.requests.selected = Some(second_id);
     let size = Layout::WINDOW;
     let mut time = 0.0;
@@ -254,7 +254,7 @@ async fn body_tab_copy_and_focus_shortcuts_do_not_conflict()
 
     let mut app = test_app(egui::Context::default());
     for exchange in exchanges {
-        let _evicted = app.requests.records.push(exchange);
+        let _evicted = app.session.service.records_mut().push(exchange);
     }
     app.requests.selected = Some(post_id);
     app.detail.tab = DetailTab::Body;

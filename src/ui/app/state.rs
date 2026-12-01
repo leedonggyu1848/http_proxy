@@ -31,8 +31,9 @@ use crate::ui::style::theme::ThemeSettings;
 
 use crate::ui::style::tokens::Layout;
 
-use super::MAX_RECORDS;
+use http_inspector_app::Wake;
 use http_inspector_app::capture::Capture;
+use http_inspector_app::session::Session;
 
 pub(crate) enum RangeMergeError {
     Directory(std::io::Error),
@@ -52,30 +53,43 @@ pub(crate) enum SessionError {
 }
 
 pub(crate) struct SessionState {
-    pub(crate) capture: Capture,
+    pub(crate) service: Session,
     pub(crate) body_saving: BodySaving,
     pub(crate) error: Option<SessionError>,
 }
 
 impl SessionState {
-    pub(super) fn new() -> Self {
+    pub(super) fn new(wake: Wake) -> Self {
+        let body_saving = BodySaving::open();
+        let bodies: Arc<dyn BodySource> = match body_saving.store() {
+            Some(store) => Arc::new(store.clone()),
+            None => Arc::new(PreviewBodies),
+        };
         Self {
-            capture: Capture::from_environment(),
-            body_saving: BodySaving::open(),
+            service: Session::open(bodies, wake),
+            body_saving,
             error: None,
         }
     }
 
-    pub(super) fn body_source(&self) -> Arc<dyn BodySource> {
-        match self.body_saving.store() {
-            Some(store) => Arc::new(store.clone()),
-            None => Arc::new(PreviewBodies),
-        }
+    pub(crate) const fn capture(&self) -> &Capture {
+        self.service.capture()
+    }
+
+    pub(crate) const fn capture_mut(&mut self) -> &mut Capture {
+        self.service.capture_mut()
+    }
+
+    pub(crate) const fn records(&self) -> &RecordList<Exchange> {
+        self.service.records()
+    }
+
+    pub(crate) const fn analysis(&self) -> &AnalysisPipeline {
+        self.service.analysis()
     }
 }
 
 pub(crate) struct RequestsState {
-    pub(crate) records: RecordList<Exchange>,
     pub(crate) record_filter: RecordFilter,
     pub(crate) search: RequestSearch,
     pub(crate) selected: Option<RecordId>,
@@ -87,7 +101,6 @@ pub(crate) struct RequestsState {
 impl RequestsState {
     pub(super) fn new(context: &egui::Context) -> Self {
         Self {
-            records: RecordList::new(MAX_RECORDS),
             record_filter: RecordFilter::All,
             search: RequestSearch::new(context),
             selected: None,
@@ -97,31 +110,32 @@ impl RequestsState {
         }
     }
 
-    #[cfg(test)]
-    pub(super) fn record_added(&mut self, record: Exchange) -> Option<Exchange> {
-        http_inspector_app::capture::add_record(&mut self.records, &mut self.selected, record)
+    /// Clears the selection when the record it pointed at was evicted.
+    pub(super) fn records_evicted(&mut self, evicted: &[RecordId]) {
+        if self.selected.is_some_and(|id| evicted.contains(&id)) {
+            self.selected = None;
+        }
     }
 
-    pub(super) fn clear(&mut self, engine_dropped: u64) {
-        self.records.clear(engine_dropped);
+    pub(super) fn clear(&mut self) {
         self.selected = None;
         self.clear_map_filter();
         self.process_filter = None;
     }
 
-    pub(crate) fn update_filters(&mut self, context: &egui::Context) {
-        self.search.update(&self.records, context);
+    pub(crate) fn update_filters(
+        &mut self,
+        records: &RecordList<Exchange>,
+        context: &egui::Context,
+    ) {
+        self.search.update(records, context);
         if let Some(scope) = self.map_path_filter.as_ref() {
-            self.map_filter_cache.sync(scope, &self.records, false);
+            self.map_filter_cache.sync(scope, records, false);
         }
     }
 
-    pub(super) fn has_live_records(&self) -> bool {
-        self.records.iter().any(Exchange::is_live)
-    }
-
-    pub(super) fn show_map_scope(&mut self, scope: RequestScope) {
-        self.map_filter_cache.sync(&scope, &self.records, false);
+    pub(super) fn show_map_scope(&mut self, scope: RequestScope, records: &RecordList<Exchange>) {
+        self.map_filter_cache.sync(&scope, records, false);
         self.map_path_filter = Some(scope);
         self.selected = None;
     }
@@ -131,9 +145,12 @@ impl RequestsState {
         self.map_filter_cache.clear();
     }
 
-    pub(crate) fn filtered_records(&self) -> Vec<&Exchange> {
+    pub(crate) fn filtered_records<'a>(
+        &'a self,
+        records: &'a RecordList<Exchange>,
+    ) -> Vec<&'a Exchange> {
         let mut records = filter::visible_records(
-            &self.records,
+            records,
             self.record_filter,
             &self.search,
             self.map_path_filter.as_ref(),
@@ -209,20 +226,17 @@ impl DetailState {
 }
 
 pub(crate) struct MapState {
-    pub(crate) analysis: AnalysisPipeline,
     pub(super) panel: MapPanel,
 }
 
 impl MapState {
-    pub(super) fn new(analysis: AnalysisPipeline) -> Self {
+    pub(super) fn new() -> Self {
         Self {
-            analysis,
             panel: MapPanel::new(),
         }
     }
 
     pub(super) fn clear(&mut self) {
-        self.analysis.session_cleared();
         self.panel.clear();
     }
 }

@@ -4,13 +4,11 @@ use std::io;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 
-use http_inspector_analysis::filter::RecordList;
-use http_inspector_analysis::pipeline::AnalysisPipeline;
 use http_inspector_core::https::HttpsInspection;
 use http_inspector_core::interception::{EngineState, ProxyConfig, ProxyHandle};
 use http_inspector_core::recording::{BodyStore, FullLog};
 use http_inspector_core::settings;
-use http_inspector_exchange::{Exchange, RecordId};
+use http_inspector_exchange::Exchange;
 
 pub use http_inspector_core::interception::{StartError, StopError};
 pub use http_inspector_core::settings::port::{PortError, PortOrigin, PortSaveError, ProxyPort};
@@ -101,7 +99,11 @@ impl Capture {
     }
 
     /// Starts the proxy on the typed port, replacing any earlier notice.
-    pub fn start(&mut self, store: Option<&BodyStore>, notify: impl Fn() + Send + Sync + 'static) {
+    pub(crate) fn start(
+        &mut self,
+        store: Option<&BodyStore>,
+        notify: impl Fn() + Send + Sync + 'static,
+    ) {
         match self.start_handle(store, notify) {
             Ok(port) => {
                 self.notice = self
@@ -141,63 +143,41 @@ impl Capture {
         Ok(port)
     }
 
-    pub fn stop(&mut self, records: &mut RecordList<Exchange>) {
-        if let Some(proxy) = self.take_proxy(records)
-            && let Err(error) = proxy.stop()
-        {
+    /// Stops the proxy. Returns how many records its engine dropped, if it
+    /// was running.
+    pub(crate) fn stop(&mut self) -> Option<u64> {
+        let proxy = self.proxy.take()?;
+        let dropped = proxy.dropped_records();
+        if let Err(error) = proxy.stop() {
             self.notice = Some(CaptureNotice::Stop(error));
         }
+        Some(dropped)
     }
 
-    fn take_proxy(&mut self, records: &mut RecordList<Exchange>) -> Option<ProxyHandle> {
-        let proxy = self.proxy.take()?;
-        records.proxy_stopped(proxy.dropped_records());
-        Some(proxy)
-    }
-
-    pub fn release_failed(
-        &mut self,
-        records: &mut RecordList<Exchange>,
-        selected: &mut Option<RecordId>,
-        analysis: &mut AnalysisPipeline,
-    ) {
-        if let Some(EngineState::Failed { message }) = self.proxy.as_ref().map(ProxyHandle::state) {
-            self.release_after_failure(message, records, selected, analysis);
+    /// Why the running proxy's engine failed, if it did.
+    pub(crate) fn failure(&self) -> Option<String> {
+        match self.proxy.as_ref().map(ProxyHandle::state) {
+            Some(EngineState::Failed { message }) => Some(message),
+            _ => None,
         }
     }
 
-    fn release_after_failure(
-        &mut self,
-        message: String,
-        records: &mut RecordList<Exchange>,
-        selected: &mut Option<RecordId>,
-        analysis: &mut AnalysisPipeline,
-    ) {
-        self.receive(records, selected, analysis);
-        let stop_error = self
-            .take_proxy(records)
-            .and_then(|proxy| proxy.stop().err());
+    /// Releases a proxy whose engine failed with `message`. Returns how many
+    /// records its engine dropped, if it was running.
+    pub(crate) fn release_failed(&mut self, message: String) -> Option<u64> {
+        let proxy = self.proxy.take()?;
+        let dropped = proxy.dropped_records();
+        let stop_error = proxy.stop().err();
         self.notice = Some(CaptureNotice::Failed {
             message,
             stop_error,
         });
+        Some(dropped)
     }
 
-    pub fn receive(
-        &mut self,
-        records: &mut RecordList<Exchange>,
-        selected: &mut Option<RecordId>,
-        analysis: &mut AnalysisPipeline,
-    ) {
-        let Some(proxy) = self.proxy.as_mut() else {
-            return;
-        };
-        while let Some(record) = proxy.try_receive() {
-            analysis.record_added(&record);
-            if let Some(evicted) = add_record(records, selected, record) {
-                analysis.record_evicted(&evicted);
-            }
-        }
+    /// The next record the running proxy captured, if any is waiting.
+    pub(crate) fn try_receive(&mut self) -> Option<Exchange> {
+        self.proxy.as_mut()?.try_receive()
     }
 
     pub fn set_port_text(&mut self, text: String) {
@@ -316,22 +296,6 @@ impl Capture {
             notice: None,
         }
     }
-}
-
-/// Adds a record, clearing the selection when the record it displaced was selected.
-pub fn add_record(
-    records: &mut RecordList<Exchange>,
-    selected: &mut Option<RecordId>,
-    record: Exchange,
-) -> Option<Exchange> {
-    let evicted = records.push(record);
-    if evicted
-        .as_ref()
-        .is_some_and(|record| *selected == Some(record.id()))
-    {
-        *selected = None;
-    }
-    evicted
 }
 
 #[cfg(test)]

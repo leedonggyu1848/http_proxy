@@ -2,8 +2,7 @@
 //! painted-text collection, and captured sample exchanges.
 
 use crate::ui::app::{
-    AnalysisPipeline, DetailState, Dialogs, InspectorApp, LayoutState, MapState, RequestsState,
-    SessionState, fonts,
+    DetailState, Dialogs, InspectorApp, LayoutState, MapState, RequestsState, SessionState, fonts,
 };
 use crate::ui::dialogs::body_saving::BodySaving;
 use eframe::egui;
@@ -19,14 +18,14 @@ pub(super) fn test_app(context: egui::Context) -> InspectorApp {
     layout.language = crate::ui::i18n::LanguageSettings::fixed(crate::ui::i18n::Language::English);
     InspectorApp {
         session: SessionState {
-            capture: http_inspector_app::capture::Capture::detached(),
+            service: http_inspector_app::session::Session::detached(crate::ui::app::MAX_RECORDS),
             body_saving: BodySaving::without_store(),
             error: None,
         },
         requests: RequestsState::new(&context),
         request_table: super::RequestTable::new(),
         detail: DetailState::default(),
-        map: MapState::new(AnalysisPipeline::disabled()),
+        map: MapState::new(),
         dialogs: Dialogs::new(),
         layout,
         terminal: crate::ui::terminal::TerminalPanel::default(),

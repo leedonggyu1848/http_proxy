@@ -17,7 +17,7 @@ async fn inspector_rows_follow_the_tree_grid_in_every_tab() -> Result<(), Box<dy
     let mut app = test_app(egui::Context::default());
     for exchange in exchanges {
         app.requests.selected = Some(exchange.id());
-        let _evicted = app.requests.records.push(exchange);
+        let _evicted = app.session.service.records_mut().push(exchange);
     }
 
     app.detail.tab = DetailTab::Headers;
@@ -159,9 +159,9 @@ fn audio_responses_show_a_player_or_why_they_cannot_play() -> Result<(), Box<dyn
     let mut app = test_app(egui::Context::default());
     app.detail.tab = DetailTab::Body;
     for (record, _) in &cases {
-        let _evicted = app.requests.records.push(record.clone());
+        let _evicted = app.session.service.records_mut().push(record.clone());
     }
-    let _evicted = app.requests.records.push(text);
+    let _evicted = app.session.service.records_mut().push(text);
     for (record, expected) in &cases {
         app.requests.selected = Some(record.id());
         let drawn = render_until(&mut app, expected)?;

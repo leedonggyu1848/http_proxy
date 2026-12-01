@@ -14,6 +14,32 @@ use std::time::Duration;
 use tokio::time::timeout;
 
 #[test]
+fn eviction_events_clear_only_the_evicted_selection() -> Result<(), Box<dyn std::error::Error>> {
+    use http::Method;
+    use http_inspector_exchange::ExchangeBuilder;
+
+    let mut app = test_app(egui::Context::default());
+    app.session.service = http_inspector_app::session::Session::detached(2);
+    let add = |app: &mut InspectorApp, path: &str| {
+        let record = ExchangeBuilder::http(Method::GET, format!("http://fixture.test/{path}"))?
+            .in_flight()?;
+        let id = record.id();
+        let events = app.session.service.push_record(record);
+        app.requests.records_evicted(&events.evicted);
+        Ok::<_, Box<dyn std::error::Error>>(id)
+    };
+    add(&mut app, "a")?;
+    let selected = add(&mut app, "b")?;
+    app.requests.selected = Some(selected);
+    add(&mut app, "c")?;
+    assert_eq!(app.requests.selected, Some(selected));
+
+    add(&mut app, "d")?;
+    assert_eq!(app.requests.selected, None);
+    Ok(())
+}
+
+#[test]
 fn clear_drops_capture_state_and_keeps_view_preferences() -> Result<(), Box<dyn std::error::Error>>
 {
     use http::Method;
@@ -28,37 +54,36 @@ fn clear_drops_capture_state_and_keeps_view_preferences() -> Result<(), Box<dyn 
         origin: OriginKey::new("http", "fixture.test", None),
         path: Vec::new(),
     };
-    app.map.analysis.record_added(&record);
     app.map.panel.selected = Some(key.clone());
     app.map.panel.sub_view = super::MapSubView::Graph;
     app.map.panel.legend_open = true;
     app.map.panel.legend_width = 310.0;
     let id = record.id();
-    let _evicted = http_inspector_app::capture::add_record(
-        &mut app.requests.records,
-        &mut app.requests.selected,
-        record,
-    );
-    app.requests.show_map_scope(RequestScope::subtree(key));
+    let _events = app.session.service.push_record(record);
+    app.requests
+        .show_map_scope(RequestScope::subtree(key), app.session.records());
     app.requests.selected = Some(id);
     app.requests.record_filter = RecordFilter::Failures;
     app.detail.tab = DetailTab::Body;
     app.detail.body_mode = body_format::ViewMode::Raw;
     app.dialogs.har.open("fixture.har".to_owned());
-    app.session.capture.set_port_text("8081".to_owned());
+    app.session
+        .service
+        .capture_mut()
+        .set_port_text("8081".to_owned());
     app.layout.main_view = MainView::Map;
     app.layout.detail_share = 0.52;
-    assert!(app.map.analysis.url_map().node_count() > 0);
+    assert!(app.session.analysis().url_map().node_count() > 0);
     assert_eq!(app.requests.map_filter_cache.matched_count(), 1);
 
     app.clear_session();
 
-    assert!(app.requests.records.is_empty());
+    assert!(app.session.records().is_empty());
     assert_eq!(app.requests.selected, None);
-    assert_eq!(app.requests.records.evicted(), 0);
+    assert_eq!(app.session.records().evicted(), 0);
     assert!(app.requests.map_path_filter.is_none());
     assert_eq!(app.requests.map_filter_cache.matched_count(), 0);
-    assert_eq!(app.map.analysis.url_map().node_count(), 0);
+    assert_eq!(app.session.analysis().url_map().node_count(), 0);
     assert!(app.map.panel.selected.is_none());
 
     assert_eq!(app.requests.record_filter, RecordFilter::Failures);
@@ -68,7 +93,7 @@ fn clear_drops_capture_state_and_keeps_view_preferences() -> Result<(), Box<dyn 
     assert_eq!(app.detail.tab, DetailTab::Body);
     assert_eq!(app.detail.body_mode, body_format::ViewMode::Raw);
     assert!(app.dialogs.har.is_open());
-    assert_eq!(app.session.capture.port_text(), "8081");
+    assert_eq!(app.session.capture().port_text(), "8081");
     assert_eq!(app.layout.main_view, MainView::Map);
     assert!((app.layout.detail_share - 0.52).abs() < f32::EPSILON);
     Ok(())
@@ -77,14 +102,17 @@ fn clear_drops_capture_state_and_keeps_view_preferences() -> Result<(), Box<dyn 
 #[test]
 fn invalid_port_leaves_proxy_stopped_with_a_toolbar_error() {
     let mut app = test_app(egui::Context::default());
-    app.session.capture.set_port_text(String::new());
+    app.session
+        .service
+        .capture_mut()
+        .set_port_text(String::new());
 
     app.start_proxy();
 
-    assert!(!app.session.capture.is_running());
+    assert!(!app.session.capture().is_running());
     assert_eq!(
         app.session
-            .capture
+            .capture()
             .notice()
             .map(|notice| {
                 crate::ui::requests::toolbar::notice_text(
@@ -136,7 +164,7 @@ async fn narrow_and_resized_windows_do_not_overlap_text() -> Result<(), Box<dyn 
     let mut app = test_app(ctx);
     for exchange in exchanges {
         app.requests.selected = Some(exchange.id());
-        let _evicted = app.requests.records.push(exchange);
+        let _evicted = app.session.service.records_mut().push(exchange);
     }
 
     for size in [
@@ -199,7 +227,7 @@ async fn narrow_and_resized_windows_do_not_overlap_text() -> Result<(), Box<dyn 
     }
 
     // Empty list and unselected detail pane at minimum window size.
-    app.requests.records.clear(0);
+    app.session.service.records_mut().clear(0);
     app.requests.selected = None;
     let min_viewport = egui::Rect::from_min_size(
         egui::Pos2::ZERO,
@@ -249,7 +277,7 @@ async fn split_divider_drag_repaints_and_restores_across_resize()
     let mut app = test_app(egui::Context::default());
     for exchange in exchanges {
         app.requests.selected = Some(exchange.id());
-        let _evicted = app.requests.records.push(exchange);
+        let _evicted = app.session.service.records_mut().push(exchange);
     }
 
     let wide = [1_100.0, 700.0];

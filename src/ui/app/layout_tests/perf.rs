@@ -1,8 +1,9 @@
 //! Manual performance measurements at scale (ignored by default).
 
 use super::support::{render_settled, run_app_frame, test_app};
-use crate::ui::app::{AnalysisPipeline, InspectorApp, Layout, MAX_RECORDS, MainView};
+use crate::ui::app::{InspectorApp, Layout, MAX_RECORDS, MainView};
 use eframe::egui;
+use http_inspector_analysis::pipeline::AnalysisPipeline;
 use http_inspector_analysis::url_map::UrlMap;
 use http_inspector_core::interception::{ProxyConfig, ProxyHandle};
 use http_inspector_exchange::Exchange;
@@ -152,13 +153,15 @@ async fn measure_map_ui_frame_time_at_scale() -> Result<(), Box<dyn std::error::
     let mut url_map = UrlMap::new();
     for record in exchanges {
         let _ = url_map.observe_exchange(&record);
-        let _evicted = app.requests.records.push(record);
+        let _evicted = app.session.service.records_mut().push(record);
     }
     let _ = url_map.sync_live();
     let insert_elapsed = seed_scale_workload(&mut url_map, 3_000);
-    app.map.analysis = AnalysisPipeline::seeded(url_map);
-    let node_count = app.map.analysis.url_map().node_count();
-    let retained_count = app.requests.records.len();
+    app.session
+        .service
+        .set_analysis(AnalysisPipeline::seeded(url_map));
+    let node_count = app.session.analysis().url_map().node_count();
+    let retained_count = app.session.records().len();
 
     let selected_key = http_inspector_analysis::url_map::ViewNodeKey {
         origin: local_origin,
@@ -242,7 +245,7 @@ fn measure_structured_filter_at_scale() -> Result<(), Box<dyn std::error::Error>
                     ResponseFixture::new(status)
                         .header(CONTENT_TYPE, HeaderValue::from_static("application/json")),
                 )?;
-        let _evicted = app.requests.records.push(record);
+        let _evicted = app.session.service.records_mut().push(record);
     }
     let context = app.context.clone();
     app.requests.search.search_now(
@@ -251,16 +254,16 @@ fn measure_structured_filter_at_scale() -> Result<(), Box<dyn std::error::Error>
             SearchScope::All,
             MatchOptions::default(),
         ),
-        &app.requests.records,
+        app.session.records(),
         &context,
     );
     let expected = MAX_RECORDS / 4;
-    assert_eq!(app.requests.records.len(), MAX_RECORDS);
-    assert_eq!(app.requests.filtered_records().len(), expected);
+    assert_eq!(app.session.records().len(), MAX_RECORDS);
+    assert_eq!(app.filtered_records().len(), expected);
     let mut filter = Vec::new();
     for _ in 0..60 {
         let start = Instant::now();
-        let rows = black_box(app.requests.filtered_records());
+        let rows = black_box(app.filtered_records());
         filter.push(start.elapsed());
         assert_eq!(rows.len(), expected);
     }
