@@ -119,9 +119,6 @@ class CfgTestDiscoveryTests(TempRepo):
         self.assertEqual(self.lengths(part), [])
 
 
-if __name__ == "__main__":
-    unittest.main()
-
 
 class AppCrateManifestTests(TempRepo):
     def manifest(self, name: str, deps: str = "", dev_deps: str = "") -> None:
@@ -162,3 +159,80 @@ class AppCrateManifestTests(TempRepo):
 
     def test_app_source_may_not_use_write_handles(self):
         self.assertIn("crates/http-inspector-app/src", cb.NO_WRITER_CRATE_SRCS)
+
+
+class UiCrateManifestTests(TempRepo):
+    manifest = AppCrateManifestTests.manifest
+    violations = AppCrateManifestTests.violations
+
+    def test_ui_may_only_use_app_service_crate(self):
+        self.manifest(
+            "http-inspector-ui",
+            deps='http-inspector-app = { path = "a" }\n',
+            dev_deps='http-inspector-app = { path = "a" }\n',
+        )
+        self.manifest("http-inspector-app")
+        self.assertEqual(self.violations(), [])
+
+    def test_ui_rejects_backend_crates_in_normal_and_dev_deps(self):
+        self.manifest(
+            "http-inspector-ui",
+            deps='http-inspector-core = { path = "c" }\n',
+            dev_deps='http-inspector-exchange = { path = "e" }\n',
+        )
+        self.manifest("http-inspector-core")
+        self.manifest("http-inspector-exchange")
+        messages = self.violations()
+        self.assertTrue(any("http-inspector-core" in m and "`dependencies`" in m for m in messages))
+        self.assertTrue(any("http-inspector-exchange" in m and "dev-dependencies" in m for m in messages))
+
+
+class UiForbiddenApiTests(TempRepo):
+    def ui(self, body: str):
+        self.write("crates/http-inspector-ui/src/lib.rs", text="mod screen;\n")
+        self.write("crates/http-inspector-ui/src/screen.rs", text=body)
+        return cb.check_ui_forbidden_apis(self.root)
+
+    def test_direct_and_grouped_uses_fail(self):
+        vs = self.ui(
+            "use std::{fs, net::{SocketAddr, TcpListener}};\n"
+            "use std::thread::spawn;\n"
+            "fn f() { tokio::spawn(async {}); }\n"
+        )
+        self.assertEqual([v.line for v in vs], [1, 1, 2, 3])
+        self.assertTrue(all("http-inspector-app" in v.message for v in vs))
+
+    def test_inline_and_aliased_paths_fail(self):
+        vs = self.ui(
+            "use std::net as n;\nuse std::thread;\nuse std::fs as files;\n"
+            "fn f() { n::UdpSocket::bind(a); thread::spawn(|| {}); files::read(p); "
+            "std::net::TcpStream::connect(a); }\n"
+        )
+        self.assertEqual([v.line for v in vs], [3, 4, 4, 4, 4])
+
+    def test_value_types_and_thread_sleep_are_allowed(self):
+        self.assertEqual(
+            self.ui(
+                "use std::net::{IpAddr, SocketAddr};\nuse std::thread;\n"
+                "fn f() { thread::sleep(d); let _: SocketAddr = a; }\n"
+            ),
+            [],
+        )
+
+    def test_test_code_and_test_files_are_ignored(self):
+        self.write("crates/http-inspector-ui/src/lib.rs", text="mod screen;\n#[cfg(test)]\nmod screen_checks;\n")
+        self.write(
+            "crates/http-inspector-ui/src/screen.rs",
+            text="#[cfg(test)]\nmod tests { use std::fs; }\n",
+        )
+        self.write("crates/http-inspector-ui/src/screen_checks.rs", text="use tokio::net::TcpListener;\n")
+        self.write("crates/http-inspector-ui/src/tests.rs", text="use std::fs;\n")
+        self.write("crates/http-inspector-ui/src/x_tests.rs", text="use std::fs;\n")
+        self.assertEqual(cb.check_ui_forbidden_apis(self.root), [])
+
+    def test_missing_ui_crate_skips_the_rule(self):
+        self.assertEqual(cb.check_ui_forbidden_apis(self.root), [])
+
+
+if __name__ == "__main__":
+    unittest.main()
