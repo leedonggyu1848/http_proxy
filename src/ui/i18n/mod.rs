@@ -140,12 +140,9 @@ pub(crate) mod toolbar;
 mod tests;
 
 use std::ffi::OsString;
-use std::io;
-use std::path::PathBuf;
 
 use eframe::egui;
-use http_inspector_core::settings::language::{self as stored, LanguageSetting};
-use http_inspector_core::settings::paths::settings_directory;
+use http_inspector_app::settings::{LanguageSetting, Settings};
 
 use crate::ui::style::indicator;
 use crate::ui::style::tokens::Tone;
@@ -336,17 +333,13 @@ impl From<LanguagePreference> for LanguageSetting {
 }
 
 /// Reason a UI settings file could not be persisted.
-#[derive(Debug)]
-pub(crate) enum SettingsSaveError {
-    DirectoryUnavailable,
-    Write(io::Error),
-}
+pub(crate) use http_inspector_app::settings::SaveError as SettingsSaveError;
 
 /// Saved UI language preference and its resolved active language.
 pub(crate) struct LanguageSettings {
     preference: LanguagePreference,
     system: Language,
-    directory: Option<PathBuf>,
+    settings: Settings,
     error: Option<SettingsSaveError>,
 }
 
@@ -354,17 +347,13 @@ impl LanguageSettings {
     /// Loads the saved language preference and resolves the system locale once.
     pub(crate) fn new() -> Self {
         let env = |name: &str| std::env::var_os(name);
-        let directory = settings_directory(env);
+        let settings = Settings::from_environment();
         let system = detect_system_language(env);
-        let preference = directory
-            .as_deref()
-            .map_or(LanguagePreference::System, |dir| {
-                stored::load_language(dir).into()
-            });
+        let preference = settings.language().into();
         Self {
             preference,
             system,
-            directory,
+            settings,
             error: None,
         }
     }
@@ -378,7 +367,7 @@ impl LanguageSettings {
         Self {
             preference,
             system: language,
-            directory: None,
+            settings: Settings::unavailable(),
             error: None,
         }
     }
@@ -414,14 +403,7 @@ impl LanguageSettings {
     ) {
         self.preference = preference;
         context.request_repaint();
-        self.error = self.directory.as_deref().map_or(
-            Some(SettingsSaveError::DirectoryUnavailable),
-            |directory| {
-                stored::save_language(directory, preference.into())
-                    .err()
-                    .map(SettingsSaveError::Write)
-            },
-        );
+        self.error = self.settings.save_language(preference.into()).err();
     }
 
     pub(crate) const fn has_error(&self) -> bool {

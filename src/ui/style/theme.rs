@@ -1,9 +1,7 @@
 //! Theme selection, accessible status colors, and settings at the filesystem boundary.
 use eframe::egui::{self, Color32};
 pub(crate) use egui::Theme;
-use http_inspector_core::settings::theme::{
-    ThemePreference as ThemeSetting, load_theme, save_theme,
-};
+use http_inspector_app::settings::{Settings, ThemePreference as ThemeSetting};
 
 use super::tokens::{
     Borders, Layout, Motion, Radius, Space, StrokeWidth, Surfaces, ThemeTokens, Tone, TypeScale,
@@ -254,7 +252,7 @@ fn scroll_style() -> egui::style::ScrollStyle {
 
 pub(crate) struct ThemeSettings {
     preference: egui::ThemePreference,
-    directory: Option<std::path::PathBuf>,
+    settings: Settings,
     error: Option<crate::ui::i18n::SettingsSaveError>,
 }
 
@@ -276,13 +274,8 @@ const fn from_egui(preference: egui::ThemePreference) -> ThemeSetting {
 
 impl ThemeSettings {
     pub(crate) fn new(context: &egui::Context) -> Self {
-        let directory =
-            http_inspector_core::settings::paths::settings_directory(|name| std::env::var_os(name));
-        let preference = directory
-            .as_deref()
-            .map_or(egui::ThemePreference::System, |directory| {
-                to_egui(load_theme(directory))
-            });
+        let settings = Settings::from_environment();
+        let preference = to_egui(settings.theme());
         context.options_mut(|options| options.fallback_theme = Theme::Dark);
         context.all_styles_mut(apply_scales);
         for theme in [Theme::Light, Theme::Dark] {
@@ -292,7 +285,7 @@ impl ThemeSettings {
         context.set_theme(preference);
         Self {
             preference,
-            directory,
+            settings,
             error: None,
         }
     }
@@ -327,14 +320,7 @@ impl ThemeSettings {
         self.preference = preference;
         context.set_theme(preference);
         context.request_repaint();
-        self.error = self.directory.as_deref().map_or(
-            Some(crate::ui::i18n::SettingsSaveError::DirectoryUnavailable),
-            |directory| {
-                save_theme(directory, from_egui(preference))
-                    .err()
-                    .map(crate::ui::i18n::SettingsSaveError::Write)
-            },
-        );
+        self.error = self.settings.save_theme(from_egui(preference)).err();
     }
 
     /// Whether a theme save error waits in the status bar.

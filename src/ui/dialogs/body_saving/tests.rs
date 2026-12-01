@@ -5,10 +5,10 @@ fn saves_limit_settings_through_the_core_settings() -> Result<(), Box<dyn std::e
     let directory = tempfile::tempdir()?;
     let settings = directory.path().join("settings");
     let mut saving = BodySaving::without_store();
-    saving.settings_directory = Some(settings.clone());
+    saving.settings = Settings::at(settings.clone());
     saving.set_limit(128);
     assert_eq!(saving.settings_error, None);
-    assert_eq!(body_store::load_limit_mib(&settings), Some(128));
+    assert_eq!(Settings::at(&settings).body_store_limit_mib(), Some(128));
     Ok(())
 }
 
@@ -41,7 +41,7 @@ fn a_running_save_blocks_a_new_request() -> io::Result<()> {
         store: None,
         init_error: None,
         limit_mib: 1,
-        settings_directory: None,
+        settings: Settings::unavailable(),
         settings_error: None,
         pending: Some(task),
         status: Some(SaveStatus::Failed(BodySaveFailure::Other(
@@ -114,7 +114,7 @@ fn settings_menu_text_is_not_justified_inside_menu_layout() -> io::Result<()> {
         store: Some(store),
         init_error: None,
         limit_mib: 64,
-        settings_directory: None,
+        settings: Settings::unavailable(),
         settings_error: None,
         pending: None,
         status: None,
