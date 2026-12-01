@@ -18,6 +18,7 @@ pub mod replay;
 pub mod search;
 pub mod session;
 pub mod settings;
+pub mod storage;
 pub mod task;
 #[cfg(feature = "test-support")]
 pub mod test_support;

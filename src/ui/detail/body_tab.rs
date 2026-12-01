@@ -292,7 +292,7 @@ fn section(
                     record,
                     snapshot,
                     declared: body.media_type.and_then(AudioFormat::from_media_type),
-                    store: panel.saving.store(),
+                    storage: panel.saving.storage(),
                     encoded: !body.encodings.is_empty(),
                 },
                 lang,

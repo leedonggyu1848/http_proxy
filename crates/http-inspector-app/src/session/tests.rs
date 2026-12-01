@@ -12,6 +12,7 @@ use tokio::time::timeout;
 
 use super::*;
 use crate::capture::CaptureNotice;
+use crate::storage::{SaveBody, SaveFormat, Storage};
 
 fn fixture(path: &str) -> Result<Exchange, Box<dyn Error>> {
     Ok(ExchangeBuilder::http(Method::GET, format!("http://fixture.test/{path}"))?.in_flight()?)
@@ -71,7 +72,7 @@ fn a_detached_session_polls_no_events() {
 #[test]
 fn start_and_stop_drive_the_proxy() {
     let mut session = Session::detached(1);
-    session.start_proxy(None);
+    session.start_proxy(&crate::storage::Storage::unavailable());
     assert!(session.capture().is_running());
     session.stop_proxy();
     assert!(!session.capture().is_running());
@@ -85,7 +86,7 @@ async fn poll_reports_records_the_proxy_captured() -> Result<(), Box<dyn Error>>
     session.wake = Arc::new(move || {
         let _ = signal.try_send(());
     });
-    session.start_proxy(None);
+    session.start_proxy(&crate::storage::Storage::unavailable());
     let address = session
         .capture()
         .proxy_addr()
@@ -113,6 +114,49 @@ async fn poll_reports_records_the_proxy_captured() -> Result<(), Box<dyn Error>>
 }
 
 #[tokio::test]
+async fn captured_body_saves_through_storage_without_overwriting() -> Result<(), Box<dyn Error>> {
+    let root = tempfile::tempdir()?;
+    let output = tempfile::tempdir()?;
+    let storage = Storage::at(root.path(), 64, 0);
+    let mut session = Session::detached(1);
+    session.start_proxy(&storage);
+    let address = session
+        .capture()
+        .proxy_addr()
+        .ok_or("proxy did not start")?;
+    let _target = capture_one_request(address).await?;
+    let record = timeout(Duration::from_secs(2), async {
+        loop {
+            let _events = session.poll();
+            if let Some(record) = session.records().iter().next() {
+                return record.clone();
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await?;
+    let request = SaveBody::new(
+        &record,
+        http_inspector_exchange::BodySide::Response,
+        SaveFormat::Decoded,
+        output.path().to_path_buf(),
+    )
+    .ok_or("response missing")?;
+    let first = storage
+        .save_body(request.clone())?
+        .recv_timeout(Duration::from_secs(2))??;
+    let second = storage
+        .save_body(request)?
+        .recv_timeout(Duration::from_secs(2))??;
+    assert_eq!(std::fs::read(first.path())?, b"OK");
+    assert_eq!(std::fs::read(second.path())?, b"OK");
+    assert_ne!(first.path(), second.path());
+    assert!(first.complete() && second.complete());
+    session.stop_proxy();
+    Ok(())
+}
+
+#[tokio::test]
 async fn failure_drains_records_and_releases_the_proxy() -> Result<(), Box<dyn Error>> {
     let (signal, notified) = mpsc::sync_channel(1);
     let mut session = Session::detached(1);
@@ -123,7 +167,7 @@ async fn failure_drains_records_and_releases_the_proxy() -> Result<(), Box<dyn E
     let older_id = older.id();
     let _events = add(&mut session, older);
 
-    session.start_proxy(None);
+    session.start_proxy(&crate::storage::Storage::unavailable());
     let address = session
         .capture()
         .proxy_addr()

@@ -6,7 +6,7 @@ use super::*;
 #[test]
 fn proxy_can_start_stop_and_restart() -> Result<(), Box<dyn Error>> {
     let mut capture = Capture::detached();
-    capture.start(None, || {});
+    capture.start(&crate::storage::Storage::unavailable(), || {});
     assert!(capture.notice.is_none());
     let address = capture
         .proxy
@@ -20,7 +20,7 @@ fn proxy_can_start_stop_and_restart() -> Result<(), Box<dyn Error>> {
     assert!(capture.proxy.is_none());
     assert!(TcpStream::connect(address).is_err());
 
-    capture.start(None, || {});
+    capture.start(&crate::storage::Storage::unavailable(), || {});
     assert!(capture.proxy.is_some());
     let _dropped = capture.stop();
     Ok(())
@@ -53,7 +53,7 @@ fn an_occupied_port_reports_a_start_notice_and_stays_stopped() -> Result<(), Box
     let port = occupied.local_addr()?.port();
     let mut capture = Capture::detached();
     capture.set_port_text(port.to_string());
-    capture.start(None, || {});
+    capture.start(&crate::storage::Storage::unavailable(), || {});
     assert!(!capture.is_running());
     assert!(matches!(
         capture.notice(),
@@ -73,7 +73,7 @@ fn replay_needs_a_running_proxy() -> Result<(), Box<dyn Error>> {
     let mut capture = Capture::detached();
     assert!(capture.replay(&draft).is_none());
 
-    capture.start(None, || {});
+    capture.start(&crate::storage::Storage::unavailable(), || {});
     assert!(capture.replay(&draft).is_some());
     let _dropped = capture.stop();
     Ok(())

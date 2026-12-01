@@ -35,7 +35,7 @@ fn make_dialog_with_plan(
     records: &[Exchange],
     playlist: &Exchange,
 ) -> Result<HlsDialog, Box<dyn std::error::Error>> {
-    let plan = inspect_hls_session(playlist, records, None)?;
+    let plan = Storage::unavailable().inspect_hls(playlist, records)?;
     let default_variant = plan.default_variant;
     Ok(HlsDialog {
         source_record_id: Some(playlist.id()),
@@ -222,7 +222,12 @@ fn refresh_clears_previous_download_result() -> Result<(), Box<dyn std::error::E
 
     // Simulate pressing Refresh on the same playlist after capturing seg1.ts.
     let ctx = egui::Context::default();
-    dialog.open(media.clone(), vec![media, seg0, seg1], None, &ctx);
+    dialog.open(
+        media.clone(),
+        vec![media, seg0, seg1],
+        Storage::unavailable(),
+        &ctx,
+    );
     assert!(
         dialog.last_result.is_none(),
         "Refresh must immediately clear stale download results"
@@ -267,7 +272,7 @@ fn sample_media_plan() -> Result<MediaDownloadPlan, Box<dyn std::error::Error>> 
         "video/mp2t",
         &[0x47; 188],
     )?;
-    let plan = inspect_hls_session(&media, &[media.clone(), seg0], None)?;
+    let plan = Storage::unavailable().inspect_hls(&media, &[media.clone(), seg0])?;
     plan.variants
         .into_iter()
         .next()

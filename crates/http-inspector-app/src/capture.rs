@@ -4,9 +4,10 @@ use std::io;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 
+use crate::storage::Storage;
 use http_inspector_core::https::HttpsInspection;
 use http_inspector_core::interception::{EngineState, ProxyConfig, ProxyHandle};
-use http_inspector_core::recording::{BodyStore, FullLog};
+use http_inspector_core::recording::FullLog;
 use http_inspector_core::replay::{ReplayDraft, ReplayError, ReplayTask};
 use http_inspector_core::settings;
 use http_inspector_exchange::Exchange;
@@ -100,12 +101,8 @@ impl Capture {
     }
 
     /// Starts the proxy on the typed port, replacing any earlier notice.
-    pub(crate) fn start(
-        &mut self,
-        store: Option<&BodyStore>,
-        notify: impl Fn() + Send + Sync + 'static,
-    ) {
-        match self.start_handle(store, notify) {
+    pub(crate) fn start(&mut self, storage: &Storage, notify: impl Fn() + Send + Sync + 'static) {
+        match self.start_handle(storage, notify) {
             Ok(port) => {
                 self.notice = self
                     .port
@@ -119,7 +116,7 @@ impl Capture {
 
     fn start_handle(
         &mut self,
-        store: Option<&BodyStore>,
+        storage: &Storage,
         notify: impl Fn() + Send + Sync + 'static,
     ) -> Result<ProxyPort, CaptureNotice> {
         let port = ProxyPort::parse(&self.port.text).map_err(CaptureNotice::InvalidPort)?;
@@ -131,7 +128,7 @@ impl Capture {
                 .ok_or(CaptureNotice::MissingCaDirectory)?;
             config = config.with_https_inspection(HttpsInspection::new(directory));
         }
-        if let Some(store) = store {
+        if let Some(store) = storage.store() {
             config = config.with_body_store(store.clone());
         }
         let proxy = match &self.full_log {

@@ -38,7 +38,7 @@ fn limit_save_errors_localize_in_english_and_korean() {
 fn a_running_save_blocks_a_new_request() -> io::Result<()> {
     let (task, _starter) = BackgroundTask::deferred();
     let mut saving = BodySaving {
-        store: None,
+        storage: Storage::unavailable(),
         init_error: None,
         limit_mib: 1,
         settings: Settings::unavailable(),
@@ -86,9 +86,10 @@ fn collect_text_shapes(shapes: &[egui::Shape], out: &mut Vec<(String, bool)>) {
 #[test]
 fn settings_menu_text_is_not_justified_inside_menu_layout() -> io::Result<()> {
     let directory = tempfile::tempdir()?;
-    let store = BodyStore::with_limits(directory.path(), 64 * MIB, 0)?;
+    let storage = Storage::at(directory.path(), 64, 0);
+    assert!(storage.is_available());
     let saving = BodySaving {
-        store: Some(store),
+        storage,
         init_error: None,
         limit_mib: 64,
         settings: Settings::unavailable(),

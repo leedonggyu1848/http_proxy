@@ -9,9 +9,8 @@ use crate::ui::app::{InspectorApp, Layout, MainView};
 use eframe::egui;
 use http_inspector_analysis::pipeline::AnalysisPipeline;
 use http_inspector_analysis::url_map::UrlMap;
-use http_inspector_core::recording::PreviewBodies;
+use http_inspector_app::storage::Storage;
 use http_inspector_exchange::Exchange;
-use std::sync::Arc;
 use std::time::Duration;
 use tokio::time::timeout;
 
@@ -150,7 +149,7 @@ async fn map_detail_shows_endpoint_structure_without_values()
     let mut app = test_app(context.clone());
     let wake_context = context.clone();
     app.session.service.set_analysis(AnalysisPipeline::start(
-        Arc::new(PreviewBodies),
+        Storage::unavailable().body_source(),
         move || {
             wake_context.request_repaint();
         },

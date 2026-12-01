@@ -10,12 +10,12 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use eframe::egui;
+use http_inspector_app::storage::Storage;
 use http_inspector_content::audio::{
     self, AUDIO_PLAYBACK_BYTES, AudioFormat, AudioInfo, AudioUnavailable,
 };
-use http_inspector_core::recording::{BodyStore, PreviewBodies};
 use http_inspector_exchange::{
-    BodyLifecycle, BodySide, BodySnapshot, BodySource, Exchange, ReadBodyOutcome, RecordId,
+    BodyLifecycle, BodySide, BodySnapshot, Exchange, ReadBodyOutcome, RecordId,
 };
 
 use crate::ui::detail::audio_player::{Playback, PlaybackError};
@@ -90,7 +90,7 @@ pub(super) struct AudioBody<'a> {
     pub(super) snapshot: &'a BodySnapshot,
     /// The format `Content-Type` names, if it is playable.
     pub(super) declared: Option<AudioFormat>,
-    pub(super) store: Option<&'a BodyStore>,
+    pub(super) storage: &'a Storage,
     /// Whether the kept bytes still carry `Content-Encoding`.
     pub(super) encoded: bool,
 }
@@ -316,21 +316,20 @@ fn load(context: &egui::Context, body: &AudioBody<'_>) -> ClipState {
         BodyLifecycle::Complete => {}
     }
     let exchange = body.record.clone();
-    let store = body.store.cloned();
+    let storage = body.storage.clone();
     let declared = body.declared;
     ClipState::Loading(BackgroundTask::start("audio-body", context, move || {
-        Ok(read_clip(&exchange, store.as_ref(), declared))
+        Ok(read_clip(&exchange, &storage, declared))
     }))
 }
 
 /// Reads the whole response body and decodes it once.
 fn read_clip(
     exchange: &Exchange,
-    store: Option<&BodyStore>,
+    storage: &Storage,
     declared: Option<AudioFormat>,
 ) -> Result<Clip, AudioUnavailable> {
-    let source: &dyn BodySource = store.map_or(&PreviewBodies, |store| store);
-    let outcome = source.read(exchange, BodySide::Response, AUDIO_PLAYBACK_BYTES);
+    let outcome = storage.read(exchange, BodySide::Response, AUDIO_PLAYBACK_BYTES);
     let bytes: Arc<[u8]> = match outcome {
         ReadBodyOutcome::Complete(bytes) => Arc::from(bytes),
         ReadBodyOutcome::Incomplete => return Err(AudioUnavailable::PartlyStored),

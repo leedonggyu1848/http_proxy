@@ -7,10 +7,9 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use eframe::egui;
-use http_inspector_app::settings::{self, MAX_LIMIT_MIB, SaveError, Settings};
-use http_inspector_core::recording::{
-    BODY_STORE_LIMIT_BYTES, BODY_STORE_MIN_FREE_BYTES, BodyStore, SaveBody, SaveFormat, SavedBody,
-    StoredBody,
+use http_inspector_app::settings::{MAX_LIMIT_MIB, SaveError, Settings};
+use http_inspector_app::storage::{
+    DEFAULT_LIMIT_MIB, SaveBody, SaveFormat, SavedBody, Storage, StoreInitError, StoredBody,
 };
 use http_inspector_exchange::{BodySide, Exchange};
 
@@ -22,8 +21,6 @@ use crate::ui::workbench::controls;
 use crate::ui::workbench::text;
 
 use super::background_task::{BackgroundTask, TaskPoll};
-
-const MIB: u64 = 1024 * 1024;
 
 pub(super) const fn privacy_notice(lang: Language) -> &'static str {
     lang.body_saving().privacy_notice
@@ -115,9 +112,9 @@ enum SaveStatus {
     Failed(BodySaveFailure),
 }
 
-/// Body store ownership, its settings, and the state of body saves.
+/// Body store settings and the state of body saves.
 pub(crate) struct BodySaving {
-    store: Option<BodyStore>,
+    storage: Storage,
     init_error: Option<InitError>,
     limit_mib: u64,
     settings: Settings,
@@ -136,19 +133,14 @@ impl BodySaving {
     /// Opens this session's body store with the saved limit.
     pub(crate) fn open() -> Self {
         let settings = Settings::from_environment();
-        let limit_mib = settings
-            .body_store_limit_mib()
-            .unwrap_or(BODY_STORE_LIMIT_BYTES / MIB);
-        let cache_dir = settings::body_store_directory();
-        let (store, init_error) = cache_dir.map_or_else(
-            || (None, Some(InitError::NoCacheDirectory)),
-            |root| match BodyStore::with_limits(&root, limit_mib * MIB, BODY_STORE_MIN_FREE_BYTES) {
-                Ok(store) => (Some(store), None),
-                Err(error) => (None, Some(InitError::Open(error.to_string()))),
-            },
-        );
+        let limit_mib = settings.body_store_limit_mib().unwrap_or(DEFAULT_LIMIT_MIB);
+        let storage = Storage::open(limit_mib);
+        let init_error = storage.init_error().map(|error| match error {
+            StoreInitError::NoCacheDirectory => InitError::NoCacheDirectory,
+            StoreInitError::Open(detail) => InitError::Open(detail.clone()),
+        });
         Self {
-            store,
+            storage,
             init_error,
             limit_mib,
             settings,
@@ -165,9 +157,9 @@ impl BodySaving {
     #[cfg(test)]
     pub(crate) fn without_store() -> Self {
         Self {
-            store: None,
+            storage: Storage::unavailable(),
             init_error: None,
-            limit_mib: BODY_STORE_LIMIT_BYTES / MIB,
+            limit_mib: DEFAULT_LIMIT_MIB,
             settings: Settings::unavailable(),
             settings_error: None,
             pending: None,
@@ -194,8 +186,8 @@ impl BodySaving {
         self.bulk.open();
     }
 
-    pub(crate) const fn store(&self) -> Option<&BodyStore> {
-        self.store.as_ref()
+    pub(crate) const fn storage(&self) -> &Storage {
+        &self.storage
     }
 
     /// The `Save` menu in the header of one body section of the Body tab.
@@ -206,10 +198,7 @@ impl BodySaving {
         side: BodySide,
         lang: Language,
     ) -> Option<AppAction> {
-        let stored = self
-            .store
-            .as_ref()
-            .and_then(|store| store.body(record.id(), side));
+        let stored = self.storage.body(record.id(), side);
         let enabled = stored.is_some() && !self.is_busy();
         let shown = ui
             .add_enabled_ui(enabled, |ui| {
@@ -274,12 +263,14 @@ impl BodySaving {
         let result = directory
             .map_err(|error| BodySaveFailure::from_dir_error(&error))
             .and_then(|directory| {
-                let store = self.store.as_ref().ok_or_else(|| {
-                    self.init_error
+                if !self.storage.is_available() {
+                    return Err(self
+                        .init_error
                         .clone()
-                        .map_or(BodySaveFailure::NotStored, BodySaveFailure::Init)
-                })?;
-                let stored = store
+                        .map_or(BodySaveFailure::NotStored, BodySaveFailure::Init));
+                }
+                let stored = self
+                    .storage
                     .body(record.id(), side)
                     .ok_or(BodySaveFailure::NotStored)?;
                 let request = SaveBody::new(record, side, format, directory)
@@ -310,10 +301,10 @@ impl BodySaving {
     }
 
     fn start(&mut self, request: SaveBody) {
-        let Some(store) = self.store.as_ref() else {
+        if !self.storage.is_available() {
             return;
-        };
-        match store.save(request) {
+        }
+        match self.storage.save_body(request) {
             Ok(receiver) => self.pending = Some(BackgroundTask::track(receiver)),
             Err(error) => {
                 self.status = Some(SaveStatus::Failed(BodySaveFailure::Other(
@@ -401,11 +392,11 @@ impl BodySaving {
                 )
                 .on_hover_text(text.tooltips.limit_hint)
                 .changed();
-            if let Some(store) = self.store.as_ref() {
+            if let Some(store) = self.storage.status() {
                 ui.weak(i18n::dialogs::body_saving::store_usage_summary(
                     lang,
-                    store.used_bytes(),
-                    store.directory(),
+                    store.used_bytes,
+                    &store.directory,
                 ));
             }
             changed.then_some(limit)
@@ -415,9 +406,7 @@ impl BodySaving {
 
     pub(crate) fn set_limit(&mut self, limit_mib: u64) {
         self.limit_mib = limit_mib;
-        if let Some(store) = self.store.as_ref() {
-            store.set_limit_bytes(limit_mib * MIB);
-        }
+        self.storage.set_limit_mib(limit_mib);
         self.settings_error = self.save_settings().err();
     }
 
@@ -428,8 +417,8 @@ impl BodySaving {
     }
 
     fn has_warnings(&self) -> bool {
-        self.store.as_ref().is_some_and(|store| {
-            store.error().is_some() || store.limit_reached() || store.low_disk_space()
+        self.storage.status().is_some_and(|store| {
+            store.error.is_some() || store.limit_reached || store.low_disk_space
         })
     }
 
@@ -490,25 +479,25 @@ impl BodySaving {
     }
 
     fn warnings(&self, lang: Language) -> Vec<String> {
-        let Some(store) = self.store.as_ref() else {
+        let Some(store) = self.storage.status() else {
             return Vec::new();
         };
         let mut warnings = Vec::new();
-        if let Some(error) = store.error() {
+        if let Some(error) = store.error {
             warnings.push(i18n::dialogs::body_saving::store_error_warning(
                 lang, &error,
             ));
         }
-        if store.limit_reached() {
+        if store.limit_reached {
             warnings.push(i18n::dialogs::body_saving::limit_reached_warning(
                 lang,
-                store.limit_bytes(),
+                store.limit_bytes,
             ));
         }
-        if store.low_disk_space() {
+        if store.low_disk_space {
             warnings.push(i18n::dialogs::body_saving::low_disk_warning(
                 lang,
-                store.min_free_bytes(),
+                store.min_free_bytes,
             ));
         }
         warnings
