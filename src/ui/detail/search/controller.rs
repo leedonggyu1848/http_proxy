@@ -9,6 +9,7 @@ use eframe::egui;
 use http_inspector_analysis::filter::{self, FilterQuery, RecordList, TextTerm};
 use http_inspector_analysis::search::document::{self, BodyCache, Checked};
 use http_inspector_analysis::search::{MatchOptions, Query, SearchScope, SearchWorker, TextTerms};
+use http_inspector_app::search::spawn_worker;
 use http_inspector_exchange::{Exchange, RecordId};
 
 use crate::ui::i18n::{self, Language};
@@ -114,8 +115,7 @@ pub(crate) struct RequestSearch {
 
 impl RequestSearch {
     pub(crate) fn new(context: &egui::Context) -> Self {
-        let context = context.clone();
-        let backend = match SearchWorker::spawn(move || context.request_repaint()) {
+        let backend = match spawn_worker(crate::ui::dialogs::background_task::wake(context)) {
             Ok(worker) => SearchBackend::Worker(worker),
             Err(error) => SearchBackend::Inline {
                 reason: error.to_string(),
