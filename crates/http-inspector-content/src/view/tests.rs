@@ -107,3 +107,106 @@ fn reads_the_capture_reason_from_the_snapshot() -> Result<(), &'static str> {
     }
     Ok(())
 }
+
+#[test]
+fn view_body_limit_is_64_mib() {
+    assert_eq!(VIEW_BODY_LIMIT_BYTES, 64 * 1024 * 1024);
+}
+
+#[test]
+fn body_coverage_distinguishes_whole_and_partial_warning_notices() {
+    assert!(BodyCoverage::Whole.is_whole());
+    assert_eq!(BodyCoverage::Whole.notice(), None);
+
+    assert_eq!(BodyCoverage::from(BodyCapture::Whole), BodyCoverage::Whole);
+    assert_eq!(
+        BodyCoverage::from(BodyCapture::Truncated),
+        BodyCoverage::PreviewOnly
+    );
+    assert_eq!(
+        BodyCoverage::from(BodyCapture::Streaming),
+        BodyCoverage::Receiving
+    );
+    assert_eq!(BodyCoverage::from(BodyCapture::Ended), BodyCoverage::Ended);
+
+    let cases = [
+        (
+            BodyCoverage::PreviewOnly,
+            "Showing the first 8 KiB captured",
+        ),
+        (
+            BodyCoverage::Receiving,
+            "Still receiving; showing what arrived",
+        ),
+        (BodyCoverage::Ended, "Ended early; showing what arrived"),
+        (
+            BodyCoverage::StorePartial {
+                reason: Some("the body store reached its session limit".to_owned()),
+            },
+            "Showing what the body store kept: the body store reached its session limit",
+        ),
+        (
+            BodyCoverage::StorePartial { reason: None },
+            "Showing only what the body store kept",
+        ),
+        (
+            BodyCoverage::DisplayLimit {
+                limit: VIEW_BODY_LIMIT_BYTES,
+            },
+            "Showing the first 64 MiB; the body is larger",
+        ),
+    ];
+
+    for (coverage, expected) in cases {
+        assert!(!coverage.is_whole(), "{coverage:?}");
+        assert_eq!(
+            coverage.notice(),
+            Some(Notice::warning(expected)),
+            "{coverage:?}"
+        );
+    }
+}
+
+#[test]
+fn decode_body_limited_and_for_view_preserve_default_preview_and_support_large_bodies() -> TestResult
+{
+    let media = json();
+    let payload = format!(r#"{{"data":"{}"}}"#, "x".repeat(12 * 1024));
+
+    let preview_input = BodyInput {
+        bytes: payload.as_bytes(),
+        encodings: &[],
+        media_type: media.as_ref(),
+        capture: BodyCapture::Whole,
+    };
+    let preview = decode_body(&preview_input)?;
+    assert_eq!(preview.text.len(), 8 * 1024);
+    assert_eq!(
+        preview.notices,
+        vec![Notice::info("first 8 KiB of retained bytes")]
+    );
+
+    let full = decode_body_limited(&preview_input, VIEW_BODY_LIMIT_BYTES)?;
+    assert_eq!(full.text, payload);
+    assert_eq!(full.notices, []);
+
+    let view_input = ViewBodyInput {
+        bytes: payload.as_bytes(),
+        encodings: &[],
+        media_type: media.as_ref(),
+        coverage: BodyCoverage::DisplayLimit {
+            limit: VIEW_BODY_LIMIT_BYTES,
+        },
+        limit: VIEW_BODY_LIMIT_BYTES,
+    };
+    let rendered = text(prepare_for_view(&view_input, ViewMode::Raw))?;
+    assert_eq!(rendered.format, BodyFormat::Json);
+    assert_eq!(rendered.styled.text(), payload);
+    assert_eq!(
+        rendered.notices,
+        vec![Notice::warning(
+            "Showing the first 64 MiB; the body is larger"
+        )]
+    );
+    Ok(())
+}

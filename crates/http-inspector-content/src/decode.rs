@@ -2,7 +2,7 @@ use std::io::{self, Read};
 
 use http_inspector_encoding::{EmptyTokens, Encodings, ParseError};
 
-const PREVIEW_BYTES: usize = 8 * 1024;
+pub(crate) const PREVIEW_BYTES: usize = 8 * 1024;
 const INTERMEDIATE_BYTES: u64 = 64 * 1024;
 
 /// Reason a `Content-Encoding` body could not be decoded.
@@ -38,26 +38,41 @@ pub enum BodyText {
     Unavailable(String),
 }
 
+/// Decodes `bytes` for display up to the default 8 KiB preview limit.
 #[must_use]
 pub fn decode(bytes: &[u8], encodings: &[&str], complete: bool) -> BodyText {
+    decode_limited(bytes, encodings, complete, PREVIEW_BYTES)
+}
+
+/// Decodes `bytes` for display, keeping at most `limit` decoded bytes.
+///
+/// When `encodings` is non-empty, each intermediate layer is bounded to at
+/// least `limit + 1` bytes (and at least the default preview intermediate
+/// bound) so stacked encodings can expand up to `limit` while still stopping
+/// decompression bombs.
+#[must_use]
+pub fn decode_limited(bytes: &[u8], encodings: &[&str], complete: bool, limit: usize) -> BodyText {
     let encodings = match preview_encodings(encodings) {
         Ok(encodings) => encodings,
         Err(error) => return BodyText::Unavailable(error.to_string()),
     };
     if encodings.is_empty() {
         // PNG responses retain more than the text preview shows.
-        let limited = bytes.len() > PREVIEW_BYTES;
-        let (shown, _) = bytes.split_at(bytes.len().min(PREVIEW_BYTES));
+        let limited = bytes.len() > limit;
+        let (shown, _) = bytes.split_at(bytes.len().min(limit));
         return BodyText::Ready {
             text: text(shown, limited || !complete),
-            notice: limited.then(|| "first 8 KiB of retained bytes".to_owned()),
+            notice: limited
+                .then(|| format!("first {} of retained bytes", format_byte_limit(limit))),
         };
     }
     let names = encodings.names().collect::<Vec<_>>().join(", ");
-    match read_decoded(bytes, &encodings, PREVIEW_BYTES, INTERMEDIATE_BYTES) {
+    let intermediate =
+        INTERMEDIATE_BYTES.max(u64::try_from(limit).unwrap_or(u64::MAX).saturating_add(1));
+    match read_decoded(bytes, &encodings, limit, intermediate) {
         Ok((mut decoded, error)) => {
-            let limited = decoded.len() > PREVIEW_BYTES;
-            decoded.truncate(PREVIEW_BYTES);
+            let limited = decoded.len() > limit;
+            decoded.truncate(limit);
             if let Some(error) = error
                 && (complete || decoded.is_empty())
             {
@@ -66,11 +81,11 @@ pub fn decode(bytes: &[u8], encodings: &[&str], complete: bool) -> BodyText {
                 ));
             }
             let detail = if limited {
-                "first 8 KiB of decoded bytes"
+                format!("first {} of decoded bytes", format_byte_limit(limit))
             } else if complete {
-                "complete decoded preview"
+                "complete decoded preview".to_owned()
             } else {
-                "decoded prefix; compressed capture is incomplete"
+                "decoded prefix; compressed capture is incomplete".to_owned()
             };
             BodyText::Ready {
                 text: text(&decoded, limited || !complete),
@@ -78,6 +93,18 @@ pub fn decode(bytes: &[u8], encodings: &[&str], complete: bool) -> BodyText {
             }
         }
         Err(error) => BodyText::Unavailable(format!("Could not decompress preview: {error}")),
+    }
+}
+
+pub(crate) fn format_byte_limit(limit: usize) -> String {
+    const KIB: usize = 1024;
+    const MIB: usize = 1024 * KIB;
+    if limit >= MIB && limit.is_multiple_of(MIB) {
+        format!("{} MiB", limit / MIB)
+    } else if limit >= KIB && limit.is_multiple_of(KIB) {
+        format!("{} KiB", limit / KIB)
+    } else {
+        format!("{limit} B")
     }
 }
 
