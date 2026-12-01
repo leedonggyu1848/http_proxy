@@ -250,7 +250,6 @@ impl Layout {
     pub(crate) const BODY_EXPORT_WIDTH: SizeLimit = SizeLimit::new(48.0, 240.0, 460.0);
     pub(crate) const BODY_EXPORT_HEIGHT: SizeLimit = SizeLimit::new(140.0, 120.0, f32::INFINITY);
     pub(crate) const CA_DETAILS_WIDTH: SizeLimit = SizeLimit::new(32.0, 240.0, 560.0);
-    pub(crate) const SCOPE_HELP_WIDTH: SizeLimit = SizeLimit::new(32.0, 240.0, 520.0);
     pub(crate) const TOOLBAR_POPOVER_HEIGHT: SizeLimit = SizeLimit::new(80.0, 160.0, f32::INFINITY);
     pub(crate) const BODY_CONFIRM_WIDTH: SizeLimit = SizeLimit::new(48.0, 240.0, 420.0);
     pub(crate) const BODY_SETTINGS_WIDTH: SizeLimit = SizeLimit::new(48.0, 220.0, 380.0);

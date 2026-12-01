@@ -52,7 +52,7 @@ http_proxy=http://127.0.0.1:8080 https_proxy=http://127.0.0.1:8080 curl http://e
 
 ## 캡처 범위
 
-앱은 클라이언트가 이 프록시로 보낸 HTTP 통신만 기록한다. 컴퓨터의 모든 트래픽을 수집하지 않는다. 툴바 **Settings** 메뉴의 **Capture scope** 하위 메뉴에서 기록하는 것과 기록하지 않는 것의 요약을 볼 수 있다.
+앱은 클라이언트가 이 프록시로 보낸 HTTP 통신만 기록한다. 컴퓨터의 모든 트래픽을 수집하지 않는다.
 
 - HTTP는 메서드, URL, 헤더와 본문을 기록한다.
 - **Decrypt HTTPS**를 끄면 HTTPS는 `Tunnel` 행으로 기록한다. 이 행에는 호스트, 포트, 전송 바이트 수와 연결 시간만 있다. URL 경로, 헤더와 본문은 암호화된 채 전달한다.
@@ -66,7 +66,3 @@ http_proxy=http://127.0.0.1:8080 https_proxy=http://127.0.0.1:8080 curl http://e
 - 이 프록시를 거치지 않고 VPN이나 다른 프록시로 직접 보낸 통신
 
 **Open Browser**로 연 검사 브라우저는 QUIC을 끈다. 프록시 변수를 따르지 않는 프로그램은 **Open Terminal**로 연 셸에서도 캡처되지 않는다. 직접 실행하는 Chrome에는 [HTTPS 복호화와 검사 브라우저](https.md#직접-실행한-chrome에서-http3-막기)의 예처럼 `--disable-quic`을 추가한다.
-
-다음은 테스트용 HTTP 요청과 `CONNECT` 터널을 보낸 뒤 `Tunnel` 행을 선택하고 **Settings** 메뉴의 **Capture scope**를 펼친 실제 화면이다.
-
-![캡처 범위 안내와 Tunnel 행 상세](../screenshots/capture-scope-help.png)

@@ -68,29 +68,6 @@ fn session_error_text(error: &SessionError, lang: Language) -> String {
     }
 }
 
-const fn authorization_warning(lang: Language) -> &'static str {
-    lang.toolbar().authorization_warning
-}
-
-/// Whether the one-time authorization warning for HTTPS inspection shows.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub(crate) enum AuthorizationNotice {
-    #[default]
-    NotShown,
-    Showing,
-    Dismissed,
-}
-
-impl AuthorizationNotice {
-    /// Shows the warning the first time inspection is turned on.
-    pub(crate) const fn inspection_enabled(self) -> Self {
-        match self {
-            Self::NotShown => Self::Showing,
-            Self::Showing | Self::Dismissed => self,
-        }
-    }
-}
-
 impl InspectorApp {
     /// The toolbar: app name, proxy and HTTPS state, the view switch, the
     /// request filter, the Save and Settings menus, and the one primary
@@ -299,7 +276,7 @@ impl InspectorApp {
         actions
     }
 
-    /// Language, theme, body storage, cURL redaction, and the capture scope help.
+    /// Language, theme, body storage, and cURL redaction.
     fn settings_menu(&self, ui: &mut egui::Ui, actions: &mut Vec<AppAction>) {
         let lang = self.language();
         let menu = controls::ghost_menu(
@@ -321,12 +298,6 @@ impl InspectorApp {
                     );
                     ui.separator();
                     chosen.extend(self.detail.curl.settings(ui, lang));
-                    ui.separator();
-                    crate::dialogs::scope_help::submenu(
-                        ui,
-                        self.session.capture().proxy_addr(),
-                        lang,
-                    );
                 });
                 chosen
             },
@@ -443,22 +414,12 @@ impl InspectorApp {
                 }
             });
         }
-        if self.session.capture().https_inspection() {
-            if self.dialogs.ca_panel.has_messages() {
-                line(ui, &mut |ui| {
-                    if self.dialogs.ca_panel.messages(ui, lang) {
-                        actions.push(AppAction::DismissCaNotice);
-                    }
-                });
-            }
-            if self.dialogs.authorization_notice == AuthorizationNotice::Showing {
-                line(ui, &mut |ui| {
-                    indicator::dot_label(ui, Tone::Warning, authorization_warning(lang));
-                    if ui.small_button(lang.shared().dismiss).clicked() {
-                        actions.push(AppAction::DismissAuthorization);
-                    }
-                });
-            }
+        if self.session.capture().https_inspection() && self.dialogs.ca_panel.has_messages() {
+            line(ui, &mut |ui| {
+                if self.dialogs.ca_panel.messages(ui, lang) {
+                    actions.push(AppAction::DismissCaNotice);
+                }
+            });
         }
         shown
     }
@@ -527,18 +488,16 @@ fn proxy_menu(
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum CopyTarget {
     Address,
-    Curl,
     Environment,
 }
 
 impl CopyTarget {
-    pub(super) const ALL: [Self; 3] = [Self::Address, Self::Curl, Self::Environment];
+    pub(super) const ALL: [Self; 2] = [Self::Address, Self::Environment];
 
     pub(super) const fn label(self, lang: Language) -> &'static str {
         let text = lang.toolbar();
         match self {
             Self::Address => text.copy_proxy_url,
-            Self::Curl => text.copy_curl_example,
             Self::Environment => text.copy_http_proxy_env,
         }
     }
@@ -547,7 +506,6 @@ impl CopyTarget {
         let url = format!("http://{address}");
         match self {
             Self::Address => url,
-            Self::Curl => format!("curl --proxy {url} http://example.com/"),
             Self::Environment => format!("HTTP_PROXY={url} HTTPS_PROXY={url}"),
         }
     }

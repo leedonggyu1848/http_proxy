@@ -1,18 +1,8 @@
 use std::io;
 
-use super::{AuthorizationNotice, session_error_text};
+use super::session_error_text;
 use crate::app::state::{HlsSessionError, RangeMergeError, SessionError};
 use crate::i18n::Language;
-
-#[test]
-fn warning_shows_only_the_first_time() {
-    let shown = AuthorizationNotice::NotShown.inspection_enabled();
-    assert_eq!(shown, AuthorizationNotice::Showing);
-    assert_eq!(
-        AuthorizationNotice::Dismissed.inspection_enabled(),
-        AuthorizationNotice::Dismissed
-    );
-}
 
 #[test]
 fn session_errors_retranslate_when_language_switches() {

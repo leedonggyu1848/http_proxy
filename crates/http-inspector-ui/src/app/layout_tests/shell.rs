@@ -304,3 +304,32 @@ fn docked_terminal_sits_above_the_status_bar_and_takes_the_keys()
     assert!(!app.terminal.is_visible());
     Ok(())
 }
+
+#[test]
+fn https_inspection_renders_status_without_authorization_warning_or_curl_prose()
+-> Result<(), Box<dyn std::error::Error>> {
+    use crate::i18n::{Language, LanguageSettings};
+
+    for (language, https_label, stopped_label) in [
+        (Language::English, "HTTPS on ▼", "Stopped"),
+        (Language::Korean, "HTTPS 켬 ▼", "중지됨"),
+    ] {
+        let mut app = test_app(egui::Context::default());
+        app.layout.language = LanguageSettings::fixed(language);
+        app.session.capture_mut().set_https_inspection(true);
+
+        let drawn = render_settled(&mut app, Layout::WINDOW);
+        let texts: Vec<&str> = drawn.iter().map(|item| item.text.as_str()).collect();
+        assert!(
+            texts.iter().all(|text| {
+                !text.contains("authorized to inspect")
+                    && !text.contains("검사 권한")
+                    && !text.to_ascii_lowercase().contains("curl")
+            }),
+            "{language:?}: unexpected authorization warning or curl prose in {texts:?}"
+        );
+        let _ = text_center_y(&drawn, https_label)?;
+        let _ = text_center_y(&drawn, stopped_label)?;
+    }
+    Ok(())
+}

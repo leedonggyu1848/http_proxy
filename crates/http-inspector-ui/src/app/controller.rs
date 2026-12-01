@@ -6,7 +6,6 @@ use crate::detail::detail_tabs::DetailTab;
 use crate::detail::search::SearchSettings;
 use crate::dialogs::range_merge::RangeAction;
 use crate::dialogs::save::SaveMenuAction;
-use crate::requests::toolbar::AuthorizationNotice;
 use crate::terminal::TerminalAction;
 use eframe::egui;
 use http_inspector_app::analysis::filter::RecordFilter;
@@ -36,7 +35,6 @@ pub(crate) enum AppAction {
     StopProxy,
     SetPort(String),
     SetHttpsInspection(bool),
-    DismissAuthorization,
     DismissCaNotice,
     SaveMenu(SaveMenuAction),
     SetTheme(egui::ThemePreference),
@@ -121,13 +119,6 @@ impl InspectorApp {
             }
             AppAction::SetHttpsInspection(enabled) => {
                 self.session.capture_mut().set_https_inspection(enabled);
-                if enabled {
-                    self.dialogs.authorization_notice =
-                        self.dialogs.authorization_notice.inspection_enabled();
-                }
-            }
-            AppAction::DismissAuthorization => {
-                self.dialogs.authorization_notice = AuthorizationNotice::Dismissed;
             }
             AppAction::DismissCaNotice => self.dialogs.ca_panel.dismiss_notice(),
             AppAction::SaveMenu(action) => self.apply_save_menu(context, action),
