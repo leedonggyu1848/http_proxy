@@ -113,7 +113,14 @@ impl BrowserRun {
     }
 }
 
+#[cfg(target_os = "linux")]
 #[must_use]
 pub fn process_status(identity: ProcessIdentity) -> ProcessStatus {
+    http_inspector_core::process::process_status(identity)
+}
+
+#[cfg(not(target_os = "linux"))]
+#[must_use]
+pub const fn process_status(identity: ProcessIdentity) -> ProcessStatus {
     http_inspector_core::process::process_status(identity)
 }
