@@ -287,18 +287,6 @@ pub(crate) fn ghost_menu<R>(
     })
 }
 
-/// A Primary button that opens a menu.
-pub(crate) fn primary_menu<R>(
-    ui: &mut egui::Ui,
-    text: &str,
-    contents: impl FnOnce(&mut egui::Ui) -> R,
-) -> egui::InnerResponse<Option<R>> {
-    let button = primary(ui, text);
-    let (response, inner) =
-        egui::containers::menu::MenuButton::from_button(button).ui(ui, contents);
-    egui::InnerResponse::new(inner.map(|inner| inner.inner), response)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

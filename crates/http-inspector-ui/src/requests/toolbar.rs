@@ -70,8 +70,8 @@ fn session_error_text(error: &SessionError, lang: Language) -> String {
 
 impl InspectorApp {
     /// The toolbar: app name, proxy and HTTPS state, the view switch, the
-    /// request filter, the Save and Settings menus, and the one primary
-    /// action. Windows narrower than [`Layout::TOOLBAR_ONE_ROW_MIN_WIDTH`]
+    /// request filter, the Save and Settings menus, and the Start/Stop
+    /// toggle, the one Primary button. Windows narrower than [`Layout::TOOLBAR_ONE_ROW_MIN_WIDTH`]
     /// move the view switch and the filter to a second row.
     pub(crate) fn toolbar(
         &self,
@@ -100,7 +100,9 @@ impl InspectorApp {
         self.proxy_indicator(&mut row, actions);
         self.https_indicator(&mut row, actions);
         row.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            self.primary_action(ui, actions);
+            self.proxy_toggle(ui, actions);
+            self.browser_button(ui, one_row, actions);
+            self.terminal_button(ui, actions);
             self.settings_menu(ui, actions);
             actions.extend(
                 self.dialogs
@@ -181,7 +183,7 @@ impl InspectorApp {
     }
 
     /// The proxy dot and address. While running, the address opens a menu
-    /// with the copy actions and Stop; while stopped, the port to start on
+    /// with the copy actions; while stopped, the port to start on
     /// is edited in place.
     fn proxy_indicator(&self, ui: &mut egui::Ui, actions: &mut Vec<AppAction>) {
         let lang = self.language();
@@ -285,7 +287,7 @@ impl InspectorApp {
             Layout::TOOLBAR_BUTTON_HEIGHT,
             |ui| {
                 let mut chosen = Vec::new();
-                ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
+                ui.with_layout(menu_layout(), |ui| {
                     chosen.extend(self.layout.theme.menu(ui, lang).map(AppAction::SetTheme));
                     ui.separator();
                     chosen.extend(self.layout.language.menu(ui).map(AppAction::SetLanguage));
@@ -305,40 +307,44 @@ impl InspectorApp {
         actions.extend(menu.inner.into_iter().flatten());
     }
 
-    /// The one Primary button (S9): Start while the proxy is stopped, since
-    /// nothing is captured until it runs, and Open Browser while it runs,
-    /// since an inspection browser is the shortest way to send traffic
-    /// through it. The Terminal toggle, a Ghost button, follows; without a
-    /// running shell it stays visible but disabled while the proxy is
-    /// stopped, with the reason as tooltip.
-    fn primary_action(&self, ui: &mut egui::Ui, actions: &mut Vec<AppAction>) {
+    /// The one Primary button (S9): Start while the proxy is stopped, Stop
+    /// while it runs. It is the rightmost control and keeps its place and
+    /// width in both states, so the pointer does not have to move to undo
+    /// a click.
+    fn proxy_toggle(&self, ui: &mut egui::Ui, actions: &mut Vec<AppAction>) {
         let lang = self.language();
         let running = self.session.capture().is_running();
-        if !running {
-            if ui
-                .add(controls::primary(ui, lang.toolbar().start))
-                .clicked()
-            {
-                actions.push(AppAction::StartProxy);
-            }
-            self.terminal_button(ui, running, actions);
-            return;
+        let width = toggle_width(ui, lang);
+        let button = controls::primary(ui, toggle_label(running, lang));
+        if ui
+            .add_sized([width, Layout::TOOLBAR_BUTTON_HEIGHT], button)
+            .clicked()
+        {
+            actions.push(toggle_action(running));
         }
+    }
+
+    /// Open Browser, a Ghost button next to the toggle. It stays visible
+    /// while the proxy is stopped, disabled with the reason as tooltip. A
+    /// narrow window uses the short label to leave room for the rest.
+    fn browser_button(&self, ui: &mut egui::Ui, one_row: bool, actions: &mut Vec<AppAction>) {
+        let capture = self.session.capture();
         actions.extend(
             self.dialogs
                 .browsers
                 .toolbar(
                     ui,
-                    self.session.capture().ca_directory().is_some()
-                        && self.session.capture().https_inspection(),
-                    lang,
+                    capture.is_running(),
+                    !one_row,
+                    capture.ca_directory().is_some() && capture.https_inspection(),
+                    self.language(),
                 )
                 .map(AppAction::Browser),
         );
-        self.terminal_button(ui, running, actions);
     }
 
-    fn terminal_button(&self, ui: &mut egui::Ui, running: bool, actions: &mut Vec<AppAction>) {
+    fn terminal_button(&self, ui: &mut egui::Ui, actions: &mut Vec<AppAction>) {
+        let running = self.session.capture().is_running();
         if self.terminal.toolbar(ui, running, self.language()) {
             actions.push(AppAction::Terminal(TerminalAction::Toggle));
         }
@@ -459,14 +465,44 @@ fn notice_row(ui: &mut egui::Ui, add: &mut dyn FnMut(&mut egui::Ui)) {
         });
 }
 
-/// Copy actions and Stop for the running proxy at `address`.
+/// Menu content fills the menu width, so a row reacts to the pointer
+/// anywhere along it and not only over its text.
+fn menu_layout() -> egui::Layout {
+    egui::Layout::top_down_justified(egui::Align::Min)
+}
+
+/// Label of the Start/Stop toggle.
+const fn toggle_label(running: bool, lang: Language) -> &'static str {
+    if running {
+        lang.toolbar().stop
+    } else {
+        lang.toolbar().start
+    }
+}
+
+/// What a click on the Start/Stop toggle does.
+const fn toggle_action(running: bool) -> AppAction {
+    if running {
+        AppAction::StopProxy
+    } else {
+        AppAction::StartProxy
+    }
+}
+
+/// Width of the toggle: the wider of its two labels.
+fn toggle_width(ui: &egui::Ui, lang: Language) -> f32 {
+    controls::button_width(ui, toggle_label(false, lang))
+        .max(controls::button_width(ui, toggle_label(true, lang)))
+}
+
+/// Copy actions for the running proxy at `address`.
 fn proxy_menu(
     ui: &mut egui::Ui,
     address: std::net::SocketAddr,
     lang: Language,
 ) -> Option<AppAction> {
     let mut action = None;
-    ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
+    ui.with_layout(menu_layout(), |ui| {
         ui.label(egui::RichText::new(lang.shared().copy).color(Palette::of(ui).secondary));
         for target in CopyTarget::ALL {
             let text = target.text(address);
@@ -474,11 +510,6 @@ fn proxy_menu(
                 action = Some(AppAction::CopyText(text));
                 ui.close();
             }
-        }
-        ui.separator();
-        if ui.button(lang.toolbar().stop).clicked() {
-            action = Some(AppAction::StopProxy);
-            ui.close();
         }
     });
     action
@@ -515,6 +546,9 @@ mod port_choice_tests;
 
 #[cfg(test)]
 mod copy_tests;
+
+#[cfg(test)]
+mod toggle_tests;
 
 #[cfg(test)]
 mod authorization_tests;

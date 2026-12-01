@@ -333,3 +333,31 @@ fn https_inspection_renders_status_without_authorization_warning_or_curl_prose()
     }
     Ok(())
 }
+
+#[test]
+fn stopped_toolbar_shows_start_as_the_rightmost_control() -> Result<(), Box<dyn std::error::Error>>
+{
+    let mut app = test_app(egui::Context::default());
+    let drawn = render_settled(&mut app, Layout::WINDOW);
+    assert!(!drawn.iter().any(|item| item.text == "Stop"));
+    let toolbar = 8.0..=8.0 + Layout::TOOLBAR_HEIGHT;
+    let start = drawn
+        .iter()
+        .find(|item| item.text == "Start")
+        .ok_or("Start is not drawn")?;
+    for other in drawn
+        .iter()
+        .filter(|item| toolbar.contains(&item.rect.center().y) && item.text != "Start")
+    {
+        assert!(
+            other.rect.right() < start.rect.right(),
+            "{:?} is right of Start",
+            other.text
+        );
+    }
+    let browser = drawn
+        .iter()
+        .find(|item| item.text.starts_with("Open Browser"));
+    assert!(browser.is_some_and(|item| item.rect.right() < start.rect.left()));
+    Ok(())
+}
