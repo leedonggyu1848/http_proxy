@@ -7,7 +7,7 @@
 //! visible so full-screen programs can still mark their selection.
 
 use eframe::egui;
-use http_inspector_core::terminal::{Cell, Color, Screen, TerminalSize};
+use http_inspector_app::host::{Cell, Color, Screen, TerminalSize};
 
 use crate::ui::style::fonts;
 use crate::ui::style::theme::Palette;

@@ -11,9 +11,7 @@ mod input;
 mod screen;
 
 use eframe::egui;
-use http_inspector_core::terminal::{
-    Screen, ShellTarget, TerminalError, TerminalSession, TerminalSize,
-};
+use http_inspector_app::host::{Screen, ShellTarget, Terminal, TerminalError, TerminalSize};
 
 use self::input::InputModes;
 use self::screen::CellMetrics;
@@ -44,7 +42,7 @@ enum PanelError {
 }
 
 pub(crate) struct TerminalPanel {
-    session: Option<TerminalSession>,
+    session: Option<Terminal>,
     visible: bool,
     /// Preferred pane height; clamped to the room left each frame.
     height: f32,
@@ -132,10 +130,14 @@ impl TerminalPanel {
     fn start(&mut self, target: ShellTarget, ctx: &egui::Context) {
         let size = self.session.as_ref().map_or_else(
             || TerminalSize::new(INITIAL_SIZE.0, INITIAL_SIZE.1),
-            TerminalSession::size,
+            Terminal::size,
         );
-        let wake = ctx.clone();
-        match TerminalSession::start(target, size, move || wake.request_repaint()) {
+        let context = ctx.clone();
+        match Terminal::start(
+            target,
+            size,
+            std::sync::Arc::new(move || context.request_repaint()),
+        ) {
             Ok(session) => {
                 self.session = Some(session);
                 self.error = None;
@@ -146,7 +148,7 @@ impl TerminalPanel {
 
     /// Drops a shell that has exited and hides the pane with it.
     pub(crate) fn poll(&mut self) {
-        if self.session.as_mut().is_some_and(TerminalSession::exited) {
+        if self.session.as_mut().is_some_and(Terminal::exited) {
             self.session = None;
             self.visible = false;
         }
@@ -389,7 +391,7 @@ impl TerminalPanel {
 /// Exposes the screen's text to assistive technology as the terminal's
 /// text, as egui does for a read-only text box. Skipped while no
 /// assistive technology is attached.
-fn announce_text(ui: &egui::Ui, id: egui::Id, rect: egui::Rect, session: &TerminalSession) {
+fn announce_text(ui: &egui::Ui, id: egui::Id, rect: egui::Rect, session: &Terminal) {
     if ui.ctx().accesskit_node_builder(id, |_| ()).is_none() {
         return;
     }

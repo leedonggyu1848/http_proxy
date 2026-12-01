@@ -5,7 +5,9 @@ use std::time::Duration;
 use crate::ui::style::tokens::Layout;
 use crate::ui::workbench::controls;
 use eframe::egui;
-use http_inspector_core::launcher::{Browser, BrowserEvent, BrowserLaunchError, BrowserSession};
+use http_inspector_app::host::{
+    Browser, BrowserEvent, BrowserLaunchError, BrowserLauncher, BrowserRun,
+};
 
 use crate::ui::i18n::{Language, domain};
 
@@ -17,7 +19,7 @@ pub(crate) enum BrowserAction {
 
 pub(crate) struct BrowserPanel {
     installed: Vec<Browser>,
-    session: Option<BrowserSession>,
+    session: Option<BrowserRun>,
     opened: bool,
     error: Option<BrowserLaunchError>,
 }
@@ -25,7 +27,7 @@ pub(crate) struct BrowserPanel {
 impl Default for BrowserPanel {
     fn default() -> Self {
         Self {
-            installed: Browser::installed(),
+            installed: BrowserLauncher::installed(),
             session: None,
             opened: false,
             error: None,
@@ -103,14 +105,14 @@ impl BrowserPanel {
                 if let Some(address) = proxy {
                     self.error = None;
                     self.opened = false;
-                    match browser.open(address, ca.map(Path::to_owned)) {
+                    match BrowserLauncher::launch(&browser, address, ca) {
                         Ok(session) => self.session = Some(session),
                         Err(error) => self.error = Some(BrowserLaunchError::Io(error)),
                     }
                 }
             }
             BrowserAction::Close => self.close(),
-            BrowserAction::Refresh => self.installed = Browser::installed(),
+            BrowserAction::Refresh => self.installed = BrowserLauncher::installed(),
         }
     }
 
@@ -123,7 +125,7 @@ impl BrowserPanel {
 
     pub(crate) fn receive(&mut self) -> bool {
         let mut changed = false;
-        while let Some(event) = self.session.as_mut().and_then(BrowserSession::try_receive) {
+        while let Some(event) = self.session.as_mut().and_then(BrowserRun::try_receive) {
             changed = true;
             match event {
                 BrowserEvent::Opened => self.opened = true,

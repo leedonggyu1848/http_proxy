@@ -10,9 +10,9 @@ use crate::ui::requests::toolbar::AuthorizationNotice;
 use crate::ui::terminal::TerminalAction;
 use eframe::egui;
 use http_inspector_analysis::filter::RecordFilter;
+use http_inspector_app::host::{ShellTarget, shell_target};
 use http_inspector_content::format::ViewMode;
 use http_inspector_core::recording::SaveFormat;
-use http_inspector_core::terminal::ShellTarget;
 use http_inspector_exchange::Exchange;
 use http_inspector_exchange::ProcessIdentity;
 use http_inspector_exchange::{BodySide, RecordId};
@@ -228,7 +228,7 @@ impl InspectorApp {
     pub(super) fn shell_target(&self) -> Option<ShellTarget> {
         let capture = self.session.capture();
         capture.proxy_addr().map(|address| {
-            ShellTarget::new(
+            shell_target(
                 address,
                 capture
                     .ca_directory()

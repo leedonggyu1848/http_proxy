@@ -3,7 +3,7 @@
 use std::time::{Duration, Instant, SystemTime};
 
 use eframe::egui;
-use http_inspector_core::process::{ProcessStatus, process_status};
+use http_inspector_app::host::{ProcessStatus, process_status};
 use http_inspector_exchange::{Exchange, ProcessIdentity, ProcessInfo, RecordId};
 
 use crate::ui::AppAction;
