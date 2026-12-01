@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use http_inspector_app::analysis::search::Query;
 use http_inspector_app::content::format::{
-    BodyFormat, FormatError, Notice, Styled, ViewMode,
+    BodyFormat, FormatError, Notice, ViewMode,
     tree::{self, TreeModel},
 };
 use http_inspector_app::content::view::{self, ViewBodyInput};
@@ -13,6 +13,7 @@ use http_inspector_app::exchange::BodySide;
 use http_inspector_app::exchange::MediaType;
 use http_inspector_app::storage::ViewCoverage;
 
+use crate::detail::body_render::virtual_text::VirtualText;
 use crate::i18n::{Language, domain};
 
 /// How much of a body the retained preview bytes cover; shared with the command line.
@@ -23,20 +24,13 @@ pub(super) use http_inspector_app::content::view::BodyCoverage;
 /// Cached parsed tree or the parse error that fell back to Pretty.
 pub(super) type CachedTree = Result<Arc<TreeModel>, Arc<FormatError>>;
 
-/// Pre-virtualization render cap for the non-virtualized `TextEdit` body view.
-///
-/// Until line virtualization lands, `TextEdit::multiline` builds one full
-/// galley and one AccessKit node per row; capping text-view reads at 512 KiB
-/// keeps frame time under ~15 ms (even with AT-SPI enabled) and prevents
-/// multi-megabyte bodies from stalling or exhausting memory.
-pub(super) const RENDER_BODY_LIMIT_BYTES: usize = 512 * 1024;
-
 /// Maximum decoded text size formatted as Pretty or parsed into a Tree.
 ///
-/// Above 256 KiB, Pretty/Tree formatting is skipped and the body is shown as
-/// Raw text so minified JSON/JS/CSS payloads do not expand into hundreds of
-/// thousands of highlighted layout sections before line virtualization lands.
-pub(super) const FORMAT_BODY_LIMIT_BYTES: usize = 256 * 1024;
+/// Above 1 MiB, Pretty/Tree formatting is skipped and the body is shown as
+/// Raw text. Rows are laid out lazily, so the cost left is formatting and
+/// the span table on the loader thread: about 35 ms and 45 MiB for 1 MiB of
+/// minified JSON, but 150 ms and 175 MiB for 4 MiB.
+pub(super) const FORMAT_BODY_LIMIT_BYTES: usize = 1024 * 1024;
 
 /// Maps a storage [`ViewCoverage`] into the content crate's [`BodyCoverage`].
 #[must_use]
@@ -146,7 +140,7 @@ fn prepare_text_view(decoded: view::DecodedBody, mode: ViewMode, lang: Language)
     PreparedBody::Text {
         format: shown.format,
         notices: shown.notices,
-        styled: shown.styled,
+        styled: Arc::new(VirtualText::build(shown.styled)),
     }
 }
 
@@ -206,7 +200,9 @@ pub(super) enum PreparedBody {
     Text {
         format: BodyFormat,
         notices: Vec<Notice>,
-        styled: Styled,
+        /// The text and, for large bodies, its visual-row index built off the
+        /// UI thread.
+        styled: Arc<VirtualText>,
     },
 }
 

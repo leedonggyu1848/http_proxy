@@ -1,8 +1,8 @@
 //! Detail panel tests: inspector rows and the audio player.
 
 use super::support::{
-    DrawnText, render_frame, render_settled, sample_exchanges, test_app, test_app_with_storage,
-    text_left, text_top,
+    DrawnText, render_frame, render_settled, run_app_frame, sample_exchanges, test_app,
+    test_app_with_storage, text_left, text_top,
 };
 use crate::app::{InspectorApp, Layout};
 use crate::detail::detail_tabs::DetailTab;
@@ -185,17 +185,32 @@ fn audio_responses_show_a_player_or_why_they_cannot_play() -> Result<(), Box<dyn
     Ok(())
 }
 
-/// Renders frames until a drawn text element satisfies `predicate`.
-fn render_until_matching(
+/// Renders frames, turning the mouse wheel over the drawn row `anchor` so a
+/// row view scrolls down, until `predicate` holds.
+fn scroll_body_until(
     app: &mut InspectorApp,
+    anchor: &str,
     predicate: impl Fn(&[DrawnText]) -> bool,
     description: &str,
 ) -> Result<Vec<DrawnText>, String> {
     let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    let mut events = Vec::new();
     while std::time::Instant::now() < deadline {
-        let (drawn, _) = render_frame(app, Layout::WINDOW, Vec::new());
+        let (drawn, _) = render_frame(app, Layout::WINDOW, std::mem::take(&mut events));
         if predicate(&drawn) {
             return Ok(drawn);
+        }
+        if let Some(row) = drawn.iter().find(|item| item.text.contains(anchor)) {
+            events = vec![
+                egui::Event::PointerMoved(row.rect.center()),
+                egui::Event::MouseWheel {
+                    unit: egui::MouseWheelUnit::Page,
+                    delta: egui::vec2(0.0, -1_000.0),
+                    phase: egui::TouchPhase::Move,
+                    source: egui::MouseWheelSource::Unknown,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ];
         }
         std::thread::yield_now();
     }
@@ -308,8 +323,9 @@ fn body_tab_loads_full_body_past_8kib_from_store_and_shows_loading_indicator()
     text_top(&frame1, "Loading full body…")?;
 
     // Subsequent frames settle with the full text past 8 KiB and no truncation notice.
-    let loaded = render_until_matching(
+    let loaded = scroll_body_until(
         &mut app,
+        "line-padding-0123456789",
         |drawn| {
             !drawn.iter().any(|item| item.text == "Loading full body…")
                 && drawn.iter().any(|item| item.text.contains(tail))
@@ -379,8 +395,9 @@ fn streaming_body_reloads_full_text_once_transfer_completes()
     let _ = gate_tx.send(());
     let _ = client.join();
     let _ = wait_for_record(&mut app, 0, response_complete)?;
-    let after_stream = render_until_matching(
+    let after_stream = scroll_body_until(
         &mut app,
+        "stream-pad-0123456789",
         |drawn| {
             drawn
                 .iter()
@@ -457,12 +474,16 @@ fn body_tab_renders_store_gap_preview_only_and_interrupted_notices()
 }
 
 #[test]
-fn body_over_render_limit_settles_with_display_limit_notice_and_clipped_gutter()
+fn megabyte_body_scrolls_to_its_last_line_with_a_clipped_gutter()
 -> Result<(), Box<dyn std::error::Error>> {
     use std::net::TcpListener;
 
-    // 1 MiB text body (> 512 KiB render cap) with ~31,776 lines.
-    let huge = "huge line sample data 0123456789\n".repeat(32_000);
+    // 1 MiB text body: 32,000 lines and a last line only seen after scrolling.
+    let tail = "HUGE_BODY_LAST_LINE";
+    let huge = format!(
+        "{}{tail}\n",
+        "huge line sample data 0123456789\n".repeat(32_000)
+    );
     assert!(huge.len() > 1024 * 1024);
 
     let listener = TcpListener::bind("127.0.0.1:0")?;
@@ -480,10 +501,20 @@ fn body_over_render_limit_settles_with_display_limit_notice_and_clipped_gutter()
     app.requests.selected = Some(huge_id);
     app.detail.tab = DetailTab::Body;
 
-    let drawn = render_until(&mut app, "Showing the first 512 KiB; the body is larger")?;
-    assert!(text_top(&drawn, "Loading full body…").is_err());
-
-    // Gutter must clip line numbers to the viewport instead of painting all ~15,888 rows.
+    let drawn = scroll_body_until(
+        &mut app,
+        "huge line sample data",
+        |drawn| drawn.iter().any(|item| item.text == tail),
+        "last line of the 1 MiB body",
+    )?;
+    text_top(&drawn, "32001")?;
+    assert!(
+        !drawn
+            .iter()
+            .any(|item| item.text.contains("the body is larger")),
+        "a body under the display limit is shown whole"
+    );
+    // The gutter paints only the visible rows' numbers, not all 32,001.
     let gutter_numbers = drawn
         .iter()
         .filter(|item| item.text.bytes().all(|b| b.is_ascii_digit()))
@@ -493,10 +524,82 @@ fn body_over_render_limit_settles_with_display_limit_notice_and_clipped_gutter()
         "gutter painted {gutter_numbers} unclipped line numbers"
     );
 
-    app.layout.language = crate::i18n::LanguageSettings::fixed(crate::i18n::Language::Korean);
-    render_until(&mut app, "표시 상한으로 처음 512 KiB만 표시")?;
-
     app.session.service.stop_proxy();
     let _ = server.join();
+    Ok(())
+}
+
+#[test]
+fn idle_row_view_requests_no_repaint_and_keeps_its_accessible_name()
+-> Result<(), Box<dyn std::error::Error>> {
+    use http::header::{CONTENT_ENCODING, CONTENT_TYPE};
+    use http::{HeaderValue, Method, StatusCode};
+    use http_inspector_app::exchange::{BodyLifecycle, ExchangeBuilder, ResponseFixture};
+    use std::io::Write;
+
+    // A 2.6 MiB minified JSON line, small enough gzipped to stay in memory.
+    let text = format!(
+        "{{\"pad\":[{}0]}}",
+        "{\"id\":12345,\"name\":\"abc\"},".repeat(100_000)
+    );
+    let mut encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+    encoder.write_all(text.as_bytes())?;
+    let exchange = ExchangeBuilder::http(Method::GET, "http://fixture.test/one-line")?.respond(
+        ResponseFixture::new(StatusCode::OK)
+            .header(CONTENT_TYPE, HeaderValue::from_static("application/json"))
+            .header(CONTENT_ENCODING, HeaderValue::from_static("gzip"))
+            .body(encoder.finish()?, BodyLifecycle::Complete),
+    )?;
+    let mut app = test_app(egui::Context::default());
+    app.context.enable_accesskit();
+    app.requests.selected = Some(exchange.id());
+    let _evicted = app.session.service.records_mut().push(exchange);
+    app.detail.tab = DetailTab::Body;
+    render_until(&mut app, "Showing raw text: body is larger than 1024 KiB.")?;
+
+    // The first timed frame lets the scroll area settle after the body
+    // appeared; later idle frames ask for no repaint.
+    let _ = run_app_frame(&mut app, Layout::WINDOW, 1.0, Vec::new());
+    for second in 2..7 {
+        let output = run_app_frame(&mut app, Layout::WINDOW, f64::from(second), Vec::new());
+        let repaint = output
+            .viewport_output
+            .get(&egui::ViewportId::ROOT)
+            .map_or(Duration::MAX, |viewport| viewport.repaint_delay);
+        assert_eq!(
+            repaint,
+            Duration::MAX,
+            "an idle row view asks for no repaint"
+        );
+    }
+    let output = run_app_frame(&mut app, Layout::WINDOW, 7.0, Vec::new());
+    let tree = output
+        .platform_output
+        .accesskit_update
+        .ok_or("missing accessibility tree")?;
+    let (id, body) = tree
+        .nodes
+        .iter()
+        .find(|(_, node)| node.label() == Some("Response body"))
+        .ok_or("no node named Response body")?;
+    assert_eq!(body.role(), egui::accesskit::Role::Document);
+    // The visible rows are reachable below the named node.
+    let mut stack = vec![*id];
+    let mut found = false;
+    while let Some(next) = stack.pop() {
+        let Some((_, node)) = tree.nodes.iter().find(|(node_id, _)| *node_id == next) else {
+            continue;
+        };
+        // A label carries its text as the node value.
+        if node
+            .value()
+            .is_some_and(|text| text.starts_with("{\"pad\":["))
+        {
+            found = true;
+            break;
+        }
+        stack.extend(node.children().iter().copied());
+    }
+    assert!(found, "the first row is a descendant of the named body");
     Ok(())
 }
