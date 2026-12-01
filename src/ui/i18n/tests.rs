@@ -2,12 +2,11 @@
 //! completeness, and UI copy policy (`S1`: single-sentence tooltips).
 
 use std::ffi::OsString;
-use std::fs;
 use std::io;
 
 use super::{
-    LANGUAGE_FILE, Language, LanguagePreference, detail, detect_system_language, dialogs, domain,
-    language_from_locale, load_from, save_to, toolbar,
+    Language, LanguagePreference, LanguageSetting, detail, detect_system_language, dialogs, domain,
+    language_from_locale, toolbar,
 };
 
 const LANGUAGES: [Language; 2] = [Language::English, Language::Korean];
@@ -422,54 +421,13 @@ fn single_sentence_detector_accepts_one_sentence_and_rejects_multiple() {
 }
 
 #[test]
-fn parses_known_preferences_and_rejects_unknown_values() {
-    assert_eq!(
-        LanguagePreference::parse("system"),
-        Some(LanguagePreference::System)
-    );
-    assert_eq!(
-        LanguagePreference::parse("  EN \n"),
-        Some(LanguagePreference::English)
-    );
-    assert_eq!(
-        LanguagePreference::parse("english"),
-        Some(LanguagePreference::English)
-    );
-    assert_eq!(
-        LanguagePreference::parse("ko\n"),
-        Some(LanguagePreference::Korean)
-    );
-    assert_eq!(
-        LanguagePreference::parse("KO"),
-        Some(LanguagePreference::Korean)
-    );
-    assert_eq!(
-        LanguagePreference::parse("korean"),
-        Some(LanguagePreference::Korean)
-    );
-    assert_eq!(LanguagePreference::parse(""), None);
-    assert_eq!(LanguagePreference::parse("ja"), None);
-    assert_eq!(LanguagePreference::parse("ko_KR"), None);
-}
-
-#[test]
-fn saves_and_loads_language_preference_and_falls_back_on_invalid_file() -> io::Result<()> {
-    let dir = tempfile::tempdir()?;
-    let path = dir.path().join("nested").join(LANGUAGE_FILE);
-
-    assert_eq!(load_from(&path), LanguagePreference::System);
-
+fn language_preference_converts_to_and_from_the_stored_setting() {
     for preference in LanguagePreference::ALL {
-        save_to(&path, preference)?;
-        assert_eq!(load_from(&path), preference);
+        assert_eq!(
+            LanguagePreference::from(LanguageSetting::from(preference)),
+            preference
+        );
     }
-
-    fs::write(&path, "unexpected-value\n")?;
-    assert_eq!(load_from(&path), LanguagePreference::System);
-
-    fs::write(&path, "")?;
-    assert_eq!(load_from(&path), LanguagePreference::System);
-    Ok(())
 }
 
 #[test]

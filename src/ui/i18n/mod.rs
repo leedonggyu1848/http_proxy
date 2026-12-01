@@ -140,18 +140,15 @@ pub(crate) mod toolbar;
 mod tests;
 
 use std::ffi::OsString;
-use std::fs;
-use std::io::{self, Write as _};
-use std::path::{Path, PathBuf};
+use std::io;
+use std::path::PathBuf;
 
 use eframe::egui;
+use http_inspector_core::settings::language::{self as stored, LanguageSetting};
 use http_inspector_core::settings::paths::settings_directory;
-use http_inspector_file::{ExistingFile, publish};
 
 use crate::ui::style::indicator;
 use crate::ui::style::tokens::Tone;
-
-const LANGUAGE_FILE: &str = "language";
 
 /// Resolved UI language used for rendering text.
 #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
@@ -296,23 +293,6 @@ pub(crate) enum LanguagePreference {
 impl LanguagePreference {
     const ALL: [Self; 3] = [Self::System, Self::English, Self::Korean];
 
-    const fn storage_value(self) -> &'static str {
-        match self {
-            Self::System => "system",
-            Self::English => "en",
-            Self::Korean => "ko",
-        }
-    }
-
-    fn parse(text: &str) -> Option<Self> {
-        match text.trim().to_ascii_lowercase().as_str() {
-            "system" => Some(Self::System),
-            "en" | "english" => Some(Self::English),
-            "ko" | "korean" => Some(Self::Korean),
-            _ => None,
-        }
-    }
-
     /// Menu label for this preference.
     ///
     /// Language names keep their native endonyms (`English`, `한국어`)
@@ -335,6 +315,26 @@ impl LanguagePreference {
     }
 }
 
+impl From<LanguageSetting> for LanguagePreference {
+    fn from(setting: LanguageSetting) -> Self {
+        match setting {
+            LanguageSetting::System => Self::System,
+            LanguageSetting::English => Self::English,
+            LanguageSetting::Korean => Self::Korean,
+        }
+    }
+}
+
+impl From<LanguagePreference> for LanguageSetting {
+    fn from(preference: LanguagePreference) -> Self {
+        match preference {
+            LanguagePreference::System => Self::System,
+            LanguagePreference::English => Self::English,
+            LanguagePreference::Korean => Self::Korean,
+        }
+    }
+}
+
 /// Reason a UI settings file could not be persisted.
 #[derive(Debug)]
 pub(crate) enum SettingsSaveError {
@@ -346,7 +346,7 @@ pub(crate) enum SettingsSaveError {
 pub(crate) struct LanguageSettings {
     preference: LanguagePreference,
     system: Language,
-    path: Option<PathBuf>,
+    directory: Option<PathBuf>,
     error: Option<SettingsSaveError>,
 }
 
@@ -354,15 +354,17 @@ impl LanguageSettings {
     /// Loads the saved language preference and resolves the system locale once.
     pub(crate) fn new() -> Self {
         let env = |name: &str| std::env::var_os(name);
-        let path = settings_directory(env).map(|dir| dir.join(LANGUAGE_FILE));
+        let directory = settings_directory(env);
         let system = detect_system_language(env);
-        let preference = path
+        let preference = directory
             .as_deref()
-            .map_or(LanguagePreference::System, load_from);
+            .map_or(LanguagePreference::System, |dir| {
+                stored::load_language(dir).into()
+            });
         Self {
             preference,
             system,
-            path,
+            directory,
             error: None,
         }
     }
@@ -376,7 +378,7 @@ impl LanguageSettings {
         Self {
             preference,
             system: language,
-            path: None,
+            directory: None,
             error: None,
         }
     }
@@ -412,14 +414,14 @@ impl LanguageSettings {
     ) {
         self.preference = preference;
         context.request_repaint();
-        self.error =
-            self.path
-                .as_deref()
-                .map_or(Some(SettingsSaveError::DirectoryUnavailable), |path| {
-                    save_to(path, preference)
-                        .err()
-                        .map(SettingsSaveError::Write)
-                });
+        self.error = self.directory.as_deref().map_or(
+            Some(SettingsSaveError::DirectoryUnavailable),
+            |directory| {
+                stored::save_language(directory, preference.into())
+                    .err()
+                    .map(SettingsSaveError::Write)
+            },
+        );
     }
 
     pub(crate) const fn has_error(&self) -> bool {
@@ -469,20 +471,4 @@ fn language_from_locale(locale: &str) -> Language {
     } else {
         Language::English
     }
-}
-
-fn load_from(path: &Path) -> LanguagePreference {
-    fs::read_to_string(path)
-        .ok()
-        .and_then(|text| LanguagePreference::parse(&text))
-        .unwrap_or(LanguagePreference::System)
-}
-
-fn save_to(path: &Path, preference: LanguagePreference) -> io::Result<()> {
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent)?;
-    }
-    publish(path, ExistingFile::Replace, |file| {
-        writeln!(file, "{}", preference.storage_value())
-    })
 }
