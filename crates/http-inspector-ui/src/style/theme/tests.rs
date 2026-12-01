@@ -33,6 +33,7 @@ fn status_text_meets_aa_on_all_widget_backgrounds() {
             tokens.category(Category::Teal),
             tokens.category(Category::Indigo),
             tokens.category(Category::Ochre),
+            tokens.category(Category::Plum),
         ] {
             assert_readable_on_data(theme, foreground);
         }
