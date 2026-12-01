@@ -312,3 +312,329 @@ fn poisoned_error_slot_still_records_and_reports_write_errors() -> io::Result<()
     );
     Ok(())
 }
+
+#[test]
+fn read_for_view_decodes_complete_gzip_and_supports_as_received() -> io::Result<()> {
+    use std::io::Write as _;
+
+    let root = tempfile::tempdir()?;
+    let store = BodyStore::with_limits(root.path(), 64 * 1024, 0)?;
+
+    let plain = br#"{"ok":true,"items":[1,2,3]}"#;
+    let mut encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+    encoder.write_all(plain)?;
+    let gz = encoder.finish()?;
+
+    let mut rec = BodyRecorder::new(store.clone(), 20, BodySide::Response);
+    rec.observe(&gz);
+    rec.end(BodyLifecycle::Complete);
+
+    assert_eq!(
+        store.read_for_view(
+            RecordId::new(20),
+            BodySide::Response,
+            &["gzip".to_owned()],
+            1024,
+        ),
+        ViewRead::Bytes {
+            bytes: plain.to_vec(),
+            coverage: ViewCoverage::Whole,
+        }
+    );
+    assert_eq!(
+        store.read_for_view_as_received(RecordId::new(20), BodySide::Response, 1024),
+        ViewRead::Bytes {
+            bytes: gz,
+            coverage: ViewCoverage::Whole,
+        }
+    );
+    assert_eq!(
+        store.read_for_view(
+            RecordId::new(20),
+            BodySide::Response,
+            &["lz4".to_owned()],
+            1024,
+        ),
+        ViewRead::DecodeFailed
+    );
+    assert_eq!(
+        store.read_for_view(RecordId::new(999), BodySide::Response, &[], 1024),
+        ViewRead::NotFound
+    );
+
+    // A complete body with corrupt gzip bytes fails decoding.
+    let mut corrupt = BodyRecorder::new(store.clone(), 21, BodySide::Response);
+    corrupt.observe(b"not-valid-gzip");
+    corrupt.end(BodyLifecycle::Complete);
+    assert_eq!(
+        store.read_for_view(
+            RecordId::new(21),
+            BodySide::Response,
+            &["gzip".to_owned()],
+            1024,
+        ),
+        ViewRead::DecodeFailed
+    );
+    Ok(())
+}
+
+#[test]
+fn read_for_view_returns_prefix_and_coverage_for_incomplete_bodies() -> io::Result<()> {
+    // Session limit gap keeps the stored prefix.
+    let root = tempfile::tempdir()?;
+    let limited = BodyStore::with_limits(root.path(), 100, 0)?;
+    let first_chunk = vec![b'x'; 60];
+    let second_chunk = vec![b'y'; 60];
+    let mut gap_rec = BodyRecorder::new(limited.clone(), 1, BodySide::Response);
+    gap_rec.observe(&first_chunk);
+    gap_rec.observe(&second_chunk);
+    gap_rec.end(BodyLifecycle::Complete);
+    assert_eq!(
+        limited.read_for_view(RecordId::new(1), BodySide::Response, &[], 1024),
+        ViewRead::Bytes {
+            bytes: first_chunk,
+            coverage: ViewCoverage::Gap(StoreGap::SessionLimit),
+        }
+    );
+
+    let root2 = tempfile::tempdir()?;
+    let store = BodyStore::with_limits(root2.path(), 64 * 1024, 0)?;
+
+    // Streaming (end not called yet).
+    let mut streaming = BodyRecorder::new(store.clone(), 2, BodySide::Response);
+    streaming.observe(b"in-flight");
+    assert_eq!(
+        store.read_for_view(RecordId::new(2), BodySide::Response, &[], 1024),
+        ViewRead::Bytes {
+            bytes: b"in-flight".to_vec(),
+            coverage: ViewCoverage::Receiving,
+        }
+    );
+
+    // Interrupted and Cancelled both report Ended.
+    let mut interrupted = BodyRecorder::new(store.clone(), 3, BodySide::Response);
+    interrupted.observe(b"cut-short");
+    interrupted.end(BodyLifecycle::Interrupted);
+    assert_eq!(
+        store.read_for_view(RecordId::new(3), BodySide::Response, &[], 1024),
+        ViewRead::Bytes {
+            bytes: b"cut-short".to_vec(),
+            coverage: ViewCoverage::Ended,
+        }
+    );
+
+    let mut cancelled = BodyRecorder::new(store.clone(), 4, BodySide::Response);
+    cancelled.observe(b"aborted");
+    cancelled.end(BodyLifecycle::Cancelled);
+    assert_eq!(
+        store.read_for_view(RecordId::new(4), BodySide::Response, &[], 1024),
+        ViewRead::Bytes {
+            bytes: b"aborted".to_vec(),
+            coverage: ViewCoverage::Ended,
+        }
+    );
+
+    // Zero stored bytes with a gap preserves the gap coverage.
+    store.shared.mark_gap(
+        BodyKey {
+            record: 5,
+            side: BodySide::Response,
+        },
+        StoreGap::QueueFull,
+    );
+    assert_eq!(
+        store.read_for_view(RecordId::new(5), BodySide::Response, &[], 1024),
+        ViewRead::Bytes {
+            bytes: Vec::new(),
+            coverage: ViewCoverage::Gap(StoreGap::QueueFull),
+        }
+    );
+    Ok(())
+}
+
+#[test]
+fn read_for_view_truncates_at_limit_and_reports_too_large() -> io::Result<()> {
+    use std::io::Write as _;
+
+    let root = tempfile::tempdir()?;
+    let store = BodyStore::with_limits(root.path(), 64 * 1024, 0)?;
+
+    let plain = b"0123456789abcdef";
+    let mut raw_rec = BodyRecorder::new(store.clone(), 30, BodySide::Response);
+    raw_rec.observe(plain);
+    raw_rec.end(BodyLifecycle::Complete);
+
+    // Exact match is Whole.
+    assert_eq!(
+        store.read_for_view(RecordId::new(30), BodySide::Response, &[], plain.len()),
+        ViewRead::Bytes {
+            bytes: plain.to_vec(),
+            coverage: ViewCoverage::Whole,
+        }
+    );
+    // One byte below returns prefix + TooLarge.
+    assert_eq!(
+        store.read_for_view(RecordId::new(30), BodySide::Response, &[], 10),
+        ViewRead::Bytes {
+            bytes: b"0123456789".to_vec(),
+            coverage: ViewCoverage::TooLarge,
+        }
+    );
+    assert_eq!(
+        store.read_for_view_as_received(RecordId::new(30), BodySide::Response, 6),
+        ViewRead::Bytes {
+            bytes: b"012345".to_vec(),
+            coverage: ViewCoverage::TooLarge,
+        }
+    );
+
+    // Gzip output exceeding max_decoded_bytes is truncated and marked TooLarge.
+    let mut encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+    encoder.write_all(plain)?;
+    let gz = encoder.finish()?;
+    let mut gz_rec = BodyRecorder::new(store.clone(), 31, BodySide::Response);
+    gz_rec.observe(&gz);
+    gz_rec.end(BodyLifecycle::Complete);
+    assert_eq!(
+        store.read_for_view(
+            RecordId::new(31),
+            BodySide::Response,
+            &["gzip".to_owned()],
+            8
+        ),
+        ViewRead::Bytes {
+            bytes: b"01234567".to_vec(),
+            coverage: ViewCoverage::TooLarge,
+        }
+    );
+    Ok(())
+}
+
+#[test]
+fn read_for_view_keeps_decodable_prefix_of_truncated_gzip() -> io::Result<()> {
+    use std::io::Write as _;
+
+    let root = tempfile::tempdir()?;
+    let store = BodyStore::with_limits(root.path(), 64 * 1024, 0)?;
+
+    let mut encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+    encoder.write_all(b"first-flushed-block-")?;
+    encoder.flush()?;
+    let flushed_len = encoder.get_ref().len();
+    encoder.write_all(b"second-block-never-completed")?;
+    let full_gz = encoder.finish()?;
+    // Cut right after the flushed block so the stream is missing its trailer
+    // and second block, while the first block is already decodable.
+    let truncated_gz = full_gz
+        .get(..flushed_len)
+        .ok_or_else(|| io::Error::other("truncated gzip prefix missing"))?;
+
+    let mut incomplete = BodyRecorder::new(store.clone(), 40, BodySide::Response);
+    incomplete.observe(truncated_gz);
+    incomplete.end(BodyLifecycle::Interrupted);
+    assert_eq!(
+        store.read_for_view(
+            RecordId::new(40),
+            BodySide::Response,
+            &["gzip".to_owned()],
+            1024,
+        ),
+        ViewRead::Bytes {
+            bytes: b"first-flushed-block-".to_vec(),
+            coverage: ViewCoverage::Ended,
+        }
+    );
+
+    // The exact same truncated stream marked Complete must fail decoding.
+    let mut complete = BodyRecorder::new(store.clone(), 41, BodySide::Response);
+    complete.observe(truncated_gz);
+    complete.end(BodyLifecycle::Complete);
+    assert_eq!(
+        store.read_for_view(
+            RecordId::new(41),
+            BodySide::Response,
+            &["gzip".to_owned()],
+            1024,
+        ),
+        ViewRead::DecodeFailed
+    );
+    Ok(())
+}
+
+#[test]
+fn read_exchange_for_view_uses_preview_or_store_for_decoded_and_raw()
+-> Result<(), Box<dyn std::error::Error>> {
+    use http::header::CONTENT_ENCODING;
+    use http::{HeaderValue, Method, StatusCode};
+    use http_inspector_exchange::capture::BODY_PREVIEW_BYTES;
+    use http_inspector_exchange::{ExchangeBuilder, ResponseFixture};
+    use std::io::Write as _;
+
+    // Build a gzipped body whose compressed size exceeds BODY_PREVIEW_BYTES
+    // so the in-memory preview is truncated.
+    let mut plain = Vec::with_capacity(BODY_PREVIEW_BYTES * 2);
+    for i in 0..(BODY_PREVIEW_BYTES * 2) {
+        plain.push(u8::try_from((i * 31 + 17) % 251)?);
+    }
+    let mut encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::none());
+    encoder.write_all(&plain)?;
+    let gz = encoder.finish()?;
+    assert!(gz.len() > BODY_PREVIEW_BYTES);
+
+    let exchange = ExchangeBuilder::http(Method::GET, "http://example.test/big")?.respond(
+        ResponseFixture::new(StatusCode::OK)
+            .header(CONTENT_ENCODING, HeaderValue::from_static("gzip"))
+            .body(gz.clone(), BodyLifecycle::Complete),
+    )?;
+
+    // Without a store, PreviewBodies returns the 8 KiB prefix with PreviewOnly.
+    let preview_prefix = gz
+        .get(..BODY_PREVIEW_BYTES)
+        .ok_or("gzip body shorter than preview limit")?
+        .to_vec();
+    assert_eq!(
+        PreviewBodies.read_for_view(
+            &exchange,
+            BodySide::Response,
+            SaveFormat::AsReceived,
+            1024 * 1024
+        ),
+        ViewRead::Bytes {
+            bytes: preview_prefix,
+            coverage: ViewCoverage::PreviewOnly,
+        }
+    );
+
+    // With a store, read_exchange_for_view returns the full decoded or raw body.
+    let root = tempfile::tempdir()?;
+    let store = BodyStore::with_limits(root.path(), (gz.len() * 2) as u64, 0)?;
+    let mut recorder = BodyRecorder::new(store.clone(), exchange.id().value(), BodySide::Response);
+    recorder.observe(&gz);
+    recorder.end(BodyLifecycle::Complete);
+
+    assert_eq!(
+        store.read_exchange_for_view(
+            &exchange,
+            BodySide::Response,
+            SaveFormat::Decoded,
+            1024 * 1024
+        ),
+        ViewRead::Bytes {
+            bytes: plain,
+            coverage: ViewCoverage::Whole,
+        }
+    );
+    assert_eq!(
+        store.read_exchange_for_view(
+            &exchange,
+            BodySide::Response,
+            SaveFormat::AsReceived,
+            1024 * 1024,
+        ),
+        ViewRead::Bytes {
+            bytes: gz,
+            coverage: ViewCoverage::Whole,
+        }
+    );
+    Ok(())
+}

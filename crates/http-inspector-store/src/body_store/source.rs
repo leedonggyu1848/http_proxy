@@ -8,9 +8,9 @@ use http_inspector_exchange::{
     BodyLifecycle, BodySide, BodySource, Exchange, Outcome, ReadBodyOutcome,
 };
 
-use super::export::{self, decode_complete_bytes};
+use super::export::{self, decode_bytes_for_view, decode_complete_bytes};
 use super::file_name;
-use super::{BodyStore, ContentRange, SaveBody, SaveFormat};
+use super::{BodyStore, ContentRange, SaveBody, SaveFormat, ViewCoverage, ViewRead};
 
 /// Reduces an untrusted file name candidate to one safe path component.
 #[must_use]
@@ -48,9 +48,42 @@ pub fn response_range(record: &Exchange) -> Option<ContentRange> {
 #[derive(Clone, Copy, Debug, Default)]
 pub struct PreviewBodies;
 
+impl PreviewBodies {
+    /// Reads one body for display from the in-memory preview only.
+    #[must_use]
+    pub fn read_for_view(
+        &self,
+        record: &Exchange,
+        side: BodySide,
+        format: SaveFormat,
+        max_bytes: usize,
+    ) -> ViewRead {
+        read_captured_for_view(record, side, None, format, max_bytes)
+    }
+}
+
 impl BodySource for PreviewBodies {
     fn read(&self, record: &Exchange, side: BodySide, max_decoded_bytes: usize) -> ReadBodyOutcome {
         read_captured_body(record, side, None, max_decoded_bytes)
+    }
+}
+
+impl BodyStore {
+    /// Reads one body of an exchange for display, using the in-memory preview
+    /// when it already holds the complete body and falling back to the stored
+    /// file otherwise.
+    ///
+    /// Call only from a background thread: falling back to the store waits for
+    /// the writer barrier and reads from disk.
+    #[must_use]
+    pub fn read_exchange_for_view(
+        &self,
+        record: &Exchange,
+        side: BodySide,
+        format: SaveFormat,
+        max_bytes: usize,
+    ) -> ViewRead {
+        read_captured_for_view(record, side, Some(self), format, max_bytes)
     }
 }
 
@@ -99,4 +132,65 @@ fn read_captured_body(
     store.map_or(ReadBodyOutcome::Incomplete, |store| {
         store.read_complete_decoded(exchange.id(), side, &encodings, max_decoded_bytes)
     })
+}
+
+fn read_captured_for_view(
+    exchange: &Exchange,
+    side: BodySide,
+    store: Option<&BodyStore>,
+    format: SaveFormat,
+    max_bytes: usize,
+) -> ViewRead {
+    let (preview, headers) = match (side, exchange.outcome()) {
+        (BodySide::Request, _) => (exchange.request().body(), exchange.request().headers()),
+        (BodySide::Response, Outcome::Response(response)) => {
+            (Some(response.body()), response.headers())
+        }
+        (BodySide::Response, _) => return ViewRead::NotFound,
+    };
+    let Some(preview) = preview else {
+        return ViewRead::Bytes {
+            bytes: Vec::new(),
+            coverage: ViewCoverage::Whole,
+        };
+    };
+    let encodings: Vec<String> = match format {
+        SaveFormat::Decoded => headers.get("content-encoding").map(str::to_owned).collect(),
+        SaveFormat::AsReceived => Vec::new(),
+    };
+    if preview.lifecycle() == BodyLifecycle::Complete
+        && let Some(snapshot) = preview.snapshot()
+        && snapshot.is_complete()
+    {
+        if snapshot.bytes().is_empty() {
+            return ViewRead::Bytes {
+                bytes: Vec::new(),
+                coverage: ViewCoverage::Whole,
+            };
+        }
+        return decode_bytes_for_view(snapshot.bytes(), &encodings, ViewCoverage::Whole, max_bytes);
+    }
+    if let Some(store) = store {
+        return match format {
+            SaveFormat::Decoded => store.read_for_view(exchange.id(), side, &encodings, max_bytes),
+            SaveFormat::AsReceived => {
+                store.read_for_view_as_received(exchange.id(), side, max_bytes)
+            }
+        };
+    }
+    let Some(snapshot) = preview.snapshot() else {
+        return ViewRead::NotFound;
+    };
+    let coverage = match preview.lifecycle() {
+        BodyLifecycle::Complete => ViewCoverage::PreviewOnly,
+        BodyLifecycle::Streaming => ViewCoverage::Receiving,
+        BodyLifecycle::Interrupted | BodyLifecycle::Cancelled => ViewCoverage::Ended,
+    };
+    if snapshot.bytes().is_empty() {
+        return ViewRead::Bytes {
+            bytes: Vec::new(),
+            coverage,
+        };
+    }
+    decode_bytes_for_view(snapshot.bytes(), &encodings, coverage, max_bytes)
 }

@@ -11,6 +11,7 @@ use tempfile::NamedTempFile;
 
 use super::file_name::numbered;
 use super::index::Segment;
+use super::{ViewCoverage, ViewRead};
 use http_inspector_encoding::{EmptyTokens, Encodings, ParseError};
 use http_inspector_exchange::ReadBodyOutcome;
 
@@ -348,6 +349,85 @@ fn read_decoded_bounded(
         return ReadBodyOutcome::TooLarge;
     }
     ReadBodyOutcome::Complete(out)
+}
+
+/// Reads stored body segments for display, removing `decode` layers and
+/// truncating at `max_bytes` instead of discarding oversized output.
+pub(super) fn read_segments_for_view(
+    data: File,
+    segments: Vec<Segment>,
+    decode: &Encodings,
+    coverage: ViewCoverage,
+    max_bytes: usize,
+) -> ViewRead {
+    let reader = io::BufReader::new(SegmentReader::new(data, segments));
+    read_for_view_bounded(reader, decode, coverage, max_bytes)
+}
+
+/// Decodes an in-memory body slice for display, bounded by `max_bytes`.
+pub(super) fn decode_bytes_for_view(
+    bytes: &[u8],
+    encodings: &[String],
+    coverage: ViewCoverage,
+    max_bytes: usize,
+) -> ViewRead {
+    let Ok(decode) = storage_encodings(encodings) else {
+        return ViewRead::DecodeFailed;
+    };
+    if decode.is_empty() {
+        return if bytes.len() > max_bytes {
+            ViewRead::Bytes {
+                bytes: bytes.get(..max_bytes).unwrap_or_default().to_vec(),
+                coverage: ViewCoverage::TooLarge,
+            }
+        } else {
+            ViewRead::Bytes {
+                bytes: bytes.to_vec(),
+                coverage,
+            }
+        };
+    }
+    read_for_view_bounded(bytes, &decode, coverage, max_bytes)
+}
+
+fn read_for_view_bounded(
+    reader: impl Read,
+    decode: &Encodings,
+    coverage: ViewCoverage,
+    max_bytes: usize,
+) -> ViewRead {
+    let limit = u64::try_from(max_bytes).unwrap_or(u64::MAX);
+    let probe = limit.saturating_add(1);
+    let incomplete = coverage != ViewCoverage::Whole;
+    let Ok(decoder) = decode.reader(reader, probe, BROTLI_BUFFER) else {
+        return ViewRead::DecodeFailed;
+    };
+    let mut bounded = decoder.take(probe);
+    let mut out = Vec::new();
+    let mut buffer = vec![0_u8; 64 * 1024];
+    loop {
+        match bounded.read(&mut buffer) {
+            Ok(0) => break,
+            Ok(read) => {
+                out.extend_from_slice(buffer.get(..read).unwrap_or_default());
+                if out.len() > max_bytes {
+                    out.truncate(max_bytes);
+                    return ViewRead::Bytes {
+                        bytes: out,
+                        coverage: ViewCoverage::TooLarge,
+                    };
+                }
+            }
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
+            Err(_) if decode.is_empty() => return ViewRead::Unavailable,
+            Err(_) if incomplete => break,
+            Err(_) => return ViewRead::DecodeFailed,
+        }
+    }
+    ViewRead::Bytes {
+        bytes: out,
+        coverage,
+    }
 }
 
 /// Moves the finished file to `name`, or `name (1)`, `name (2)`, …, never
