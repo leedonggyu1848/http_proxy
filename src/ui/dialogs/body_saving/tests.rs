@@ -1,39 +1,25 @@
 use super::*;
 
 #[test]
-fn parses_only_valid_limits() {
-    assert_eq!(parse_limit("limit_mib=512\n"), Some(512));
-    assert_eq!(parse_limit("other=1\n limit_mib = 64 \n"), Some(64));
-    for text in ["", "limit_mib=0", "limit_mib=x", "limit_mib=99999999"] {
-        assert_eq!(parse_limit(text), None, "{text}");
-    }
+fn saves_limit_settings_through_the_core_settings() -> Result<(), Box<dyn std::error::Error>> {
+    let directory = tempfile::tempdir()?;
+    let settings = directory.path().join("settings");
+    let mut saving = BodySaving::without_store();
+    saving.settings_directory = Some(settings.clone());
+    saving.set_limit(128);
+    assert_eq!(saving.settings_error, None);
+    assert_eq!(body_store::load_limit_mib(&settings), Some(128));
+    Ok(())
 }
 
 #[test]
-fn saves_and_replaces_limit_settings() -> Result<(), Box<dyn std::error::Error>> {
-    let directory = tempfile::tempdir()?;
-    let path = directory.path().join("settings").join(SETTINGS_FILE);
-    let mut saving = BodySaving {
-        store: None,
-        init_error: None,
-        limit_mib: 64,
-        settings_path: Some(path.clone()),
-        settings_error: None,
-        pending: None,
-        status: None,
-        confirmation: None,
-        privacy_acknowledged: false,
-        bulk: crate::ui::dialogs::bulk_save::BulkControls::default(),
-        merge: crate::ui::dialogs::range_merge::MergeControls::default(),
-    };
-    for limit in [64, 128] {
-        saving.limit_mib = limit;
-        saving
-            .save_settings()
-            .map_err(|err| err.localized(Language::English))?;
-        assert_eq!(parse_limit(&std::fs::read_to_string(&path)?), Some(limit));
-    }
-    Ok(())
+fn without_a_settings_directory_saving_the_limit_fails() {
+    let mut saving = BodySaving::without_store();
+    saving.set_limit(128);
+    assert_eq!(
+        saving.settings_error,
+        Some(LimitSaveError::DirectoryUnavailable)
+    );
 }
 
 #[test]
@@ -46,14 +32,6 @@ fn limit_save_errors_localize_in_english_and_korean() {
         LimitSaveError::DirectoryUnavailable.localized(Language::Korean),
         "설정 폴더를 사용할 수 없습니다"
     );
-    assert_eq!(
-        LimitSaveError::InvalidPath.localized(Language::English),
-        "invalid settings path"
-    );
-    assert_eq!(
-        LimitSaveError::InvalidPath.localized(Language::Korean),
-        "유효하지 않은 설정 경로입니다"
-    );
 }
 
 #[test]
@@ -63,7 +41,7 @@ fn a_running_save_blocks_a_new_request() -> io::Result<()> {
         store: None,
         init_error: None,
         limit_mib: 1,
-        settings_path: None,
+        settings_directory: None,
         settings_error: None,
         pending: Some(task),
         status: Some(SaveStatus::Failed(BodySaveFailure::Other(
@@ -136,7 +114,7 @@ fn settings_menu_text_is_not_justified_inside_menu_layout() -> io::Result<()> {
         store: Some(store),
         init_error: None,
         limit_mib: 64,
-        settings_path: None,
+        settings_directory: None,
         settings_error: None,
         pending: None,
         status: None,

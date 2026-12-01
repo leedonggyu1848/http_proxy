@@ -12,8 +12,8 @@ use http_inspector_core::recording::{
     BODY_STORE_LIMIT_BYTES, BODY_STORE_MIN_FREE_BYTES, BodyStore, SaveBody, SaveFormat, SavedBody,
     StoredBody,
 };
+use http_inspector_core::settings::body_store;
 use http_inspector_exchange::{BodySide, Exchange};
-use http_inspector_file::{ExistingFile, publish};
 
 use crate::ui::AppAction;
 use crate::ui::style::indicator;
@@ -25,9 +25,6 @@ use crate::ui::workbench::text;
 use super::background_task::{BackgroundTask, TaskPoll};
 
 const MIB: u64 = 1024 * 1024;
-const SETTINGS_FILE: &str = "body-store";
-const LIMIT_KEY: &str = "limit_mib";
-const MAX_LIMIT_MIB: u64 = 1024 * 1024;
 
 pub(super) const fn privacy_notice(lang: Language) -> &'static str {
     lang.body_saving().privacy_notice
@@ -89,7 +86,6 @@ impl BodySaveFailure {
 #[derive(Clone, Debug, Eq, PartialEq)]
 enum LimitSaveError {
     DirectoryUnavailable,
-    InvalidPath,
     Io(String),
 }
 
@@ -98,7 +94,6 @@ impl LimitSaveError {
         let text = lang.body_saving();
         match self {
             Self::DirectoryUnavailable => text.limit_dir_unavailable.to_owned(),
-            Self::InvalidPath => text.limit_invalid_path.to_owned(),
             Self::Io(detail) => detail.clone(),
         }
     }
@@ -122,7 +117,7 @@ pub(crate) struct BodySaving {
     store: Option<BodyStore>,
     init_error: Option<InitError>,
     limit_mib: u64,
-    settings_path: Option<PathBuf>,
+    settings_directory: Option<PathBuf>,
     settings_error: Option<LimitSaveError>,
     pending: Option<BackgroundTask<SavedBody>>,
     status: Option<SaveStatus>,
@@ -137,13 +132,11 @@ pub(crate) struct BodySaving {
 impl BodySaving {
     /// Opens this session's body store with the saved limit.
     pub(crate) fn open() -> Self {
-        let settings_path =
-            http_inspector_core::settings::paths::settings_directory(|name| std::env::var_os(name))
-                .map(|directory| directory.join(SETTINGS_FILE));
-        let limit_mib = settings_path
-            .as_ref()
-            .and_then(|path| std::fs::read_to_string(path).ok())
-            .and_then(|text| parse_limit(&text))
+        let settings_directory =
+            http_inspector_core::settings::paths::settings_directory(|name| std::env::var_os(name));
+        let limit_mib = settings_directory
+            .as_deref()
+            .and_then(body_store::load_limit_mib)
             .unwrap_or(BODY_STORE_LIMIT_BYTES / MIB);
         let cache_dir = http_inspector_core::settings::paths::body_store_directory(|name| {
             std::env::var_os(name)
@@ -159,7 +152,7 @@ impl BodySaving {
             store,
             init_error,
             limit_mib,
-            settings_path,
+            settings_directory,
             settings_error: None,
             pending: None,
             status: None,
@@ -176,7 +169,7 @@ impl BodySaving {
             store: None,
             init_error: None,
             limit_mib: BODY_STORE_LIMIT_BYTES / MIB,
-            settings_path: None,
+            settings_directory: None,
             settings_error: None,
             pending: None,
             status: None,
@@ -404,7 +397,7 @@ impl BodySaving {
             let changed = ui
                 .add(
                     egui::DragValue::new(&mut limit)
-                        .range(1..=MAX_LIMIT_MIB)
+                        .range(1..=body_store::MAX_LIMIT_MIB)
                         .suffix(" MiB"),
                 )
                 .on_hover_text(text.tooltips.limit_hint)
@@ -430,16 +423,11 @@ impl BodySaving {
     }
 
     fn save_settings(&self) -> Result<(), LimitSaveError> {
-        use std::io::Write as _;
-        let path = self
-            .settings_path
-            .as_ref()
+        let directory = self
+            .settings_directory
+            .as_deref()
             .ok_or(LimitSaveError::DirectoryUnavailable)?;
-        let parent = path.parent().ok_or(LimitSaveError::InvalidPath)?;
-        std::fs::create_dir_all(parent)?;
-        publish(path, ExistingFile::Replace, |file| {
-            writeln!(file, "{LIMIT_KEY}={}", self.limit_mib)
-        })?;
+        body_store::save_limit_mib(directory, self.limit_mib)?;
         Ok(())
     }
 
@@ -529,14 +517,6 @@ impl BodySaving {
         }
         warnings
     }
-}
-
-fn parse_limit(text: &str) -> Option<u64> {
-    text.lines()
-        .filter_map(|line| line.split_once('='))
-        .find(|(key, _)| key.trim() == LIMIT_KEY)
-        .and_then(|(_, value)| value.trim().parse::<u64>().ok())
-        .filter(|limit| (1..=MAX_LIMIT_MIB).contains(limit))
 }
 
 const fn format_text(format: SaveFormat, lang: Language) -> (&'static str, &'static str) {

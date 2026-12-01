@@ -174,25 +174,12 @@ fn success_is_never_a_text_color() {
 }
 
 #[test]
-fn invalid_settings_use_system() {
-    assert_eq!(parse("invalid"), egui::ThemePreference::System);
-    assert_eq!(parse(""), egui::ThemePreference::System);
-    assert_eq!(parse("Light\n"), egui::ThemePreference::Light);
-}
-
-#[test]
-fn selection_survives_restart() -> Result<(), Box<dyn std::error::Error>> {
-    let directory = tempfile::tempdir()?;
-    let path = directory.path().join("theme");
-    for (preference, expected) in [
-        (egui::ThemePreference::System, "System\n"),
-        (egui::ThemePreference::Light, "Light\n"),
-        (egui::ThemePreference::Dark, "Dark\n"),
+fn egui_conversion_round_trips() {
+    for preference in [
+        egui::ThemePreference::System,
+        egui::ThemePreference::Light,
+        egui::ThemePreference::Dark,
     ] {
-        save_theme(&path, preference)?;
-        let saved = std::fs::read_to_string(&path)?;
-        assert_eq!(saved, expected);
-        assert_eq!(parse(&saved), preference);
+        assert_eq!(to_egui(from_egui(preference)), preference);
     }
-    Ok(())
 }

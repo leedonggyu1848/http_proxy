@@ -1,7 +1,9 @@
 //! Theme selection, accessible status colors, and settings at the filesystem boundary.
 use eframe::egui::{self, Color32};
 pub(crate) use egui::Theme;
-use http_inspector_file::{ExistingFile, publish};
+use http_inspector_core::settings::theme::{
+    ThemePreference as ThemeSetting, load_theme, save_theme,
+};
 
 use super::tokens::{
     Borders, Layout, Motion, Radius, Space, StrokeWidth, Surfaces, ThemeTokens, Tone, TypeScale,
@@ -252,35 +254,35 @@ fn scroll_style() -> egui::style::ScrollStyle {
 
 pub(crate) struct ThemeSettings {
     preference: egui::ThemePreference,
-    path: Option<std::path::PathBuf>,
+    directory: Option<std::path::PathBuf>,
     error: Option<crate::ui::i18n::SettingsSaveError>,
 }
 
-fn parse(value: &str) -> egui::ThemePreference {
-    match value.trim() {
-        "Light" => egui::ThemePreference::Light,
-        "Dark" => egui::ThemePreference::Dark,
-        _ => egui::ThemePreference::System,
+const fn to_egui(preference: ThemeSetting) -> egui::ThemePreference {
+    match preference {
+        ThemeSetting::System => egui::ThemePreference::System,
+        ThemeSetting::Light => egui::ThemePreference::Light,
+        ThemeSetting::Dark => egui::ThemePreference::Dark,
     }
 }
 
-const fn serialize(preference: egui::ThemePreference) -> &'static str {
+const fn from_egui(preference: egui::ThemePreference) -> ThemeSetting {
     match preference {
-        egui::ThemePreference::System => "System",
-        egui::ThemePreference::Light => "Light",
-        egui::ThemePreference::Dark => "Dark",
+        egui::ThemePreference::System => ThemeSetting::System,
+        egui::ThemePreference::Light => ThemeSetting::Light,
+        egui::ThemePreference::Dark => ThemeSetting::Dark,
     }
 }
 
 impl ThemeSettings {
     pub(crate) fn new(context: &egui::Context) -> Self {
-        let path =
-            http_inspector_core::settings::paths::settings_directory(|name| std::env::var_os(name))
-                .map(|directory| directory.join("theme"));
-        let preference = path
-            .as_ref()
-            .and_then(|path| std::fs::read_to_string(path).ok())
-            .map_or(egui::ThemePreference::System, |value| parse(&value));
+        let directory =
+            http_inspector_core::settings::paths::settings_directory(|name| std::env::var_os(name));
+        let preference = directory
+            .as_deref()
+            .map_or(egui::ThemePreference::System, |directory| {
+                to_egui(load_theme(directory))
+            });
         context.options_mut(|options| options.fallback_theme = Theme::Dark);
         context.all_styles_mut(apply_scales);
         for theme in [Theme::Light, Theme::Dark] {
@@ -290,7 +292,7 @@ impl ThemeSettings {
         context.set_theme(preference);
         Self {
             preference,
-            path,
+            directory,
             error: None,
         }
     }
@@ -325,10 +327,10 @@ impl ThemeSettings {
         self.preference = preference;
         context.set_theme(preference);
         context.request_repaint();
-        self.error = self.path.as_deref().map_or(
+        self.error = self.directory.as_deref().map_or(
             Some(crate::ui::i18n::SettingsSaveError::DirectoryUnavailable),
-            |path| {
-                save_theme(path, preference)
+            |directory| {
+                save_theme(directory, from_egui(preference))
                     .err()
                     .map(crate::ui::i18n::SettingsSaveError::Write)
             },
@@ -350,17 +352,6 @@ impl ThemeSettings {
             );
         }
     }
-}
-
-fn save_theme(path: &std::path::Path, preference: egui::ThemePreference) -> std::io::Result<()> {
-    use std::io::Write as _;
-    let parent = path
-        .parent()
-        .ok_or_else(|| std::io::Error::other("invalid settings path"))?;
-    std::fs::create_dir_all(parent)?;
-    publish(path, ExistingFile::Replace, |file| {
-        writeln!(file, "{}", serialize(preference))
-    })
 }
 
 /// Asserts WCAG AA contrast (4.5:1) of `foreground` on every background a
