@@ -18,8 +18,8 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use portable_pty::{Child, CommandBuilder, MasterPty, PtySize, native_pty_system};
 
-use crate::https::{CaInfo, HttpsSetupError};
 use crate::shell::{self, Change, NoProxy, ShellEnvironment, ShellEnvironmentError};
+use http_inspector_trust::{CaInfo, HttpsSetupError};
 
 pub use vt100::{Cell, Color, Screen};
 

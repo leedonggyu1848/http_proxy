@@ -24,7 +24,7 @@ enum Kind {
     Chrome,
 }
 
-use crate::https::{CaTrustError, HttpsSetupError};
+use http_inspector_trust::{CaTrustError, HttpsSetupError};
 
 /// Reason an inspection browser session failed to start or exited with an error.
 #[derive(Debug, thiserror::Error)]

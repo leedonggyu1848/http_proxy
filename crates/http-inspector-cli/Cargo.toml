@@ -18,6 +18,7 @@ http-inspector-exchange.workspace = true
 http-inspector-store.workspace = true
 http-inspector-interop.workspace = true
 http-inspector-settings.workspace = true
+http-inspector-trust.workspace = true
 rustix.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true

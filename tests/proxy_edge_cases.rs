@@ -61,7 +61,7 @@ async fn https_inspection_uses_the_configured_connect_timeout() -> Result<(), Te
     let directory = tempfile::tempdir()?;
     let _queued_connections = fill_accept_queue(upstream.local_addr()?).await?;
     let limit = Duration::from_millis(50);
-    let inspection = http_inspector_core::https::HttpsInspection::new(directory.path().join("ca"));
+    let inspection = http_inspector_trust::HttpsInspection::new(directory.path().join("ca"));
     let mut proxy = ProxyHandle::start(
         ProxyConfig::loopback(0)
             .with_connect_timeout(limit)

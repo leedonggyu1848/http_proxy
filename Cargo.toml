@@ -47,6 +47,7 @@ http-inspector-file = { path = "crates/http-inspector-file" }
 http-inspector-interop = { path = "crates/http-inspector-interop" }
 http-inspector-settings = { path = "crates/http-inspector-settings" }
 http-inspector-store = { path = "crates/http-inspector-store" }
+http-inspector-trust = { path = "crates/http-inspector-trust" }
 http-inspector-ui = { path = "crates/http-inspector-ui" }
 hyper = { version = "1", features = ["client", "http1", "server"] }
 hyper-util = { version = "0.1", features = ["tokio"] }
@@ -164,6 +165,7 @@ http-body-util.workspace = true
 http-inspector-analysis.workspace = true
 http-inspector-content.workspace = true
 http-inspector-core.workspace = true
+http-inspector-trust.workspace = true
 http-inspector-app = { workspace = true, features = ["test-support"] }
 http-inspector-exchange = { workspace = true, features = ["test-support"] }
 http-inspector-interop.workspace = true

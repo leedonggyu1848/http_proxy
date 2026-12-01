@@ -17,7 +17,7 @@ use std::path::{Path, PathBuf};
 
 pub use bundle::{BUNDLE_FILE, CaBundle, CaBundleError, SystemRoots, remove_shared};
 
-use crate::https::CaInfo;
+use http_inspector_trust::CaInfo;
 
 /// Holds the proxy address (`127.0.0.1:8080`) in an inspection shell, so a
 /// prompt or script can tell that it runs inside one.

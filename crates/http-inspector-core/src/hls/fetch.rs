@@ -23,7 +23,7 @@ use tokio_rustls::TlsConnector;
 
 use super::headers::SafeRequestHeaders;
 use super::url::{HlsUrl, HttpScheme};
-use crate::https::{Destination, build_upstream_connector};
+use http_inspector_trust::{Destination, build_upstream_connector};
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 const RESPONSE_TIMEOUT: Duration = Duration::from_secs(30);

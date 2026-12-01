@@ -43,12 +43,17 @@ import tomllib
 UI_CRATE_SRC = "crates/http-inspector-ui/src"
 UI_CRATES: frozenset[str] = frozenset({"eframe", "egui", "egui_extras"})
 RUNTIME_CRATES: frozenset[str] = frozenset({"tokio", "hyper", "hyper-util"})
+# The proxy engine and its hosts may manage CA state; presentation and data crates may not.
+TRUST_CONSUMER_CRATES: frozenset[str] = frozenset(
+    {"http-inspector-core", "http-inspector-app", "http-inspector-cli", "http-inspector-host", "http-inspector-hls"}
+)
 
 ALLOWED_WORKSPACE_DEPS: dict[str, frozenset[str]] = {
     "http-inspector-encoding": frozenset(),
     "http-inspector-exchange": frozenset(),
     "http-inspector-file": frozenset(),
     "http-inspector-settings": frozenset({"http-inspector-file"}),
+    "http-inspector-trust": frozenset({"http-inspector-settings"}),
     "http-inspector-content": frozenset({"http-inspector-encoding", "http-inspector-exchange"}),
     "http-inspector-analysis": frozenset(
         {"http-inspector-exchange", "http-inspector-content"}
@@ -63,7 +68,7 @@ ALLOWED_WORKSPACE_DEPS: dict[str, frozenset[str]] = {
         }
     ),
     "http-inspector-store": frozenset({"http-inspector-encoding", "http-inspector-exchange", "http-inspector-file"}),
-    "http-inspector-core": frozenset({"http-inspector-encoding", "http-inspector-exchange", "http-inspector-file", "http-inspector-settings", "http-inspector-store"}),
+    "http-inspector-core": frozenset({"http-inspector-encoding", "http-inspector-exchange", "http-inspector-file", "http-inspector-settings", "http-inspector-store", "http-inspector-trust"}),
     "http-inspector-app": frozenset(
         {
             "http-inspector-encoding",
@@ -75,6 +80,7 @@ ALLOWED_WORKSPACE_DEPS: dict[str, frozenset[str]] = {
             "http-inspector-core",
             "http-inspector-settings",
             "http-inspector-store",
+            "http-inspector-trust",
         }
     ),
     "http-inspector-ui": frozenset({"http-inspector-app"}),
@@ -89,6 +95,7 @@ ALLOWED_WORKSPACE_DEPS: dict[str, frozenset[str]] = {
             "http-inspector-core",
             "http-inspector-settings",
             "http-inspector-store",
+            "http-inspector-trust",
         }
     ),
 }
@@ -98,6 +105,7 @@ FORBIDDEN_NORMAL_DEPS: dict[str, frozenset[str]] = {
     "http-inspector-exchange": UI_CRATES | RUNTIME_CRATES,
     "http-inspector-file": UI_CRATES | RUNTIME_CRATES,
     "http-inspector-settings": UI_CRATES | RUNTIME_CRATES,
+    "http-inspector-trust": UI_CRATES,
     "http-inspector-content": UI_CRATES | RUNTIME_CRATES,
     "http-inspector-analysis": UI_CRATES | RUNTIME_CRATES,
     "http-inspector-interop": UI_CRATES | RUNTIME_CRATES,
@@ -119,6 +127,7 @@ FORBIDDEN_DEV_DEPS: dict[str, frozenset[str]] = {
     "http-inspector-settings": (
         UI_CRATES | RUNTIME_CRATES | frozenset({"http-inspector-core"})
     ),
+    "http-inspector-trust": UI_CRATES | frozenset({"http-inspector-core"}),
     "http-inspector-content": (
         UI_CRATES | RUNTIME_CRATES | frozenset({"http-inspector-core"})
     ),
@@ -153,6 +162,17 @@ class CrateBoundarySpec:
 # Every top-level module in each listed crate must be classified here.
 INTRA_CRATE_SPECS: tuple[CrateBoundarySpec, ...] = (
     CrateBoundarySpec(
+        crate_dir="crates/http-inspector-trust",
+        crate_ident="http_inspector_trust",
+        allowed_deps={
+            "ca": frozenset(),
+            "issuer": frozenset({"ca"}),
+            "trust": frozenset({"ca"}),
+        },
+        root_constants=frozenset(),
+        writer_allowed_modules=frozenset(),
+    ),
+    CrateBoundarySpec(
         crate_dir="crates/http-inspector-exchange",
         crate_ident="http_inspector_exchange",
         allowed_deps={
@@ -180,13 +200,12 @@ INTRA_CRATE_SPECS: tuple[CrateBoundarySpec, ...] = (
         crate_dir="crates/http-inspector-core",
         crate_ident="http_inspector_core",
         allowed_deps={
-            "https": frozenset(),
-            "launcher": frozenset({"https", "process"}),
+            "launcher": frozenset({"process"}),
             "process": frozenset(),
-            "shell": frozenset({"https"}),
-            "terminal": frozenset({"https", "shell"}),
-            "hls": frozenset({"https"}),
-            "interception": frozenset({"https", "process"}),
+            "shell": frozenset(),
+            "terminal": frozenset({"shell"}),
+            "hls": frozenset(),
+            "interception": frozenset({"process"}),
             "replay": frozenset({"interception"}),
         },
         root_constants=frozenset({"DEFAULT_PORT"}),
@@ -199,6 +218,7 @@ NO_WRITER_CRATE_SRCS: tuple[str, ...] = (
     "crates/http-inspector-encoding/src",
     "crates/http-inspector-file/src",
     "crates/http-inspector-settings/src",
+    "crates/http-inspector-trust/src",
     "crates/http-inspector-content/src",
     "crates/http-inspector-analysis/src",
     "crates/http-inspector-interop/src",
@@ -870,6 +890,11 @@ def check_manifest_deps(root: Path) -> list[Violation]:
             for dep_key, resolved in _collect_section_deps(
                 manifest, section, workspace_deps
             ):
+                if resolved == "http-inspector-trust" and pkg_name not in TRUST_CONSUMER_CRATES:
+                    violations.append(
+                        Violation(manifest_path, 1, f"crate `{pkg_name}` may not consume http-inspector-trust in `{section}`")
+                    )
+                    continue
                 if resolved in workspace_crates:
                     if resolved not in allowed_ws:
                         violations.append(
@@ -899,6 +924,11 @@ def check_manifest_deps(root: Path) -> list[Violation]:
         for dep_key, resolved in _collect_section_deps(
             manifest, "dev-dependencies", workspace_deps
         ):
+            if resolved == "http-inspector-trust" and pkg_name not in TRUST_CONSUMER_CRATES:
+                violations.append(
+                    Violation(manifest_path, 1, f"crate `{pkg_name}` may not consume http-inspector-trust in `dev-dependencies`")
+                )
+                continue
             if resolved in workspace_crates:
                 if resolved not in allowed_dev_ws:
                     violations.append(

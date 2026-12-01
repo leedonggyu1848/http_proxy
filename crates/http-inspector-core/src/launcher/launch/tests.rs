@@ -1,7 +1,7 @@
 use std::os::unix::fs::PermissionsExt;
 
 use super::*;
-use crate::https::CaTrustStatus;
+use http_inspector_trust::CaTrustStatus;
 
 type LaunchResult<T> = Result<T, Box<dyn std::error::Error + Send + Sync>>;
 

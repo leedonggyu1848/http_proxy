@@ -7,8 +7,8 @@
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::SendError;
 
-use http_inspector_core::https::CaTrustStore;
-pub use http_inspector_core::https::{CaInfo, CaTrustError, CaTrustStatus, HttpsSetupError};
+use http_inspector_trust::CaTrustStore;
+pub use http_inspector_trust::{CaInfo, CaTrustError, CaTrustStatus, HttpsSetupError};
 
 /// What to do with the CA in the trust store.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

@@ -5,12 +5,12 @@ use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 
 use crate::storage::Storage;
-use http_inspector_core::https::HttpsInspection;
 use http_inspector_core::interception::{EngineState, ProxyConfig, ProxyHandle};
 use http_inspector_core::replay::{ReplayDraft, ReplayError, ReplayTask};
 use http_inspector_exchange::Exchange;
 use http_inspector_settings as settings;
 use http_inspector_store::FullLog;
+use http_inspector_trust::HttpsInspection;
 
 pub use http_inspector_core::interception::{StartError, StopError};
 pub use http_inspector_settings::port::{PortError, PortOrigin, PortSaveError, ProxyPort};

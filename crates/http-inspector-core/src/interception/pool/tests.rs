@@ -13,9 +13,9 @@ use http_body::{Body, Frame, SizeHint};
 use http_inspector_exchange::ConnectionId;
 use hyper::client::conn::http1 as client_http1;
 
-use crate::https::{Destination, UpstreamTlsKey};
 use http::{HeaderValue, Request};
 use http_body_util::{BodyExt, Empty};
+use http_inspector_trust::{Destination, UpstreamTlsKey};
 use hyper_util::rt::TokioIo;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};

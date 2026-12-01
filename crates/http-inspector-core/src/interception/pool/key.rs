@@ -3,7 +3,7 @@
 
 use http::uri::Authority;
 
-use crate::https::{Destination, UpstreamTlsKey};
+use http_inspector_trust::{Destination, UpstreamTlsKey};
 
 /// Cache key partitioning pooled upstream HTTP/1 connections.
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
