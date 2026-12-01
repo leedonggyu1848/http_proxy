@@ -97,6 +97,9 @@ pub(super) struct SideView {
     pub(super) shown: Option<Content>,
     /// The background preparation `shown` was built from.
     shown_key: Option<PrepareKey>,
+    /// Views built into `shown`, counted to check idle frames build none.
+    #[cfg(test)]
+    pub(super) content_builds: u64,
     pub(super) tree: Option<TreeView>,
 }
 
@@ -192,6 +195,10 @@ impl SideView {
                 self.cache.clear();
                 let content = build_content(ctx, style, prepared, body.search, &mut self.tree);
                 self.shown = Some(content);
+                #[cfg(test)]
+                {
+                    self.content_builds += 1;
+                }
                 let reset = self.shown_key.is_none_or(|prev| {
                     prev.load.record != key.load.record
                         || prev.mode != key.mode
@@ -295,6 +302,10 @@ impl SideView {
             }
         };
         self.shown = Some(content);
+        #[cfg(test)]
+        {
+            self.content_builds += 1;
+        }
         update.reset_selection
     }
 }

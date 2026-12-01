@@ -26,7 +26,7 @@ use crate::style::tokens::{Layout, TypeScale};
 pub(super) use loader::ExchangeBody;
 pub(crate) use view_cache::BodyViewCache;
 use view_cache::{Content, RenderStyle, RowsView};
-use virtual_text::RowPaint;
+use virtual_text::{RowPaint, VirtualText};
 
 impl BodyViewCache {
     /// Prepares and draws the body of `source`, as [`Self::prepare`] and
@@ -316,7 +316,6 @@ fn render_rows(ui: &mut egui::Ui, view: &mut RowsView, side: BodySide, style: &R
         let _ = padded(ui, |ui| matches.controls(ui, lang));
         matches.take_scroll().map(|hit| hit.line)
     });
-    let row_height = TypeScale::DATA_LINE_HEIGHT;
     let mut area = egui::ScrollArea::both()
         .id_salt(("body-lines", side))
         .max_height(Layout::BODY_LINE_VIEW_HEIGHT)
@@ -324,10 +323,30 @@ fn render_rows(ui: &mut egui::Ui, view: &mut RowsView, side: BodySide, style: &R
     if let Some(row) = scroll_to {
         area = area.vertical_scroll_offset(centered_row_offset(ui, row));
     }
-    let text_color = theme::text_in_theme(ui.ctx(), style.theme);
-    let palette = SyntaxPalette::for_theme(style.theme);
     let gutter_width = gutter::width(ui, view.text.source_lines());
     let text = Arc::clone(&view.text);
+    // Screen readers and the AT-SPI driver find the body by this name, as
+    // they do the text edit of a small body; the rows inside are its text.
+    let named = egui::UiBuilder::new()
+        .accessibility_label(side_title(side, lang))
+        .accessibility_role(egui::accesskit::Role::Document);
+    ui.scope_builder(named, |ui| {
+        render_visible_rows(ui, area, view, &text, style, gutter_width);
+    });
+}
+
+/// Draws the rows of `text` that `area` scrolls into view.
+fn render_visible_rows(
+    ui: &mut egui::Ui,
+    area: egui::ScrollArea,
+    view: &mut RowsView,
+    text: &VirtualText,
+    style: &RenderStyle,
+    gutter_width: f32,
+) {
+    let row_height = TypeScale::DATA_LINE_HEIGHT;
+    let text_color = theme::text_in_theme(ui.ctx(), style.theme);
+    let palette = SyntaxPalette::for_theme(style.theme);
     area.show_rows(ui, row_height, text.row_count(), |ui, rows| {
         #[cfg(test)]
         {

@@ -545,3 +545,55 @@ fn streaming_compressed_body_shows_one_receiving_notice() -> Result<(), Box<dyn 
     }
     Ok(())
 }
+
+#[test]
+fn settled_one_line_body_builds_nothing_on_later_frames() -> Result<(), Box<dyn Error>> {
+    let payload = format!(
+        r#"{{"pad":[{}0]}}"#,
+        r#"{"id":12345,"name":"abc"},"#.repeat(100_000)
+    );
+    let exchange = response_exchange(
+        "one-line",
+        "application/json",
+        Some("gzip"),
+        gzip(payload.as_bytes())?,
+        BodyLifecycle::Complete,
+    )?;
+    let storage = Storage::unavailable();
+    let ctx = egui::Context::default();
+    ctx.enable_accesskit();
+    let mut cache = BodyViewCache::default();
+    settle(
+        &mut cache,
+        &ctx,
+        &exchange,
+        &storage,
+        ViewMode::Pretty,
+        Language::English,
+    )?;
+    let Some(Content::Rows(rows)) = &cache.response.shown else {
+        return Err("expected a row view".into());
+    };
+    let text = Arc::clone(&rows.text);
+    let builds = cache.response.content_builds;
+    for _ in 0..5 {
+        step(
+            &mut cache,
+            &ctx,
+            &exchange,
+            &storage,
+            ViewMode::Pretty,
+            Language::English,
+        )?;
+    }
+    assert_eq!(cache.response.content_builds, builds);
+    assert_eq!(cache.response.loader.loads_started, 1);
+    let Some(Content::Rows(rows)) = &cache.response.shown else {
+        return Err("expected a row view".into());
+    };
+    assert!(
+        Arc::ptr_eq(&rows.text, &text),
+        "the row index is not rebuilt"
+    );
+    Ok(())
+}

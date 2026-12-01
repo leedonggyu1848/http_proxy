@@ -1,8 +1,8 @@
 //! Detail panel tests: inspector rows and the audio player.
 
 use super::support::{
-    DrawnText, render_frame, render_settled, sample_exchanges, test_app, test_app_with_storage,
-    text_left, text_top,
+    DrawnText, render_frame, render_settled, run_app_frame, sample_exchanges, test_app,
+    test_app_with_storage, text_left, text_top,
 };
 use crate::app::{InspectorApp, Layout};
 use crate::detail::detail_tabs::DetailTab;
@@ -526,5 +526,80 @@ fn megabyte_body_scrolls_to_its_last_line_with_a_clipped_gutter()
 
     app.session.service.stop_proxy();
     let _ = server.join();
+    Ok(())
+}
+
+#[test]
+fn idle_row_view_requests_no_repaint_and_keeps_its_accessible_name()
+-> Result<(), Box<dyn std::error::Error>> {
+    use http::header::{CONTENT_ENCODING, CONTENT_TYPE};
+    use http::{HeaderValue, Method, StatusCode};
+    use http_inspector_app::exchange::{BodyLifecycle, ExchangeBuilder, ResponseFixture};
+    use std::io::Write;
+
+    // A 2.6 MiB minified JSON line, small enough gzipped to stay in memory.
+    let text = format!(
+        "{{\"pad\":[{}0]}}",
+        "{\"id\":12345,\"name\":\"abc\"},".repeat(100_000)
+    );
+    let mut encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+    encoder.write_all(text.as_bytes())?;
+    let exchange = ExchangeBuilder::http(Method::GET, "http://fixture.test/one-line")?.respond(
+        ResponseFixture::new(StatusCode::OK)
+            .header(CONTENT_TYPE, HeaderValue::from_static("application/json"))
+            .header(CONTENT_ENCODING, HeaderValue::from_static("gzip"))
+            .body(encoder.finish()?, BodyLifecycle::Complete),
+    )?;
+    let mut app = test_app(egui::Context::default());
+    app.context.enable_accesskit();
+    app.requests.selected = Some(exchange.id());
+    let _evicted = app.session.service.records_mut().push(exchange);
+    app.detail.tab = DetailTab::Body;
+    render_until(&mut app, "Showing raw text: body is larger than 1024 KiB.")?;
+
+    // The first timed frame lets the scroll area settle after the body
+    // appeared; later idle frames ask for no repaint.
+    let _ = run_app_frame(&mut app, Layout::WINDOW, 1.0, Vec::new());
+    for second in 2..7 {
+        let output = run_app_frame(&mut app, Layout::WINDOW, f64::from(second), Vec::new());
+        let repaint = output
+            .viewport_output
+            .get(&egui::ViewportId::ROOT)
+            .map_or(Duration::MAX, |viewport| viewport.repaint_delay);
+        assert_eq!(
+            repaint,
+            Duration::MAX,
+            "an idle row view asks for no repaint"
+        );
+    }
+    let output = run_app_frame(&mut app, Layout::WINDOW, 7.0, Vec::new());
+    let tree = output
+        .platform_output
+        .accesskit_update
+        .ok_or("missing accessibility tree")?;
+    let (id, body) = tree
+        .nodes
+        .iter()
+        .find(|(_, node)| node.label() == Some("Response body"))
+        .ok_or("no node named Response body")?;
+    assert_eq!(body.role(), egui::accesskit::Role::Document);
+    // The visible rows are reachable below the named node.
+    let mut stack = vec![*id];
+    let mut found = false;
+    while let Some(next) = stack.pop() {
+        let Some((_, node)) = tree.nodes.iter().find(|(node_id, _)| *node_id == next) else {
+            continue;
+        };
+        // A label carries its text as the node value.
+        if node
+            .value()
+            .is_some_and(|text| text.starts_with("{\"pad\":["))
+        {
+            found = true;
+            break;
+        }
+        stack.extend(node.children().iter().copied());
+    }
+    assert!(found, "the first row is a descendant of the named body");
     Ok(())
 }
