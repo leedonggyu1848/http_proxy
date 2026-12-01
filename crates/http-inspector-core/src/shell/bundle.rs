@@ -16,7 +16,7 @@ use std::path::{Path, PathBuf};
 
 use tempfile::TempDir;
 
-use crate::https::CaInfo;
+use http_inspector_trust::CaInfo;
 
 /// File name of the bundle inside its private directory.
 pub const BUNDLE_FILE: &str = "combined-ca.pem";

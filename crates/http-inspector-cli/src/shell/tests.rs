@@ -76,7 +76,7 @@ fn exec_bundle_is_private_and_removed_after_the_command() -> TestResult {
     let ca_directory = root.path().join("ca");
     let record = root.path().join("bundle");
     // The shell reads only the public certificate: no identity needed.
-    http_inspector_core::https::CaInfo::load_or_create(&ca_directory)?;
+    http_inspector_trust::CaInfo::load_or_create(&ca_directory)?;
     fs::remove_file(ca_directory.join("ca-identity.pem"))?;
     let script = format!(
         "printf '%s' \"$SSL_CERT_FILE\" > '{}'; [ \"$GIT_SSL_CAINFO\" = \"$SSL_CERT_FILE\" ] && [ \"$NODE_EXTRA_CA_CERTS\" = '{}' ] && ! grep -q 'PRIVATE KEY' \"$SSL_CERT_FILE\" && [ \"$(ls -l \"$SSL_CERT_FILE\" | cut -c1-10)\" = -rw------- ] && [ \"$(ls -ld \"$(dirname \"$SSL_CERT_FILE\")\" | cut -c1-10)\" = drwx------ ]",

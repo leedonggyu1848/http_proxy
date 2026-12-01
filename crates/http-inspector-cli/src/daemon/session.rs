@@ -6,12 +6,12 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use http_inspector_analysis::filter::RecordList;
-use http_inspector_core::https::HttpsInspection;
 use http_inspector_core::interception::{EngineState, ProxyConfig, ProxyHandle, StartError};
 use http_inspector_core::replay::{ReplayDraft, ReplayError, ReplayTask};
 use http_inspector_exchange::Exchange;
 use http_inspector_settings::{paths, port};
 use http_inspector_store::FullLog;
+use http_inspector_trust::HttpsInspection;
 use serde_json::{Value, json};
 
 use crate::error::{CliError, ErrorCode};

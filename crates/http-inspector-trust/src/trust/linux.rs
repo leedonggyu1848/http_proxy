@@ -262,7 +262,7 @@ async fn lock_exclusive_within(lock: &File, wait: Duration) -> Result<(), CaTrus
 fn nickname(certificate: &CertificateDer<'_>) -> String {
     format!(
         "HTTP Inspector {}",
-        crate::https::ca::fingerprint(certificate).replace(':', "")
+        crate::ca::fingerprint(certificate).replace(':', "")
     )
 }
 

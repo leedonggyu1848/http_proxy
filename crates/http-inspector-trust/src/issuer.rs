@@ -52,7 +52,7 @@ impl HttpsInspection {
 /// Fingerprint of upstream TLS verification settings used to isolate pooled
 /// HTTPS connections by certificate trust configuration.
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
-pub(crate) enum UpstreamTlsKey {
+pub enum UpstreamTlsKey {
     /// Verifies upstream certificates only against platform native roots.
     SystemRoots,
     /// Verifies upstream certificates against platform native roots plus
@@ -61,24 +61,24 @@ pub(crate) enum UpstreamTlsKey {
     SystemPlusAdditionalRoots([u8; 32]),
 }
 
-pub(crate) struct TlsInspector {
+pub struct TlsInspector {
     issuer: Issuer<'static, KeyPair>,
     connector: TlsConnector,
     upstream_tls_key: UpstreamTlsKey,
 }
 
-pub(crate) struct Destination {
+pub struct Destination {
     host: String,
     port: u16,
     server_name: ServerName<'static>,
 }
 
-pub(crate) struct PreparedInspection {
+pub struct PreparedInspection {
     acceptor: TlsAcceptor,
 }
 
 #[derive(Debug, Error)]
-pub(crate) enum DestinationError {
+pub enum DestinationError {
     #[error("CONNECT authority has no host")]
     MissingHost,
     #[error("CONNECT authority has an invalid TLS server name: {0}")]
@@ -86,7 +86,7 @@ pub(crate) enum DestinationError {
 }
 
 #[derive(Debug, Error)]
-pub(crate) enum PrepareError {
+pub enum PrepareError {
     #[error("failed to create a leaf key: {0}")]
     Key(rcgen::Error),
     #[error("failed to create leaf parameters: {0}")]
@@ -98,13 +98,13 @@ pub(crate) enum PrepareError {
 }
 
 #[derive(Debug, Error)]
-pub(crate) enum UpstreamTlsError {
+pub enum UpstreamTlsError {
     #[error("upstream TLS verification or handshake failed: {0}")]
     Handshake(std::io::Error),
 }
 
 impl TlsInspector {
-    pub(crate) fn open(settings: &HttpsInspection) -> Result<(Arc<Self>, CaInfo), HttpsSetupError> {
+    pub fn open(settings: &HttpsInspection) -> Result<(Arc<Self>, CaInfo), HttpsSetupError> {
         let (issuer, info) =
             CertificateAuthority::load_or_create(&settings.ca_directory)?.into_parts();
         let (connector, upstream_tls_key) =
@@ -119,14 +119,12 @@ impl TlsInspector {
         ))
     }
 
-    pub(crate) const fn upstream_tls_key(&self) -> &UpstreamTlsKey {
+    #[must_use]
+    pub const fn upstream_tls_key(&self) -> &UpstreamTlsKey {
         &self.upstream_tls_key
     }
 
-    pub(crate) fn prepare(
-        &self,
-        destination: &Destination,
-    ) -> Result<PreparedInspection, PrepareError> {
+    pub fn prepare(&self, destination: &Destination) -> Result<PreparedInspection, PrepareError> {
         let key = KeyPair::generate().map_err(PrepareError::Key)?;
         let mut params = CertificateParams::new(vec![destination.host.clone()])
             .map_err(PrepareError::Parameters)?;
@@ -154,7 +152,7 @@ impl TlsInspector {
         })
     }
 
-    pub(crate) async fn handshake(
+    pub async fn handshake(
         &self,
         destination: &Destination,
         stream: TcpStream,
@@ -167,7 +165,7 @@ impl TlsInspector {
 }
 
 impl Destination {
-    pub(crate) fn from_authority(authority: &Authority) -> Result<Self, DestinationError> {
+    pub fn from_authority(authority: &Authority) -> Result<Self, DestinationError> {
         let host = authority.host();
         if host.is_empty() {
             return Err(DestinationError::MissingHost);
@@ -181,15 +179,18 @@ impl Destination {
         })
     }
 
-    pub(crate) fn host(&self) -> &str {
+    #[must_use]
+    pub fn host(&self) -> &str {
         &self.host
     }
 
-    pub(crate) const fn port(&self) -> u16 {
+    #[must_use]
+    pub const fn port(&self) -> u16 {
         self.port
     }
 
-    pub(crate) fn socket_target(&self) -> String {
+    #[must_use]
+    pub fn socket_target(&self) -> String {
         if self.host.parse::<IpAddr>().is_ok_and(|ip| ip.is_ipv6()) {
             format!("[{}]:{}", self.host, self.port)
         } else {
@@ -197,7 +198,8 @@ impl Destination {
         }
     }
 
-    pub(crate) fn absolute_target(&self, path_and_query: &str) -> String {
+    #[must_use]
+    pub fn absolute_target(&self, path_and_query: &str) -> String {
         let authority = if self.port == 443 {
             self.host.clone()
         } else if self.host.parse::<IpAddr>().is_ok_and(|ip| ip.is_ipv6()) {
@@ -208,14 +210,14 @@ impl Destination {
         format!("https://{authority}{path_and_query}")
     }
 
-    pub(crate) fn matches_authority(&self, authority: &Authority) -> bool {
+    pub fn matches_authority(&self, authority: &Authority) -> bool {
         authority.host().eq_ignore_ascii_case(&self.host)
             && authority.port_u16().unwrap_or(443) == self.port
     }
 }
 
 impl PreparedInspection {
-    pub(crate) async fn accept<IO>(&self, io: IO) -> Result<ServerTlsStream<IO>, std::io::Error>
+    pub async fn accept<IO>(&self, io: IO) -> Result<ServerTlsStream<IO>, std::io::Error>
     where
         IO: AsyncRead + AsyncWrite + Unpin,
     {
@@ -223,7 +225,7 @@ impl PreparedInspection {
     }
 }
 
-pub(crate) fn build_upstream_connector(
+pub fn build_upstream_connector(
     additional_root: Option<&Path>,
 ) -> Result<TlsConnector, HttpsSetupError> {
     build_upstream_connector_with_key(additional_root).map(|(connector, _)| connector)

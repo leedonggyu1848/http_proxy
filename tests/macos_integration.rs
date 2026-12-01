@@ -2,9 +2,9 @@
 
 use std::time::{Duration, Instant};
 
-use http_inspector_core::https::{CaInfo, CaTrustStatus, CaTrustStore};
 use http_inspector_core::interception::{ProxyConfig, ProxyHandle};
 use http_inspector_core::launcher::{Browser, BrowserEvent};
+use http_inspector_trust::{CaInfo, CaTrustStatus, CaTrustStore};
 
 pub mod common;
 

@@ -232,6 +232,29 @@ class StoreCrateManifestTests(TempRepo):
         self.assertIn("crates/http-inspector-store/src", cb.NO_WRITER_CRATE_SRCS)
 
 
+class TrustCrateManifestTests(TempRepo):
+    manifest = AppCrateManifestTests.manifest
+    violations = AppCrateManifestTests.violations
+
+    def test_trust_may_use_settings_but_not_core(self):
+        self.manifest("http-inspector-trust", deps='http-inspector-settings = { path = "s" }\n')
+        self.manifest("http-inspector-settings")
+        self.assertEqual(self.violations(), [])
+        self.manifest("http-inspector-trust", deps='http-inspector-core = { path = "c" }\n')
+        self.manifest("http-inspector-core")
+        self.assertTrue(any("http-inspector-core" in m for m in self.violations()))
+
+    def test_only_declared_consumers_may_depend_on_trust(self):
+        self.manifest("http-inspector-trust")
+        for consumer in ("http-inspector-core", "http-inspector-app", "http-inspector-cli"):
+            self.manifest(consumer, deps='http-inspector-trust = { path = "t" }\n')
+        self.assertEqual(self.violations(), [])
+        self.manifest("http-inspector-analysis", deps='http-inspector-trust = { path = "t" }\n')
+        self.manifest("http-inspector-interop", dev_deps='http-inspector-trust = { path = "t" }\n')
+        messages = self.violations()
+        self.assertEqual(sum("may not consume http-inspector-trust" in m for m in messages), 2)
+
+
 class UiCrateManifestTests(TempRepo):
     manifest = AppCrateManifestTests.manifest
     violations = AppCrateManifestTests.violations

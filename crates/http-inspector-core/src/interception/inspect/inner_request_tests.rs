@@ -3,7 +3,6 @@ use super::super::handle::Engine;
 use super::super::infallible_to_hyper;
 use super::super::pool::UpstreamPool;
 use super::{Destination, InnerRequestError, forward_https, validate_inner_request};
-use crate::https::{HttpsInspection, TlsInspector};
 use bytes::Bytes;
 use http::{
     Method, Request,
@@ -12,6 +11,7 @@ use http::{
 };
 use http_body_util::{BodyExt, Empty};
 use http_inspector_exchange::{CaptureSource, Outcome, SessionId};
+use http_inspector_trust::{HttpsInspection, TlsInspector};
 use rcgen::{
     BasicConstraints, CertificateParams, DistinguishedName, DnType, ExtendedKeyUsagePurpose, IsCa,
     Issuer, KeyPair, KeyUsagePurpose,

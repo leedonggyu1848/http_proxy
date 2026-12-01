@@ -7,9 +7,9 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
-use http_inspector_core::https::HttpsInspection;
 use http_inspector_core::interception::{ProxyConfig, ProxyHandle};
 use http_inspector_exchange::Outcome;
+use http_inspector_trust::HttpsInspection;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{Barrier, Notify};

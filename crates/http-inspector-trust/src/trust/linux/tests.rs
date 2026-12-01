@@ -3,8 +3,8 @@ use std::error::Error;
 use std::fs;
 
 use super::{CaTrustError, CaTrustStatus, PlatformStore, nickname};
-use crate::https::ca::CaInfo;
-use crate::https::trust::{CaTrustStore, public_certificate};
+use crate::ca::CaInfo;
+use crate::trust::{CaTrustStore, public_certificate};
 
 #[test]
 fn selects_chromium_database_with_legacy_precedence() -> Result<(), Box<dyn Error>> {

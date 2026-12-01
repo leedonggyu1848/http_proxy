@@ -3,12 +3,12 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use http_inspector_app::replay::{REPLAY_BODY_FILE_LIMIT_BYTES, ReplayDraft, ReplayField};
-use http_inspector_core::https::HttpsInspection;
 use http_inspector_core::interception::{EngineState, ProxyConfig, ProxyHandle};
 use http_inspector_exchange::{
     BodyLifecycle, BodyRetention, CapturedHeader, FailureStage, HeaderPreview, Outcome,
     TunnelPreview, TunnelSnapshot, TunnelState,
 };
+use http_inspector_trust::HttpsInspection;
 use rcgen::{
     BasicConstraints, CertificateParams, DistinguishedName, DnType, ExtendedKeyUsagePurpose, IsCa,
     Issuer, KeyPair, KeyUsagePurpose,

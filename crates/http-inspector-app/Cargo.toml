@@ -21,6 +21,7 @@ http-inspector-store.workspace = true
 http-inspector-file.workspace = true
 http-inspector-interop.workspace = true
 http-inspector-settings.workspace = true
+http-inspector-trust.workspace = true
 serde_json.workspace = true
 skrifa.workspace = true
 thiserror.workspace = true
