@@ -61,23 +61,49 @@ fn fetch_via_proxy(
     Ok(total)
 }
 
+/// Short sleep between polls so waiting tests do not spin a core under load.
+#[allow(
+    clippy::disallowed_methods,
+    reason = "synchronous test polling outside any async runtime"
+)]
+fn poll_pause() {
+    std::thread::sleep(Duration::from_millis(5));
+}
+
+/// Waits for the record whose request target ends with `path` to satisfy
+/// `ready`. `stage` names the step in the failure message, which also carries
+/// the last body lifecycle seen.
 fn wait_for_record(
     app: &mut InspectorApp,
-    index: usize,
+    path: &str,
+    stage: &str,
     ready: impl Fn(&Exchange) -> bool,
 ) -> Result<http_inspector_app::exchange::RecordId, Box<dyn std::error::Error>> {
-    let deadline = Instant::now() + Duration::from_secs(30);
+    let deadline = Instant::now() + Duration::from_secs(60);
+    let mut last = "record not seen".to_owned();
     loop {
         app.session.service.poll();
-        if let Some(record) = app.session.service.records().iter().nth(index)
-            && ready(record)
+        if let Some(record) = app
+            .session
+            .service
+            .records()
+            .iter()
+            .find(|record| record.request().target().ends_with(path))
         {
-            return Ok(record.id());
+            if ready(record) {
+                return Ok(record.id());
+            }
+            last = match record.outcome() {
+                http_inspector_app::exchange::Outcome::Response(resp) => {
+                    format!("response body lifecycle {:?}", resp.body().lifecycle())
+                }
+                _ => "no response yet".to_owned(),
+            };
         }
         if Instant::now() >= deadline {
-            return Err(format!("record #{index} never reached expected state").into());
+            return Err(format!("{path}: stuck at stage {stage:?}; last state: {last}").into());
         }
-        std::thread::yield_now();
+        poll_pause();
     }
 }
 
@@ -102,13 +128,13 @@ fn render_until_matching(
     predicate: impl Fn(&[DrawnText]) -> bool,
     description: &str,
 ) -> Result<Vec<DrawnText>, String> {
-    let deadline = Instant::now() + Duration::from_secs(15);
+    let deadline = Instant::now() + Duration::from_secs(60);
     while Instant::now() < deadline {
         let (drawn, _) = render_frame(app, Layout::WINDOW, Vec::new());
         if predicate(&drawn) {
             return Ok(drawn);
         }
-        std::thread::yield_now();
+        poll_pause();
     }
     Err(format!("{description} was never satisfied"))
 }
@@ -160,7 +186,12 @@ fn hex_body_loads_past_8kib_and_scrolls_to_last_row_offset()
 
     let (_dir, mut app, proxy_addr) = start_proxy_with_store(16)?;
     let _ = fetch_via_proxy(proxy_addr, origin_addr, "/binary-20k.bin")?;
-    let record_id = wait_for_record(&mut app, 0, response_complete)?;
+    let record_id = wait_for_record(
+        &mut app,
+        "/binary-20k.bin",
+        "response complete",
+        response_complete,
+    )?;
 
     app.requests.selected = Some(record_id);
     app.detail.tab = DetailTab::Body;
@@ -243,7 +274,12 @@ fn hex_body_shows_as_received_gzip_bytes_without_decompressing()
 
     let (_dir, mut app, proxy_addr) = start_proxy_with_store(16)?;
     let _ = fetch_via_proxy(proxy_addr, origin_addr, "/binary.bin.gz")?;
-    let record_id = wait_for_record(&mut app, 0, response_complete)?;
+    let record_id = wait_for_record(
+        &mut app,
+        "/binary.bin.gz",
+        "response complete",
+        response_complete,
+    )?;
 
     app.requests.selected = Some(record_id);
     app.detail.tab = DetailTab::Body;
@@ -298,7 +334,8 @@ fn hex_body_distinguishes_streaming_store_gap_preview_only_and_interrupted()
         conn.write_all(header.as_bytes())?;
         conn.write_all(head)?;
         conn.flush()?;
-        let _ = gate_rx.recv_timeout(Duration::from_secs(5));
+        // Held until the test opens the gate (or drops the sender on failure).
+        let _ = gate_rx.recv();
         conn.write_all(&tail)?;
         conn.flush()
     });
@@ -306,20 +343,30 @@ fn hex_body_distinguishes_streaming_store_gap_preview_only_and_interrupted()
     let (_dir, mut app, proxy_addr) = start_proxy_with_store(16)?;
     let client =
         std::thread::spawn(move || fetch_via_proxy(proxy_addr, origin_addr, "/stream.bin"));
-    let stream_id = wait_for_record(&mut app, 0, |record| {
-        matches!(
-            record.outcome(),
-            http_inspector_app::exchange::Outcome::Response(resp)
-                if resp.body().snapshot().is_some_and(|snap| !snap.bytes().is_empty())
-        )
-    })?;
+    let stream_id = wait_for_record(
+        &mut app,
+        "/stream.bin",
+        "first streamed snapshot",
+        |record| {
+            matches!(
+                record.outcome(),
+                http_inspector_app::exchange::Outcome::Response(resp)
+                    if resp.body().snapshot().is_some_and(|snap| !snap.bytes().is_empty())
+            )
+        },
+    )?;
     app.requests.selected = Some(stream_id);
     app.detail.tab = DetailTab::Body;
     render_until(&mut app, "Still receiving; showing what arrived")?;
 
     let _ = gate_tx.send(());
     let _ = client.join();
-    let _ = wait_for_record(&mut app, 0, response_complete)?;
+    wait_for_record(
+        &mut app,
+        "/stream.bin",
+        "streamed response complete",
+        response_complete,
+    )?;
     let settled = render_until_matching(
         &mut app,
         |drawn| {
@@ -345,7 +392,12 @@ fn hex_body_distinguishes_streaming_store_gap_preview_only_and_interrupted()
     });
     let (_dir, mut gap_app, proxy_addr) = start_proxy_with_store(0)?;
     let _ = fetch_via_proxy(proxy_addr, origin_addr, "/gap.bin")?;
-    let gap_id = wait_for_record(&mut gap_app, 0, response_complete)?;
+    let gap_id = wait_for_record(
+        &mut gap_app,
+        "/gap.bin",
+        "gap response complete",
+        response_complete,
+    )?;
     gap_app.requests.selected = Some(gap_id);
     gap_app.detail.tab = DetailTab::Body;
     render_until(
@@ -438,7 +490,12 @@ fn measure_hex_64mib_scroll_frame_time_and_rss() -> Result<(), Box<dyn std::erro
 
     let (_dir, mut app, proxy_addr) = start_proxy_with_store(128)?;
     let _ = fetch_via_proxy(proxy_addr, origin_addr, "/binary-64m.bin")?;
-    let record_id = wait_for_record(&mut app, 0, response_complete)?;
+    let record_id = wait_for_record(
+        &mut app,
+        "/binary-64m.bin",
+        "response complete",
+        response_complete,
+    )?;
 
     app.requests.selected = Some(record_id);
     app.detail.tab = DetailTab::Body;
