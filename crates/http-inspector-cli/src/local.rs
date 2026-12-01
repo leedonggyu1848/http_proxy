@@ -4,10 +4,10 @@
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use http_inspector_core::https::CaInfo;
-use http_inspector_core::settings::paths;
 use http_inspector_core::shell::{
     BUNDLE_VARIABLES, CaBundle, Change, NoProxy, ShellEnvironment, SystemRoots,
 };
+use http_inspector_settings::paths;
 use serde_json::{Value, json};
 
 use crate::control::ControlPath;

@@ -1,7 +1,7 @@
 //! Runtime proxy core for HTTP Inspector: local HTTP/HTTPS interception,
 //! CA and OS trust store management, session recording and body storage,
 //! request replay, browser launching, inspection shell environments and
-//! terminal sessions, and settings.
+//! terminal sessions.
 //!
 //! This crate owns async networking (`tokio`, `hyper`, `rustls`) and OS
 //! integration while remaining free of any UI (`eframe`/`egui`) dependency.
@@ -15,9 +15,8 @@ pub mod launcher;
 pub mod process;
 pub mod recording;
 pub mod replay;
-pub mod settings;
 pub mod shell;
 pub mod terminal;
 
 /// Default loopback proxy listener port.
-pub const DEFAULT_PORT: u16 = 8080;
+pub const DEFAULT_PORT: u16 = http_inspector_settings::port::DEFAULT_PORT.value();

@@ -34,7 +34,7 @@ impl CaInfo {
     /// Prepares the persistent CA without starting a proxy.
     ///
     /// Production callers resolve `directory` through
-    /// [`crate::settings::paths::ca_directory`].
+    /// [`http_inspector_settings::paths::ca_directory`].
     pub fn load_or_create(directory: &Path) -> Result<Self, HttpsSetupError> {
         CertificateAuthority::load_or_create(directory).map(|ca| ca.info)
     }

@@ -12,7 +12,7 @@ use tokio::sync::oneshot;
 
 use super::{Browser, BrowserEvent, BrowserLaunchError, BrowserSession, Kind};
 use crate::https::{CaInfo, CaTrustStore};
-use crate::settings::paths;
+use http_inspector_settings::paths;
 
 pub(super) fn open(
     browser: Browser,

@@ -9,11 +9,11 @@ use http_inspector_core::https::HttpsInspection;
 use http_inspector_core::interception::{EngineState, ProxyConfig, ProxyHandle};
 use http_inspector_core::recording::FullLog;
 use http_inspector_core::replay::{ReplayDraft, ReplayError, ReplayTask};
-use http_inspector_core::settings;
 use http_inspector_exchange::Exchange;
+use http_inspector_settings as settings;
 
 pub use http_inspector_core::interception::{StartError, StopError};
-pub use http_inspector_core::settings::port::{PortError, PortOrigin, PortSaveError, ProxyPort};
+pub use http_inspector_settings::port::{PortError, PortOrigin, PortSaveError, ProxyPort};
 
 /// Port typed in the toolbar and where its current value came from.
 struct PortChoice {

@@ -8,11 +8,11 @@ use std::ffi::OsString;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use http_inspector_core::settings::{body_store, language, paths, theme};
+use http_inspector_settings::{body_store, language, paths, theme};
 
-pub use http_inspector_core::settings::body_store::MAX_LIMIT_MIB;
-pub use http_inspector_core::settings::language::LanguageSetting;
-pub use http_inspector_core::settings::theme::ThemePreference;
+pub use http_inspector_settings::body_store::MAX_LIMIT_MIB;
+pub use http_inspector_settings::language::LanguageSetting;
+pub use http_inspector_settings::theme::ThemePreference;
 
 /// Reason a preference file could not be saved.
 #[derive(Debug, thiserror::Error)]

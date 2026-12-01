@@ -2,7 +2,7 @@ use std::error::Error;
 use std::ffi::OsString;
 
 use super::*;
-use crate::settings::paths;
+use http_inspector_settings::paths;
 
 #[test]
 fn public_loader_reads_only_the_certificate_and_never_creates_a_ca() -> Result<(), Box<dyn Error>> {

@@ -9,7 +9,7 @@ use std::path::Path;
 use http_inspector_file::{ExistingFile, publish};
 
 /// Port used when nothing else chooses one.
-pub const DEFAULT_PORT: ProxyPort = ProxyPort(crate::DEFAULT_PORT);
+pub const DEFAULT_PORT: ProxyPort = ProxyPort(8080);
 /// Environment variable that overrides the saved port for one run.
 pub const PORT_ENV: &str = "HTTP_INSPECTOR_PORT";
 const SETTINGS_FILE: &str = "settings";

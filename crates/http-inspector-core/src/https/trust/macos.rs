@@ -7,7 +7,7 @@ use rustls::pki_types::{CertificateDer, pem::PemObject};
 use tokio::process::Command;
 
 use super::{CaTrustError, CaTrustStatus, linux};
-use crate::settings::paths;
+use http_inspector_settings::paths;
 
 #[derive(Debug)]
 pub(super) enum PlatformStore {
