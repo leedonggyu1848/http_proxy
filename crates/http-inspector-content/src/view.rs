@@ -240,9 +240,9 @@ pub fn decode_body_limited(input: &BodyInput<'_>, limit: usize) -> Result<Decode
 
 /// Removes `Content-Encoding` up to `input.limit` decoded bytes and settles the format.
 ///
-/// Reports `input.coverage` in the view notices, and attaches a
-/// [`BodyCoverage::DisplayLimit`] warning notice whenever the decoded output
-/// exceeds `input.limit`, regardless of `input.coverage`.
+/// Reports non-limit `input.coverage` notices and attaches a
+/// [`BodyCoverage::DisplayLimit`] warning notice only when decoding actually
+/// cuts the output at `input.limit` (`DecodedBody::cut == true`).
 pub fn decode_body_for_view(input: &ViewBodyInput<'_>) -> Result<DecodedBody, String> {
     decode_body_inner(
         input.bytes,
@@ -279,24 +279,21 @@ fn decode_body_inner(
         if let Some(notice) = coverage.notice() {
             notices.push(notice);
         }
-    } else if cut {
+    } else {
         if !matches!(coverage, BodyCoverage::DisplayLimit { .. })
             && let Some(notice) = coverage.notice()
         {
             notices.push(notice);
         }
-        if let Some(notice) = (BodyCoverage::DisplayLimit { limit }).notice() {
+        if cut && let Some(notice) = (BodyCoverage::DisplayLimit { limit }).notice() {
             notices.push(notice);
         }
-    } else if let Some(notice) = coverage.notice() {
-        notices.push(notice);
     }
-    let reported_cut = cut || matches!(coverage, BodyCoverage::DisplayLimit { .. });
     Ok(DecodedBody {
         text,
         format,
         notices,
-        cut: reported_cut,
+        cut,
     })
 }
 

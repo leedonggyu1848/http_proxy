@@ -216,6 +216,21 @@ fn decode_body_limited_and_for_view_preserve_default_preview_and_warn_only_when_
     assert_eq!(whole_view.styled.text(), payload);
     assert_eq!(whole_view.notices, []);
 
+    // Even if DisplayLimit coverage is passed, a body within the limit is not cut
+    // and must not emit a false "the body is larger" warning.
+    let not_cut_despite_display_limit = decode_body_for_view(&ViewBodyInput {
+        bytes: payload.as_bytes(),
+        encodings: &[],
+        media_type: media.as_ref(),
+        coverage: BodyCoverage::DisplayLimit {
+            limit: VIEW_BODY_LIMIT_BYTES,
+        },
+        limit: VIEW_BODY_LIMIT_BYTES,
+    })?;
+    assert!(!not_cut_despite_display_limit.cut);
+    assert_eq!(not_cut_despite_display_limit.text, payload);
+    assert_eq!(not_cut_despite_display_limit.notices, []);
+
     // Unencoded body exceeding limit: `cut == true` and DisplayLimit Warning (not Info).
     let small_limit = 4 * 1024;
     let cut_unencoded = decode_body_for_view(&ViewBodyInput {
