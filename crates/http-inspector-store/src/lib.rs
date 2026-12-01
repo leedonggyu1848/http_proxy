@@ -10,7 +10,7 @@ pub mod journal;
 pub use body_store::{
     BODY_STORE_LIMIT_BYTES, BODY_STORE_MIN_FREE_BYTES, BodyLayout, BodyStore, BulkProgress,
     BulkSave, BulkSummary, ContentRange, PreviewBodies, RangePlan, SaveBody, SaveFormat, SavedBody,
-    StoreGap, StoredBody,
+    StoreGap, StoredBody, ViewCoverage, ViewRead,
 };
 pub use journal::{FullLog, SESSION_BODY_LIMIT_BYTES};
 

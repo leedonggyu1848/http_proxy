@@ -16,6 +16,7 @@ mod ranges;
 mod recorder;
 mod save_body;
 mod source;
+mod view;
 mod writer;
 
 use std::fmt;
@@ -35,8 +36,7 @@ use self::location::SessionDirectory;
 use self::writer::Command;
 use super::lock_recovering;
 use http_inspector_encoding::{EmptyTokens, Encodings, tokens};
-use http_inspector_exchange::BodySide;
-use http_inspector_exchange::{MediaType, ReadBodyOutcome, RecordId};
+use http_inspector_exchange::{BodySide, MediaType, ReadBodyOutcome, RecordId};
 
 pub use bulk::{BodyLayout, BulkProgress, BulkSave, BulkSummary};
 pub use export::SaveFormat;
@@ -45,6 +45,7 @@ pub use ranges::{ContentRange, RangePlan};
 pub use recorder::BodyRecorder;
 pub use source::{PreviewBodies, response_range};
 pub use source::{persist_unique_file, sanitize_file_name};
+pub use view::{ViewCoverage, ViewRead};
 
 /// Default limit on body bytes one session stores.
 pub const BODY_STORE_LIMIT_BYTES: u64 = 2 * 1024 * 1024 * 1024;
