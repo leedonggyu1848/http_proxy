@@ -6,13 +6,10 @@
 //! Hangul and ASCII render without any installed font and a system font only
 //! adds Hanja and kana.
 
-use std::io;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use eframe::egui::{self, FontData, FontDefinitions, FontFamily};
-use skrifa::MetadataProvider as _;
-use skrifa::raw::{FileRef, FontRef, ReadError};
-use skrifa::string::StringId;
+use http_inspector_app::fonts::{SYSTEM_CJK_CANDIDATES, load_system_cjk};
 
 /// Noto Sans KR 2.004 Regular subset to ASCII, Hangul and common punctuation.
 /// See `assets/fonts/README.md` for its source and how to regenerate it.
@@ -22,16 +19,6 @@ const EMBEDDED_KOREAN: &[u8] = include_bytes!(concat!(
 ));
 const EMBEDDED_KOREAN_NAME: &str = "noto-sans-kr-subset";
 const SYSTEM_CJK_NAME: &str = "system-cjk";
-
-/// System fonts tried in order to supplement Hanja and kana.
-const SYSTEM_CJK_CANDIDATES: [&str; 6] = [
-    "/System/Library/Fonts/AppleSDGothicNeo.ttc",
-    "/usr/share/fonts/truetype/nanum/NanumGothicCoding.ttf",
-    "/usr/share/fonts/truetype/nanum/NanumGothic.ttf",
-    "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
-    "/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc",
-    "/usr/share/fonts/google-noto-cjk/NotoSansCJK-Regular.ttc",
-];
 
 pub(crate) fn configure_fonts(context: &egui::Context) {
     let candidates = SYSTEM_CJK_CANDIDATES.map(Path::new);
@@ -58,7 +45,7 @@ fn font_definitions(system_candidates: &[&Path]) -> FontDefinitions {
 /// Appends the first usable system CJK font after the embedded font, or logs
 /// that only the embedded font is available.
 fn append_system_cjk(fonts: &mut FontDefinitions, system_candidates: &[&Path]) {
-    let Some(system) = find_system_cjk(system_candidates) else {
+    let Some(system) = load_system_cjk(system_candidates) else {
         tracing::info!(
             "no usable system CJK font found; Hangul uses the embedded font, Hanja and kana may not render"
         );
@@ -83,93 +70,6 @@ fn append_fallback(fonts: &mut FontDefinitions, name: &str, data: FontData) {
             .or_default()
             .push(name.to_owned());
     }
-}
-
-/// A system font file that parsed, with the face egui should use.
-struct SystemFont {
-    path: PathBuf,
-    data: Vec<u8>,
-    face_index: u32,
-}
-
-/// Returns the first candidate that can be read and parsed, logging the
-/// candidates that exist but are unusable.
-fn find_system_cjk(candidates: &[&Path]) -> Option<SystemFont> {
-    candidates.iter().find_map(|path| {
-        let data = match std::fs::read(path) {
-            Ok(data) => data,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => return None,
-            Err(error) => {
-                tracing::warn!(path = %path.display(), %error, "skipping unreadable system CJK font");
-                return None;
-            }
-        };
-        match select_face(&data) {
-            Ok(face_index) => Some(SystemFont {
-                path: path.to_path_buf(),
-                data,
-                face_index,
-            }),
-            Err(error) => {
-                tracing::warn!(path = %path.display(), %error, "skipping system CJK font that does not parse");
-                None
-            }
-        }
-    })
-}
-
-#[derive(Debug, thiserror::Error)]
-enum FontRejection {
-    #[error("not a TTF/OTF/TTC font: {0}")]
-    Parse(#[from] ReadError),
-    #[error("font has no character map")]
-    NoCharmap,
-    #[error("font collection has no usable face")]
-    NoUsableFace,
-}
-
-/// Validates the file the same way epaint parses it and picks a face index:
-/// `0` for a single font, the Korean face of a collection when its family
-/// name says so, otherwise the first usable face.
-fn select_face(data: &[u8]) -> Result<u32, FontRejection> {
-    match FileRef::new(data)? {
-        FileRef::Font(font) => ensure_usable(&font).map(|()| 0),
-        FileRef::Collection(collection) => {
-            let usable = (0..collection.len()).filter_map(|index| {
-                let font = collection.get(index).ok()?;
-                ensure_usable(&font).ok()?;
-                Some((index, is_korean_face(&font)))
-            });
-            let mut first_usable = None;
-            for (index, korean) in usable {
-                if korean {
-                    return Ok(index);
-                }
-                first_usable.get_or_insert(index);
-            }
-            first_usable.ok_or(FontRejection::NoUsableFace)
-        }
-    }
-}
-
-fn ensure_usable(font: &FontRef<'_>) -> Result<(), FontRejection> {
-    if font.charmap().has_map() {
-        Ok(())
-    } else {
-        Err(FontRejection::NoCharmap)
-    }
-}
-
-fn is_korean_face(font: &FontRef<'_>) -> bool {
-    font.localized_strings(StringId::FAMILY_NAME)
-        .english_or_first()
-        .is_some_and(|name| is_korean_family_name(&name.to_string()))
-}
-
-/// Matches collection face names such as `Noto Sans CJK KR`.
-fn is_korean_family_name(name: &str) -> bool {
-    name.split_whitespace()
-        .any(|word| word == "KR" || word.eq_ignore_ascii_case("Korean"))
 }
 
 use super::tokens::TypeScale;
@@ -264,6 +164,8 @@ mod tests {
     use super::*;
 
     use egui::epaint::text::{FontId, Fonts, TextOptions};
+    use skrifa::MetadataProvider as _;
+    use skrifa::raw::FontRef;
 
     const KOREAN_AND_ASCII: &str = "가힣한글ㄱㅎ AZaz09:/{}";
 
@@ -298,7 +200,6 @@ mod tests {
             .filter(|&c| charmap.map(c).is_none())
             .collect();
         assert!(missing.is_empty(), "missing glyphs: {missing:?}");
-        assert_eq!(select_face(EMBEDDED_KOREAN)?, 0);
         Ok(())
     }
 
@@ -343,13 +244,5 @@ mod tests {
         assert_families_end_with(&fonts, &[EMBEDDED_KOREAN_NAME, SYSTEM_CJK_NAME]);
         assert_renders_korean(fonts);
         Ok(())
-    }
-
-    #[test]
-    fn korean_family_names_are_recognized() {
-        assert!(is_korean_family_name("Noto Sans CJK KR"));
-        assert!(is_korean_family_name("Noto Sans Mono CJK KR"));
-        assert!(!is_korean_family_name("Noto Sans CJK JP"));
-        assert!(!is_korean_family_name("KRONA One"));
     }
 }

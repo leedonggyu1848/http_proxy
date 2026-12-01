@@ -20,8 +20,10 @@ http-inspector-exchange.workspace = true
 http-inspector-file.workspace = true
 http-inspector-interop.workspace = true
 serde_json.workspace = true
+skrifa.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
+tracing.workspace = true
 
 [dev-dependencies]
 http-inspector-exchange = { workspace = true, features = ["test-support"] }
