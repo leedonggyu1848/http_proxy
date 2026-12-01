@@ -32,7 +32,7 @@ use crate::ui::style::theme::ThemeSettings;
 use crate::ui::style::tokens::Layout;
 
 use super::MAX_RECORDS;
-use super::capture::CaptureSession;
+use http_inspector_app::capture::Capture;
 
 pub(crate) enum RangeMergeError {
     Directory(std::io::Error),
@@ -52,7 +52,7 @@ pub(crate) enum SessionError {
 }
 
 pub(crate) struct SessionState {
-    pub(crate) capture: CaptureSession,
+    pub(crate) capture: Capture,
     pub(crate) body_saving: BodySaving,
     pub(crate) error: Option<SessionError>,
 }
@@ -60,7 +60,7 @@ pub(crate) struct SessionState {
 impl SessionState {
     pub(super) fn new() -> Self {
         Self {
-            capture: CaptureSession::new(),
+            capture: Capture::from_environment(),
             body_saving: BodySaving::open(),
             error: None,
         }
@@ -99,7 +99,7 @@ impl RequestsState {
 
     #[cfg(test)]
     pub(super) fn record_added(&mut self, record: Exchange) -> Option<Exchange> {
-        super::capture::add_record(&mut self.records, &mut self.selected, record)
+        http_inspector_app::capture::add_record(&mut self.records, &mut self.selected, record)
     }
 
     pub(super) fn clear(&mut self, engine_dropped: u64) {

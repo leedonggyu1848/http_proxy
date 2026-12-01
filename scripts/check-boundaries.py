@@ -13,7 +13,9 @@ alone does not guarantee:
    `egui_extras` in normal dependencies or `dev-dependencies` (nor on
    `http-inspector-core` in `dev-dependencies`, allowing only self
    `dev-dependencies` such as `http-inspector-exchange` enabling `test-support`);
-   `http-inspector-core` must not depend on UI crates. Dependency aliases via
+   `http-inspector-core` and `http-inspector-app` (the UI's session services,
+   which drive the proxy runtime) must not depend on UI crates, and the app
+   crate may not depend on the root UI package. Dependency aliases via
    `package = "..."` (direct or workspace-inherited) are resolved to the real
    package name.
 3. Multi-module crates (`http-inspector-exchange`, `http-inspector-core`) keep
@@ -59,6 +61,17 @@ ALLOWED_WORKSPACE_DEPS: dict[str, frozenset[str]] = {
         }
     ),
     "http-inspector-core": frozenset({"http-inspector-encoding", "http-inspector-exchange", "http-inspector-file"}),
+    "http-inspector-app": frozenset(
+        {
+            "http-inspector-encoding",
+            "http-inspector-exchange",
+            "http-inspector-content",
+            "http-inspector-analysis",
+            "http-inspector-interop",
+            "http-inspector-file",
+            "http-inspector-core",
+        }
+    ),
     "http-inspector-cli": frozenset(
         {
             "http-inspector-encoding",
@@ -80,6 +93,7 @@ FORBIDDEN_NORMAL_DEPS: dict[str, frozenset[str]] = {
     "http-inspector-analysis": UI_CRATES | RUNTIME_CRATES,
     "http-inspector-interop": UI_CRATES | RUNTIME_CRATES,
     "http-inspector-core": UI_CRATES,
+    "http-inspector-app": UI_CRATES,
     "http-inspector-cli": UI_CRATES,
 }
 
@@ -101,6 +115,7 @@ FORBIDDEN_DEV_DEPS: dict[str, frozenset[str]] = {
         UI_CRATES | RUNTIME_CRATES | frozenset({"http-inspector-core"})
     ),
     "http-inspector-core": UI_CRATES,
+    "http-inspector-app": UI_CRATES,
     "http-inspector-cli": UI_CRATES,
 }
 
@@ -162,6 +177,7 @@ NO_WRITER_CRATE_SRCS: tuple[str, ...] = (
     "crates/http-inspector-content/src",
     "crates/http-inspector-analysis/src",
     "crates/http-inspector-interop/src",
+    "crates/http-inspector-app/src",
     "crates/http-inspector-cli/src",
     "src",
 )

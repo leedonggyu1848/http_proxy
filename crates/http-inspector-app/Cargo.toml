@@ -1,0 +1,25 @@
+[package]
+name = "http-inspector-app"
+description = "Session services between the HTTP Inspector UI and its backend crates"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+http-inspector-analysis.workspace = true
+http-inspector-content.workspace = true
+http-inspector-core.workspace = true
+http-inspector-exchange.workspace = true
+http-inspector-interop.workspace = true
+
+[dev-dependencies]
+http.workspace = true
+http-inspector-exchange = { workspace = true, features = ["test-support"] }
+tempfile.workspace = true
+tokio.workspace = true
+
+[lints]
+workspace = true

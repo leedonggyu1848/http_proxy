@@ -8,7 +8,6 @@
 
 use eframe::egui;
 use http_inspector_analysis::filter::{self as analysis_filter, RecordFilter};
-use http_inspector_core::recording::FullLog;
 use http_inspector_exchange::ByteSize;
 
 use super::state::MainView;
@@ -152,15 +151,12 @@ impl InspectorApp {
         let log_error = self
             .session
             .capture
-            .log_init_error
-            .as_ref()
+            .log_init_error()
             .map(|error| domain::full_log_error(lang, error))
             .or_else(|| {
                 self.session
                     .capture
-                    .full_log
-                    .as_ref()
-                    .and_then(FullLog::error)
+                    .session_log_error()
                     .map(|raw| domain::localize_full_log_runtime_error(lang, &raw))
             });
         if let Some(error) = log_error {
@@ -170,20 +166,11 @@ impl InspectorApp {
                 error,
             ));
         }
-        if let Some(log) = self
-            .session
-            .capture
-            .full_log
-            .as_ref()
-            .filter(|log| log.body_limit_reached())
-        {
+        if let Some(limit) = self.session.capture.log_body_limit_reached() {
             items.push(StatusItem::marked(
                 Tone::Warning,
                 text.log_body_limit,
-                toolbar::log_body_limit_hint(
-                    lang,
-                    &ByteSize::new(log.body_limit()).exact().to_string(),
-                ),
+                toolbar::log_body_limit_hint(lang, &ByteSize::new(limit).exact().to_string()),
             ));
         }
         items

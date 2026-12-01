@@ -23,7 +23,7 @@ impl InspectorApp {
             self.detail
                 .show_replay(
                     context,
-                    self.session.capture.proxy.is_some(),
+                    self.session.capture.is_running(),
                     &self.requests.records,
                     lang,
                 )

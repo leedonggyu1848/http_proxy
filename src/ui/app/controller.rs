@@ -12,7 +12,6 @@ use eframe::egui;
 use http_inspector_analysis::filter::RecordFilter;
 use http_inspector_content::format::ViewMode;
 use http_inspector_core::recording::SaveFormat;
-use http_inspector_core::settings::port::PortOrigin;
 use http_inspector_core::terminal::ShellTarget;
 use http_inspector_exchange::Exchange;
 use http_inspector_exchange::ProcessIdentity;
@@ -30,7 +29,6 @@ use crate::ui::dialogs::{
 };
 use crate::ui::i18n::LanguagePreference;
 use crate::ui::map::{MapAction, MapExportFormat};
-use http_inspector_core::interception::ProxyHandle;
 
 const LIVE_REPAINT: Duration = Duration::from_millis(250);
 const IDLE_REPAINT: Duration = Duration::from_secs(1);
@@ -92,16 +90,16 @@ impl InspectorApp {
         if self.dialogs.browsers.receive() {
             self.dialogs.ca_panel.refresh();
         }
-        if self.session.capture.https_inspection {
+        if self.session.capture.https_inspection() {
             self.dialogs
                 .ca_panel
-                .poll(context, self.session.capture.ca_directory.as_deref());
+                .poll(context, self.session.capture.ca_directory());
         }
         // The proxy wakes the UI on capture events. Check periodically for
         // in-flight values and engine failures with no event of their own.
         if self.requests.has_live_records() {
             context.request_repaint_after(LIVE_REPAINT);
-        } else if self.session.capture.proxy.is_some() {
+        } else if self.session.capture.is_running() {
             context.request_repaint_after(IDLE_REPAINT);
         }
     }
@@ -120,11 +118,10 @@ impl InspectorApp {
             AppAction::StartProxy => self.start_proxy(),
             AppAction::StopProxy => self.stop_proxy(),
             AppAction::SetPort(text) => {
-                self.session.capture.port.text = text;
-                self.session.capture.port.origin = PortOrigin::User;
+                self.session.capture.set_port_text(text);
             }
             AppAction::SetHttpsInspection(enabled) => {
-                self.session.capture.https_inspection = enabled;
+                self.session.capture.set_https_inspection(enabled);
                 if enabled {
                     self.dialogs.authorization_notice =
                         self.dialogs.authorization_notice.inspection_enabled();
@@ -153,14 +150,14 @@ impl InspectorApp {
                 }
             }
             AppAction::Ca(action) => {
-                if let Some(directory) = self.session.capture.ca_directory.as_deref() {
+                if let Some(directory) = self.session.capture.ca_directory() {
                     self.dialogs.ca_panel.start(action, directory, context);
                 }
             }
             AppAction::Har(action) => self.apply_har_action(context, action),
             AppAction::Replay(action) => self
                 .detail
-                .apply_replay(action, self.session.capture.proxy.as_ref()),
+                .apply_replay(action, self.session.capture.proxy_handle()),
             AppAction::ConfirmBodySave(choice) => {
                 self.session.body_saving.apply_confirmation(choice);
             }
@@ -221,24 +218,22 @@ impl InspectorApp {
         let capture = &self.session.capture;
         self.dialogs.browsers.apply(
             action,
-            capture.proxy.as_ref().map(ProxyHandle::local_addr),
+            capture.proxy_addr(),
             capture
-                .ca_directory
-                .as_deref()
-                .filter(|_| capture.https_inspection),
+                .ca_directory()
+                .filter(|_| capture.https_inspection()),
         );
     }
 
     /// The proxy a new inspection shell uses, while it runs.
     pub(super) fn shell_target(&self) -> Option<ShellTarget> {
         let capture = &self.session.capture;
-        capture.proxy.as_ref().map(|proxy| {
+        capture.proxy_addr().map(|address| {
             ShellTarget::new(
-                proxy.local_addr(),
+                address,
                 capture
-                    .ca_directory
-                    .as_deref()
-                    .filter(|_| capture.https_inspection),
+                    .ca_directory()
+                    .filter(|_| capture.https_inspection()),
             )
         })
     }
@@ -248,7 +243,7 @@ impl InspectorApp {
             SaveMenuAction::Directory(directory) => self.dialogs.save.set_directory(directory),
             SaveMenuAction::SavePng => self.dialogs.save.start_screenshot(context),
             SaveMenuAction::SaveLogs => {
-                if let Some(log) = self.session.capture.full_log.as_ref() {
+                if let Some(log) = self.session.capture.session_log() {
                     self.dialogs.save.save_logs(log);
                 }
             }
@@ -262,7 +257,7 @@ impl InspectorApp {
 
     pub(crate) fn report_error(&mut self, error: SessionError) {
         self.session.error = Some(error);
-        self.session.capture.error = None;
+        self.session.capture.clear_notice();
     }
 
     fn record(&self, id: RecordId) -> Option<&Exchange> {
@@ -334,12 +329,7 @@ impl InspectorApp {
             HlsAction::Download => match self.dialogs.save.directory() {
                 Ok(directory) => {
                     let store = self.session.body_saving.store().cloned();
-                    let proxy_addr = self
-                        .session
-                        .capture
-                        .proxy
-                        .as_ref()
-                        .map(ProxyHandle::local_addr);
+                    let proxy_addr = self.session.capture.proxy_addr();
                     self.dialogs
                         .hls
                         .start_download(directory, store, proxy_addr, context);

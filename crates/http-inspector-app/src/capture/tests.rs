@@ -13,10 +13,10 @@ use super::*;
 
 #[test]
 fn proxy_can_start_stop_and_restart() -> Result<(), Box<dyn Error>> {
-    let mut capture = CaptureSession::fixture();
+    let mut capture = Capture::detached();
     let mut records = RecordList::new(2);
     capture.start(None, || {});
-    assert!(capture.error.is_none());
+    assert!(capture.notice.is_none());
     let address = capture
         .proxy
         .as_ref()
@@ -25,7 +25,7 @@ fn proxy_can_start_stop_and_restart() -> Result<(), Box<dyn Error>> {
     assert!(TcpStream::connect(address).is_ok());
 
     capture.stop(&mut records);
-    assert!(capture.error.is_none());
+    assert!(capture.notice.is_none());
     assert!(capture.proxy.is_none());
     assert!(TcpStream::connect(address).is_err());
 
@@ -37,7 +37,7 @@ fn proxy_can_start_stop_and_restart() -> Result<(), Box<dyn Error>> {
 
 #[tokio::test]
 async fn failure_drains_records_and_releases_the_proxy() -> Result<(), Box<dyn Error>> {
-    let mut capture = CaptureSession::fixture();
+    let mut capture = Capture::detached();
     let mut records = RecordList::new(1);
     let mut analysis = AnalysisPipeline::disabled();
     let older = ExchangeBuilder::http(Method::GET, "http://fixture.test/older")?.in_flight()?;
@@ -65,7 +65,7 @@ async fn failure_drains_records_and_releases_the_proxy() -> Result<(), Box<dyn E
 
     assert!(capture.proxy.is_none());
     assert!(
-        matches!(capture.error, Some(CaptureNotice::Failed { message, stop_error: None }) if message == "test failure")
+        matches!(capture.notice, Some(CaptureNotice::Failed { message, stop_error: None }) if message == "test failure")
     );
     assert!(TcpStream::connect(address).is_err());
     assert_eq!(records.evicted(), 1);
@@ -139,5 +139,41 @@ fn eviction_clears_only_the_selection_that_was_removed() -> Result<(), Box<dyn E
     add(&mut records, &mut selected, "d")?;
     assert_eq!(selected, None);
     assert_eq!(records.evicted(), 2);
+    Ok(())
+}
+
+#[test]
+fn remember_reports_typed_errors_and_skips_non_user_ports() -> Result<(), Box<dyn Error>> {
+    let port = ProxyPort::parse("8080").map_err(|error| error.to_string())?;
+    let mut choice = PortChoice {
+        text: port.to_string(),
+        origin: PortOrigin::User,
+        settings_directory: None,
+        launch_warning: None,
+    };
+    assert!(matches!(
+        choice.remember(port),
+        Err(PortSaveError::SettingsDirectoryUnavailable)
+    ));
+    let file = tempfile::NamedTempFile::new()?;
+    choice.settings_directory = Some(file.path().to_path_buf());
+    assert!(matches!(choice.remember(port), Err(PortSaveError::Save(_))));
+    choice.origin = PortOrigin::Environment;
+    assert!(choice.remember(port).is_ok());
+    Ok(())
+}
+
+#[test]
+fn an_occupied_port_reports_a_start_notice_and_stays_stopped() -> Result<(), Box<dyn Error>> {
+    let occupied = std::net::TcpListener::bind("127.0.0.1:0")?;
+    let port = occupied.local_addr()?.port();
+    let mut capture = Capture::detached();
+    capture.set_port_text(port.to_string());
+    capture.start(None, || {});
+    assert!(!capture.is_running());
+    assert!(matches!(
+        capture.notice(),
+        Some(CaptureNotice::Start { port: failed, .. }) if failed.value() == port
+    ));
     Ok(())
 }

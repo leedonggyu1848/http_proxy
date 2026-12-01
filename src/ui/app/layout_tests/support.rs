@@ -19,7 +19,7 @@ pub(super) fn test_app(context: egui::Context) -> InspectorApp {
     layout.language = crate::ui::i18n::LanguageSettings::fixed(crate::ui::i18n::Language::English);
     InspectorApp {
         session: SessionState {
-            capture: super::capture::CaptureSession::fixture(),
+            capture: http_inspector_app::capture::Capture::detached(),
             body_saving: BodySaving::without_store(),
             error: None,
         },

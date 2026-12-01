@@ -1,4 +1,3 @@
-pub(super) mod capture;
 mod controller;
 mod dialogs;
 pub(super) mod state;
@@ -20,7 +19,6 @@ use crate::ui::terminal::TerminalPanel;
 
 use eframe::egui;
 use http_inspector_analysis::pipeline::AnalysisPipeline;
-use http_inspector_core::interception::ProxyHandle;
 
 pub(super) const MAX_RECORDS: usize = 2_000;
 pub fn main() -> eframe::Result {
@@ -187,12 +185,7 @@ impl InspectorApp {
         let requests = ListView {
             requests: &self.requests,
             analysis: &self.map.analysis,
-            proxy: self
-                .session
-                .capture
-                .proxy
-                .as_ref()
-                .map(ProxyHandle::local_addr),
+            proxy: self.session.capture.proxy_addr(),
             saving_body: self.session.body_saving.is_busy(),
             lang,
         };
