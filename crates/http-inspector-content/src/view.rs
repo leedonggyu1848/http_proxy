@@ -205,38 +205,52 @@ pub struct DecodedBody {
     pub format: BodyFormat,
     /// The decoding used and why the text may end early, in display order.
     pub notices: Vec<Notice>,
+    /// Whether the decoded text was cut at the display/decode limit.
+    pub cut: bool,
 }
 
 /// Removes `Content-Encoding` up to the default preview limit and settles the
 /// format. The error explains why no text can be shown.
 pub fn decode_body(input: &BodyInput<'_>) -> Result<DecodedBody, String> {
-    decode_body_limited(input, decode::PREVIEW_BYTES)
+    decode_body_inner(
+        input.bytes,
+        input.encodings,
+        input.media_type,
+        &BodyCoverage::from(input.capture),
+        decode::PREVIEW_BYTES,
+        true,
+    )
 }
 
-/// Removes `Content-Encoding` up to `limit` decoded bytes and settles the
-/// format. Keeps the [`BodyInput`] signature while letting callers control
-/// the decode limit.
+/// Removes `Content-Encoding` up to `limit` decoded bytes and settles the format.
+///
+/// Keeps the [`BodyInput`] signature while letting callers control the decode
+/// limit; if the decoded output exceeds `limit`, a
+/// [`BodyCoverage::DisplayLimit`] warning notice is attached.
 pub fn decode_body_limited(input: &BodyInput<'_>, limit: usize) -> Result<DecodedBody, String> {
     decode_body_inner(
         input.bytes,
         input.encodings,
         input.media_type,
-        input.capture.is_whole(),
-        input.capture.notice(),
+        &BodyCoverage::from(input.capture),
         limit,
+        false,
     )
 }
 
-/// Removes `Content-Encoding` up to `input.limit` decoded bytes and settles
-/// the format, reporting `input.coverage` in the view notices.
+/// Removes `Content-Encoding` up to `input.limit` decoded bytes and settles the format.
+///
+/// Reports `input.coverage` in the view notices, and attaches a
+/// [`BodyCoverage::DisplayLimit`] warning notice whenever the decoded output
+/// exceeds `input.limit`, regardless of `input.coverage`.
 pub fn decode_body_for_view(input: &ViewBodyInput<'_>) -> Result<DecodedBody, String> {
     decode_body_inner(
         input.bytes,
         input.encodings,
         input.media_type,
-        input.coverage.is_whole(),
-        input.coverage.notice(),
+        &input.coverage,
         input.limit,
+        false,
     )
 }
 
@@ -244,24 +258,45 @@ fn decode_body_inner(
     bytes: &[u8],
     encodings: &[&str],
     media_type: Option<&MediaType>,
-    whole: bool,
-    coverage_notice: Option<Notice>,
+    coverage: &BodyCoverage,
     limit: usize,
+    preview_mode: bool,
 ) -> Result<DecodedBody, String> {
-    let (text, decoding) = match decode::decode_limited(bytes, encodings, whole, limit) {
-        BodyText::Ready { text, notice } => (text, notice),
-        BodyText::Unavailable(message) => return Err(message),
-    };
+    let (text, decoding, cut) =
+        match decode::decode_limited(bytes, encodings, coverage.is_whole(), limit) {
+            BodyText::Ready { text, notice, cut } => (text, notice, cut),
+            BodyText::Unavailable(message) => return Err(message),
+        };
     let format = detect::settle(media_type, text.as_bytes());
-    let notices = decoding
-        .map(Notice::info)
-        .into_iter()
-        .chain(coverage_notice)
-        .collect();
+    let mut notices = Vec::new();
+    // In non-preview mode, a cut unencoded body is reported via the
+    // DisplayLimit warning below instead of a duplicate Info notice.
+    let keep_decoding_notice = preview_mode || !cut || !encodings.is_empty();
+    if keep_decoding_notice && let Some(info) = decoding {
+        notices.push(Notice::info(info));
+    }
+    if preview_mode {
+        if let Some(notice) = coverage.notice() {
+            notices.push(notice);
+        }
+    } else if cut {
+        if !matches!(coverage, BodyCoverage::DisplayLimit { .. })
+            && let Some(notice) = coverage.notice()
+        {
+            notices.push(notice);
+        }
+        if let Some(notice) = (BodyCoverage::DisplayLimit { limit }).notice() {
+            notices.push(notice);
+        }
+    } else if let Some(notice) = coverage.notice() {
+        notices.push(notice);
+    }
+    let reported_cut = cut || matches!(coverage, BodyCoverage::DisplayLimit { .. });
     Ok(DecodedBody {
         text,
         format,
         notices,
+        cut: reported_cut,
     })
 }
 
@@ -300,6 +335,7 @@ pub fn text_view(decoded: DecodedBody, mode: ViewMode) -> TextView {
         text,
         format,
         mut notices,
+        cut: _,
     } = decoded;
     let formatted = format::format(format, mode, &text);
     notices.extend(formatted.notices);

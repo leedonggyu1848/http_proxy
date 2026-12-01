@@ -34,6 +34,8 @@ pub enum BodyText {
     Ready {
         text: String,
         notice: Option<String>,
+        /// Whether the body had more bytes than the decode limit kept.
+        cut: bool,
     },
     Unavailable(String),
 }
@@ -64,6 +66,7 @@ pub fn decode_limited(bytes: &[u8], encodings: &[&str], complete: bool, limit: u
             text: text(shown, limited || !complete),
             notice: limited
                 .then(|| format!("first {} of retained bytes", format_byte_limit(limit))),
+            cut: limited,
         };
     }
     let names = encodings.names().collect::<Vec<_>>().join(", ");
@@ -90,6 +93,7 @@ pub fn decode_limited(bytes: &[u8], encodings: &[&str], complete: bool, limit: u
             BodyText::Ready {
                 text: text(&decoded, limited || !complete),
                 notice: Some(format!("Content-Encoding: {names} · {detail}")),
+                cut: limited,
             }
         }
         Err(error) => BodyText::Unavailable(format!("Could not decompress preview: {error}")),

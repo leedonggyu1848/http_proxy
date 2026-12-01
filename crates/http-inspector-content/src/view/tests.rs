@@ -1,7 +1,17 @@
+use std::io::Write;
+
 use super::*;
 use crate::format::NoticeLevel;
 
 type TestResult = Result<(), String>;
+
+fn gzip(bytes: &[u8]) -> Result<Vec<u8>, String> {
+    let mut encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+    encoder
+        .write_all(bytes)
+        .and_then(|()| encoder.finish())
+        .map_err(|error| error.to_string())
+}
 
 fn json() -> Option<MediaType> {
     MediaType::parse("application/json")
@@ -168,11 +178,12 @@ fn body_coverage_distinguishes_whole_and_partial_warning_notices() {
 }
 
 #[test]
-fn decode_body_limited_and_for_view_preserve_default_preview_and_support_large_bodies() -> TestResult
+fn decode_body_limited_and_for_view_preserve_default_preview_and_warn_only_when_cut() -> TestResult
 {
     let media = json();
     let payload = format!(r#"{{"data":"{}"}}"#, "x".repeat(12 * 1024));
 
+    // Default 8 KiB preview keeps its Info notice unchanged and sets `cut`.
     let preview_input = BodyInput {
         bytes: payload.as_bytes(),
         encodings: &[],
@@ -180,33 +191,68 @@ fn decode_body_limited_and_for_view_preserve_default_preview_and_support_large_b
         capture: BodyCapture::Whole,
     };
     let preview = decode_body(&preview_input)?;
+    assert!(preview.cut);
     assert_eq!(preview.text.len(), 8 * 1024);
     assert_eq!(
         preview.notices,
         vec![Notice::info("first 8 KiB of retained bytes")]
     );
 
+    // Within limit + Whole coverage: full text, `cut == false`, no false notice.
     let full = decode_body_limited(&preview_input, VIEW_BODY_LIMIT_BYTES)?;
+    assert!(!full.cut);
     assert_eq!(full.text, payload);
     assert_eq!(full.notices, []);
 
-    let view_input = ViewBodyInput {
+    let whole_view_input = ViewBodyInput {
         bytes: payload.as_bytes(),
         encodings: &[],
         media_type: media.as_ref(),
-        coverage: BodyCoverage::DisplayLimit {
-            limit: VIEW_BODY_LIMIT_BYTES,
-        },
+        coverage: BodyCoverage::Whole,
         limit: VIEW_BODY_LIMIT_BYTES,
     };
-    let rendered = text(prepare_for_view(&view_input, ViewMode::Raw))?;
-    assert_eq!(rendered.format, BodyFormat::Json);
-    assert_eq!(rendered.styled.text(), payload);
+    let whole_view = text(prepare_for_view(&whole_view_input, ViewMode::Raw))?;
+    assert_eq!(whole_view.format, BodyFormat::Json);
+    assert_eq!(whole_view.styled.text(), payload);
+    assert_eq!(whole_view.notices, []);
+
+    // Unencoded body exceeding limit: `cut == true` and DisplayLimit Warning (not Info).
+    let small_limit = 4 * 1024;
+    let cut_unencoded = decode_body_for_view(&ViewBodyInput {
+        bytes: payload.as_bytes(),
+        encodings: &[],
+        media_type: media.as_ref(),
+        coverage: BodyCoverage::Whole,
+        limit: small_limit,
+    })?;
+    assert!(cut_unencoded.cut);
+    assert_eq!(cut_unencoded.text.len(), small_limit);
     assert_eq!(
-        rendered.notices,
+        cut_unencoded.notices,
         vec![Notice::warning(
-            "Showing the first 64 MiB; the body is larger"
+            "Showing the first 4 KiB; the body is larger"
         )]
+    );
+
+    // Compressed body whose decoded output exceeds limit with `Whole` coverage:
+    // caller could not predict size before decoding, yet gets `cut == true` and DisplayLimit Warning.
+    let compressed_large = gzip(&vec![b'a'; 256 * 1024])?;
+    assert!(compressed_large.len() < small_limit);
+    let cut_gzip = decode_body_for_view(&ViewBodyInput {
+        bytes: &compressed_large,
+        encodings: &["gzip"],
+        media_type: None,
+        coverage: BodyCoverage::Whole,
+        limit: small_limit,
+    })?;
+    assert!(cut_gzip.cut);
+    assert_eq!(cut_gzip.text.len(), small_limit);
+    assert_eq!(
+        cut_gzip.notices,
+        vec![
+            Notice::info("Content-Encoding: gzip · first 4 KiB of decoded bytes"),
+            Notice::warning("Showing the first 4 KiB; the body is larger"),
+        ]
     );
     Ok(())
 }

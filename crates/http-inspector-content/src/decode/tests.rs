@@ -1,7 +1,10 @@
 use std::error::Error;
 use std::io::{Read, Write};
 
-use super::{BodyText, PREVIEW_BYTES, decode, decode_complete, decode_limited, decode_prefix};
+use super::{
+    BodyText, INTERMEDIATE_BYTES, PREVIEW_BYTES, decode, decode_complete, decode_limited,
+    decode_prefix, preview_encodings, read_decoded,
+};
 
 const EXPECTED: &[u8] = include_bytes!("../../../../tests/fixtures/body-preview.json");
 const BROTLI: &[u8] = include_bytes!("../../../../tests/fixtures/body-preview.json.br");
@@ -9,7 +12,7 @@ const GZIP: &[u8] = include_bytes!("../../../../tests/fixtures/body-preview.json
 
 fn ready(result: BodyText) -> Result<(String, Option<String>), String> {
     match result {
-        BodyText::Ready { text, notice } => Ok((text, notice)),
+        BodyText::Ready { text, notice, .. } => Ok((text, notice)),
         BodyText::Unavailable(message) => Err(message),
     }
 }
@@ -207,5 +210,32 @@ fn decode_limited_scales_intermediate_bound_for_stacked_encodings() -> Result<()
     let (text, notice) = ready(decode_limited(&stacked, &["gzip, gzip"], true, 128 * 1024))?;
     assert_eq!(text.len(), original.len());
     assert!(notice.is_some_and(|value| value.contains("complete decoded preview")));
+    Ok(())
+}
+
+#[test]
+fn decode_limited_stops_high_compression_gzip_at_limit_plus_one() -> Result<(), Box<dyn Error>> {
+    // 2 MiB of repeated ASCII compresses to a few KiB.
+    let original = "z".repeat(2 * 1024 * 1024);
+    let compressed = gzip(original.as_bytes())?;
+    assert!(compressed.len() < 4 * 1024);
+
+    let limit = 4 * 1024;
+    let encodings = preview_encodings(&["gzip"])?;
+    let (raw_decoded, error) = read_decoded(&compressed, &encodings, limit, INTERMEDIATE_BYTES)?;
+    assert!(error.is_none());
+    assert_eq!(raw_decoded.len(), limit + 1);
+
+    match decode_limited(&compressed, &["gzip"], true, limit) {
+        BodyText::Ready { text, notice, cut } => {
+            assert!(cut);
+            assert_eq!(text.len(), limit);
+            assert_eq!(
+                notice.as_deref(),
+                Some("Content-Encoding: gzip · first 4 KiB of decoded bytes")
+            );
+        }
+        BodyText::Unavailable(message) => return Err(message.into()),
+    }
     Ok(())
 }
