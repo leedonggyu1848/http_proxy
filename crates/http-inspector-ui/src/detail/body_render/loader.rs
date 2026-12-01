@@ -5,7 +5,7 @@ use std::sync::Arc;
 use eframe::egui;
 use http_inspector_app::analysis::search::Query;
 use http_inspector_app::content::format::ViewMode;
-use http_inspector_app::content::view::{self, ViewBodyInput};
+use http_inspector_app::content::view::{self, VIEW_BODY_LIMIT_BYTES, ViewBodyInput};
 use http_inspector_app::exchange::capture::BODY_PREVIEW_BYTES;
 use http_inspector_app::exchange::{
     BodyLifecycle, BodySide, BodySnapshot, Exchange, MediaType, RecordId,
@@ -13,8 +13,7 @@ use http_inspector_app::exchange::{
 use http_inspector_app::storage::{Storage, ViewRead};
 
 use crate::detail::body_cache::{
-    BodyCoverage, CachedTree, Capture, PreparedBody, RENDER_BODY_LIMIT_BYTES, coverage_from_view,
-    prepare_view,
+    BodyCoverage, CachedTree, Capture, PreparedBody, coverage_from_view, prepare_view,
 };
 use crate::detail::body_render::view_cache::RenderStyle;
 use crate::dialogs::background_task::{BackgroundTask, TaskPoll};
@@ -130,6 +129,9 @@ impl LoaderState {
 pub(super) enum LoaderOutcome<'a> {
     Loading {
         reset_selection: bool,
+        /// The body bytes are already read; only the view mode or language
+        /// changed, so the current view can stay until the new one is ready.
+        reformatting: bool,
     },
     Ready {
         key: PrepareKey,
@@ -153,6 +155,12 @@ pub(super) struct BodyLoader {
 }
 
 impl BodyLoader {
+    /// Reports whether a background preparation is still running.
+    #[cfg(test)]
+    pub(super) const fn is_pending(&self) -> bool {
+        matches!(self.state, LoaderState::Loading { .. })
+    }
+
     pub(super) fn clear(&mut self) {
         self.loaded = None;
         self.tree = None;
@@ -174,44 +182,11 @@ impl BodyLoader {
         let load = LoadKey::of(body);
         let key = PrepareKey { load, mode, lang };
         #[cfg(test)]
-        let limit = self.limit_override.unwrap_or(RENDER_BODY_LIMIT_BYTES);
+        let limit = self.limit_override.unwrap_or(VIEW_BODY_LIMIT_BYTES);
         #[cfg(not(test))]
-        let limit = RENDER_BODY_LIMIT_BYTES;
+        let limit = VIEW_BODY_LIMIT_BYTES;
         if self.state.key() != Some(key) {
-            let reset_selection = self.state.key().is_some_and(|prev| {
-                prev.load.record != key.load.record
-                    || prev.mode != key.mode
-                    || prev.load.lifecycle != key.load.lifecycle
-            });
-            if self
-                .loaded
-                .as_ref()
-                .is_some_and(|(cached, _)| *cached != load)
-            {
-                self.loaded = None;
-                self.tree = None;
-            }
-            self.rendered = None;
-            let existing_loaded = self
-                .loaded
-                .as_ref()
-                .filter(|(cached, _)| *cached == load)
-                .map(|(_, loaded)| Arc::clone(loaded));
-            let cached_tree = (mode == ViewMode::Tree)
-                .then(|| {
-                    self.tree
-                        .as_ref()
-                        .filter(|(cached, _)| *cached == load)
-                        .map(|(_, tree)| tree.clone())
-                })
-                .flatten();
-            #[cfg(test)]
-            if existing_loaded.is_none() {
-                self.loads_started += 1;
-            }
-            let task = start_task(ctx, body, key, limit, existing_loaded, cached_tree);
-            self.state = LoaderState::Loading { key, task };
-            return LoaderOutcome::Loading { reset_selection };
+            return self.start(ctx, body, key, limit);
         }
 
         if let LoaderState::Loading { task, .. } = &self.state {
@@ -219,6 +194,10 @@ impl BodyLoader {
                 TaskPoll::Pending => {
                     return LoaderOutcome::Loading {
                         reset_selection: false,
+                        reformatting: self
+                            .loaded
+                            .as_ref()
+                            .is_some_and(|(cached, _)| *cached == load),
                     };
                 }
                 TaskPoll::Ready(Ok(output)) => {
@@ -248,7 +227,59 @@ impl BodyLoader {
             LoaderState::Failed { .. } => LoaderOutcome::Fallback,
             LoaderState::Idle | LoaderState::Loading { .. } => LoaderOutcome::Loading {
                 reset_selection: false,
+                reformatting: false,
             },
+        }
+    }
+
+    /// Starts preparing `key`, reusing the bytes already read for the same
+    /// body and the tree already parsed from them.
+    fn start(
+        &mut self,
+        ctx: &egui::Context,
+        body: &ExchangeBody<'_>,
+        key: PrepareKey,
+        limit: usize,
+    ) -> LoaderOutcome<'_> {
+        let load = key.load;
+        let mode = key.mode;
+        let reset_selection = self.state.key().is_some_and(|prev| {
+            prev.load.record != key.load.record
+                || prev.mode != key.mode
+                || prev.load.lifecycle != key.load.lifecycle
+        });
+        if self
+            .loaded
+            .as_ref()
+            .is_some_and(|(cached, _)| *cached != load)
+        {
+            self.loaded = None;
+            self.tree = None;
+        }
+        self.rendered = None;
+        let existing_loaded = self
+            .loaded
+            .as_ref()
+            .filter(|(cached, _)| *cached == load)
+            .map(|(_, loaded)| Arc::clone(loaded));
+        let cached_tree = (mode == ViewMode::Tree)
+            .then(|| {
+                self.tree
+                    .as_ref()
+                    .filter(|(cached, _)| *cached == load)
+                    .map(|(_, tree)| tree.clone())
+            })
+            .flatten();
+        #[cfg(test)]
+        if existing_loaded.is_none() {
+            self.loads_started += 1;
+        }
+        let reformatting = existing_loaded.is_some();
+        let task = start_task(ctx, body, key, limit, existing_loaded, cached_tree);
+        self.state = LoaderState::Loading { key, task };
+        LoaderOutcome::Loading {
+            reset_selection,
+            reformatting,
         }
     }
 }

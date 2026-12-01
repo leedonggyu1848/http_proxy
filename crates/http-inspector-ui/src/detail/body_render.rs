@@ -4,13 +4,14 @@ mod gutter;
 mod layout;
 mod loader;
 mod view_cache;
+pub(in crate::detail) mod virtual_text;
 
 #[cfg(test)]
 mod tests;
 
 use std::sync::Arc;
 
-use eframe::egui::{self, text::LayoutJob};
+use eframe::egui::{self, Galley, text::LayoutJob};
 use http_inspector_app::content::format::{BodyFormat, Notice, NoticeLevel, ViewMode};
 use http_inspector_app::exchange::BodySide;
 
@@ -19,12 +20,13 @@ use crate::detail::body_cache::BodySource;
 use crate::detail::body_matches::Hit;
 use crate::detail::tree_view::TreeView;
 use crate::i18n::Language;
-use crate::style::theme::Palette;
+use crate::style::theme::{self, Palette, SyntaxPalette};
 use crate::style::tokens::{Layout, TypeScale};
 
 pub(super) use loader::ExchangeBody;
 pub(crate) use view_cache::BodyViewCache;
-use view_cache::{Content, RenderStyle};
+use view_cache::{Content, RenderStyle, RowsView};
+use virtual_text::RowPaint;
 
 impl BodyViewCache {
     /// Prepares and draws the body of `source`, as [`Self::prepare`] and
@@ -105,6 +107,7 @@ impl BodyViewCache {
 const fn shown_format(content: Option<&Content>) -> Option<BodyFormat> {
     match content {
         Some(Content::Tree { format, .. } | Content::Ready { format, .. }) => Some(*format),
+        Some(Content::Rows(rows)) => Some(rows.format),
         Some(Content::Unavailable(_)) | None => None,
     }
 }
@@ -152,6 +155,11 @@ fn render(
             galley,
             ..
         } => (&*notices, job, lines, matches, galley),
+        Content::Rows(rows) => {
+            render_notices(ui, loading, &rows.notices, lang);
+            render_rows(ui, rows, side, style);
+            return None;
+        }
     };
     render_notices(ui, loading, notices, lang);
     let scroll = matches.as_mut().and_then(|marked| {
@@ -165,6 +173,20 @@ fn render(
         render_numbered_lines(ui, lines, side, scroll.map(|hit| hit.line));
         return None;
     }
+    render_inline(ui, job, galley, side, lang, scroll.as_ref());
+    None
+}
+
+/// Draws a small body as one read-only text edit beside a line number
+/// gutter, laying it out again only when the wrap width changes.
+fn render_inline(
+    ui: &mut egui::Ui,
+    job: &LayoutJob,
+    galley: &mut Option<(u32, Arc<Galley>)>,
+    side: BodySide,
+    lang: Language,
+    scroll: Option<&Hit>,
+) {
     let mut text = job.text.as_str();
     let mut layouter = |ui: &egui::Ui, _: &dyn egui::TextBuffer, wrap_width: f32| {
         let width = wrap_width.to_bits();
@@ -195,9 +217,8 @@ fn render(
     // nothing visible inside the pane names it.
     egui::Response::clone(&output.response).accessible_name(side_title(side, lang));
     if let Some(hit) = scroll {
-        scroll_to_hit(ui, &output, &job.text, &hit);
+        scroll_to_hit(ui, &output, &job.text, hit);
     }
-    None
 }
 
 /// "Request body" or "Response body": the pane header, and the accessible
@@ -274,6 +295,81 @@ fn render_notices(ui: &mut egui::Ui, loading: bool, notices: &[Notice], lang: La
     });
 }
 
+/// Vertical scroll offset that centers row `row` in a row view.
+fn centered_row_offset(ui: &egui::Ui, row: usize) -> f32 {
+    // `show_rows` places rows `row_height` plus item spacing apart.
+    let spacing = ui.spacing().item_spacing.y;
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "row offsets past f32 precision are off by under a row"
+    )]
+    let top = row as f32 * (TypeScale::DATA_LINE_HEIGHT + spacing);
+    (top - Layout::BODY_LINE_VIEW_HEIGHT / 2.0).max(0.0)
+}
+
+/// Draws a large body with a line number gutter, laying out only the visual
+/// rows scrolled into view. A wrapped long line numbers its first row only;
+/// rows scroll sideways instead of wrapping to the pane.
+fn render_rows(ui: &mut egui::Ui, view: &mut RowsView, side: BodySide, style: &RenderStyle) {
+    let lang = style.language;
+    let scroll_to = view.matches.as_mut().and_then(|matches| {
+        let _ = padded(ui, |ui| matches.controls(ui, lang));
+        matches.take_scroll().map(|hit| hit.line)
+    });
+    let row_height = TypeScale::DATA_LINE_HEIGHT;
+    let mut area = egui::ScrollArea::both()
+        .id_salt(("body-lines", side))
+        .max_height(Layout::BODY_LINE_VIEW_HEIGHT)
+        .auto_shrink([false, true]);
+    if let Some(row) = scroll_to {
+        area = area.vertical_scroll_offset(centered_row_offset(ui, row));
+    }
+    let text_color = theme::text_in_theme(ui.ctx(), style.theme);
+    let palette = SyntaxPalette::for_theme(style.theme);
+    let gutter_width = gutter::width(ui, view.text.source_lines());
+    let text = Arc::clone(&view.text);
+    area.show_rows(ui, row_height, text.row_count(), |ui, rows| {
+        #[cfg(test)]
+        {
+            view.laid_out_rows = rows.clone();
+        }
+        let top = ui.cursor().top();
+        let mut bottom = top;
+        for index in rows {
+            let mut job = text.row_layout_job(
+                index,
+                &mut RowPaint {
+                    ctx: ui.ctx(),
+                    palette: &palette,
+                    text_color,
+                    font_id: &style.font,
+                    prefix_widths: &mut view.prefix_widths,
+                },
+            );
+            if let Some(matches) = &view.matches {
+                matches.mark_line(&mut job, index);
+            }
+            let row = text.row(index);
+            let row_size = egui::vec2(ui.available_width(), row_height);
+            let layout = egui::Layout::left_to_right(egui::Align::Min);
+            let drawn = ui.allocate_ui_with_layout(row_size, layout, |ui| {
+                if row.is_continuation() {
+                    gutter::blank(ui, gutter_width, row_height);
+                } else {
+                    gutter::number(ui, row.source_line(), gutter_width, row_height);
+                }
+                ui.add(egui::Label::new(job).wrap_mode(egui::TextWrapMode::Extend));
+            });
+            bottom = drawn.response.rect.bottom();
+        }
+        gutter::paint_edge(
+            ui,
+            ui.max_rect().left() + gutter_width,
+            egui::Rangef::new(top, bottom),
+        );
+    });
+}
+
 /// Draws `lines` with a line number gutter, laying out only the rows that
 /// are scrolled into view. Long lines scroll sideways instead of wrapping so
 /// each row is one source line.
@@ -289,14 +385,7 @@ fn render_numbered_lines(
         .max_height(Layout::BODY_LINE_VIEW_HEIGHT)
         .auto_shrink([false, true]);
     if let Some(line) = scroll_to {
-        // `show_rows` places rows `row_height` plus item spacing apart.
-        let spacing = ui.spacing().item_spacing.y;
-        #[expect(
-            clippy::cast_precision_loss,
-            reason = "line counts of an 8 KiB preview fit in f32"
-        )]
-        let top = line as f32 * (row_height + spacing);
-        area = area.vertical_scroll_offset((top - Layout::BODY_LINE_VIEW_HEIGHT / 2.0).max(0.0));
+        area = area.vertical_scroll_offset(centered_row_offset(ui, line));
     }
     let gutter_width = gutter::width(ui, lines.len());
     area.show_rows(ui, row_height, lines.len(), |ui, rows| {

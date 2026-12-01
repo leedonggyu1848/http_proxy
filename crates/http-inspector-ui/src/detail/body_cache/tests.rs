@@ -180,7 +180,7 @@ fn skips_pretty_and_tree_above_format_limit_with_localized_notice()
         assert_eq!(
             notices,
             [Notice::info(
-                "Showing raw text: body is larger than 256 KiB."
+                "Showing raw text: body is larger than 1024 KiB."
             )]
         );
     }
@@ -202,7 +202,7 @@ fn skips_pretty_and_tree_above_format_limit_with_localized_notice()
     };
     assert_eq!(
         ko_notices,
-        [Notice::info("원문으로 표시: 본문이 256 KiB보다 큽니다.")]
+        [Notice::info("원문으로 표시: 본문이 1024 KiB보다 큽니다.")]
     );
 
     // Plain text has no Pretty formatting, so it does not emit a redundant Raw fallback notice.
@@ -626,7 +626,7 @@ fn as_shared(content: PreparedBody) -> Result<view::BodyView, String> {
         } => view::BodyView::Text(view::TextView {
             format,
             notices,
-            styled,
+            styled: styled.styled().clone(),
         }),
         PreparedBody::Tree {
             format,

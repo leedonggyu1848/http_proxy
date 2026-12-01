@@ -58,6 +58,51 @@ impl BodyMatches {
         }
     }
 
+    /// Finds matches row by row in `rows`, stopping after `max_hits`.
+    /// Matches across row ends are not marked.
+    pub(super) fn find_in_rows<'a>(
+        matcher: &TextTerms,
+        rows: impl Iterator<Item = &'a str>,
+        colors: MatchColors,
+        max_hits: usize,
+    ) -> Self {
+        let mut hits = Vec::new();
+        for (line, text) in rows.enumerate() {
+            if hits.len() >= max_hits {
+                break;
+            }
+            hits.extend(hits_in(line, matcher, text));
+        }
+        hits.truncate(max_hits);
+        Self {
+            scroll: !hits.is_empty(),
+            hits,
+            current: 0,
+            colors,
+        }
+    }
+
+    /// Marks the matches on `line` in `job`, the layout of that line alone.
+    pub(super) fn mark_line(&self, job: &mut LayoutJob, line: usize) {
+        let start = self.hits.partition_point(|hit| hit.line < line);
+        let end = self.hits.partition_point(|hit| hit.line <= line);
+        if start == end {
+            return;
+        }
+        let ranges: Vec<_> = self
+            .hits
+            .get(start..end)
+            .unwrap_or_default()
+            .iter()
+            .map(|hit| hit.range.clone())
+            .collect();
+        let current = self
+            .current
+            .checked_sub(start)
+            .filter(|local| *local < ranges.len());
+        highlight::mark(job, &ranges, current, self.colors);
+    }
+
     #[cfg(test)]
     pub(super) const fn len(&self) -> usize {
         self.hits.len()
@@ -212,6 +257,32 @@ mod tests {
         );
         matches.step();
         assert_eq!(matches.take_scroll().map(|hit| hit.range), Some(0..2));
+        Ok(())
+    }
+
+    #[test]
+    fn finds_and_marks_rows_one_at_a_time() -> Result<(), Box<dyn std::error::Error>> {
+        let query = TextTerms::single(Matcher::new("id", MatchOptions::default())?);
+        let colors = MatchColors::for_theme(Theme::Light);
+        let rows = ["id id", "none", "ID"];
+        let mut matches = BodyMatches::find_in_rows(&query, rows.into_iter(), colors, 10);
+        assert_eq!(matches.len(), 3);
+        assert_eq!(matches.take_scroll().map(|hit| hit.line), Some(0));
+        matches.step();
+        matches.step();
+        let marked: Vec<_> = rows
+            .iter()
+            .enumerate()
+            .map(|(line, text)| {
+                let mut row = job(text);
+                matches.mark_line(&mut row, line);
+                marks(&row)
+            })
+            .collect();
+        assert_eq!(marked, [vec![false, false], vec![], vec![true]]);
+
+        let capped = BodyMatches::find_in_rows(&query, rows.into_iter(), colors, 2);
+        assert_eq!(capped.len(), 2);
         Ok(())
     }
 

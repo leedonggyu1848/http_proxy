@@ -72,6 +72,15 @@ fn step(
     Ok(())
 }
 
+/// The text and notices of a settled text view, drawn inline or row by row.
+fn shown(cache: &BodyViewCache) -> Option<(&str, &[Notice])> {
+    match &cache.response.shown {
+        Some(Content::Ready { job, notices, .. }) => Some((job.text.as_str(), notices.as_slice())),
+        Some(Content::Rows(rows)) => Some((rows.text.text(), rows.notices.as_slice())),
+        _ => None,
+    }
+}
+
 fn settle(
     cache: &mut BodyViewCache,
     ctx: &egui::Context,
@@ -83,7 +92,7 @@ fn settle(
     let deadline = Instant::now() + Duration::from_secs(5);
     while Instant::now() < deadline {
         step(cache, ctx, exchange, storage, mode, lang)?;
-        if !cache.response.is_loading {
+        if !cache.response.is_loading && !cache.response.loader.is_pending() {
             return Ok(());
         }
         std::thread::yield_now();
@@ -128,9 +137,9 @@ fn compressed_body_larger_than_8kib_shows_loading_then_decodes_full_text()
         Language::English,
     )?;
     assert!(!cache.response.is_loading);
-    match &cache.response.shown {
-        Some(Content::Ready { job, notices, .. }) => {
-            assert!(job.text.contains(tail), "tail missing from full body");
+    match shown(&cache) {
+        Some((text, notices)) => {
+            assert!(text.contains(tail), "tail missing from full body");
             assert!(notices.is_empty(), "{notices:?}");
         }
         _ => return Err("expected Ready content after background load".into()),
@@ -147,8 +156,8 @@ fn compressed_body_larger_than_8kib_shows_loading_then_decodes_full_text()
         Language::English,
     )?;
     assert_eq!(cache.response.loader.loads_started, 1);
-    match &cache.response.shown {
-        Some(Content::Ready { job, .. }) => assert!(job.text.contains(tail)),
+    match shown(&cache) {
+        Some((text, _)) => assert!(text.contains(tail)),
         _ => return Err("expected Raw Ready content".into()),
     }
 
@@ -207,10 +216,10 @@ fn switching_selection_while_loading_ignores_stale_background_result() -> Result
         ViewMode::Raw,
         Language::English,
     )?;
-    match &cache.response.shown {
-        Some(Content::Ready { job, .. }) => {
-            assert!(job.text.contains("SECOND"));
-            assert!(!job.text.contains("FIRST"));
+    match shown(&cache) {
+        Some((text, _)) => {
+            assert!(text.contains("SECOND"));
+            assert!(!text.contains("FIRST"));
         }
         _ => return Err("expected Ready content for second exchange".into()),
     }
@@ -242,8 +251,8 @@ fn lifecycle_change_from_streaming_to_complete_and_interrupted_reloads()
     // Streaming stays on the synchronous preview without launching a background load.
     assert!(!cache.response.is_loading);
     assert_eq!(cache.response.loader.loads_started, 0);
-    match &cache.response.shown {
-        Some(Content::Ready { notices, .. }) => {
+    match shown(&cache) {
+        Some((_, notices)) => {
             assert_eq!(
                 notices,
                 &[Notice::warning("Still receiving; showing what arrived")]
@@ -279,9 +288,9 @@ fn lifecycle_change_from_streaming_to_complete_and_interrupted_reloads()
         ViewMode::Raw,
         Language::English,
     )?;
-    match &cache.response.shown {
-        Some(Content::Ready { job, notices, .. }) => {
-            assert_eq!(job.text, "interrupted-prefix");
+    match shown(&cache) {
+        Some((text, notices)) => {
+            assert_eq!(text, "interrupted-prefix");
             assert_eq!(
                 notices,
                 &[Notice::warning("Ended early; showing what arrived")]
@@ -316,9 +325,9 @@ fn too_large_from_storage_maps_to_display_limit_notice_in_en_and_ko() -> Result<
         ViewMode::Raw,
         Language::English,
     )?;
-    match &cache.response.shown {
-        Some(Content::Ready { job, notices, .. }) => {
-            assert_eq!(job.text.len(), 4 * 1024);
+    match shown(&cache) {
+        Some((text, notices)) => {
+            assert_eq!(text.len(), 4 * 1024);
             assert_eq!(
                 notices,
                 &[Notice::warning(
@@ -337,8 +346,8 @@ fn too_large_from_storage_maps_to_display_limit_notice_in_en_and_ko() -> Result<
         ViewMode::Raw,
         Language::Korean,
     )?;
-    match &cache.response.shown {
-        Some(Content::Ready { notices, .. }) => {
+    match shown(&cache) {
+        Some((_, notices)) => {
             assert_eq!(
                 notices,
                 &[Notice::warning("표시 상한으로 처음 4 KiB만 표시")]
@@ -391,12 +400,14 @@ fn decode_failed_shows_localized_unavailable_message() -> Result<(), Box<dyn Err
 }
 
 #[test]
-fn huge_body_is_capped_at_render_limit_and_skips_pretty_for_large_json()
--> Result<(), Box<dyn Error>> {
-    use crate::detail::body_cache::RENDER_BODY_LIMIT_BYTES;
-
-    let big_text = "huge line sample data 0123456789\n".repeat(40_000);
-    assert!(big_text.len() > RENDER_BODY_LIMIT_BYTES * 2);
+fn multi_megabyte_body_shows_every_row_and_lays_out_only_visible_rows() -> Result<(), Box<dyn Error>>
+{
+    let tail = "LAST_LINE_OF_TWO_MIB";
+    let big_text = format!(
+        "{}{tail}\n",
+        "huge line sample data 0123456789\n".repeat(64 * 1024)
+    );
+    assert!(big_text.len() > 2 * 1024 * 1024);
     let text_exchange = response_exchange(
         "huge-text",
         "text/plain",
@@ -418,21 +429,23 @@ fn huge_body_is_capped_at_render_limit_and_skips_pretty_for_large_json()
         Language::English,
     )?;
     match &cache.response.shown {
-        Some(Content::Ready { job, notices, .. }) => {
-            assert_eq!(job.text.len(), RENDER_BODY_LIMIT_BYTES);
-            assert_eq!(
-                notices,
-                &[Notice::warning(
-                    "Showing the first 512 KiB; the body is larger"
-                )]
+        Some(Content::Rows(rows)) => {
+            assert_eq!(rows.text.text().len(), big_text.len());
+            assert!(rows.notices.is_empty(), "{:?}", rows.notices);
+            let last = rows.text.row_count() - 2;
+            assert_eq!(rows.text.row_text(last), tail);
+            let laid_out = rows.laid_out_rows.len();
+            assert!(
+                laid_out > 0 && laid_out < 64,
+                "one frame laid out {laid_out} rows"
             );
         }
-        _ => return Err("expected capped Ready content for huge text".into()),
+        _ => return Err("expected a row view for the 2 MiB body".into()),
     }
 
     let big_json = format!(
         r#"{{"pad":"{}"}}"#,
-        "x".repeat(RENDER_BODY_LIMIT_BYTES + 4096)
+        "x".repeat(crate::detail::body_cache::FORMAT_BODY_LIMIT_BYTES + 4096)
     );
     let json_exchange = response_exchange(
         "huge-json",
@@ -450,17 +463,85 @@ fn huge_body_is_capped_at_render_limit_and_skips_pretty_for_large_json()
         Language::English,
     )?;
     match &cache.response.shown {
-        Some(Content::Ready { job, notices, .. }) => {
-            assert_eq!(job.text.len(), RENDER_BODY_LIMIT_BYTES);
-            assert_eq!(
-                notices,
-                &[
-                    Notice::warning("Showing the first 512 KiB; the body is larger"),
-                    Notice::info("Showing raw text: body is larger than 256 KiB."),
-                ]
+        Some(Content::Rows(rows)) => {
+            assert_eq!(rows.text.text(), big_json);
+            assert_eq!(rows.text.source_lines(), 1);
+            assert!(rows.text.row_count() > 1, "a long line wraps into rows");
+            assert_eq!(rows.notices.len(), 1);
+            assert!(
+                rows.notices
+                    .first()
+                    .is_some_and(|notice| notice.text.starts_with("Showing raw text"))
             );
         }
-        _ => return Err("expected capped Raw-fallback Ready content for huge JSON".into()),
+        _ => return Err("expected a Raw-fallback row view for huge JSON".into()),
+    }
+    Ok(())
+}
+
+#[test]
+fn switching_mode_or_language_keeps_the_loaded_view_until_the_new_one_is_ready()
+-> Result<(), Box<dyn Error>> {
+    let payload = format!(r#"{{"pad":"{}","tail":"END"}}"#, "a".repeat(16 * 1024));
+    let exchange = response_exchange(
+        "switch",
+        "application/json",
+        Some("gzip"),
+        gzip(payload.as_bytes())?,
+        BodyLifecycle::Complete,
+    )?;
+    let storage = Storage::unavailable();
+    let ctx = egui::Context::default();
+    let mut cache = BodyViewCache::default();
+    settle(
+        &mut cache,
+        &ctx,
+        &exchange,
+        &storage,
+        ViewMode::Pretty,
+        Language::English,
+    )?;
+    for (mode, lang) in [
+        (ViewMode::Raw, Language::English),
+        (ViewMode::Raw, Language::Korean),
+    ] {
+        step(&mut cache, &ctx, &exchange, &storage, mode, lang)?;
+        assert!(
+            !cache.response.is_loading,
+            "no loading line for {mode:?}/{lang:?}"
+        );
+        assert!(
+            shown(&cache).is_some_and(|(text, _)| text.contains("END")),
+            "the full body stays shown for {mode:?}/{lang:?}"
+        );
+        settle(&mut cache, &ctx, &exchange, &storage, mode, lang)?;
+    }
+    assert_eq!(cache.response.loader.loads_started, 1);
+    Ok(())
+}
+
+#[test]
+fn streaming_compressed_body_shows_one_receiving_notice() -> Result<(), Box<dyn Error>> {
+    let payload = "streamed text 0123456789\n".repeat(2048);
+    assert!(payload.len() > 8 * 1024);
+    let exchange = response_exchange(
+        "streaming-gzip",
+        "text/plain",
+        Some("gzip"),
+        gzip(payload.as_bytes())?,
+        BodyLifecycle::Streaming,
+    )?;
+    let storage = Storage::unavailable();
+    let ctx = egui::Context::default();
+    let mut cache = BodyViewCache::default();
+    for lang in [Language::English, Language::Korean] {
+        step(&mut cache, &ctx, &exchange, &storage, ViewMode::Raw, lang)?;
+        let notices = shown(&cache).map(|(_, notices)| notices.to_vec());
+        let expected = match lang {
+            Language::English => "Still receiving; showing what arrived",
+            Language::Korean => "수신 중이며 지금까지 도착한 내용 표시",
+        };
+        assert_eq!(notices, Some(vec![Notice::warning(expected)]));
     }
     Ok(())
 }

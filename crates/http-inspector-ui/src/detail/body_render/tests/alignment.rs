@@ -347,3 +347,52 @@ fn aligns_closing_tag_when_source_tail_indent_is_shorter_than_depth() -> Result<
     );
     Ok(())
 }
+
+#[test]
+fn row_view_moves_to_a_match_on_the_last_row() -> Result<(), String> {
+    let ctx = egui::Context::default();
+    let mut cache = BodyViewCache::default();
+    let query = Query {
+        generation: 1,
+        terms: http_inspector_app::analysis::search::TextTerms::single(
+            http_inspector_app::analysis::search::Matcher::new(
+                "NEEDLE",
+                http_inspector_app::analysis::search::MatchOptions::default(),
+            )
+            .map_err(|e| e.to_string())?,
+        ),
+        scope: http_inspector_app::analysis::search::SearchScope::All,
+    };
+    let mut body = "plain row of text 0123456789\n".repeat(2_000);
+    body.push_str("last NEEDLE row");
+    let text = BodySource {
+        search: Some(&query),
+        ..source(30, body.as_bytes())
+    };
+    run(&mut cache, &ctx, &text, ViewMode::Raw);
+    run(&mut cache, &ctx, &text, ViewMode::Raw);
+    let Some(Content::Rows(rows)) = &cache.response.shown else {
+        return Err("expected a row view".to_owned());
+    };
+    let last = rows.text.row_count() - 1;
+    assert_eq!(rows.text.row_text(last), "last NEEDLE row");
+    assert!(
+        rows.laid_out_rows.contains(&last),
+        "laid out {:?}, last row {last}",
+        rows.laid_out_rows
+    );
+    assert!(rows.laid_out_rows.len() < 64);
+    let mut job = LayoutJob::default();
+    job.append(rows.text.row_text(last), 0.0, egui::TextFormat::default());
+    rows.matches
+        .as_ref()
+        .ok_or("expected search matches")?
+        .mark_line(&mut job, last);
+    assert!(
+        job.sections
+            .iter()
+            .any(|section| section.format.background != egui::Color32::TRANSPARENT),
+        "the visible match is marked"
+    );
+    Ok(())
+}

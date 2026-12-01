@@ -32,6 +32,15 @@ pub(super) fn number(ui: &mut egui::Ui, number: usize, gutter_width: f32, row_he
     paint_number(ui, number, rect.left() + gutter_width, rect.center().y);
 }
 
+/// Reserves the gutter and the gap after it on a row that continues the
+/// line above, without a number.
+pub(super) fn blank(ui: &mut egui::Ui, gutter_width: f32, row_height: f32) {
+    let _ = ui.allocate_exact_size(
+        egui::vec2(gutter_width + TEXT_GAP, row_height),
+        egui::Sense::hover(),
+    );
+}
+
 fn paint_number(ui: &egui::Ui, number: usize, gutter_right: f32, center_y: f32) {
     let muted = ThemeTokens::for_theme(ui.ctx().theme()).text.muted;
     ui.painter().text(
