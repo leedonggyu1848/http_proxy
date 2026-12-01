@@ -40,7 +40,8 @@ AGENTS.md "이슈 해결 지침"의 단계를 실제로 수행하는 방법이�
 
 ## 검증은 단계별로 한 번씩
 
-- 작성 중에는 `python3 scripts/verify-pr.py --quick --keep-going`만 반복한다.
+- 작성 중에는 `python3 scripts/verify-pr.py --quick --keep-going`만 반복한다. `--quick`은 변경 크레이트와 역의존만 clippy·test하고, 앱 API가 바뀌지 않으면 UI 단계를 `SKIP: <step> (<reason>)`로 생략한다. `SKIP` 줄은 정상이며, 작성 agent는 백엔드 전용 변경에서 UI 테스트를 따로 돌리지 않는다.
+- 탐색 브리프에는 변경 크레이트 이름 목록과 앱 API 변경 여부(`yes`/`no`)를 반드시 넣는다. UI 크레이트가 변경 목록에 없고 앱 API 변경이 `no`이면 UI 설계 문서·캡처 agent·UI 테스트를 생략한다.
 - 전체 `verify-pr.py`는 PR 직전에 한 번만 돌린다. 릴리스 빌드를 포함하므로 작성 agent 시간 대부분이 여기에 쓰인다.
 - 검증 뒤 `git status --short`가 비어 있어야 한다. 바이트코드(`__pycache__`, `*.pyc`), 로그 같은 생성물이 보이면 `.gitignore`에 추가하고 커밋하지 않는다.
 
