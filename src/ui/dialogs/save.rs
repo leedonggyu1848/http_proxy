@@ -1,22 +1,20 @@
-use crate::ui::i18n::dialogs::save::MISSING_SAVE_DIR_MSG;
 use crate::ui::i18n::{self, Language};
 use crate::ui::style::tokens::Layout;
 use crate::ui::workbench::controls;
 use crate::ui::workbench::field::{self, Field};
-use std::io::{self, Write};
+use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime};
 
-use eframe::egui::{self, Color32, ColorImage};
+use eframe::egui::{self, Color32};
 use http_inspector_core::recording::FullLog;
 use http_inspector_exchange::Exchange;
-use http_inspector_file::{ExistingFile, publish};
+use http_inspector_file::save::{
+    existing_directory, is_missing_directory, save_bytes_new, save_rgba_png, unique_file_path,
+};
 use http_inspector_interop::har::{self, HarOptions};
 
 use super::background_task::{BackgroundTask, TaskPoll};
-
-static NEXT_FILE: AtomicU64 = AtomicU64::new(0);
 
 enum SaveFailure {
     MissingDirectory,
@@ -26,8 +24,7 @@ enum SaveFailure {
 
 impl SaveFailure {
     fn from_io(error: io::Error) -> Self {
-        if error.kind() == io::ErrorKind::NotADirectory && error.to_string() == MISSING_SAVE_DIR_MSG
-        {
+        if is_missing_directory(&error) {
             Self::MissingDirectory
         } else {
             Self::Io(error)
@@ -46,7 +43,7 @@ impl SaveFailure {
 
 /// Formats an I/O error returned by [`SaveControls::directory`] in the active UI language.
 pub(crate) fn localize_directory_error(error: &io::Error, lang: Language) -> String {
-    if error.kind() == io::ErrorKind::NotADirectory && error.to_string() == MISSING_SAVE_DIR_MSG {
+    if is_missing_directory(error) {
         lang.save().missing_directory.to_owned()
     } else {
         error.to_string()
@@ -163,7 +160,7 @@ impl SaveControls {
             }
         };
         self.pending = Some(BackgroundTask::start("save-url-map", context, move || {
-            save_text_atomic(&path, text.as_bytes()).map(|()| path)
+            save_bytes_new(&path, text.as_bytes()).map(|()| path)
         }));
     }
 
@@ -259,14 +256,7 @@ impl SaveControls {
 
     /// Returns the chosen save directory when it exists.
     pub(crate) fn directory(&self) -> io::Result<PathBuf> {
-        let directory = Path::new(&self.directory);
-        if !directory.is_dir() {
-            return Err(io::Error::new(
-                io::ErrorKind::NotADirectory,
-                MISSING_SAVE_DIR_MSG,
-            ));
-        }
-        Ok(directory.to_path_buf())
+        existing_directory(Path::new(&self.directory))
     }
 
     fn destination(&self, extension: &str) -> io::Result<PathBuf> {
@@ -274,17 +264,7 @@ impl SaveControls {
     }
 
     fn destination_with_prefix(&self, prefix: &str, extension: &str) -> io::Result<PathBuf> {
-        let directory = self.directory()?;
-        let timestamp = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map_err(io::Error::other)?;
-        let sequence = NEXT_FILE.fetch_add(1, Ordering::Relaxed);
-        Ok(directory.join(format!(
-            "{prefix}-{}-{:09}-{}-{sequence}.{extension}",
-            timestamp.as_secs(),
-            timestamp.subsec_nanos(),
-            std::process::id(),
-        )))
+        unique_file_path(Path::new(&self.directory), prefix, extension)
     }
 
     pub(crate) fn start_screenshot(&mut self, context: &egui::Context) {
@@ -301,64 +281,11 @@ impl SaveControls {
         let context = context.clone();
         context.clone().request_screenshot(move |image| {
             starter.start("save-window-png", &context, move || {
-                save_png(&path, &image).map(|()| path)
+                let width = u32::try_from(image.size[0]).map_err(io::Error::other)?;
+                let height = u32::try_from(image.size[1]).map_err(io::Error::other)?;
+                let rgba: Vec<u8> = image.pixels.iter().flat_map(Color32::to_array).collect();
+                save_rgba_png(&path, width, height, &rgba).map(|()| path)
             });
         });
-    }
-}
-
-fn save_png(path: &Path, image: &ColorImage) -> io::Result<()> {
-    let width = u32::try_from(image.size[0]).map_err(io::Error::other)?;
-    let height = u32::try_from(image.size[1]).map_err(io::Error::other)?;
-    let pixels: Vec<u8> = image.pixels.iter().flat_map(Color32::to_array).collect();
-    publish(path, ExistingFile::Preserve, |file| {
-        let mut encoder = png::Encoder::new(&mut *file, width, height);
-        encoder.set_color(png::ColorType::Rgba);
-        encoder.set_depth(png::BitDepth::Eight);
-        let mut writer = encoder.write_header().map_err(io::Error::other)?;
-        writer.write_image_data(&pixels).map_err(io::Error::other)?;
-        writer.finish().map_err(io::Error::other)?;
-        file.flush()
-    })
-}
-
-fn save_text_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    publish(path, ExistingFile::Preserve, |file| {
-        file.write_all(bytes)?;
-        file.flush()
-    })
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn png_preserves_pixels_and_existing_files() -> io::Result<()> {
-        let directory = tempfile::tempdir()?;
-        let path = directory.path().join("window.png");
-        let image = ColorImage::new([2, 1], vec![Color32::RED, Color32::BLUE]);
-        save_png(&path, &image)?;
-        let original = std::fs::read(&path)?;
-        let decoder = png::Decoder::new(io::Cursor::new(&original));
-        let mut reader = decoder.read_info().map_err(io::Error::other)?;
-        let mut pixels = vec![0; 8];
-        let info = reader.next_frame(&mut pixels).map_err(io::Error::other)?;
-        assert_eq!((info.width, info.height), (2, 1));
-        assert_eq!(pixels, [255, 0, 0, 255, 0, 0, 255, 255]);
-        assert!(save_png(&path, &image).is_err());
-        assert_eq!(std::fs::read(&path)?, original);
-        Ok(())
-    }
-
-    #[test]
-    fn text_save_preserves_content_and_existing_files() -> io::Result<()> {
-        let directory = tempfile::tempdir()?;
-        let path = directory.path().join("url-map.txt");
-        save_text_atomic(&path, b"first version\n")?;
-        assert_eq!(std::fs::read_to_string(&path)?, "first version\n");
-        assert!(save_text_atomic(&path, b"overwrite attempt\n").is_err());
-        assert_eq!(std::fs::read_to_string(&path)?, "first version\n");
-        Ok(())
     }
 }

@@ -1977,6 +1977,7 @@ dependencies = [
 name = "http-inspector-file"
 version = "0.1.0"
 dependencies = [
+ "png",
  "tempfile",
 ]
 
@@ -2018,7 +2019,6 @@ dependencies = [
  "http-inspector-interop",
  "hyper",
  "hyper-util",
- "png",
  "rcgen",
  "rodio",
  "rustls",

@@ -4,13 +4,14 @@ use crate::ui::i18n::{self, Language};
 use crate::ui::style::tokens::Layout;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
 use eframe::egui;
 use http_inspector_core::recording::{
     BodyLayout, BodyStore, BulkSave, BulkSummary, SaveBody, SaveFormat,
 };
 use http_inspector_exchange::{BodySide, Exchange};
+use http_inspector_file::save::{BODIES_FOLDER_PREFIX, new_folder_path};
 
 use crate::ui::InspectorApp;
 use crate::ui::dialogs::body_saving::privacy_notice;
@@ -337,24 +338,6 @@ pub(super) fn bodies_to_save(
         .collect()
 }
 
-/// Returns a new folder name inside `directory` for one bulk save.
-pub(super) fn new_folder(directory: &Path) -> PathBuf {
-    let seconds = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |elapsed| elapsed.as_secs());
-    let base = format!("http-inspector-bodies-{seconds}");
-    (0..10_000)
-        .map(|attempt| {
-            if attempt == 0 {
-                directory.join(&base)
-            } else {
-                directory.join(format!("{base}-{attempt}"))
-            }
-        })
-        .find(|path| !path.exists())
-        .unwrap_or_else(|| directory.join(base))
-}
-
 impl InspectorApp {
     /// Shows the `Save bodies…` dialog and reports the user action.
     pub(crate) fn show_bulk_save(&mut self, context: &egui::Context) -> Option<BulkAction> {
@@ -397,7 +380,7 @@ impl InspectorApp {
                 .filter(|record| Some(record.id()) == self.requests.selected)
                 .collect(),
         };
-        let folder = new_folder(&directory);
+        let folder = new_folder_path(&directory, BODIES_FOLDER_PREFIX);
         let bodies = bodies_to_save(&records, choice, &store, &folder);
         self.session
             .body_saving
@@ -429,17 +412,6 @@ mod tests {
 
         controls.open();
         assert_eq!(controls.dialog, Some(choice));
-    }
-
-    #[test]
-    fn new_folders_never_reuse_an_existing_name() -> std::io::Result<()> {
-        let directory = tempfile::tempdir()?;
-        let first = new_folder(directory.path());
-        std::fs::create_dir(&first)?;
-        let second = new_folder(directory.path());
-        assert_ne!(first, second);
-        assert!(second.starts_with(directory.path()));
-        Ok(())
     }
 
     #[test]

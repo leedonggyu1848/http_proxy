@@ -19,7 +19,7 @@ fn session_errors_retranslate_when_language_switches() {
     let missing_dir = || {
         io::Error::new(
             io::ErrorKind::NotADirectory,
-            "Choose an existing save directory in the Save menu",
+            http_inspector_file::save::MissingSaveDirectory,
         )
     };
 
