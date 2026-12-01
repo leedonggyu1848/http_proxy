@@ -1,22 +1,5 @@
 use super::*;
-
-#[test]
-fn registration_displays_the_prepared_send_error_verbatim() -> std::io::Result<()> {
-    let directory = tempfile::tempdir()?;
-    let (sender, receiver) = std::sync::mpsc::channel();
-    drop(receiver);
-    let error = registration(Action::Check, &directory.path().join("ca"), |info| {
-        sender
-            .send(Event::Prepared(info))
-            .map_err(|_| SendError(()))
-    })
-    .err();
-    assert_eq!(
-        error.map(|error| error.to_string()),
-        Some(SendError(()).to_string())
-    );
-    Ok(())
-}
+use std::path::PathBuf;
 
 #[test]
 fn badge_offers_registration_until_the_ca_is_trusted() {

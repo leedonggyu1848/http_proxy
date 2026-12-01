@@ -1894,6 +1894,7 @@ dependencies = [
  "http-inspector-exchange",
  "http-inspector-interop",
  "tempfile",
+ "thiserror 2.0.21",
  "tokio",
 ]
 

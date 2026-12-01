@@ -1,0 +1,115 @@
+//! Saved UI preferences: theme, language, and the body store limit.
+//!
+//! [`Settings`] resolves the settings directory once and reads and writes the
+//! preference files inside it. The UI keeps the value and never touches the
+//! backend settings paths itself.
+
+use std::ffi::OsString;
+use std::io;
+use std::path::{Path, PathBuf};
+
+use http_inspector_core::settings::{body_store, language, paths, theme};
+
+pub use http_inspector_core::settings::body_store::MAX_LIMIT_MIB;
+pub use http_inspector_core::settings::language::LanguageSetting;
+pub use http_inspector_core::settings::theme::ThemePreference;
+
+/// Reason a preference file could not be saved.
+#[derive(Debug, thiserror::Error)]
+pub enum SaveError {
+    /// No settings directory could be resolved from the environment.
+    #[error("settings directory unavailable")]
+    DirectoryUnavailable,
+    #[error(transparent)]
+    Write(io::Error),
+}
+
+/// The settings directory and the preferences stored in it.
+#[derive(Clone, Debug, Default)]
+pub struct Settings {
+    directory: Option<PathBuf>,
+}
+
+impl Settings {
+    /// Resolves the settings directory from the process environment.
+    #[must_use]
+    pub fn from_environment() -> Self {
+        Self {
+            directory: paths::settings_directory(|name| std::env::var_os(name)),
+        }
+    }
+
+    /// Uses `directory` for every preference file.
+    #[must_use]
+    pub fn at(directory: impl Into<PathBuf>) -> Self {
+        Self {
+            directory: Some(directory.into()),
+        }
+    }
+
+    /// Settings without a directory: loads give defaults and saves fail.
+    #[must_use]
+    pub const fn unavailable() -> Self {
+        Self { directory: None }
+    }
+
+    fn directory(&self) -> Option<&Path> {
+        self.directory.as_deref()
+    }
+
+    /// The saved theme, or `System` when none is stored.
+    #[must_use]
+    pub fn theme(&self) -> ThemePreference {
+        self.directory()
+            .map_or(ThemePreference::System, theme::load_theme)
+    }
+
+    /// Saves the theme.
+    ///
+    /// # Errors
+    /// Fails without a settings directory or when the file cannot be written.
+    pub fn save_theme(&self, preference: ThemePreference) -> Result<(), SaveError> {
+        let directory = self.directory().ok_or(SaveError::DirectoryUnavailable)?;
+        theme::save_theme(directory, preference).map_err(SaveError::Write)
+    }
+
+    /// The saved language, or `System` when none is stored.
+    #[must_use]
+    pub fn language(&self) -> LanguageSetting {
+        self.directory()
+            .map_or(LanguageSetting::System, language::load_language)
+    }
+
+    /// Saves the language.
+    ///
+    /// # Errors
+    /// Fails without a settings directory or when the file cannot be written.
+    pub fn save_language(&self, setting: LanguageSetting) -> Result<(), SaveError> {
+        let directory = self.directory().ok_or(SaveError::DirectoryUnavailable)?;
+        language::save_language(directory, setting).map_err(SaveError::Write)
+    }
+
+    /// The saved body store limit in MiB, when one is stored.
+    #[must_use]
+    pub fn body_store_limit_mib(&self) -> Option<u64> {
+        self.directory().and_then(body_store::load_limit_mib)
+    }
+
+    /// Saves the body store limit in MiB.
+    ///
+    /// # Errors
+    /// Fails without a settings directory or when the file cannot be written.
+    pub fn save_body_store_limit_mib(&self, limit_mib: u64) -> Result<(), SaveError> {
+        let directory = self.directory().ok_or(SaveError::DirectoryUnavailable)?;
+        body_store::save_limit_mib(directory, limit_mib).map_err(SaveError::Write)
+    }
+}
+
+/// Where this session's body store keeps its files, when it can be resolved.
+#[must_use]
+pub fn body_store_directory() -> Option<PathBuf> {
+    paths::body_store_directory(|name: &str| -> Option<OsString> { std::env::var_os(name) })
+}
+
+#[cfg(test)]
+mod tests;

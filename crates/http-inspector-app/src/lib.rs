@@ -16,7 +16,9 @@ pub use http_inspector_interop as interop;
 pub mod capture;
 pub mod search;
 pub mod session;
+pub mod settings;
 pub mod task;
+pub mod trust;
 
 /// Wakes the UI when background work has something to show.
 pub type Wake = Arc<dyn Fn() + Send + Sync>;

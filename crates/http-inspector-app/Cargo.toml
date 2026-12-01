@@ -17,12 +17,13 @@ http-inspector-content.workspace = true
 http-inspector-core.workspace = true
 http-inspector-exchange.workspace = true
 http-inspector-interop.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
 
 [dev-dependencies]
 http.workspace = true
 http-inspector-exchange = { workspace = true, features = ["test-support"] }
 tempfile.workspace = true
-tokio.workspace = true
 
 [lints]
 workspace = true

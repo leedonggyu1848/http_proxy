@@ -7,11 +7,11 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use eframe::egui;
+use http_inspector_app::settings::{self, MAX_LIMIT_MIB, SaveError, Settings};
 use http_inspector_core::recording::{
     BODY_STORE_LIMIT_BYTES, BODY_STORE_MIN_FREE_BYTES, BodyStore, SaveBody, SaveFormat, SavedBody,
     StoredBody,
 };
-use http_inspector_core::settings::body_store;
 use http_inspector_exchange::{BodySide, Exchange};
 
 use crate::ui::AppAction;
@@ -99,9 +99,12 @@ impl LimitSaveError {
     }
 }
 
-impl From<io::Error> for LimitSaveError {
-    fn from(error: io::Error) -> Self {
-        Self::Io(error.to_string())
+impl From<SaveError> for LimitSaveError {
+    fn from(error: SaveError) -> Self {
+        match error {
+            SaveError::DirectoryUnavailable => Self::DirectoryUnavailable,
+            SaveError::Write(error) => Self::Io(error.to_string()),
+        }
     }
 }
 
@@ -117,7 +120,7 @@ pub(crate) struct BodySaving {
     store: Option<BodyStore>,
     init_error: Option<InitError>,
     limit_mib: u64,
-    settings_directory: Option<PathBuf>,
+    settings: Settings,
     settings_error: Option<LimitSaveError>,
     pending: Option<BackgroundTask<SavedBody>>,
     status: Option<SaveStatus>,
@@ -132,15 +135,11 @@ pub(crate) struct BodySaving {
 impl BodySaving {
     /// Opens this session's body store with the saved limit.
     pub(crate) fn open() -> Self {
-        let settings_directory =
-            http_inspector_core::settings::paths::settings_directory(|name| std::env::var_os(name));
-        let limit_mib = settings_directory
-            .as_deref()
-            .and_then(body_store::load_limit_mib)
+        let settings = Settings::from_environment();
+        let limit_mib = settings
+            .body_store_limit_mib()
             .unwrap_or(BODY_STORE_LIMIT_BYTES / MIB);
-        let cache_dir = http_inspector_core::settings::paths::body_store_directory(|name| {
-            std::env::var_os(name)
-        });
+        let cache_dir = settings::body_store_directory();
         let (store, init_error) = cache_dir.map_or_else(
             || (None, Some(InitError::NoCacheDirectory)),
             |root| match BodyStore::with_limits(&root, limit_mib * MIB, BODY_STORE_MIN_FREE_BYTES) {
@@ -152,7 +151,7 @@ impl BodySaving {
             store,
             init_error,
             limit_mib,
-            settings_directory,
+            settings,
             settings_error: None,
             pending: None,
             status: None,
@@ -169,7 +168,7 @@ impl BodySaving {
             store: None,
             init_error: None,
             limit_mib: BODY_STORE_LIMIT_BYTES / MIB,
-            settings_directory: None,
+            settings: Settings::unavailable(),
             settings_error: None,
             pending: None,
             status: None,
@@ -397,7 +396,7 @@ impl BodySaving {
             let changed = ui
                 .add(
                     egui::DragValue::new(&mut limit)
-                        .range(1..=body_store::MAX_LIMIT_MIB)
+                        .range(1..=MAX_LIMIT_MIB)
                         .suffix(" MiB"),
                 )
                 .on_hover_text(text.tooltips.limit_hint)
@@ -423,12 +422,9 @@ impl BodySaving {
     }
 
     fn save_settings(&self) -> Result<(), LimitSaveError> {
-        let directory = self
-            .settings_directory
-            .as_deref()
-            .ok_or(LimitSaveError::DirectoryUnavailable)?;
-        body_store::save_limit_mib(directory, self.limit_mib)?;
-        Ok(())
+        self.settings
+            .save_body_store_limit_mib(self.limit_mib)
+            .map_err(LimitSaveError::from)
     }
 
     fn has_warnings(&self) -> bool {

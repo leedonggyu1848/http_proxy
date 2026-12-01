@@ -1,6 +1,5 @@
 use crate::ui::style::tokens::Layout;
-use std::path::{Path, PathBuf};
-use std::sync::mpsc::SendError;
+use std::path::Path;
 use std::time::Duration;
 
 use crate::ui::AppAction;
@@ -9,8 +8,9 @@ use crate::ui::style::indicator;
 use crate::ui::style::tokens::Tone;
 
 use eframe::egui::{self, RichText};
-use http_inspector_core::https::{
-    CaInfo, CaTrustError, CaTrustStatus, CaTrustStore, HttpsSetupError,
+pub(crate) use http_inspector_app::trust::Action;
+use http_inspector_app::trust::{
+    self, CaInfo, CaTrustStatus, Registration, RegistrationError as CaRegistrationError,
 };
 
 use super::background_task::{BackgroundTask, TaskPoll};
@@ -39,44 +39,15 @@ impl NoticeKind {
     }
 }
 
-struct Registration {
-    location: PathBuf,
-    status: CaTrustStatus,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum Action {
-    Check,
-    Install,
-    Remove,
-}
-
-#[derive(Debug, thiserror::Error)]
-enum CaRegistrationError {
-    #[error(transparent)]
-    Setup(#[from] HttpsSetupError),
-    #[error(transparent)]
-    Trust(#[from] CaTrustError),
-    #[error(transparent)]
-    Io(#[from] std::io::Error),
-    #[error("Could not start CA registration: {0}")]
-    Start(std::io::Error),
-    #[error(transparent)]
-    PreparedSend(#[from] SendError<()>),
-    #[error("CA registration worker stopped")]
-    WorkerStopped,
-}
-
-impl CaRegistrationError {
-    fn localized(&self, lang: Language) -> String {
-        match self {
-            Self::Setup(err) => domain::https_setup_error(lang, err),
-            Self::Trust(err) => domain::ca_trust_error(lang, err),
-            Self::Io(err) => err.to_string(),
-            Self::Start(err) => i18n::dialogs::ca::start_failed(lang, err),
-            Self::PreparedSend(err) => err.to_string(),
-            Self::WorkerStopped => lang.ca().worker_stopped.to_owned(),
-        }
+/// UI wording for a registration failure.
+fn localized(error: &CaRegistrationError, lang: Language) -> String {
+    match error {
+        CaRegistrationError::Setup(err) => domain::https_setup_error(lang, err),
+        CaRegistrationError::Trust(err) => domain::ca_trust_error(lang, err),
+        CaRegistrationError::Io(err) => err.to_string(),
+        CaRegistrationError::Start(err) => i18n::dialogs::ca::start_failed(lang, err),
+        CaRegistrationError::PreparedSend(err) => err.to_string(),
+        CaRegistrationError::WorkerStopped => lang.ca().worker_stopped.to_owned(),
     }
 }
 
@@ -295,7 +266,7 @@ impl CaPanel {
     /// note was dismissed.
     pub(crate) fn messages(&self, ui: &mut egui::Ui, lang: Language) -> bool {
         if let Some(error) = &self.error {
-            indicator::dot_label(ui, Tone::Danger, format!("CA: {}", error.localized(lang)));
+            indicator::dot_label(ui, Tone::Danger, format!("CA: {}", localized(error, lang)));
         }
         #[cfg(target_os = "macos")]
         if matches!(self.pending_action, Some(Action::Install | Action::Remove)) {
@@ -318,7 +289,7 @@ impl CaPanel {
         let directory = directory.to_owned();
         let (task, starter) = BackgroundTask::deferred();
         starter.start_reporting("ca-registration", context, move |report| {
-            let result = registration(action, &directory, |info| report(Event::Prepared(info)));
+            let result = trust::register(action, &directory, |info| report(Event::Prepared(info)));
             Ok(Event::Finished(action, result))
         });
         self.pending = Some(task);
@@ -357,30 +328,6 @@ impl CaPanel {
         }
         false
     }
-}
-
-fn registration(
-    action: Action,
-    directory: &Path,
-    report_prepared: impl FnOnce(CaInfo) -> Result<(), SendError<()>>,
-) -> Result<Registration, CaRegistrationError> {
-    let info = CaInfo::load_or_create(directory)?;
-    report_prepared(info.clone())?;
-    let store = CaTrustStore::for_current_user()?;
-    let runtime = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()?;
-    let status = runtime.block_on(async {
-        match action {
-            Action::Check => store.status(&info).await,
-            Action::Install => store.install(&info).await,
-            Action::Remove => store.remove(&info).await,
-        }
-    })?;
-    Ok(Registration {
-        location: store.location().to_owned(),
-        status,
-    })
 }
 
 /// One labelled value and the clipboard action offered beside it.
