@@ -2,7 +2,7 @@
 
 use eframe::egui::{self, RichText};
 use egui_extras::{Column, TableBuilder};
-use http_inspector_core::hls::{MediaDownloadPlan, SegmentPlan, SegmentStatus};
+use http_inspector_app::hls::{MediaDownloadPlan, SegmentPlan, SegmentStatus};
 
 use super::widgets::{header_col, paint_row_cell};
 use crate::ui::i18n::{self, Language, domain};

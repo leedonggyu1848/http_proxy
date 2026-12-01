@@ -12,10 +12,6 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::mpsc::Receiver;
 
-use http_inspector_core::hls::{
-    HlsDownloadConfig, HlsDownloadError, HlsDownloadHandle, HlsInspectError, HlsSessionPlan,
-    inspect_hls_session, start_hls_download,
-};
 use http_inspector_core::recording::body_store::response_range;
 use http_inspector_core::recording::{
     BODY_STORE_LIMIT_BYTES, BODY_STORE_MIN_FREE_BYTES, BodyStore, PreviewBodies,
@@ -205,26 +201,6 @@ impl Storage {
             .ok_or_else(|| io::Error::other("body store unavailable"))?
             .save_all(bodies, layout.into(), folder)
             .map(BulkRun::new)
-    }
-
-    pub fn inspect_hls(
-        &self,
-        playlist: &Exchange,
-        records: &[Exchange],
-    ) -> Result<HlsSessionPlan, HlsInspectError> {
-        inspect_hls_session(playlist, records, self.store.as_ref())
-    }
-
-    pub fn start_hls_download(
-        &self,
-        media: http_inspector_core::hls::MediaDownloadPlan,
-        directory: PathBuf,
-        proxy_addr: Option<std::net::SocketAddr>,
-        notify: impl Fn() + Send + Sync + 'static,
-    ) -> Result<HlsDownloadHandle, HlsDownloadError> {
-        let config = HlsDownloadConfig::new(media, directory, self.store.clone())
-            .with_proxy_addr(proxy_addr);
-        start_hls_download(config, notify)
     }
 }
 

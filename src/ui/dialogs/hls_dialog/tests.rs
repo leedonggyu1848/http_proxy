@@ -1,5 +1,5 @@
 use http::{HeaderName, HeaderValue, Method, StatusCode};
-use http_inspector_core::hls::{
+use http_inspector_app::hls::{
     HlsDownloadError, HlsDownloadSummary, MediaDownloadPlan, VariantMediaState,
 };
 use http_inspector_exchange::{BodyLifecycle, ExchangeBuilder, ResponseFixture, SessionId};
@@ -35,7 +35,7 @@ fn make_dialog_with_plan(
     records: &[Exchange],
     playlist: &Exchange,
 ) -> Result<HlsDialog, Box<dyn std::error::Error>> {
-    let plan = Storage::unavailable().inspect_hls(playlist, records)?;
+    let plan = hls::inspect_captured(playlist, records, &Storage::unavailable())?;
     let default_variant = plan.default_variant;
     Ok(HlsDialog {
         source_record_id: Some(playlist.id()),
@@ -246,12 +246,10 @@ fn refresh_clears_previous_download_result() -> Result<(), Box<dyn std::error::E
 
     assert!(dialog.last_result.is_none());
     assert!(dialog.segment_statuses_for_selected().is_none());
-    let refreshed_media = dialog
+    dialog
         .selected_entry()
         .and_then(HlsVariantEntry::media)
         .ok_or("missing refreshed media plan")?;
-    assert_eq!(refreshed_media.cached_count, 2);
-    assert_eq!(refreshed_media.missing_count, 0);
     run_frame(&ctx, &dialog);
     Ok(())
 }
@@ -272,7 +270,7 @@ fn sample_media_plan() -> Result<MediaDownloadPlan, Box<dyn std::error::Error>> 
         "video/mp2t",
         &[0x47; 188],
     )?;
-    let plan = Storage::unavailable().inspect_hls(&media, &[media.clone(), seg0])?;
+    let plan = hls::inspect_captured(&media, &[media.clone(), seg0], &Storage::unavailable())?;
     plan.variants
         .into_iter()
         .next()

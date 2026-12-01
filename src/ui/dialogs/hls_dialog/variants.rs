@@ -2,7 +2,7 @@
 
 use eframe::egui::{self, RichText};
 use egui_extras::{Column, TableBuilder};
-use http_inspector_core::hls::{HlsBlockedReason, HlsVariantEntry, VariantMediaState};
+use http_inspector_app::hls::{HlsBlockedReason, HlsVariantEntry, VariantMediaState};
 
 use super::widgets::{header_col, paint_row_cell};
 use crate::ui::i18n::Language;
