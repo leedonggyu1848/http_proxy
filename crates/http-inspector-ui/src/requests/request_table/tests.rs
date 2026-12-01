@@ -432,3 +432,180 @@ fn waterfall_header_keeps_scale_when_sorted_at_default_width()
     );
     Ok(())
 }
+
+fn rendered_text_color(
+    shapes: &[egui::epaint::ClippedShape],
+    exact_text: &str,
+) -> Option<egui::Color32> {
+    fn find(shape: &egui::Shape, exact_text: &str) -> Option<egui::Color32> {
+        match shape {
+            egui::Shape::Text(text) if text.galley.text() == exact_text => {
+                let section_color = text
+                    .galley
+                    .job
+                    .sections
+                    .first()
+                    .map(|section| section.format.color)
+                    .filter(|&color| color != egui::Color32::PLACEHOLDER);
+                Some(
+                    text.override_text_color
+                        .or(section_color)
+                        .unwrap_or(text.fallback_color),
+                )
+            }
+            egui::Shape::Vec(items) => items.iter().find_map(|item| find(item, exact_text)),
+            _ => None,
+        }
+    }
+    shapes
+        .iter()
+        .find_map(|clipped| find(&clipped.shape, exact_text))
+}
+
+#[test]
+fn method_tone_classifies_standard_and_other_methods() -> Result<(), Box<dyn std::error::Error>> {
+    use http::Method;
+    use method_tone::MethodTone;
+
+    assert_eq!(MethodTone::of(&Method::GET), MethodTone::Get);
+    assert_eq!(MethodTone::of(&Method::POST), MethodTone::Post);
+    assert_eq!(MethodTone::of(&Method::PUT), MethodTone::Put);
+    assert_eq!(MethodTone::of(&Method::PATCH), MethodTone::Patch);
+    assert_eq!(MethodTone::of(&Method::DELETE), MethodTone::Delete);
+    for other in [
+        Method::HEAD,
+        Method::OPTIONS,
+        Method::CONNECT,
+        Method::TRACE,
+        Method::from_bytes(b"PROPFIND")?,
+    ] {
+        assert_eq!(MethodTone::of(&other), MethodTone::Other, "{other}");
+    }
+    Ok(())
+}
+
+#[test]
+fn method_tone_colors_are_distinct_and_avoid_status_colors() {
+    use std::collections::HashSet;
+
+    use method_tone::MethodTone;
+
+    for theme in [egui::Theme::Light, egui::Theme::Dark] {
+        let tokens = ThemeTokens::for_theme(theme);
+        let colored = [
+            MethodTone::Get,
+            MethodTone::Post,
+            MethodTone::Put,
+            MethodTone::Patch,
+            MethodTone::Delete,
+        ];
+        let unique: HashSet<_> = colored.iter().map(|tone| tone.color(theme)).collect();
+        assert_eq!(unique.len(), colored.len(), "{theme:?}");
+        for tone in colored {
+            let color = tone.color(theme);
+            assert_ne!(color, tokens.status.ok, "{theme:?}: {tone:?}");
+            assert_ne!(color, tokens.status.warn, "{theme:?}: {tone:?}");
+            assert_ne!(color, tokens.status.error, "{theme:?}: {tone:?}");
+            assert_ne!(color, tokens.text.primary, "{theme:?}: {tone:?}");
+        }
+        assert_eq!(
+            MethodTone::Other.color(theme),
+            tokens.text.primary,
+            "{theme:?}"
+        );
+    }
+}
+
+#[test]
+fn method_tone_colors_meet_aa_contrast_on_data_surfaces_including_selected() {
+    use crate::style::theme::assert_readable_on_data;
+    use crate::style::tokens::contrast_ratio;
+    use method_tone::MethodTone;
+
+    for theme in [egui::Theme::Light, egui::Theme::Dark] {
+        let surfaces = ThemeTokens::for_theme(theme).surfaces;
+        let selected_bg = surfaces.pane.blend(surfaces.selected);
+        for tone in MethodTone::ALL {
+            let color = tone.color(theme);
+            assert_readable_on_data(theme, color);
+            let ratio = contrast_ratio(color, selected_bg);
+            assert!(
+                ratio >= 4.5,
+                "{theme:?}: {tone:?} on selected row background has contrast {ratio:.2}"
+            );
+        }
+    }
+}
+
+#[test]
+fn request_table_renders_method_colors_in_unselected_and_selected_rows()
+-> Result<(), Box<dyn std::error::Error>> {
+    use http::{Method, StatusCode};
+    use http_inspector_app::exchange::{ExchangeBuilder, ResponseFixture};
+    use method_tone::MethodTone;
+
+    let methods = [
+        (Method::GET, StatusCode::OK),
+        (Method::POST, StatusCode::CREATED),
+        (Method::PUT, StatusCode::OK),
+        (Method::PATCH, StatusCode::BAD_REQUEST),
+        (Method::DELETE, StatusCode::INTERNAL_SERVER_ERROR),
+        (Method::HEAD, StatusCode::OK),
+    ];
+    let mut records = Vec::with_capacity(methods.len());
+    for (index, (method, status)) in methods.iter().enumerate() {
+        let record =
+            ExchangeBuilder::http(method.clone(), format!("http://fixture.test/item/{index}"))?
+                .respond(ResponseFixture::new(*status))?;
+        records.push(record);
+    }
+    let refs: Vec<&Exchange> = records.iter().collect();
+
+    let patch_id = records.get(3).ok_or("missing PATCH record")?.id();
+    let delete_id = records.get(4).ok_or("missing DELETE record")?.id();
+
+    let viewport = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(780.0, 260.0));
+    for theme in [egui::Theme::Light, egui::Theme::Dark] {
+        let ctx = egui::Context::default();
+        let _settings = crate::style::theme::ThemeSettings::new(&ctx);
+        ctx.set_theme(theme);
+        let mut table = RequestTable::new();
+
+        for selected in [None, Some(patch_id), Some(delete_id)] {
+            let mut shapes = Vec::new();
+            for _ in 0..2 {
+                let mut output = ctx.run_ui(
+                    egui::RawInput {
+                        screen_rect: Some(viewport),
+                        ..Default::default()
+                    },
+                    |ui| {
+                        egui::CentralPanel::default()
+                            .frame(egui::Frame::NONE)
+                            .show(ui, |ui| {
+                                let _ = table.show(
+                                    ui,
+                                    refs.clone(),
+                                    selected,
+                                    false,
+                                    TableMenus::default(),
+                                );
+                            });
+                    },
+                );
+                output.textures_delta.clear();
+                shapes = output.shapes;
+            }
+            for (method, _) in &methods {
+                let expected = MethodTone::of(method).color(theme);
+                let actual = rendered_text_color(&shapes, method.as_str());
+                assert_eq!(
+                    actual,
+                    Some(expected),
+                    "{theme:?} selected={selected:?} method={method}"
+                );
+            }
+        }
+    }
+    Ok(())
+}

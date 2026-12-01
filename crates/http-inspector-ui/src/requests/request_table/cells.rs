@@ -8,14 +8,15 @@ use http_inspector_app::exchange::{ByteSize, Exchange, Outcome};
 
 use super::TableMenus;
 use super::columns::{Field, ROW_LEAD};
+use super::method_tone::MethodTone;
 use super::row_menu::row_menu;
 use crate::AppAction;
 use crate::i18n::Language;
 use crate::requests::outcome_view::{outcome_summary, outcome_text};
 use crate::requests::target_view::{host_fits, middle_ellipsis};
 use crate::requests::waterfall::{self, TimelineWindow};
+use crate::style::indicator;
 use crate::style::tokens::{Layout, Radius, Space, StrokeWidth, ThemeTokens};
-use crate::style::{indicator, theme::Palette};
 
 #[derive(Clone, Copy)]
 pub(super) struct RowContext {
@@ -148,7 +149,7 @@ fn method_cell(
 ) -> egui::Response {
     ui.add_space(ROW_LEAD);
     ui.push_id(record.id(), |ui| {
-        let response = method_text(ui, record.request().method().as_str());
+        let response = method_text(ui, record.request().method());
         response.widget_info(|| {
             egui::WidgetInfo::selected(
                 egui::Role::ListBoxOption,
@@ -185,8 +186,10 @@ fn method_cell(
 
 /// The method as plain clickable text. An `egui::Label` would underline
 /// itself when focused, which repeats the focus ring.
-fn method_text(ui: &mut egui::Ui, method: &str) -> egui::Response {
-    let galley = egui::WidgetText::from(RichText::new(method).monospace()).into_galley(
+fn method_text(ui: &mut egui::Ui, method: &http::Method) -> egui::Response {
+    let text = method.as_str();
+    let color = MethodTone::of(method).color(ui.ctx().theme());
+    let galley = egui::WidgetText::from(RichText::new(text).monospace().color(color)).into_galley(
         ui,
         Some(egui::TextWrapMode::Truncate),
         ui.available_width(),
@@ -195,10 +198,10 @@ fn method_text(ui: &mut egui::Ui, method: &str) -> egui::Response {
     let (rect, response) = ui.allocate_exact_size(galley.size(), egui::Sense::click());
     let elided = galley.elided;
     if ui.is_rect_visible(rect) {
-        ui.painter().galley(rect.min, galley, Palette::of(ui).text);
+        ui.painter().galley(rect.min, galley, color);
     }
     if elided {
-        response.on_hover_text(method)
+        response.on_hover_text(text)
     } else {
         response
     }

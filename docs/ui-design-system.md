@@ -12,7 +12,7 @@ HTTP Inspector는 개발 도구다. 디자인 시스템은 정밀 도킹 워크�
 
 ### 색
 
-- **D1.** 2xx 응답 행, `GET`·`POST` 같은 일반 메서드, 완료된 단계에 의미 색을 칠하지 않고 기본 글자색으로 쓴다(S7). `status.ok`는 연결됨, 실행 중 같은 상태 도트에만 쓴다.
+- **D1.** 정상 응답(2xx)·완료 단계는 의미 색을 칠하지 않고 기본 글자색으로 쓴다(S7). 메서드 이름은 범주 색 글자(D9)로 구분하며, 색만으로 구분하지 않고 이름을 함께 쓴다(D7). `status.ok`는 연결됨, 실행 중 같은 상태 도트에만 쓴다.
 - **D2.** 의미 색을 쓰는 예외와 상태 변화(S8)는 4xx·5xx 응답, 연결 실패, 취소, 프록시 중지다.
 - **D3.** `accent.primary`는 선택 바, 켜진 토글 바, 활성 경로, 차트 선에 쓴다. `accent.secondary`는 포커스 링, 교차 강조, 스플리터 호버에 쓴다.
 - **D4.** 실패 행은 레프트 틱과 상태 글자색 중 하나만 쓴다(S15). 선택 행과 켜진 토글의 배경과 2px 바 조합(D23, D25)은 한 표시로 센다. 선택은 실패와 다른 정보이므로 함께 써도 되고, 행 왼쪽 끝은 선택 바가 쓰며 레프트 틱은 상태 셀의 글자 앞에 둔다.
@@ -24,7 +24,7 @@ HTTP Inspector는 개발 도구다. 디자인 시스템은 정밀 도킹 워크�
   - `text.disabled`: 비활성 컨트롤 글자
   - `accent.primary`, `accent.secondary`, `status.ok`: 글자에 쓰지 않는다. 바, 도트, 틱, 링, 선에만 쓴다.
   - `status.warn`, `status.error`, 범주 색 글자: `pane`, `elevated`, `hover`, `selected` 배경에만 쓴다. `chrome`과 `cross_highlight` 위에서는 도트나 틱과 기본 글자색을 쓴다.
-- **D9.** 범주 색(Cat-1~5)은 글자나 6px 도트에만 쓰고 면을 채우지 않는다. Cat-5는 도트에만 쓴다.
+- **D9.** 범주 색(Cat-1~6)은 글자나 6px 도트에만 쓰고 면을 채우지 않는다. Cat-5는 도트에만 쓴다.
 
 ### 모양
 
@@ -63,7 +63,7 @@ HTTP Inspector는 개발 도구다. 디자인 시스템은 정밀 도킹 워크�
 
 | 나쁜 예 | 어긴 규칙 | 좋은 예 |
 | --- | --- | --- |
-| 모든 행에 파란 `GET` 배지와 초록 `200 OK` pill이 있어 `403`·`500` 행이 묻힌다. 실패 행은 왼쪽 띠와 빨간 pill로 두 번 표시된다. | S7, D1, S15, D4, S11, D11 | `GET`과 `200 OK`는 `text.primary` 글자다. `403 Forbidden`은 `status.warn`, `500 Internal Server Error`는 `status.error` 글자색 하나로 표시한다. |
+| 모든 행에 파란 `GET` 배지와 초록 `200 OK` pill이 있어 `403`·`500` 행이 묻힌다. 실패 행은 왼쪽 띠와 빨간 pill로 두 번 표시된다. | S7, D1, S15, D4, S11, D11 | `GET`은 상자 없는 범주 색 글자, `200 OK`는 `text.primary` 글자다. `403 Forbidden`은 `status.warn`, `500 Internal Server Error`는 `status.error` 글자색 하나로 표시한다. |
 | 빈 화면의 `Start capturing` 카드에 부제, 번호 동그라미, `Done`·`Needed`·`Optional` pill, 단계별 설명 문단이 있다. | S12, S1, S2, S3, S17 | 표 자리에 `No requests yet. Proxy listening on 127.0.0.1:18930` 한 줄과 `Open Browser`, `Copy proxy URL` 버튼을 둔다. |
 | HTTPS 설정 패널의 단계마다 2~3줄 설명이 있고 권한 경고가 늘 보인다. | S1, S4, S17 | `Create CA`, `Register CA`, `Restart with decryption`을 순서대로 두고 앞 단계가 끝나지 않은 항목은 비활성으로 둔다. 이유는 한 문장 툴팁으로 쓴다. 경고는 복호화를 켜는 확인 단계에서 한 번 보인다. |
 | 요청 수가 `Requests 17`, `All 17`, `17 requests`로 세 번 보이고 `Open Browser`가 상단 바와 체크리스트에 두 번 있다. | S16 | 요청 수는 상태 바에만, `Open Browser`는 상단 바에만 둔다. |
@@ -74,7 +74,7 @@ ui-unslop 스킬의 PR 전 점검 절차에 아래 항목을 더한다. 결과�
 
 - 캡처: 색이나 스타일 토큰을 바꿨다면 라이트·다크 테마를 모두 찍는다. 캡처에는 테스트 트래픽을 쓴다.
 - 아래 질문에 모두 아니오여야 한다.
-  - 2xx 행, 일반 메서드, 완료된 단계에 의미 색이 있거나 `status.ok`를 도트 밖에 썼는가? (D1, D2)
+  - 2xx 행, 메서드, 완료된 단계에 의미 색이 있거나 `status.ok`를 도트 밖에 썼는가? (D1, D2)
   - 둥근 패널·표가 있는가? (D11)
   - 토큰 밖 색이나 줄무늬가 있는가? (D5, D6, D23)
   - 대비 미달 토큰을 D8의 용도 밖에 썼거나 `accent.*`·`status.ok`로 칠한 글자가 있는가? (D7, D8)
@@ -153,6 +153,7 @@ ui-unslop 스킬의 PR 전 점검 절차에 아래 항목을 더한다. 결과�
 | Cat-3 Muted Indigo | `#A5B4FC` | `#4338CA` | `Category::Indigo` |
 | Cat-4 Warm Ochre | `#D4A373` | `#9A6324` | `Category::Ochre` |
 | Cat-5 Cool Gray | `#94A3B8` | `#64748B` | `Category::Gray` |
+| Cat-6 Muted Plum | `#E09FD6` | `#8E2E7A` | `Category::Plum` |
 
 ## 대비
 
@@ -169,10 +170,10 @@ WCAG 2 대비비를 계산했다. 반투명 배경은 `--bg-pane` 위에 합성�
 | `status.ok` | 6.76 | 3.16 | 라이트 미달 | 글자 금지, 도트만 |
 | `status.warn` | 5.65 | 4.21 | chrome 4.46, 교차 강조 4.21 미달 | 데이터 표면의 글자 |
 | `status.error` | 4.07 | 5.27 | 교차 강조 4.07 미달 | 데이터 표면의 글자 |
-| Cat-1~4 | 5.75 | 4.21 | Cat-4 chrome 4.46, 교차 강조 4.21 미달 | 데이터 표면의 글자, 도트 |
+| Cat-1~4, Cat-6 | 5.75 | 4.21 | Cat-4 chrome 4.46, 교차 강조 4.21 미달 | 데이터 표면의 글자, 도트 |
 | Cat-5 | 5.07 | 3.99 | 라이트 hover 4.40, selected 4.32 미달 | 도트만 |
 
-데이터 표면은 `pane`, `elevated`, `hover`, `selected`다. 이 네 배경에서는 `status.warn`, `status.error`, Cat-1~4가 모두 4.5:1을 넘는다. `chrome`과 `cross_highlight` 위에서는 의미를 도트나 레프트 틱으로 보이고 글자는 `text.primary`나 `text.secondary`로 쓴다.
+데이터 표면은 `pane`, `elevated`, `hover`, `selected`다. 이 네 배경에서는 `status.warn`, `status.error`, Cat-1~4, Cat-6이 모두 4.5:1을 넘는다. `chrome`과 `cross_highlight` 위에서는 의미를 도트나 레프트 틱으로 보이고 글자는 `text.primary`나 `text.secondary`로 쓴다.
 
 `accent.*`와 `status.ok`는 모든 표면에서 3:1을 넘으므로 표시에는 쓸 수 있다. 다크의 글자 대비는 충분하지만 두 테마의 구조를 같게 두려고 두 테마 모두 글자에 쓰지 않는다. `borders.*`는 표면 대비 1.0~1.6이다. 경계선은 영역 구분용이고, 컨트롤은 글자 라벨로 알아본다.
 
@@ -284,6 +285,7 @@ UI 글자는 sans, 데이터는 mono로 나눈다. egui의 `FontFamily::Proporti
 - 헤더: 높이 28, 배경 `surfaces.chrome`, 아래 1px `borders.structural`, 스크롤해도 위에 고정한다.
 - 행: 높이 26, 아래 1px `borders.subtle`. 줄무늬(`striped`)를 쓰지 않는다. 원문은 강한 줄무늬만 금지하지만 두 가지 이유로 약한 줄무늬도 뺐다. 행마다 있는 `borders.subtle` 선이 이미 행을 나누므로 줄무늬는 같은 정보의 두 번째 표시다(S15). 원문에 줄무늬 색 토큰이 없어 어떤 줄무늬 색도 토큰 밖 색이 된다(D6).
 - 선택: 배경 `surfaces.selected`, 행 왼쪽 끝에 2px `accent.primary` 세로 바, 글자는 `text.primary`. 배경과 바는 한 표시다. 실패 행의 레프트 틱은 행 끝이 아니라 상태 셀의 글자 앞에 두어 선택 바와 겹치지 않는다.
+- 메서드 열: `GET`·`POST`·`PUT`·`PATCH`·`DELETE`는 범주 색 글자(D9), 그 밖의 메서드는 `text.primary`로 쓰고 이름은 항상 함께 표시한다.
 - 정렬: 글자는 왼쪽, 숫자·크기·시간은 오른쪽에 맞추고 mono로 쓴다.
 
 ### 트리와 키-값 인스펙터

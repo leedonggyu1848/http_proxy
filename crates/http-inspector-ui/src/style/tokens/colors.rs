@@ -164,7 +164,7 @@ pub(crate) struct ThemeTokens {
     pub(crate) status: StatusColors,
     pub(crate) primary_action: PrimaryAction,
     /// Colors of [`Category`], in declaration order.
-    categories: [Color32; 5],
+    categories: [Color32; 6],
 }
 
 const DARK: ThemeTokens = ThemeTokens {
@@ -211,6 +211,7 @@ const DARK: ThemeTokens = ThemeTokens {
         Color32::from_rgb(0xA5, 0xB4, 0xFC),
         Color32::from_rgb(0xD4, 0xA3, 0x73),
         Color32::from_rgb(0x94, 0xA3, 0xB8),
+        Color32::from_rgb(0xE0, 0x9F, 0xD6),
     ],
 };
 
@@ -257,6 +258,7 @@ const LIGHT: ThemeTokens = ThemeTokens {
         Color32::from_rgb(0x43, 0x38, 0xCA),
         Color32::from_rgb(0x9A, 0x63, 0x24),
         Color32::from_rgb(0x64, 0x74, 0x8B),
+        Color32::from_rgb(0x8E, 0x2E, 0x7A),
     ],
 };
 
@@ -270,29 +272,23 @@ impl ThemeTokens {
 
     /// Color of `category`, for text or a 6px dot only.
     pub(crate) const fn category(&self, category: Category) -> Color32 {
-        let [blue_slate, teal, indigo, ochre, gray] = self.categories;
+        let [blue_slate, teal, indigo, ochre, gray, plum] = self.categories;
         match category {
             Category::BlueSlate => blue_slate,
             Category::Teal => teal,
             Category::Indigo => indigo,
             Category::Ochre => ochre,
             Category::Gray => gray,
+            Category::Plum => plum,
         }
     }
 }
 
-/// A data category without a good or bad meaning, such as an edge kind of
-/// the relationship graph. `Gray` is for dots only.
+/// A data category without a good or bad meaning, such as an HTTP method or an
+/// edge kind of the relationship graph. `Gray` is for dots only.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Category {
     BlueSlate,
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "Syntax colors use Cat-1, Cat-3, and Cat-4; Cat-2 stays a specified category"
-        )
-    )]
     Teal,
     Indigo,
     Ochre,
@@ -304,6 +300,7 @@ pub(crate) enum Category {
         )
     )]
     Gray,
+    Plum,
 }
 
 /// Meaning of an exception or state change. Normal states have no tone and
