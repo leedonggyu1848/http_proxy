@@ -1895,9 +1895,11 @@ dependencies = [
  "http-inspector-file",
  "http-inspector-interop",
  "serde_json",
+ "skrifa",
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
+ "tracing",
 ]
 
 [[package]]
