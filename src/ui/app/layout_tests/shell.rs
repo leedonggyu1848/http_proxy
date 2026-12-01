@@ -243,7 +243,7 @@ fn terminal_value(output: &egui::FullOutput) -> Option<String> {
 #[test]
 fn docked_terminal_sits_above_the_status_bar_and_takes_the_keys()
 -> Result<(), Box<dyn std::error::Error>> {
-    use http_inspector_core::terminal::ShellTarget;
+    use http_inspector_app::host::ShellTarget;
 
     let mut app = test_app(egui::Context::default());
     app.context.enable_accesskit();

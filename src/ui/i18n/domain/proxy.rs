@@ -2,11 +2,11 @@
 
 use std::io;
 
+use http_inspector_app::host::BrowserLaunchError;
+use http_inspector_app::host::TerminalError;
 use http_inspector_core::https::{CaTrustError, HttpsSetupError};
 use http_inspector_core::interception::{StartError, StopError};
-use http_inspector_core::launcher::BrowserLaunchError;
 use http_inspector_core::settings::port::{PortError, PortSaveError, ProxyPort};
-use http_inspector_core::terminal::TerminalError;
 
 use crate::ui::i18n::Language;
 
