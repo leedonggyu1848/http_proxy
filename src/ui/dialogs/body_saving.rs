@@ -1,6 +1,5 @@
 //! Saving captured bodies to files from the session body store.
 
-use crate::ui::i18n::dialogs::save::MISSING_SAVE_DIR_MSG;
 use crate::ui::i18n::{self, Language, domain};
 use crate::ui::style::tokens::Layout;
 use std::io;
@@ -64,9 +63,10 @@ enum BodySaveFailure {
 
 impl BodySaveFailure {
     fn from_dir_error(error: &io::Error) -> Self {
-        let is_missing = error.kind() == io::ErrorKind::NotADirectory
-            && error.to_string() == MISSING_SAVE_DIR_MSG;
-        Self::Directory(error.to_string(), is_missing)
+        Self::Directory(
+            error.to_string(),
+            http_inspector_file::save::is_missing_directory(error),
+        )
     }
 
     fn localized(&self, lang: Language) -> String {

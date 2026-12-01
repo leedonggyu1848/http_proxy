@@ -4,9 +4,6 @@ use std::path::Path;
 
 use crate::ui::i18n::Language;
 
-/// Sentinel message produced by `SaveControls::directory` when the configured directory does not exist.
-pub(crate) const MISSING_SAVE_DIR_MSG: &str = "Choose an existing save directory in the Save menu";
-
 define_catalog! {
     pub(crate) struct SaveText {
         missing_directory,
@@ -25,7 +22,7 @@ define_catalog! {
         save_bodies,
     }
     en = {
-        missing_directory: MISSING_SAVE_DIR_MSG,
+        missing_directory: "Choose an existing save directory in the Save menu",
         worker_stopped: "The save worker stopped unexpectedly",
         save_directory: "Save directory",
         existing_directory_hint: "Existing directory",

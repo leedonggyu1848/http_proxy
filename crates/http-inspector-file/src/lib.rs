@@ -6,6 +6,8 @@ use std::path::Path;
 
 use tempfile::NamedTempFile;
 
+pub mod save;
+
 /// How publication handles an existing destination.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ExistingFile {

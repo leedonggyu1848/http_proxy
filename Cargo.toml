@@ -152,7 +152,6 @@ http-inspector-core.workspace = true
 http-inspector-exchange.workspace = true
 http-inspector-file.workspace = true
 http-inspector-interop.workspace = true
-png.workspace = true
 rodio.workspace = true
 serde_json.workspace = true
 skrifa.workspace = true
