@@ -53,11 +53,13 @@ define_catalog! {
         audio_position,
         audio_loading,
         audio_no_device,
+        body_loading,
         search_matches_in_text_views,
         notice_first_8kib_retained,
         notice_first_8kib_decoded,
         notice_incomplete_decoded,
         notice_complete_decoded,
+        notice_store_partial,
         notice_css_incomplete,
         svg_text_note,
         svg_external_note,
@@ -112,11 +114,13 @@ define_catalog! {
         audio_position: "Position",
         audio_loading: "Loading audio…",
         audio_no_device: "No audio output device is available.",
+        body_loading: "Loading full body…",
         search_matches_in_text_views: "Search matches are marked in Pretty and Raw.",
         notice_first_8kib_retained: "first 8 KiB of retained bytes",
         notice_first_8kib_decoded: "first 8 KiB of decoded bytes",
         notice_incomplete_decoded: "decoded prefix; compressed capture is incomplete",
         notice_complete_decoded: "complete decoded preview",
+        notice_store_partial: "Showing only what the body store kept",
         notice_css_incomplete: "Incomplete or invalid CSS; showing the available prefix. CSS property values are not validated.",
         svg_text_note: "text is not drawn; use Source to read it",
         svg_external_note: "embedded images and foreign content are not loaded",
@@ -171,11 +175,13 @@ define_catalog! {
         audio_position: "재생 위치",
         audio_loading: "오디오 불러오는 중…",
         audio_no_device: "사용할 수 있는 오디오 출력 장치가 없습니다.",
+        body_loading: "전체 본문 읽는 중…",
         search_matches_in_text_views: "검색 일치 항목은 서식 및 원문 보기에서 표시됩니다.",
         notice_first_8kib_retained: "보관된 바이트의 처음 8 KiB",
         notice_first_8kib_decoded: "디코딩된 바이트의 처음 8 KiB",
         notice_incomplete_decoded: "앞부분만 디코딩됨 (압축 캡처 불완전)",
         notice_complete_decoded: "전체 디코딩 미리보기",
+        notice_store_partial: "본문 저장소에 보관된 부분만 표시",
         notice_css_incomplete: "불완전하거나 잘못된 CSS입니다. 해석 가능한 앞부분만 표시하며 속성값은 검증하지 않습니다.",
         svg_text_note: "텍스트는 그려지지 않습니다. 소스 보기에서 확인하세요",
         svg_external_note: "외부 이미지와 외부 콘텐츠는 불러오지 않습니다",
@@ -219,6 +225,34 @@ pub(crate) fn background_search_unavailable(lang: Language, reason: &str) -> Str
         Language::Korean => {
             format!("백그라운드 검색을 사용할 수 없어({reason}) UI 스레드에서 검색합니다.")
         }
+    }
+}
+
+/// Notice shown when a stored body fails to decompress for full-body display.
+#[must_use]
+pub(crate) fn body_decode_failed(lang: Language, encodings: &[String]) -> String {
+    if encodings.is_empty() {
+        return lang
+            .pick(
+                "Could not decompress the body.",
+                "본문 압축을 해제하지 못했습니다.",
+            )
+            .to_owned();
+    }
+    let names = encodings.join(", ");
+    match lang {
+        Language::English => format!("Could not decompress the body ({names})."),
+        Language::Korean => format!("본문 압축({names})을 해제하지 못했습니다."),
+    }
+}
+
+/// Notice shown when Pretty or Tree view is skipped for a large body and Raw is shown instead.
+#[must_use]
+pub(crate) fn raw_fallback_too_large(lang: Language, limit_bytes: usize) -> String {
+    let kib = limit_bytes / 1024;
+    match lang {
+        Language::English => format!("Showing raw text: body is larger than {kib} KiB."),
+        Language::Korean => format!("원문으로 표시: 본문이 {kib} KiB보다 큽니다."),
     }
 }
 

@@ -1,0 +1,466 @@
+//! Background body loader tests: loading state, selection changes, lifecycle
+//! transitions, display limits, and decode errors.
+
+use std::error::Error;
+use std::io::Write;
+use std::time::{Duration, Instant};
+
+use http::header::{CONTENT_ENCODING, CONTENT_TYPE};
+use http::{HeaderValue, Method, StatusCode};
+use http_inspector_app::exchange::{
+    BodyLifecycle, Exchange, ExchangeBuilder, Outcome, ResponseFixture,
+};
+use http_inspector_app::storage::Storage;
+
+use super::super::*;
+
+fn gzip(bytes: &[u8]) -> Result<Vec<u8>, Box<dyn Error>> {
+    let mut encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+    encoder.write_all(bytes)?;
+    Ok(encoder.finish()?)
+}
+
+fn response_exchange(
+    path: &str,
+    content_type: &'static str,
+    encoding: Option<&'static str>,
+    body: Vec<u8>,
+    lifecycle: BodyLifecycle,
+) -> Result<Exchange, Box<dyn Error>> {
+    let mut fixture = ResponseFixture::new(StatusCode::OK)
+        .header(CONTENT_TYPE, HeaderValue::from_static(content_type))
+        .body(body, lifecycle);
+    if let Some(enc) = encoding {
+        fixture = fixture.header(CONTENT_ENCODING, HeaderValue::from_static(enc));
+    }
+    Ok(
+        ExchangeBuilder::http(Method::GET, format!("http://fixture.test/{path}"))?
+            .respond(fixture)?,
+    )
+}
+
+fn step(
+    cache: &mut BodyViewCache,
+    ctx: &egui::Context,
+    exchange: &Exchange,
+    storage: &Storage,
+    mode: ViewMode,
+    lang: Language,
+) -> Result<(), String> {
+    let Outcome::Response(response) = exchange.outcome() else {
+        return Err("expected response exchange".to_owned());
+    };
+    let snapshot = response
+        .body()
+        .snapshot()
+        .ok_or_else(|| "missing response snapshot".to_owned())?;
+    let encodings: Vec<&str> = response.headers().get("content-encoding").collect();
+    let body = ExchangeBody {
+        record: exchange,
+        side: BodySide::Response,
+        snapshot: &snapshot,
+        encodings: &encodings,
+        media_type: response.media_type(),
+        storage,
+        search: None,
+    };
+    let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+        let _ = cache.prepare_exchange(ui, &body, mode, lang);
+        let _ = cache.render(ui, BodySide::Response, mode, lang);
+    });
+    output.textures_delta.clear();
+    Ok(())
+}
+
+fn settle(
+    cache: &mut BodyViewCache,
+    ctx: &egui::Context,
+    exchange: &Exchange,
+    storage: &Storage,
+    mode: ViewMode,
+    lang: Language,
+) -> Result<(), String> {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while Instant::now() < deadline {
+        step(cache, ctx, exchange, storage, mode, lang)?;
+        if !cache.response.is_loading {
+            return Ok(());
+        }
+        std::thread::yield_now();
+    }
+    Err("background body load did not finish in time".to_owned())
+}
+
+#[test]
+fn compressed_body_larger_than_8kib_shows_loading_then_decodes_full_text()
+-> Result<(), Box<dyn Error>> {
+    let tail = "UNIQUE_GZIP_TAIL_MARKER";
+    let payload = format!(r#"{{"pad":"{}","tail":"{tail}"}}"#, "a".repeat(16 * 1024));
+    let compressed = gzip(payload.as_bytes())?;
+    let exchange = response_exchange(
+        "big-gzip",
+        "application/json",
+        Some("gzip"),
+        compressed,
+        BodyLifecycle::Complete,
+    )?;
+    let storage = Storage::unavailable();
+    let ctx = egui::Context::default();
+    let mut cache = BodyViewCache::default();
+
+    // First frame starts the background worker and reports loading state.
+    step(
+        &mut cache,
+        &ctx,
+        &exchange,
+        &storage,
+        ViewMode::Pretty,
+        Language::English,
+    )?;
+    assert!(cache.response.is_loading);
+
+    settle(
+        &mut cache,
+        &ctx,
+        &exchange,
+        &storage,
+        ViewMode::Pretty,
+        Language::English,
+    )?;
+    assert!(!cache.response.is_loading);
+    match &cache.response.shown {
+        Some(Content::Ready { job, notices, .. }) => {
+            assert!(job.text.contains(tail), "tail missing from full body");
+            assert!(notices.is_empty(), "{notices:?}");
+        }
+        _ => return Err("expected Ready content after background load".into()),
+    }
+    assert_eq!(cache.response.loader.loads_started, 1);
+
+    // Switching Pretty -> Raw -> Tree reuses LoadedRead without re-reading storage.
+    settle(
+        &mut cache,
+        &ctx,
+        &exchange,
+        &storage,
+        ViewMode::Raw,
+        Language::English,
+    )?;
+    assert_eq!(cache.response.loader.loads_started, 1);
+    match &cache.response.shown {
+        Some(Content::Ready { job, .. }) => assert!(job.text.contains(tail)),
+        _ => return Err("expected Raw Ready content".into()),
+    }
+
+    settle(
+        &mut cache,
+        &ctx,
+        &exchange,
+        &storage,
+        ViewMode::Tree,
+        Language::English,
+    )?;
+    assert_eq!(cache.response.loader.loads_started, 1);
+    assert!(matches!(&cache.response.shown, Some(Content::Tree { .. })));
+    Ok(())
+}
+
+#[test]
+fn switching_selection_while_loading_ignores_stale_background_result() -> Result<(), Box<dyn Error>>
+{
+    let first_payload = format!(r#"{{"which":"FIRST","pad":"{}"}}"#, "1".repeat(16 * 1024));
+    let second_payload = format!(r#"{{"which":"SECOND","pad":"{}"}}"#, "2".repeat(16 * 1024));
+    let first = response_exchange(
+        "first",
+        "application/json",
+        Some("gzip"),
+        gzip(first_payload.as_bytes())?,
+        BodyLifecycle::Complete,
+    )?;
+    let second = response_exchange(
+        "second",
+        "application/json",
+        Some("gzip"),
+        gzip(second_payload.as_bytes())?,
+        BodyLifecycle::Complete,
+    )?;
+    let storage = Storage::unavailable();
+    let ctx = egui::Context::default();
+    let mut cache = BodyViewCache::default();
+
+    // Start loading `first`, then immediately switch to `second` before polling `first`.
+    step(
+        &mut cache,
+        &ctx,
+        &first,
+        &storage,
+        ViewMode::Raw,
+        Language::English,
+    )?;
+    assert!(cache.response.is_loading);
+
+    settle(
+        &mut cache,
+        &ctx,
+        &second,
+        &storage,
+        ViewMode::Raw,
+        Language::English,
+    )?;
+    match &cache.response.shown {
+        Some(Content::Ready { job, .. }) => {
+            assert!(job.text.contains("SECOND"));
+            assert!(!job.text.contains("FIRST"));
+        }
+        _ => return Err("expected Ready content for second exchange".into()),
+    }
+    Ok(())
+}
+
+#[test]
+fn lifecycle_change_from_streaming_to_complete_and_interrupted_reloads()
+-> Result<(), Box<dyn Error>> {
+    let storage = Storage::unavailable();
+    let ctx = egui::Context::default();
+    let mut cache = BodyViewCache::default();
+
+    let streaming_exchange = ExchangeBuilder::http(Method::GET, "http://fixture.test/stream")?
+        .respond(
+            ResponseFixture::new(StatusCode::OK)
+                .header(CONTENT_TYPE, HeaderValue::from_static("application/json"))
+                .body(b"streaming-chunk".to_vec(), BodyLifecycle::Streaming),
+        )?;
+
+    step(
+        &mut cache,
+        &ctx,
+        &streaming_exchange,
+        &storage,
+        ViewMode::Raw,
+        Language::English,
+    )?;
+    // Streaming stays on the synchronous preview without launching a background load.
+    assert!(!cache.response.is_loading);
+    assert_eq!(cache.response.loader.loads_started, 0);
+    match &cache.response.shown {
+        Some(Content::Ready { notices, .. }) => {
+            assert_eq!(
+                notices,
+                &[Notice::warning("Still receiving; showing what arrived")]
+            );
+        }
+        _ => return Err("expected streaming preview content".into()),
+    }
+
+    // An interrupted body triggers a background load and displays the Ended warning.
+    let interrupted = response_exchange(
+        "interrupted",
+        "text/plain",
+        None,
+        b"interrupted-prefix".to_vec(),
+        BodyLifecycle::Interrupted,
+    )?;
+    step(
+        &mut cache,
+        &ctx,
+        &interrupted,
+        &storage,
+        ViewMode::Raw,
+        Language::English,
+    )?;
+    assert!(cache.response.is_loading);
+    assert_eq!(cache.response.loader.loads_started, 1);
+
+    settle(
+        &mut cache,
+        &ctx,
+        &interrupted,
+        &storage,
+        ViewMode::Raw,
+        Language::English,
+    )?;
+    match &cache.response.shown {
+        Some(Content::Ready { job, notices, .. }) => {
+            assert_eq!(job.text, "interrupted-prefix");
+            assert_eq!(
+                notices,
+                &[Notice::warning("Ended early; showing what arrived")]
+            );
+        }
+        _ => return Err("expected interrupted body content".into()),
+    }
+    Ok(())
+}
+
+#[test]
+fn too_large_from_storage_maps_to_display_limit_notice_in_en_and_ko() -> Result<(), Box<dyn Error>>
+{
+    let payload = "x".repeat(12 * 1024);
+    let exchange = response_exchange(
+        "over-limit",
+        "text/plain",
+        Some("gzip"),
+        gzip(payload.as_bytes())?,
+        BodyLifecycle::Complete,
+    )?;
+    let storage = Storage::unavailable();
+    let ctx = egui::Context::default();
+    let mut cache = BodyViewCache::default();
+    cache.response.loader.limit_override = Some(4 * 1024);
+
+    settle(
+        &mut cache,
+        &ctx,
+        &exchange,
+        &storage,
+        ViewMode::Raw,
+        Language::English,
+    )?;
+    match &cache.response.shown {
+        Some(Content::Ready { job, notices, .. }) => {
+            assert_eq!(job.text.len(), 4 * 1024);
+            assert_eq!(
+                notices,
+                &[Notice::warning(
+                    "Showing the first 4 KiB; the body is larger"
+                )]
+            );
+        }
+        _ => return Err("expected DisplayLimit English content".into()),
+    }
+
+    settle(
+        &mut cache,
+        &ctx,
+        &exchange,
+        &storage,
+        ViewMode::Raw,
+        Language::Korean,
+    )?;
+    match &cache.response.shown {
+        Some(Content::Ready { notices, .. }) => {
+            assert_eq!(
+                notices,
+                &[Notice::warning("표시 상한으로 처음 4 KiB만 표시")]
+            );
+        }
+        _ => return Err("expected DisplayLimit Korean content".into()),
+    }
+    Ok(())
+}
+
+#[test]
+fn decode_failed_shows_localized_unavailable_message() -> Result<(), Box<dyn Error>> {
+    let exchange = response_exchange(
+        "unsupported-enc",
+        "text/plain",
+        Some("compress"),
+        b"raw-bytes".to_vec(),
+        BodyLifecycle::Complete,
+    )?;
+    let storage = Storage::unavailable();
+    let ctx = egui::Context::default();
+    let mut cache = BodyViewCache::default();
+
+    settle(
+        &mut cache,
+        &ctx,
+        &exchange,
+        &storage,
+        ViewMode::Raw,
+        Language::English,
+    )?;
+    assert!(matches!(
+        &cache.response.shown,
+        Some(Content::Unavailable(msg)) if msg.contains("Unsupported Content-Encoding")
+    ));
+
+    settle(
+        &mut cache,
+        &ctx,
+        &exchange,
+        &storage,
+        ViewMode::Raw,
+        Language::Korean,
+    )?;
+    assert!(matches!(
+        &cache.response.shown,
+        Some(Content::Unavailable(msg)) if msg.contains("지원하지 않는 Content-Encoding")
+    ));
+    Ok(())
+}
+
+#[test]
+fn huge_body_is_capped_at_render_limit_and_skips_pretty_for_large_json()
+-> Result<(), Box<dyn Error>> {
+    use crate::detail::body_cache::RENDER_BODY_LIMIT_BYTES;
+
+    let big_text = "huge line sample data 0123456789\n".repeat(40_000);
+    assert!(big_text.len() > RENDER_BODY_LIMIT_BYTES * 2);
+    let text_exchange = response_exchange(
+        "huge-text",
+        "text/plain",
+        Some("gzip"),
+        gzip(big_text.as_bytes())?,
+        BodyLifecycle::Complete,
+    )?;
+    let storage = Storage::unavailable();
+    let ctx = egui::Context::default();
+    ctx.enable_accesskit();
+    let mut cache = BodyViewCache::default();
+
+    settle(
+        &mut cache,
+        &ctx,
+        &text_exchange,
+        &storage,
+        ViewMode::Pretty,
+        Language::English,
+    )?;
+    match &cache.response.shown {
+        Some(Content::Ready { job, notices, .. }) => {
+            assert_eq!(job.text.len(), RENDER_BODY_LIMIT_BYTES);
+            assert_eq!(
+                notices,
+                &[Notice::warning(
+                    "Showing the first 512 KiB; the body is larger"
+                )]
+            );
+        }
+        _ => return Err("expected capped Ready content for huge text".into()),
+    }
+
+    let big_json = format!(
+        r#"{{"pad":"{}"}}"#,
+        "x".repeat(RENDER_BODY_LIMIT_BYTES + 4096)
+    );
+    let json_exchange = response_exchange(
+        "huge-json",
+        "application/json",
+        Some("gzip"),
+        gzip(big_json.as_bytes())?,
+        BodyLifecycle::Complete,
+    )?;
+    settle(
+        &mut cache,
+        &ctx,
+        &json_exchange,
+        &storage,
+        ViewMode::Pretty,
+        Language::English,
+    )?;
+    match &cache.response.shown {
+        Some(Content::Ready { job, notices, .. }) => {
+            assert_eq!(job.text.len(), RENDER_BODY_LIMIT_BYTES);
+            assert_eq!(
+                notices,
+                &[
+                    Notice::warning("Showing the first 512 KiB; the body is larger"),
+                    Notice::info("Showing raw text: body is larger than 256 KiB."),
+                ]
+            );
+        }
+        _ => return Err("expected capped Raw-fallback Ready content for huge JSON".into()),
+    }
+    Ok(())
+}

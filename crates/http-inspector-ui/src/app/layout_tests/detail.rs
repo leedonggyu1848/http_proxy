@@ -1,7 +1,8 @@
 //! Detail panel tests: inspector rows and the audio player.
 
 use super::support::{
-    DrawnText, render_frame, render_settled, sample_exchanges, test_app, text_left, text_top,
+    DrawnText, render_frame, render_settled, sample_exchanges, test_app, test_app_with_storage,
+    text_left, text_top,
 };
 use crate::app::{InspectorApp, Layout};
 use crate::detail::detail_tabs::DetailTab;
@@ -181,5 +182,321 @@ fn audio_responses_show_a_player_or_why_they_cannot_play() -> Result<(), Box<dyn
     app.requests.selected = Some(text_id);
     render_until(&mut app, "Pretty")?;
     assert!(!app.detail.widgets.holds_audio());
+    Ok(())
+}
+
+/// Renders frames until a drawn text element satisfies `predicate`.
+fn render_until_matching(
+    app: &mut InspectorApp,
+    predicate: impl Fn(&[DrawnText]) -> bool,
+    description: &str,
+) -> Result<Vec<DrawnText>, String> {
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    while std::time::Instant::now() < deadline {
+        let (drawn, _) = render_frame(app, Layout::WINDOW, Vec::new());
+        if predicate(&drawn) {
+            return Ok(drawn);
+        }
+        std::thread::yield_now();
+    }
+    Err(format!("{description} was never satisfied"))
+}
+
+/// Sends one HTTP/1.1 GET through `proxy_addr` to `origin_addr` and drains the response.
+fn fetch_via_proxy(
+    proxy_addr: std::net::SocketAddr,
+    origin_addr: std::net::SocketAddr,
+    path: &str,
+) -> std::io::Result<Vec<u8>> {
+    use std::io::{Read, Write};
+    let mut stream = std::net::TcpStream::connect(proxy_addr)?;
+    stream.set_read_timeout(Some(Duration::from_secs(5)))?;
+    let request = format!(
+        "GET http://{origin_addr}{path} HTTP/1.1\r\nHost: {origin_addr}\r\nConnection: close\r\n\r\n"
+    );
+    stream.write_all(request.as_bytes())?;
+    let mut response = Vec::new();
+    let _ = stream.read_to_end(&mut response);
+    Ok(response)
+}
+
+fn start_proxy_with_store(
+    limit_mib: u64,
+) -> Result<(tempfile::TempDir, InspectorApp, std::net::SocketAddr), Box<dyn std::error::Error>> {
+    let dir = tempfile::tempdir()?;
+    let storage = http_inspector_app::storage::Storage::at(dir.path(), limit_mib, 0);
+    let mut app = test_app_with_storage(egui::Context::default(), storage);
+    app.session
+        .service
+        .capture_mut()
+        .set_port_text("0".to_owned());
+    app.start_proxy();
+    let proxy_addr = app
+        .session
+        .capture()
+        .proxy_addr()
+        .ok_or("proxy did not start")?;
+    Ok((dir, app, proxy_addr))
+}
+
+fn wait_for_record(
+    app: &mut InspectorApp,
+    index: usize,
+    ready: impl Fn(&http_inspector_app::exchange::Exchange) -> bool,
+) -> Result<http_inspector_app::exchange::RecordId, Box<dyn std::error::Error>> {
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    loop {
+        app.session.service.poll();
+        if let Some(record) = app.session.service.records().iter().nth(index)
+            && ready(record)
+        {
+            return Ok(record.id());
+        }
+        if std::time::Instant::now() >= deadline {
+            return Err(format!("record #{index} never reached expected state").into());
+        }
+        std::thread::yield_now();
+    }
+}
+
+fn response_complete(record: &http_inspector_app::exchange::Exchange) -> bool {
+    matches!(
+        record.outcome(),
+        http_inspector_app::exchange::Outcome::Response(resp)
+            if resp.body().lifecycle() == http_inspector_app::exchange::BodyLifecycle::Complete
+    )
+}
+
+fn serve_text_response(conn: &mut std::net::TcpStream, body: &str) -> std::io::Result<()> {
+    use std::io::{Read, Write};
+    let mut req_buf = [0_u8; 1024];
+    let _ = conn.read(&mut req_buf);
+    let header = format!(
+        "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        body.len()
+    );
+    conn.write_all(header.as_bytes())?;
+    conn.write_all(body.as_bytes())?;
+    conn.flush()
+}
+
+#[test]
+fn body_tab_loads_full_body_past_8kib_from_store_and_shows_loading_indicator()
+-> Result<(), Box<dyn std::error::Error>> {
+    use std::net::TcpListener;
+
+    let tail = "TAIL_TOKEN_PAST_8KIB_END";
+    let body = format!("{}{tail}\n", "line-padding-0123456789\n".repeat(450));
+    assert!(body.len() > 10 * 1024);
+
+    let listener = TcpListener::bind("127.0.0.1:0")?;
+    let origin_addr = listener.local_addr()?;
+    let server = std::thread::spawn(move || -> std::io::Result<()> {
+        let (mut conn, _) = listener.accept()?;
+        serve_text_response(&mut conn, &body)
+    });
+
+    let (_dir, mut app, proxy_addr) = start_proxy_with_store(16)?;
+    let _ = fetch_via_proxy(proxy_addr, origin_addr, "/full")?;
+    let first_id = wait_for_record(&mut app, 0, response_complete)?;
+
+    app.requests.selected = Some(first_id);
+    app.detail.tab = DetailTab::Body;
+
+    // Frame 1 starts the background read and renders the loading indicator.
+    let (frame1, _) = render_frame(&mut app, Layout::WINDOW, Vec::new());
+    text_top(&frame1, "Loading full body…")?;
+
+    // Subsequent frames settle with the full text past 8 KiB and no truncation notice.
+    let loaded = render_until_matching(
+        &mut app,
+        |drawn| {
+            !drawn.iter().any(|item| item.text == "Loading full body…")
+                && drawn.iter().any(|item| item.text.contains(tail))
+        },
+        "full body tail past 8 KiB",
+    )?;
+    assert!(
+        text_top(&loaded, "Showing the first 8 KiB captured").is_err(),
+        "complete body from store must not show preview truncation warning"
+    );
+
+    app.session.service.stop_proxy();
+    let _ = server.join();
+    Ok(())
+}
+
+#[test]
+fn streaming_body_reloads_full_text_once_transfer_completes()
+-> Result<(), Box<dyn std::error::Error>> {
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+    use std::sync::mpsc;
+
+    let listener = TcpListener::bind("127.0.0.1:0")?;
+    let origin_addr = listener.local_addr()?;
+    let (gate_tx, gate_rx) = mpsc::channel::<()>();
+    let server = std::thread::spawn(move || -> std::io::Result<()> {
+        let (mut conn, _) = listener.accept()?;
+        let mut req_buf = [0_u8; 1024];
+        let _ = conn.read(&mut req_buf);
+        let part1 = "streaming-head-chunk\n";
+        let part2 = format!(
+            "{}STREAM_COMPLETE_TAIL_MARKER\n",
+            "stream-pad-0123456789\n".repeat(450)
+        );
+        let header = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+            part1.len() + part2.len()
+        );
+        conn.write_all(header.as_bytes())?;
+        conn.write_all(part1.as_bytes())?;
+        conn.flush()?;
+        let _ = gate_rx.recv_timeout(Duration::from_secs(5));
+        conn.write_all(part2.as_bytes())?;
+        conn.flush()
+    });
+
+    let (_dir, mut app, proxy_addr) = start_proxy_with_store(16)?;
+    let client = std::thread::spawn(move || fetch_via_proxy(proxy_addr, origin_addr, "/stream"));
+    let stream_id = wait_for_record(&mut app, 0, |record| {
+        matches!(
+            record.outcome(),
+            http_inspector_app::exchange::Outcome::Response(resp)
+                if resp.body().snapshot().is_some_and(|snap| !snap.bytes().is_empty())
+        )
+    })?;
+
+    app.requests.selected = Some(stream_id);
+    app.detail.tab = DetailTab::Body;
+    let streaming_drawn = render_until(&mut app, "Still receiving; showing what arrived")?;
+    assert!(
+        streaming_drawn
+            .iter()
+            .any(|item| item.text.contains("streaming-head-chunk"))
+    );
+
+    let _ = gate_tx.send(());
+    let _ = client.join();
+    let _ = wait_for_record(&mut app, 0, response_complete)?;
+    let after_stream = render_until_matching(
+        &mut app,
+        |drawn| {
+            drawn
+                .iter()
+                .any(|item| item.text.contains("STREAM_COMPLETE_TAIL_MARKER"))
+        },
+        "streamed body reloaded after completion",
+    )?;
+    assert!(text_top(&after_stream, "Still receiving; showing what arrived").is_err());
+
+    app.session.service.stop_proxy();
+    let _ = server.join();
+    Ok(())
+}
+
+#[test]
+fn body_tab_renders_store_gap_preview_only_and_interrupted_notices()
+-> Result<(), Box<dyn std::error::Error>> {
+    use http::header::CONTENT_TYPE;
+    use http::{HeaderValue, Method, StatusCode};
+    use http_inspector_app::exchange::{BodyLifecycle, ExchangeBuilder, ResponseFixture};
+    use std::net::TcpListener;
+
+    // 1. Store gap (0 MiB session limit -> StoreGap::SessionLimit) rendered in EN and KO.
+    let listener = TcpListener::bind("127.0.0.1:0")?;
+    let origin_addr = listener.local_addr()?;
+    let big = "gap-body-0123456789\n".repeat(600);
+    let server = std::thread::spawn(move || -> std::io::Result<()> {
+        let (mut conn, _) = listener.accept()?;
+        serve_text_response(&mut conn, &big)
+    });
+
+    let (_dir, mut app, proxy_addr) = start_proxy_with_store(0)?;
+    let _ = fetch_via_proxy(proxy_addr, origin_addr, "/gap")?;
+    let gap_id = wait_for_record(&mut app, 0, response_complete)?;
+    app.requests.selected = Some(gap_id);
+    app.detail.tab = DetailTab::Body;
+    render_until(
+        &mut app,
+        "Showing what the body store kept: the body store reached its session limit",
+    )?;
+    app.layout.language = crate::i18n::LanguageSettings::fixed(crate::i18n::Language::Korean);
+    render_until(
+        &mut app,
+        "본문 저장소에 보관된 부분만 표시: 본문 저장소가 세션 한도에 도달했습니다",
+    )?;
+    app.session.service.stop_proxy();
+    let _ = server.join();
+
+    // 2. Without a body store: > 8 KiB shows PreviewOnly, Interrupted shows Ended.
+    let mut no_store = test_app(egui::Context::default());
+    no_store.detail.tab = DetailTab::Body;
+    let preview_only = ExchangeBuilder::http(Method::GET, "http://fixture.test/preview-only")?
+        .respond(
+            ResponseFixture::new(StatusCode::OK)
+                .header(CONTENT_TYPE, HeaderValue::from_static("text/plain"))
+                .body(vec![b'x'; 12 * 1024], BodyLifecycle::Complete),
+        )?;
+    let interrupted = ExchangeBuilder::http(Method::GET, "http://fixture.test/ended")?.respond(
+        ResponseFixture::new(StatusCode::OK)
+            .header(CONTENT_TYPE, HeaderValue::from_static("text/plain"))
+            .body(b"partial-before-drop".to_vec(), BodyLifecycle::Interrupted),
+    )?;
+    let preview_id = preview_only.id();
+    let interrupted_id = interrupted.id();
+    let _evicted = no_store.session.service.records_mut().push(preview_only);
+    let _evicted = no_store.session.service.records_mut().push(interrupted);
+
+    no_store.requests.selected = Some(preview_id);
+    render_until(&mut no_store, "Showing the first 8 KiB captured")?;
+
+    no_store.requests.selected = Some(interrupted_id);
+    render_until(&mut no_store, "Ended early; showing what arrived")?;
+    Ok(())
+}
+
+#[test]
+fn body_over_render_limit_settles_with_display_limit_notice_and_clipped_gutter()
+-> Result<(), Box<dyn std::error::Error>> {
+    use std::net::TcpListener;
+
+    // 1 MiB text body (> 512 KiB render cap) with ~31,776 lines.
+    let huge = "huge line sample data 0123456789\n".repeat(32_000);
+    assert!(huge.len() > 1024 * 1024);
+
+    let listener = TcpListener::bind("127.0.0.1:0")?;
+    let origin_addr = listener.local_addr()?;
+    let server = std::thread::spawn(move || -> std::io::Result<()> {
+        let (mut conn, _) = listener.accept()?;
+        serve_text_response(&mut conn, &huge)
+    });
+
+    let (_dir, mut app, proxy_addr) = start_proxy_with_store(16)?;
+    app.context.enable_accesskit();
+    let _ = fetch_via_proxy(proxy_addr, origin_addr, "/huge")?;
+    let huge_id = wait_for_record(&mut app, 0, response_complete)?;
+
+    app.requests.selected = Some(huge_id);
+    app.detail.tab = DetailTab::Body;
+
+    let drawn = render_until(&mut app, "Showing the first 512 KiB; the body is larger")?;
+    assert!(text_top(&drawn, "Loading full body…").is_err());
+
+    // Gutter must clip line numbers to the viewport instead of painting all ~15,888 rows.
+    let gutter_numbers = drawn
+        .iter()
+        .filter(|item| item.text.bytes().all(|b| b.is_ascii_digit()))
+        .count();
+    assert!(
+        gutter_numbers < 100,
+        "gutter painted {gutter_numbers} unclipped line numbers"
+    );
+
+    app.layout.language = crate::i18n::LanguageSettings::fixed(crate::i18n::Language::Korean);
+    render_until(&mut app, "표시 상한으로 처음 512 KiB만 표시")?;
+
+    app.session.service.stop_proxy();
+    let _ = server.join();
     Ok(())
 }

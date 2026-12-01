@@ -156,8 +156,13 @@ impl BodySaving {
 
     #[cfg(test)]
     pub(crate) fn without_store() -> Self {
+        Self::with_storage(Storage::unavailable())
+    }
+
+    #[cfg(test)]
+    pub(crate) fn with_storage(storage: Storage) -> Self {
         Self {
-            storage: Storage::unavailable(),
+            storage,
             init_error: None,
             limit_mib: DEFAULT_LIMIT_MIB,
             settings: Settings::unavailable(),

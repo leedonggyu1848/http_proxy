@@ -1,50 +1,191 @@
 //! Prepares captured text for display and checks which body changes need a rebuild.
 
+use std::sync::Arc;
+
 use http_inspector_app::analysis::search::Query;
 use http_inspector_app::content::format::{
     BodyFormat, FormatError, Notice, Styled, ViewMode,
     tree::{self, TreeModel},
 };
-use http_inspector_app::content::view::{self, BodyInput};
-use http_inspector_app::exchange::{BodySide, MediaType};
-use std::sync::Arc;
+use http_inspector_app::content::view::{self, ViewBodyInput};
+#[cfg(test)]
+use http_inspector_app::exchange::BodySide;
+use http_inspector_app::exchange::MediaType;
+use http_inspector_app::storage::ViewCoverage;
 
 use crate::i18n::{Language, domain};
 
-/// How much of a body the retained bytes cover; shared with the command line.
+/// How much of a body the retained preview bytes cover; shared with the command line.
 pub(super) use http_inspector_app::content::view::BodyCapture as Capture;
+/// How much of a body a view covers, including full-body store and display-limit states.
+pub(super) use http_inspector_app::content::view::BodyCoverage;
 
-/// A captured body preview to show.
+/// Cached parsed tree or the parse error that fell back to Pretty.
+pub(super) type CachedTree = Result<Arc<TreeModel>, Arc<FormatError>>;
+
+/// Pre-virtualization render cap for the non-virtualized `TextEdit` body view.
+///
+/// Until line virtualization lands, `TextEdit::multiline` builds one full
+/// galley and one AccessKit node per row; capping text-view reads at 512 KiB
+/// keeps frame time under ~15 ms (even with AT-SPI enabled) and prevents
+/// multi-megabyte bodies from stalling or exhausting memory.
+pub(super) const RENDER_BODY_LIMIT_BYTES: usize = 512 * 1024;
+
+/// Maximum decoded text size formatted as Pretty or parsed into a Tree.
+///
+/// Above 256 KiB, Pretty/Tree formatting is skipped and the body is shown as
+/// Raw text so minified JSON/JS/CSS payloads do not expand into hundreds of
+/// thousands of highlighted layout sections before line virtualization lands.
+pub(super) const FORMAT_BODY_LIMIT_BYTES: usize = 256 * 1024;
+
+/// Maps a storage [`ViewCoverage`] into the content crate's [`BodyCoverage`].
+#[must_use]
+pub(super) fn coverage_from_view(coverage: ViewCoverage, limit: usize) -> BodyCoverage {
+    match coverage {
+        ViewCoverage::Whole => BodyCoverage::Whole,
+        ViewCoverage::Receiving => BodyCoverage::Receiving,
+        ViewCoverage::Ended => BodyCoverage::Ended,
+        ViewCoverage::Gap(gap) => BodyCoverage::StorePartial {
+            reason: Some(domain::store_gap_notice_reason(gap).to_owned()),
+        },
+        ViewCoverage::TooLarge => BodyCoverage::DisplayLimit { limit },
+        ViewCoverage::PreviewOnly => BodyCoverage::PreviewOnly,
+    }
+}
+
+/// Decodes and prepares `input` for `mode`, localizing all notices for `lang`.
+///
+/// Reuses `cached_tree` when `mode == ViewMode::Tree`; returns the prepared
+/// content alongside any newly parsed or reused tree entry so callers can
+/// cache it across view-mode switches.
+pub(super) fn prepare_view(
+    input: &ViewBodyInput<'_>,
+    mode: ViewMode,
+    has_search: bool,
+    lang: Language,
+    cached_tree: Option<CachedTree>,
+) -> (PreparedBody, Option<CachedTree>) {
+    let mut decoded = match view::decode_body_for_view(input) {
+        Ok(decoded) => decoded,
+        Err(message) => {
+            return (
+                PreparedBody::Unavailable(domain::localize_content_notice(lang, &message)),
+                cached_tree,
+            );
+        }
+    };
+    for notice in &mut decoded.notices {
+        notice.text = domain::localize_content_notice(lang, &notice.text);
+    }
+    if decoded.text.len() > FORMAT_BODY_LIMIT_BYTES && mode != ViewMode::Raw {
+        if mode == ViewMode::Tree || decoded.format != BodyFormat::Text {
+            decoded
+                .notices
+                .push(Notice::info(crate::i18n::detail::raw_fallback_too_large(
+                    lang,
+                    FORMAT_BODY_LIMIT_BYTES,
+                )));
+        }
+        return (prepare_text_view(decoded, ViewMode::Raw, lang), cached_tree);
+    }
+    let mut tree_out = cached_tree;
+    if mode == ViewMode::Tree {
+        if tree_out.is_none() {
+            tree_out = tree::build(decoded.format, &decoded.text)
+                .map(|result| result.map(Arc::new).map_err(Arc::new));
+        }
+        match tree_out.as_ref() {
+            Some(Ok(model)) => {
+                let mut notices = decoded.notices;
+                notices.extend(
+                    model
+                        .incomplete
+                        .as_deref()
+                        .map(|msg| Notice::warning(domain::localize_content_notice(lang, msg))),
+                );
+                if has_search {
+                    notices.push(Notice::info(lang.detail().search_matches_in_text_views));
+                }
+                return (
+                    PreparedBody::Tree {
+                        format: decoded.format,
+                        notices,
+                        model: Arc::clone(model),
+                    },
+                    tree_out,
+                );
+            }
+            Some(Err(reason)) => {
+                decoded
+                    .notices
+                    .push(crate::i18n::detail::tree_fallback_error(
+                        lang,
+                        decoded.format,
+                        reason,
+                    ));
+            }
+            None => {
+                decoded
+                    .notices
+                    .push(crate::i18n::detail::tree_fallback_unsupported(
+                        lang,
+                        decoded.format,
+                    ));
+            }
+        }
+    }
+    (prepare_text_view(decoded, mode, lang), tree_out)
+}
+
+fn prepare_text_view(decoded: view::DecodedBody, mode: ViewMode, lang: Language) -> PreparedBody {
+    let prefix_len = decoded.notices.len();
+    let mut shown = view::text_view(decoded, mode);
+    for notice in shown.notices.iter_mut().skip(prefix_len) {
+        notice.text = domain::localize_content_notice(lang, &notice.text);
+    }
+    PreparedBody::Text {
+        format: shown.format,
+        notices: shown.notices,
+        styled: shown.styled,
+    }
+}
+
+/// A body to prepare synchronously for display.
 pub(super) struct BodySource<'a> {
     /// [`http_inspector_app::exchange::RecordId::value`] of the exchange the body belongs to.
     pub(super) record: u64,
+    #[cfg(test)]
     pub(super) side: BodySide,
     pub(super) bytes: &'a [u8],
     pub(super) encodings: &'a [&'a str],
     pub(super) media_type: Option<&'a MediaType>,
-    /// How much of the body the retained bytes cover.
-    pub(super) capture: Capture,
+    /// How much of the body `bytes` cover.
+    pub(super) coverage: BodyCoverage,
+    /// Maximum number of decoded bytes to keep in the view.
+    pub(super) limit: usize,
     /// The search whose matches are marked, when it covers this body.
     pub(super) search: Option<&'a Query>,
 }
 
 impl BodySource<'_> {
-    const fn input(&self) -> BodyInput<'_> {
-        BodyInput {
+    pub(super) fn view_input(&self) -> ViewBodyInput<'_> {
+        ViewBodyInput {
             bytes: self.bytes,
             encodings: self.encodings,
             media_type: self.media_type,
-            capture: self.capture,
+            coverage: self.coverage.clone(),
+            limit: self.limit,
         }
     }
 }
 
-/// Previews only grow, so the retained length identifies one record's body bytes.
-#[derive(Clone, Copy, PartialEq, Eq)]
+/// Identifies one record's body bytes, coverage, and view limit.
+#[derive(Clone, PartialEq, Eq)]
 struct BodyKey {
     record: u64,
     retained: usize,
-    capture: Capture,
+    coverage: BodyCoverage,
+    limit: usize,
 }
 
 #[derive(PartialEq, Eq)]
@@ -76,7 +217,7 @@ pub(super) struct BodyUpdate {
 
 struct TreeEntry {
     key: BodyKey,
-    model: Result<Arc<TreeModel>, FormatError>,
+    model: CachedTree,
 }
 
 /// Tracks the last rendered view of one body side. The renderer supplies
@@ -104,6 +245,11 @@ impl<S> Default for BodyCache<S> {
 }
 
 impl<S: Clone + PartialEq> BodyCache<S> {
+    pub(super) fn clear(&mut self) {
+        self.shown = None;
+        self.tree = None;
+    }
+
     pub(super) fn update(
         &mut self,
         source: &BodySource<'_>,
@@ -115,7 +261,8 @@ impl<S: Clone + PartialEq> BodyCache<S> {
             body: BodyKey {
                 record: source.record,
                 retained: source.bytes.len(),
-                capture: source.capture,
+                coverage: source.coverage.clone(),
+                limit: source.limit,
             },
             mode,
             search: source.search.map(|query| query.generation),
@@ -135,7 +282,7 @@ impl<S: Clone + PartialEq> BodyCache<S> {
         {
             self.builds += 1;
         }
-        let content = self.prepare(source, key.body, mode, lang);
+        let content = self.prepare(source, key.body.clone(), mode, lang);
         self.shown = Some((key, style.clone()));
         Some(BodyUpdate {
             content,
@@ -150,87 +297,37 @@ impl<S: Clone + PartialEq> BodyCache<S> {
         mode: ViewMode,
         lang: Language,
     ) -> PreparedBody {
-        let mut decoded = match view::decode_body(&source.input()) {
-            Ok(decoded) => decoded,
-            Err(message) => {
-                return PreparedBody::Unavailable(domain::localize_content_notice(lang, &message));
-            }
-        };
-        for notice in &mut decoded.notices {
-            notice.text = domain::localize_content_notice(lang, &notice.text);
-        }
-        if mode == ViewMode::Tree {
-            match self.tree(key, decoded.format, &decoded.text) {
-                Some(Ok(model)) => {
-                    let mut notices = decoded.notices;
-                    notices.extend(
-                        model
-                            .incomplete
-                            .as_deref()
-                            .map(|msg| Notice::warning(domain::localize_content_notice(lang, msg))),
-                    );
-                    if source.search.is_some() {
-                        notices.push(Notice::info(lang.detail().search_matches_in_text_views));
-                    }
-                    return PreparedBody::Tree {
-                        format: decoded.format,
-                        notices,
-                        model: Arc::clone(model),
-                    };
-                }
-                Some(Err(reason)) => {
-                    decoded
-                        .notices
-                        .push(crate::i18n::detail::tree_fallback_error(
-                            lang,
-                            decoded.format,
-                            reason,
-                        ));
-                }
-                None => {
-                    decoded
-                        .notices
-                        .push(crate::i18n::detail::tree_fallback_unsupported(
-                            lang,
-                            decoded.format,
-                        ));
-                }
-            }
-        }
-        let prefix_len = decoded.notices.len();
-        let mut shown = view::text_view(decoded, mode);
-        for notice in shown.notices.iter_mut().skip(prefix_len) {
-            notice.text = domain::localize_content_notice(lang, &notice.text);
-        }
-        PreparedBody::Text {
-            format: shown.format,
-            notices: shown.notices,
-            styled: shown.styled,
-        }
-    }
-
-    // A style, view mode or search change leaves the parsed tree reusable.
-    fn tree(
-        &mut self,
-        key: BodyKey,
-        format: BodyFormat,
-        text: &str,
-    ) -> Option<Result<&Arc<TreeModel>, &FormatError>> {
-        if self.tree.as_ref().is_none_or(|entry| entry.key != key) {
-            let model = tree::build(format, text)?.map(Arc::new);
+        // A style, view mode or search change leaves the parsed tree reusable.
+        let cached_tree = (mode == ViewMode::Tree)
+            .then(|| {
+                self.tree
+                    .as_ref()
+                    .filter(|entry| entry.key == key)
+                    .map(|entry| entry.model.clone())
+            })
+            .flatten();
+        let had_cached_tree = cached_tree.is_some();
+        let input = source.view_input();
+        let (prepared, built_tree) =
+            prepare_view(&input, mode, source.search.is_some(), lang, cached_tree);
+        if mode == ViewMode::Tree
+            && !had_cached_tree
+            && let Some(model) = built_tree
+        {
             #[cfg(test)]
             {
                 self.tree_builds += 1;
             }
             self.tree = Some(TreeEntry { key, model });
         }
-        Some(self.tree.as_ref()?.model.as_ref())
+        prepared
     }
 }
 
 #[cfg(test)]
 pub(super) mod fixtures {
     use super::*;
+    use http_inspector_app::content::view::VIEW_BODY_LIMIT_BYTES;
 
     pub(in crate::detail) fn partial_capture() -> Notice {
         Notice::warning("Showing the first 8 KiB captured")
@@ -248,7 +345,8 @@ pub(super) mod fixtures {
             bytes,
             encodings: &[],
             media_type: media("application/json"),
-            capture: Capture::Whole,
+            coverage: BodyCoverage::Whole,
+            limit: VIEW_BODY_LIMIT_BYTES,
             search: None,
         }
     }

@@ -2,7 +2,6 @@
 
 use super::super::*;
 use super::support::{cached_text_galley, run};
-use crate::detail::body_cache::Capture;
 use crate::detail::body_cache::fixtures::{media, source};
 use eframe::egui::Galley;
 use http_inspector_app::analysis::search::Query;
@@ -269,7 +268,7 @@ fn trailing_newline_does_not_enable_break_anywhere_on_wide_viewport() -> Result<
     let mut cache = BodyViewCache::default();
     let truncated_xml = BodySource {
         media_type: media("application/xml"),
-        capture: Capture::Truncated,
+        coverage: crate::detail::body_cache::BodyCoverage::PreviewOnly,
         ..source(
             22,
             b"<root><note>first\nsecond\nalpha beta gamma delta epsilon zeta\n",

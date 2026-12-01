@@ -1,6 +1,8 @@
 use super::fixtures::{media, partial_capture, source};
 use super::*;
 use http_inspector_app::content::format::NoticeLevel;
+use http_inspector_app::content::view::VIEW_BODY_LIMIT_BYTES;
+use http_inspector_app::storage::StoreGap;
 
 fn notices(update: Option<BodyUpdate>) -> Vec<Notice> {
     match update.map(|update| update.content) {
@@ -26,19 +28,31 @@ fn rebuilds_for_view_inputs_and_resets_selection_on_record_or_mode_change()
     };
     let longer = BodySource {
         bytes: b"abcd",
-        ..body
+        ..source(1, b"abc")
     };
     let partial = BodySource {
-        capture: Capture::Streaming,
-        ..longer
+        coverage: BodyCoverage::Receiving,
+        ..BodySource {
+            bytes: b"abcd",
+            ..source(1, b"abc")
+        }
     };
     let searching = BodySource {
         search: Some(&query),
-        ..partial
+        coverage: BodyCoverage::Receiving,
+        ..BodySource {
+            bytes: b"abcd",
+            ..source(1, b"abc")
+        }
     };
     let other_record = BodySource {
         record: 2,
-        ..searching
+        search: Some(&query),
+        coverage: BodyCoverage::Receiving,
+        ..BodySource {
+            bytes: b"abcd",
+            ..source(1, b"abc")
+        }
     };
     for (source, mode, style, reset) in [
         (&body, ViewMode::Pretty, 1, Some(false)),
@@ -61,11 +75,13 @@ fn rebuilds_for_view_inputs_and_resets_selection_on_record_or_mode_change()
 }
 
 #[test]
-fn complete_compressed_css_uses_decoder_notice_without_incomplete_warning()
+fn complete_compressed_css_decodes_past_8kib_and_warns_only_when_cut()
 -> Result<(), Box<dyn std::error::Error>> {
     use std::io::Write;
 
-    let text = format!("{}{}", "a{color:red}".repeat(600), " ".repeat(2000));
+    let tail = ".tail-marker { color: blue; }";
+    let text = format!("{}{}{tail}", "a{color:red}".repeat(600), " ".repeat(2000));
+    assert!(text.len() > 8 * 1024);
     let mut encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
     encoder.write_all(text.as_bytes())?;
     let compressed = encoder.finish()?;
@@ -87,10 +103,118 @@ fn complete_compressed_css_uses_decoder_notice_without_incomplete_warning()
     assert_eq!(
         notices,
         [Notice::info(
-            "Content-Encoding: gzip · first 8 KiB of decoded bytes"
+            "Content-Encoding: gzip · complete decoded preview"
         )]
     );
-    assert!(styled.text().contains("color:red"));
+    assert!(styled.text().contains(".tail-marker"));
+
+    let limited = BodySource {
+        media_type: media("text/css"),
+        encodings: &["gzip"],
+        limit: 8 * 1024,
+        ..source(2, &compressed)
+    };
+    let Some(BodyUpdate {
+        content: PreparedBody::Text { notices, .. },
+        ..
+    }) = cache.update(&limited, ViewMode::Pretty, &(), Language::English)
+    else {
+        return Err("expected limited CSS content".into());
+    };
+    assert_eq!(
+        notices,
+        [
+            Notice::info("Content-Encoding: gzip · first 8 KiB of decoded bytes"),
+            Notice::warning("Showing the first 8 KiB; the body is larger"),
+        ]
+    );
+    Ok(())
+}
+
+#[test]
+fn body_larger_than_8kib_is_not_truncated_under_view_limit()
+-> Result<(), Box<dyn std::error::Error>> {
+    let tail = "TAIL_TOKEN_BEYOND_8KIB";
+    let payload = format!(r#"{{"pad":"{}","tail":"{tail}"}}"#, "x".repeat(12 * 1024));
+    assert!(payload.len() > 8 * 1024);
+    let mut cache = BodyCache::<()>::default();
+    let Some(BodyUpdate {
+        content: PreparedBody::Text {
+            notices, styled, ..
+        },
+        ..
+    }) = cache.update(
+        &source(1, payload.as_bytes()),
+        ViewMode::Pretty,
+        &(),
+        Language::English,
+    )
+    else {
+        return Err("expected prepared JSON content".into());
+    };
+    assert!(notices.is_empty(), "{notices:?}");
+    assert!(styled.text().contains(tail));
+    Ok(())
+}
+
+#[test]
+fn skips_pretty_and_tree_above_format_limit_with_localized_notice()
+-> Result<(), Box<dyn std::error::Error>> {
+    let payload = format!(
+        r#"{{"pad":"{}"}}"#,
+        "x".repeat(FORMAT_BODY_LIMIT_BYTES + 1024)
+    );
+    let mut cache = BodyCache::<()>::default();
+
+    for mode in [ViewMode::Pretty, ViewMode::Tree] {
+        let Some(BodyUpdate {
+            content: PreparedBody::Text {
+                notices, styled, ..
+            },
+            ..
+        }) = cache.update(&source(1, payload.as_bytes()), mode, &(), Language::English)
+        else {
+            return Err(format!("expected Raw fallback for {mode:?}").into());
+        };
+        assert_eq!(styled.text(), payload);
+        assert_eq!(
+            notices,
+            [Notice::info(
+                "Showing raw text: body is larger than 256 KiB."
+            )]
+        );
+    }
+
+    let Some(BodyUpdate {
+        content: PreparedBody::Text {
+            notices: ko_notices,
+            ..
+        },
+        ..
+    }) = cache.update(
+        &source(1, payload.as_bytes()),
+        ViewMode::Pretty,
+        &(),
+        Language::Korean,
+    )
+    else {
+        return Err("expected Korean Raw fallback".into());
+    };
+    assert_eq!(
+        ko_notices,
+        [Notice::info("원문으로 표시: 본문이 256 KiB보다 큽니다.")]
+    );
+
+    // Plain text has no Pretty formatting, so it does not emit a redundant Raw fallback notice.
+    let plain = "a".repeat(FORMAT_BODY_LIMIT_BYTES + 1024);
+    let text_source = BodySource {
+        media_type: media("text/plain"),
+        ..source(2, plain.as_bytes())
+    };
+    assert_eq!(
+        notices(cache.update(&text_source, ViewMode::Pretty, &(), Language::English)),
+        Vec::<Notice>::new()
+    );
     Ok(())
 }
 
@@ -166,7 +290,7 @@ fn every_format_shows_the_same_partial_capture_notice() {
             let mut cache = BodyCache::<()>::default();
             let partial = BodySource {
                 media_type: media(content_type),
-                capture: Capture::Truncated,
+                coverage: BodyCoverage::PreviewOnly,
                 ..source(1, body)
             };
             let shown = notices(cache.update(&partial, mode, &(), Language::English));
@@ -179,8 +303,9 @@ fn every_format_shows_the_same_partial_capture_notice() {
                 "{content_type} {mode:?}: {shown:?}"
             );
             let whole = BodySource {
-                capture: Capture::Whole,
-                ..partial
+                media_type: media(content_type),
+                coverage: BodyCoverage::Whole,
+                ..source(1, body)
             };
             assert!(
                 !notices(cache.update(&whole, mode, &(), Language::English))
@@ -196,7 +321,7 @@ fn lists_notices_in_display_order() {
     let mut cache = BodyCache::<()>::default();
     let script = BodySource {
         media_type: media("application/javascript"),
-        capture: Capture::Truncated,
+        coverage: BodyCoverage::PreviewOnly,
         ..source(1, b"f(\"unfinished")
     };
     let shown = notices(cache.update(&script, ViewMode::Tree, &(), Language::English));
@@ -217,7 +342,7 @@ fn lists_notices_in_display_order() {
 
     let xml = BodySource {
         media_type: media("application/xml"),
-        capture: Capture::Truncated,
+        coverage: BodyCoverage::PreviewOnly,
         ..source(2, b"<a><b>1</b>")
     };
     let update = cache.update(&xml, ViewMode::Tree, &(), Language::English);
@@ -239,30 +364,106 @@ fn lists_notices_in_display_order() {
 }
 
 #[test]
+fn maps_view_coverage_variants_to_body_coverage() {
+    let limit = VIEW_BODY_LIMIT_BYTES;
+    assert_eq!(
+        coverage_from_view(ViewCoverage::Whole, limit),
+        BodyCoverage::Whole
+    );
+    assert_eq!(
+        coverage_from_view(ViewCoverage::Receiving, limit),
+        BodyCoverage::Receiving
+    );
+    assert_eq!(
+        coverage_from_view(ViewCoverage::Ended, limit),
+        BodyCoverage::Ended
+    );
+    assert_eq!(
+        coverage_from_view(ViewCoverage::PreviewOnly, limit),
+        BodyCoverage::PreviewOnly
+    );
+    assert_eq!(
+        coverage_from_view(ViewCoverage::TooLarge, limit),
+        BodyCoverage::DisplayLimit { limit }
+    );
+    assert_eq!(
+        coverage_from_view(ViewCoverage::Gap(StoreGap::SessionLimit), limit),
+        BodyCoverage::StorePartial {
+            reason: Some("the body store reached its session limit".to_owned()),
+        }
+    );
+}
+
+#[test]
 fn names_why_the_view_ends_early() {
     let mut cache = BodyCache::<()>::default();
-    for (record, capture, expected) in [
-        (1, Capture::Whole, None),
-        (2, Capture::Truncated, Some(partial_capture())),
+    let small_limit = 8;
+    let gap_coverage = coverage_from_view(
+        ViewCoverage::Gap(StoreGap::SessionLimit),
+        VIEW_BODY_LIMIT_BYTES,
+    );
+    for (record, bytes, coverage, limit, expected) in [
+        (
+            1,
+            &br#"{"a":1}"#[..],
+            BodyCoverage::Whole,
+            VIEW_BODY_LIMIT_BYTES,
+            None,
+        ),
+        (
+            2,
+            &br#"{"a":1}"#[..],
+            BodyCoverage::PreviewOnly,
+            VIEW_BODY_LIMIT_BYTES,
+            Some(partial_capture()),
+        ),
         (
             3,
-            Capture::Streaming,
+            &br#"{"a":1}"#[..],
+            BodyCoverage::Receiving,
+            VIEW_BODY_LIMIT_BYTES,
             Some(Notice::warning("Still receiving; showing what arrived")),
         ),
         (
             4,
-            Capture::Ended,
+            &br#"{"a":1}"#[..],
+            BodyCoverage::Ended,
+            VIEW_BODY_LIMIT_BYTES,
             Some(Notice::warning("Ended early; showing what arrived")),
+        ),
+        (
+            5,
+            &br#"{"a":1}"#[..],
+            gap_coverage,
+            VIEW_BODY_LIMIT_BYTES,
+            Some(Notice::warning(
+                "Showing what the body store kept: the body store reached its session limit",
+            )),
+        ),
+        (
+            6,
+            &br#"{"a":1}"#[..],
+            BodyCoverage::StorePartial { reason: None },
+            VIEW_BODY_LIMIT_BYTES,
+            Some(Notice::warning("Showing only what the body store kept")),
+        ),
+        (
+            7,
+            b"12345678",
+            BodyCoverage::DisplayLimit { limit: small_limit },
+            small_limit,
+            Some(Notice::warning("Showing the first 8 B; the body is larger")),
         ),
     ] {
         let body = BodySource {
-            capture,
-            ..source(record, br#"{"a":1}"#)
+            coverage: coverage.clone(),
+            limit,
+            ..source(record, bytes)
         };
         assert_eq!(
-            notices(cache.update(&body, ViewMode::Pretty, &(), Language::English)),
+            notices(cache.update(&body, ViewMode::Raw, &(), Language::English)),
             expected.into_iter().collect::<Vec<_>>(),
-            "{capture:?}"
+            "{coverage:?}"
         );
     }
 }
@@ -316,31 +517,103 @@ fn localizes_tree_fallback_format_errors_in_korean() {
 }
 
 #[test]
-fn localizes_capture_notices_in_korean() {
+fn localizes_capture_and_store_partial_notices_in_korean() {
     let mut cache = BodyCache::<()>::default();
-    for (record, capture, expected) in [
-        (20, Capture::Truncated, "캡처된 처음 8 KiB 표시"),
+    let cases = [
+        (20, BodyCoverage::PreviewOnly, "캡처된 처음 8 KiB 표시"),
         (
             21,
-            Capture::Streaming,
+            BodyCoverage::Receiving,
             "수신 중이며 지금까지 도착한 내용 표시",
         ),
         (
             22,
-            Capture::Ended,
+            BodyCoverage::Ended,
             "중간에 종료되어 지금까지 도착한 내용 표시",
         ),
-    ] {
+        (
+            23,
+            BodyCoverage::StorePartial { reason: None },
+            "본문 저장소에 보관된 부분만 표시",
+        ),
+        (
+            24,
+            coverage_from_view(
+                ViewCoverage::Gap(StoreGap::QueueFull),
+                VIEW_BODY_LIMIT_BYTES,
+            ),
+            "본문 저장소에 보관된 부분만 표시: 본문 저장소 대기열이 가득 찼습니다",
+        ),
+        (
+            25,
+            coverage_from_view(
+                ViewCoverage::Gap(StoreGap::SessionLimit),
+                VIEW_BODY_LIMIT_BYTES,
+            ),
+            "본문 저장소에 보관된 부분만 표시: 본문 저장소가 세션 한도에 도달했습니다",
+        ),
+        (
+            26,
+            coverage_from_view(
+                ViewCoverage::Gap(StoreGap::LowDiskSpace),
+                VIEW_BODY_LIMIT_BYTES,
+            ),
+            "본문 저장소에 보관된 부분만 표시: 디스크 여유 공간이 최소 기준 미만입니다",
+        ),
+        (
+            27,
+            coverage_from_view(
+                ViewCoverage::Gap(StoreGap::WriteFailed),
+                VIEW_BODY_LIMIT_BYTES,
+            ),
+            "본문 저장소에 보관된 부분만 표시: 본문 저장소 쓰기에 실패했습니다",
+        ),
+        (
+            28,
+            coverage_from_view(
+                ViewCoverage::Gap(StoreGap::StoreClosed),
+                VIEW_BODY_LIMIT_BYTES,
+            ),
+            "본문 저장소에 보관된 부분만 표시: 본문 저장소가 닫혔습니다",
+        ),
+    ];
+    for (record, coverage, expected) in cases {
         let body = BodySource {
-            capture,
+            coverage: coverage.clone(),
             ..source(record, br#"{"a":1}"#)
         };
         assert_eq!(
-            notices(cache.update(&body, ViewMode::Pretty, &(), Language::Korean)),
+            notices(cache.update(&body, ViewMode::Raw, &(), Language::Korean)),
             vec![Notice::warning(expected)],
-            "{capture:?}"
+            "{coverage:?}"
         );
     }
+}
+
+#[test]
+fn localizes_display_limit_and_byte_limit_notices_in_korean() {
+    assert_eq!(
+        domain::localize_content_notice(
+            Language::Korean,
+            &view::body_view_limited(VIEW_BODY_LIMIT_BYTES),
+        ),
+        "표시 상한으로 처음 64 MiB만 표시"
+    );
+    assert_eq!(
+        domain::localize_content_notice(Language::Korean, &view::body_view_limited(4 * 1024)),
+        "표시 상한으로 처음 4 KiB만 표시"
+    );
+    assert_eq!(
+        domain::localize_content_notice(Language::Korean, "first 16 KiB of retained bytes"),
+        "보관된 바이트의 처음 16 KiB"
+    );
+    assert_eq!(
+        domain::localize_content_notice(
+            Language::Korean,
+            "Content-Encoding: gzip · first 16 KiB of decoded bytes",
+        ),
+        "Content-Encoding: gzip · 디코딩된 바이트의 처음 16 KiB"
+    );
 }
 
 fn as_shared(content: PreparedBody) -> Result<view::BodyView, String> {
@@ -368,38 +641,46 @@ fn as_shared(content: PreparedBody) -> Result<view::BodyView, String> {
 }
 
 /// The body tab shows the same text and notices as the shared
-/// [`view::prepare`] used by the command line.
+/// [`view::prepare_for_view`] used by the content crate.
 #[test]
 fn body_tab_matches_the_shared_body_view() -> Result<(), String> {
-    let fixtures: [(&[u8], &[&str], &str, Capture); 6] = [
+    let fixtures: [(&[u8], &[&str], &str, BodyCoverage); 7] = [
         (
             br#"{"items":[{"id":7,"name":"a"}]}"#,
             &[],
             "application/json",
-            Capture::Whole,
+            BodyCoverage::Whole,
         ),
         (
             br#"{"items":[1,"#,
             &[],
             "application/json",
-            Capture::Streaming,
+            BodyCoverage::Receiving,
         ),
         (
             b"<rss><channel><item>x</item></channel></rss>",
             &[],
             "application/xml",
-            Capture::Whole,
+            BodyCoverage::Whole,
         ),
         (
             b"a=1&b=two%20words",
             &[],
             "application/x-www-form-urlencoded",
-            Capture::Truncated,
+            BodyCoverage::PreviewOnly,
         ),
-        (b"plain text body", &[], "text/plain", Capture::Ended),
-        (b"abc", &["compress"], "text/plain", Capture::Whole),
+        (b"plain text body", &[], "text/plain", BodyCoverage::Ended),
+        (
+            b"stored prefix",
+            &[],
+            "text/plain",
+            BodyCoverage::StorePartial {
+                reason: Some("the body store reached its session limit".to_owned()),
+            },
+        ),
+        (b"abc", &["compress"], "text/plain", BodyCoverage::Whole),
     ];
-    for (record, (bytes, encodings, media_type, capture)) in (1..).zip(fixtures) {
+    for (record, (bytes, encodings, media_type, coverage)) in (1..).zip(fixtures) {
         for mode in ViewMode::ALL {
             let source = BodySource {
                 record,
@@ -407,7 +688,8 @@ fn body_tab_matches_the_shared_body_view() -> Result<(), String> {
                 bytes,
                 encodings,
                 media_type: media(media_type),
-                capture,
+                coverage: coverage.clone(),
+                limit: VIEW_BODY_LIMIT_BYTES,
                 search: None,
             };
             let mut cache = BodyCache::<()>::default();
@@ -416,7 +698,7 @@ fn body_tab_matches_the_shared_body_view() -> Result<(), String> {
                 .ok_or("the first update always builds")?;
             drop(cache);
             let shown = as_shared(update.content)?;
-            let shared = view::prepare(&source.input(), mode);
+            let shared = view::prepare_for_view(&source.view_input(), mode);
             assert_eq!(
                 format!("{shown:?}"),
                 format!("{shared:?}"),
