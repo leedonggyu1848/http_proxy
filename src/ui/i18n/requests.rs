@@ -2,8 +2,8 @@
 
 use std::net::SocketAddr;
 
-use http_inspector_analysis::outcome;
-use http_inspector_exchange::{Outcome, TunnelPreview, TunnelState};
+use http_inspector_app::analysis::outcome;
+use http_inspector_app::exchange::{Outcome, TunnelPreview, TunnelState};
 
 use super::{Language, domain};
 

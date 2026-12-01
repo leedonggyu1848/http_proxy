@@ -1,8 +1,8 @@
 use http::{HeaderName, HeaderValue, Method, StatusCode};
+use http_inspector_app::exchange::{BodyLifecycle, ExchangeBuilder, ResponseFixture, SessionId};
 use http_inspector_app::hls::{
     HlsDownloadError, HlsDownloadSummary, MediaDownloadPlan, VariantMediaState,
 };
-use http_inspector_exchange::{BodyLifecycle, ExchangeBuilder, ResponseFixture, SessionId};
 
 use super::segments::segments_summary_text;
 use super::*;

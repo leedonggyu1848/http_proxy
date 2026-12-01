@@ -7,10 +7,10 @@ use super::support::{
 };
 use crate::ui::app::{InspectorApp, Layout, MainView};
 use eframe::egui;
-use http_inspector_analysis::pipeline::AnalysisPipeline;
-use http_inspector_analysis::url_map::UrlMap;
+use http_inspector_app::analysis::pipeline::AnalysisPipeline;
+use http_inspector_app::analysis::url_map::UrlMap;
+use http_inspector_app::exchange::Exchange;
 use http_inspector_app::storage::Storage;
-use http_inspector_exchange::Exchange;
 use std::time::Duration;
 use tokio::time::timeout;
 
@@ -43,18 +43,20 @@ pub(super) fn seed_synthetic_map_data(map: &mut UrlMap) -> Result<(), Box<dyn st
     ];
     let base_time = std::time::SystemTime::UNIX_EPOCH + Duration::from_secs(1_700_000_000);
     for (url, referer, origin_hdr, redirect) in synthetic_urls {
-        let target = http_inspector_analysis::url::parse_url(url).ok_or("valid synthetic url")?;
-        let _ = map.observe(http_inspector_analysis::url_map::ObservedInput {
+        let target =
+            http_inspector_app::analysis::url::parse_url(url).ok_or("valid synthetic url")?;
+        let _ = map.observe(http_inspector_app::analysis::url_map::ObservedInput {
             target,
             method: http::Method::GET,
-            status: http_inspector_analysis::url_map::StatusBucket::S2xx,
+            status: http_inspector_app::analysis::url_map::StatusBucket::S2xx,
             content_type: Some("application/json".to_owned()),
             bytes: 512,
             duration: Some(Duration::from_millis(18)),
             started_at: base_time,
-            referer: referer.and_then(http_inspector_analysis::url::parse_url),
-            origin_header: origin_hdr.and_then(http_inspector_analysis::url::parse_origin_header),
-            redirect_location: redirect.and_then(http_inspector_analysis::url::parse_url),
+            referer: referer.and_then(http_inspector_app::analysis::url::parse_url),
+            origin_header: origin_hdr
+                .and_then(http_inspector_app::analysis::url::parse_origin_header),
+            redirect_location: redirect.and_then(http_inspector_app::analysis::url::parse_url),
         });
     }
     Ok(())
@@ -104,9 +106,9 @@ fn assert_no_secrets_painted(drawn: &[DrawnText], label: &str) {
 fn endpoint_filter_marks_unanalyzed_evictions_as_estimates()
 -> Result<(), Box<dyn std::error::Error>> {
     use http::Method;
-    use http_inspector_analysis::url::{OriginKey, PathSegmentPattern};
-    use http_inspector_analysis::url_map::{RequestScope, ViewNodeKey};
-    use http_inspector_exchange::ExchangeBuilder;
+    use http_inspector_app::analysis::url::{OriginKey, PathSegmentPattern};
+    use http_inspector_app::analysis::url_map::{RequestScope, ViewNodeKey};
+    use http_inspector_app::exchange::ExchangeBuilder;
 
     let mut app = test_app(egui::Context::default());
     app.session.service = http_inspector_app::session::Session::detached(1);
@@ -176,12 +178,12 @@ async fn map_detail_shows_endpoint_structure_without_values()
         .ok_or("missing origin")?;
     app.layout.main_view = MainView::Map;
     app.map.panel.sub_view = super::MapSubView::Tree;
-    app.map.panel.selected = Some(http_inspector_analysis::url_map::ViewNodeKey {
+    app.map.panel.selected = Some(http_inspector_app::analysis::url_map::ViewNodeKey {
         origin,
         path: ["api", "v2", "users"]
             .into_iter()
             .map(|segment| {
-                http_inspector_analysis::url::PathSegmentPattern::Literal(segment.to_owned())
+                http_inspector_app::analysis::url::PathSegmentPattern::Literal(segment.to_owned())
             })
             .collect(),
     });
@@ -230,7 +232,7 @@ fn map_views_avoid_overlap_never_leak_query_values_and_filter_requests()
         .next()
         .cloned()
         .ok_or("missing origin")?;
-    app.map.panel.selected = Some(http_inspector_analysis::url_map::ViewNodeKey {
+    app.map.panel.selected = Some(http_inspector_app::analysis::url_map::ViewNodeKey {
         origin: first_origin,
         path: Vec::new(),
     });
@@ -266,19 +268,19 @@ fn map_views_avoid_overlap_never_leak_query_values_and_filter_requests()
         .find(|origin| origin.host() == "127.0.0.1")
         .cloned()
         .ok_or("missing local origin")?;
-    let users_key = http_inspector_analysis::url_map::ViewNodeKey {
+    let users_key = http_inspector_app::analysis::url_map::ViewNodeKey {
         origin: local_origin,
         path: vec![
-            http_inspector_analysis::url::PathSegmentPattern::Literal("api".to_owned()),
-            http_inspector_analysis::url::PathSegmentPattern::Literal("v2".to_owned()),
-            http_inspector_analysis::url::PathSegmentPattern::Literal("users".to_owned()),
+            http_inspector_app::analysis::url::PathSegmentPattern::Literal("api".to_owned()),
+            http_inspector_app::analysis::url::PathSegmentPattern::Literal("v2".to_owned()),
+            http_inspector_app::analysis::url::PathSegmentPattern::Literal("users".to_owned()),
         ],
     };
     app.handle_map_action(
         &app.context.clone(),
-        super::MapAction::ShowInRequests(http_inspector_analysis::url_map::RequestScope::subtree(
-            users_key,
-        )),
+        super::MapAction::ShowInRequests(
+            http_inspector_app::analysis::url_map::RequestScope::subtree(users_key),
+        ),
     );
     assert_eq!(app.layout.main_view, MainView::Requests);
     assert_eq!(app.filtered_records().len(), 2);

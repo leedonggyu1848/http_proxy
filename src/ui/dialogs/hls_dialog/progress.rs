@@ -1,10 +1,10 @@
 //! Download progress row and final outcome line.
 
 use eframe::egui::{self, RichText};
+use http_inspector_app::exchange::ByteSize;
 use http_inspector_app::hls::{
     HlsDownloadError, HlsDownloadOutcome, HlsDownloadPhase, HlsDownloadProgress,
 };
-use http_inspector_exchange::ByteSize;
 
 use crate::ui::i18n::{self, Language, domain};
 use crate::ui::style::theme::Palette;

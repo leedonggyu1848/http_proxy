@@ -2,10 +2,10 @@
 //! tunnel details as one key-value tree (D24).
 
 use eframe::egui;
-use http_inspector_analysis::filter::FilterKey;
-use http_inspector_content::format::form;
-use http_inspector_exchange::http_semantics::{REDACTED_VALUE, urlencoded};
-use http_inspector_exchange::{Exchange, HeaderPreview, Outcome, TunnelPreview};
+use http_inspector_app::analysis::filter::FilterKey;
+use http_inspector_app::content::format::form;
+use http_inspector_app::exchange::http_semantics::{REDACTED_VALUE, urlencoded};
+use http_inspector_app::exchange::{Exchange, HeaderPreview, Outcome, TunnelPreview};
 
 use crate::ui::AppAction;
 use crate::ui::detail::search::{Query, highlight};
@@ -191,7 +191,7 @@ fn tunnel_group(ui: &mut egui::Ui, rows: &Rows<'_>, tunnel: &TunnelPreview) {
 mod tests {
     use super::*;
     use http::{HeaderName, HeaderValue, Method, StatusCode};
-    use http_inspector_exchange::{ExchangeBuilder, ResponseFixture};
+    use http_inspector_app::exchange::{ExchangeBuilder, ResponseFixture};
 
     #[test]
     fn header_rows_announce_name_and_value() -> Result<(), Box<dyn std::error::Error>> {

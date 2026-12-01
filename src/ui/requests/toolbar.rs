@@ -481,7 +481,7 @@ fn view_switch_width(ui: &egui::Ui, lang: Language) -> f32 {
 /// The app name at the left end of the toolbar.
 fn title(ui: &mut egui::Ui) {
     ui.label(
-        egui::RichText::new(http_inspector_exchange::APP_NAME)
+        egui::RichText::new(http_inspector_app::exchange::APP_NAME)
             .font(fonts::panel_title())
             .extra_letter_spacing(TypeScale::PANEL_TITLE_TRACKING)
             .strong(),

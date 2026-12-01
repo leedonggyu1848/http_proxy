@@ -1,6 +1,6 @@
-use http_inspector_analysis::filter::RecordFilter;
-use http_inspector_analysis::url::{OriginKey, PathSegmentPattern};
-use http_inspector_analysis::url_map::ViewNodeKey;
+use http_inspector_app::analysis::filter::RecordFilter;
+use http_inspector_app::analysis::url::{OriginKey, PathSegmentPattern};
+use http_inspector_app::analysis::url_map::ViewNodeKey;
 
 use super::*;
 use crate::ui::detail::search::RequestSearch;

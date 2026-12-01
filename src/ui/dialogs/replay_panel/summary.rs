@@ -2,7 +2,7 @@
 //! result.
 
 use crate::ui::i18n::Language;
-use http_inspector_exchange::Exchange;
+use http_inspector_app::exchange::Exchange;
 use std::fmt::Write as _;
 
 pub(super) fn summary(record: &Exchange, lang: Language) -> String {
@@ -18,7 +18,7 @@ pub(super) fn summary(record: &Exchange, lang: Language) -> String {
         append_body_preview(&mut text, body, lang);
         text.push('\n');
     }
-    if let http_inspector_exchange::Outcome::Response(response) = record.outcome() {
+    if let http_inspector_app::exchange::Outcome::Response(response) = record.outcome() {
         let status_label = lang.shared().status;
         let _ = writeln!(text, "{status_label} {}", response.status());
         for field in response.headers().entries() {
@@ -37,7 +37,7 @@ pub(super) fn summary(record: &Exchange, lang: Language) -> String {
 
 fn append_body_preview(
     text: &mut String,
-    preview: &http_inspector_exchange::BodyPreview,
+    preview: &http_inspector_app::exchange::BodyPreview,
     lang: Language,
 ) {
     let replay_text = lang.replay();

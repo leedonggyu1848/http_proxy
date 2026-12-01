@@ -4,7 +4,7 @@ use std::io::Cursor;
 use std::sync::Arc;
 use std::time::Duration;
 
-use http_inspector_content::audio::AudioFormat;
+use http_inspector_app::content::audio::AudioFormat;
 use rodio::{Decoder, DeviceSinkBuilder, MixerDeviceSink, Player};
 
 /// Why playback could not start.

@@ -224,8 +224,8 @@ fn all_static_tooltips_follow_s1_single_sentence_rule() {
     }
 }
 
-fn all_curl_unavailable_variants() -> Vec<http_inspector_interop::curl::CurlUnavailable> {
-    use http_inspector_interop::curl::CurlUnavailable;
+fn all_curl_unavailable_variants() -> Vec<http_inspector_app::interop::curl::CurlUnavailable> {
+    use http_inspector_app::interop::curl::CurlUnavailable;
 
     let variants = vec![
         CurlUnavailable::Tunnel,
@@ -258,8 +258,8 @@ fn all_curl_unavailable_variants() -> Vec<http_inspector_interop::curl::CurlUnav
     variants
 }
 
-fn all_matcher_error_variants() -> Vec<http_inspector_analysis::search::MatcherError> {
-    use http_inspector_analysis::search::MatcherError;
+fn all_matcher_error_variants() -> Vec<http_inspector_app::analysis::search::MatcherError> {
+    use http_inspector_app::analysis::search::MatcherError;
 
     let variants = vec![
         MatcherError::Empty,

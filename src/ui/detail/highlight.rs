@@ -4,7 +4,7 @@
 use crate::ui::style::theme::SyntaxPalette;
 use crate::ui::style::tokens::TypeScale;
 use eframe::egui::{self, Color32, FontId, TextFormat, text::LayoutJob};
-use http_inspector_content::format::{LineIndent, Styled, TokenKind};
+use http_inspector_app::content::format::{LineIndent, Styled, TokenKind};
 use std::collections::HashMap;
 
 /// Caches measured logical widths of alignment prefixes for one layout build.

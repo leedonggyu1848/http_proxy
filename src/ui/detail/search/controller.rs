@@ -6,11 +6,13 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use eframe::egui;
-use http_inspector_analysis::filter::{self, FilterQuery, RecordList, TextTerm};
-use http_inspector_analysis::search::document::{self, BodyCache, Checked};
-use http_inspector_analysis::search::{MatchOptions, Query, SearchScope, SearchWorker, TextTerms};
+use http_inspector_app::analysis::filter::{self, FilterQuery, RecordList, TextTerm};
+use http_inspector_app::analysis::search::document::{self, BodyCache, Checked};
+use http_inspector_app::analysis::search::{
+    MatchOptions, Query, SearchScope, SearchWorker, TextTerms,
+};
+use http_inspector_app::exchange::{Exchange, RecordId};
 use http_inspector_app::search::spawn_worker;
-use http_inspector_exchange::{Exchange, RecordId};
 
 use crate::ui::i18n::{self, Language};
 use crate::ui::style::tokens::Tone;
@@ -104,7 +106,7 @@ pub(crate) struct RequestSearch {
     parsed: FilterQuery,
     changed_at: Option<Instant>,
     active: Option<Active>,
-    error: Option<http_inspector_analysis::search::MatcherError>,
+    error: Option<http_inspector_app::analysis::search::MatcherError>,
     generation: u64,
     results: HashMap<RecordId, SearchResult>,
     /// Records sent to the worker for the active query and not reported yet.
@@ -142,7 +144,7 @@ impl RequestSearch {
 
     pub(super) const fn regex_error(
         &self,
-    ) -> Option<&http_inspector_analysis::search::MatcherError> {
+    ) -> Option<&http_inspector_app::analysis::search::MatcherError> {
         self.error.as_ref()
     }
 
@@ -440,7 +442,7 @@ struct Coverage {
 }
 
 fn coverage_text(summary: Summary, lang: Language) -> Option<Coverage> {
-    let preview_kib = http_inspector_exchange::capture::BODY_PREVIEW_BYTES / 1024;
+    let preview_kib = http_inspector_app::exchange::capture::BODY_PREVIEW_BYTES / 1024;
     let detail = i18n::detail::search_coverage_detail(
         lang,
         summary.partial,

@@ -1,6 +1,6 @@
 use super::*;
 use http::{Method, StatusCode};
-use http_inspector_exchange::{
+use http_inspector_app::exchange::{
     BodyLifecycle, ExchangeBuilder, FailureStage, PhaseSpan, ResponseFixture,
 };
 

@@ -1,7 +1,7 @@
 use super::*;
 use http::Method;
-use http_inspector_analysis::url::parse_url;
-use http_inspector_analysis::url_map::{ObservedInput, StatusBucket};
+use http_inspector_app::analysis::url::parse_url;
+use http_inspector_app::analysis::url_map::{ObservedInput, StatusBucket};
 use std::time::{Duration, SystemTime};
 
 #[test]

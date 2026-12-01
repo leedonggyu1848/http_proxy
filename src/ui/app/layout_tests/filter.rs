@@ -6,7 +6,7 @@ use eframe::egui;
 
 #[test]
 fn invalid_pattern_is_reported_inside_the_filter_input() {
-    use http_inspector_analysis::search::{MatchOptions, SearchScope};
+    use http_inspector_app::analysis::search::{MatchOptions, SearchScope};
     let mut app = test_app(egui::Context::default());
     let options = MatchOptions {
         regex: true,
@@ -36,9 +36,9 @@ fn invalid_pattern_is_reported_inside_the_filter_input() {
 fn structured_filter_displays_the_actual_combined_count_and_diagnostic()
 -> Result<(), Box<dyn std::error::Error>> {
     use http::{Method, StatusCode};
-    use http_inspector_analysis::filter::RecordFilter;
-    use http_inspector_analysis::search::{MatchOptions, SearchScope};
-    use http_inspector_exchange::{ExchangeBuilder, ResponseFixture};
+    use http_inspector_app::analysis::filter::RecordFilter;
+    use http_inspector_app::analysis::search::{MatchOptions, SearchScope};
+    use http_inspector_app::exchange::{ExchangeBuilder, ResponseFixture};
 
     let mut app = test_app(egui::Context::default());
     for (method, path, status) in [

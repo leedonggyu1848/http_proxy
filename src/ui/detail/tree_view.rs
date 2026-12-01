@@ -9,7 +9,7 @@ use crate::ui::style::tokens::Layout;
 use crate::ui::workbench::field::{self, Field};
 use crate::ui::workbench::{controls, tree};
 use eframe::egui::{self, FontId, text::LayoutJob};
-use http_inspector_content::format::tree::TreeModel;
+use http_inspector_app::content::format::tree::TreeModel;
 use std::sync::Arc;
 
 /// Levels open when a tree is first shown.

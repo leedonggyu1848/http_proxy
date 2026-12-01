@@ -101,7 +101,7 @@ fn audio_responses_show_a_player_or_why_they_cannot_play() -> Result<(), Box<dyn
 {
     use http::header::CONTENT_TYPE;
     use http::{HeaderValue, Method, StatusCode};
-    use http_inspector_exchange::{BodyLifecycle, ExchangeBuilder, ResponseFixture};
+    use http_inspector_app::exchange::{BodyLifecycle, ExchangeBuilder, ResponseFixture};
 
     const MP3: &[u8] = include_bytes!("../../../../tests/fixtures/audio/tone.mp3");
     const OGG: &[u8] = include_bytes!("../../../../tests/fixtures/audio/tone.ogg");

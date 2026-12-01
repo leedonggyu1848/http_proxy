@@ -1,7 +1,7 @@
 //! Process attribution tab and process filter text.
 
 use super::Language;
-use http_inspector_exchange::ProcessUnavailable;
+use http_inspector_app::exchange::ProcessUnavailable;
 
 define_catalog! {
     pub(crate) struct ProcessText {

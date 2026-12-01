@@ -3,8 +3,8 @@
 use std::time::{Duration, Instant};
 
 use eframe::egui;
-use http_inspector_exchange::Exchange;
-use http_inspector_interop::curl::{
+use http_inspector_app::exchange::Exchange;
+use http_inspector_app::interop::curl::{
     CurlUnavailable, RedactedHeaders, curl_command, curl_unavailable_reason,
 };
 

@@ -5,7 +5,7 @@ use super::pair_input_widths;
 use crate::ui::i18n::Language;
 use crate::ui::workbench::field::{self as input, Field};
 use eframe::egui;
-use http_inspector_exchange::http_semantics::urlencoded::{self, RawPair};
+use http_inspector_app::exchange::http_semantics::urlencoded::{self, RawPair};
 
 /// Preserves the complete target until a row changes and keeps the fragment for replay validation.
 pub(super) fn edit_query(url: &mut String, edit: impl FnOnce(&mut String) -> bool) {

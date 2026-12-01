@@ -1,6 +1,6 @@
 //! URL map, relationship graph, legend, node detail, and endpoint schema UI text catalog.
 
-use http_inspector_exchange::ByteSize;
+use http_inspector_app::exchange::ByteSize;
 
 use super::Language;
 

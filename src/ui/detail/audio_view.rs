@@ -10,13 +10,13 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use eframe::egui;
-use http_inspector_app::storage::Storage;
-use http_inspector_content::audio::{
+use http_inspector_app::content::audio::{
     self, AUDIO_PLAYBACK_BYTES, AudioFormat, AudioInfo, AudioUnavailable,
 };
-use http_inspector_exchange::{
+use http_inspector_app::exchange::{
     BodyLifecycle, BodySide, BodySnapshot, Exchange, ReadBodyOutcome, RecordId,
 };
+use http_inspector_app::storage::Storage;
 
 use crate::ui::detail::audio_player::{Playback, PlaybackError};
 use crate::ui::detail::hex_view;
@@ -358,7 +358,7 @@ fn clock(duration: Duration) -> String {
 mod tests {
     use std::time::Duration;
 
-    use http_inspector_content::audio::{AudioError, AudioFormat, AudioUnavailable};
+    use http_inspector_app::content::audio::{AudioError, AudioFormat, AudioUnavailable};
 
     use super::clock;
     use crate::ui::i18n::{Language, detail::audio_unavailable};

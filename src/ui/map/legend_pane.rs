@@ -6,7 +6,7 @@
 //! assistive technology reads them directly.
 
 use eframe::egui::{self, Align2, Pos2, Rect, RichText, Sense, Stroke, Vec2};
-use http_inspector_analysis::url_map::EdgeKind;
+use http_inspector_app::analysis::url_map::EdgeKind;
 
 use super::graph_pane;
 use crate::ui::i18n::Language;

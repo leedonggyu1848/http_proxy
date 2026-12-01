@@ -1,6 +1,6 @@
 use super::*;
 use http::{Method, StatusCode};
-use http_inspector_exchange::{BodyLifecycle, ExchangeBuilder, FailureStage, ResponseFixture};
+use http_inspector_app::exchange::{BodyLifecycle, ExchangeBuilder, FailureStage, ResponseFixture};
 
 #[test]
 fn keeps_unobserved_phases_none_in_entries_and_spans() -> Result<(), Box<dyn std::error::Error>> {
@@ -79,7 +79,7 @@ fn observed_end_takes_furthest_of_complete_settled_and_phase_spans() {
 fn omits_connect_phase_for_reused_upstream_connection() -> Result<(), Box<dyn std::error::Error>> {
     let reused = ExchangeBuilder::http(Method::GET, "http://example.test/reused")?
         .connect_time(Duration::from_millis(12))
-        .reused_connection(http_inspector_exchange::ConnectionId::new(9))
+        .reused_connection(http_inspector_app::exchange::ConnectionId::new(9))
         .respond(ResponseFixture::new(StatusCode::OK).body("ok", BodyLifecycle::Complete))?;
     let timing = ExchangeTiming::from_exchange(&reused, Instant::now());
     assert_eq!(timing.span(TimingPhase::Connect), None);

@@ -1,5 +1,5 @@
 use super::*;
-use http_inspector_exchange::FailureStage;
+use http_inspector_app::exchange::FailureStage;
 
 #[test]
 fn names_every_status_class() {
@@ -17,7 +17,7 @@ fn names_every_status_class() {
 #[test]
 fn only_exceptions_have_a_tone() -> Result<(), Box<dyn std::error::Error>> {
     use http::{Method, StatusCode};
-    use http_inspector_exchange::{ExchangeBuilder, ResponseFixture};
+    use http_inspector_app::exchange::{ExchangeBuilder, ResponseFixture};
 
     for (status, tone) in [
         (200, None),
@@ -79,11 +79,13 @@ fn failure_stage_is_shared_by_list_details_and_search() {
         detail_status(&outcome, Language::Korean)
     );
     let matches = |query: &str| {
-        http_inspector_analysis::search::Matcher::new(
+        http_inspector_app::analysis::search::Matcher::new(
             query,
-            http_inspector_analysis::search::MatchOptions::default(),
+            http_inspector_app::analysis::search::MatchOptions::default(),
         )
-        .is_ok_and(|matcher| http_inspector_analysis::search::outcome_matches(&outcome, &matcher))
+        .is_ok_and(|matcher| {
+            http_inspector_app::analysis::search::outcome_matches(&outcome, &matcher)
+        })
     };
     assert!(matches("upstream tls handshake"));
     assert!(matches("certificate rejected"));
@@ -94,7 +96,7 @@ fn failure_stage_is_shared_by_list_details_and_search() {
 fn inspector_shows_the_reason_and_version_the_server_sent() -> Result<(), Box<dyn std::error::Error>>
 {
     use http::{Method, StatusCode, Version};
-    use http_inspector_exchange::{ExchangeBuilder, ResponseFixture};
+    use http_inspector_app::exchange::{ExchangeBuilder, ResponseFixture};
 
     let answered = |fixture: ResponseFixture| {
         ExchangeBuilder::http(Method::GET, "http://localhost:8080/api")?.respond(fixture)

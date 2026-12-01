@@ -1,7 +1,7 @@
 //! 206 Partial Content range merge modal UI text catalog.
 
+use http_inspector_app::exchange::ByteSize;
 use http_inspector_app::storage::RangePlan;
-use http_inspector_exchange::ByteSize;
 
 use crate::ui::i18n::Language;
 

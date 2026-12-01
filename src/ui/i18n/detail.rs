@@ -1,13 +1,13 @@
 //! Request detail panel, headers, body preview, image viewer, audio player, tree view, and search UI text catalog.
 
-use http_inspector_content::audio::{
+use http_inspector_app::content::audio::{
     AUDIO_PLAYBACK_BYTES, AudioError, AudioInfo, AudioUnavailable,
 };
-use http_inspector_content::format::{BodyFormat, FormatError, Notice};
-use http_inspector_content::image_file;
-use http_inspector_content::view;
-use http_inspector_exchange::capture::{IMAGE_PREVIEW_BUDGET_BYTES, IMAGE_PREVIEW_BYTES};
-use http_inspector_exchange::{BodyLifecycle, BodySnapshot, ImageFormat};
+use http_inspector_app::content::format::{BodyFormat, FormatError, Notice};
+use http_inspector_app::content::image_file;
+use http_inspector_app::content::view;
+use http_inspector_app::exchange::capture::{IMAGE_PREVIEW_BUDGET_BYTES, IMAGE_PREVIEW_BYTES};
+use http_inspector_app::exchange::{BodyLifecycle, BodySnapshot, ImageFormat};
 
 use super::{Language, domain};
 

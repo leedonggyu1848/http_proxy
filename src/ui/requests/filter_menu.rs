@@ -1,5 +1,5 @@
 use eframe::egui;
-use http_inspector_analysis::filter::FilterKey;
+use http_inspector_app::analysis::filter::FilterKey;
 
 use crate::ui::AppAction;
 use crate::ui::i18n::Language;

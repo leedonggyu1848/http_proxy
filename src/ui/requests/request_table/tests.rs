@@ -1,8 +1,8 @@
 #[test]
 fn status_context_filter_uses_numeric_code() -> Result<(), Box<dyn std::error::Error>> {
     use http::{Method, StatusCode};
-    use http_inspector_analysis::filter::FilterQuery;
-    use http_inspector_exchange::{ExchangeBuilder, ResponseFixture};
+    use http_inspector_app::analysis::filter::FilterQuery;
+    use http_inspector_app::exchange::{ExchangeBuilder, ResponseFixture};
 
     let record = ExchangeBuilder::http(Method::GET, "http://fixture.test/")?
         .respond(ResponseFixture::new(StatusCode::NOT_FOUND))?;
@@ -20,7 +20,7 @@ use super::keyboard::move_selection;
 use super::*;
 use crate::ui::requests::outcome_view::status_rank;
 use eframe::egui::Key;
-use http_inspector_exchange::Outcome;
+use http_inspector_app::exchange::Outcome;
 use std::time::Duration;
 
 #[test]
@@ -42,7 +42,7 @@ fn moves_within_the_visible_row_order() {
 #[test]
 fn keyboard_selection_uses_sorted_filtered_records() -> Result<(), Box<dyn std::error::Error>> {
     use http::Method;
-    use http_inspector_exchange::ExchangeBuilder;
+    use http_inspector_app::exchange::ExchangeBuilder;
 
     let mut records = Vec::new();
     for path in ["visible-z", "hidden", "visible-a", "visible-m"] {
@@ -192,7 +192,7 @@ fn column_widths_adapt_between_narrow_and_wide_viewports() {
 #[test]
 fn waterfall_sort_orders_by_start_time_and_arrival_id() -> Result<(), Box<dyn std::error::Error>> {
     use http::{Method, StatusCode};
-    use http_inspector_exchange::{ExchangeBuilder, ResponseFixture};
+    use http_inspector_app::exchange::{ExchangeBuilder, ResponseFixture};
 
     let first = ExchangeBuilder::http(Method::GET, "http://fixture.test/first")?
         .respond(ResponseFixture::new(StatusCode::OK))?;
@@ -322,7 +322,7 @@ fn has_text(shapes: &[egui::epaint::ClippedShape], needle: &str) -> bool {
 fn waterfall_cell_hover_shows_timing_breakdown_and_click_selects_row()
 -> Result<(), Box<dyn std::error::Error>> {
     use http::{Method, StatusCode};
-    use http_inspector_exchange::{ExchangeBuilder, ResponseFixture};
+    use http_inspector_app::exchange::{ExchangeBuilder, ResponseFixture};
 
     let record = ExchangeBuilder::http(Method::GET, "http://fixture.test/waterfall")?
         .connect_time(Duration::from_millis(12))
@@ -396,7 +396,7 @@ fn waterfall_cell_hover_shows_timing_breakdown_and_click_selects_row()
 fn waterfall_header_keeps_scale_when_sorted_at_default_width()
 -> Result<(), Box<dyn std::error::Error>> {
     use http::{Method, StatusCode};
-    use http_inspector_exchange::{ExchangeBuilder, ResponseFixture};
+    use http_inspector_app::exchange::{ExchangeBuilder, ResponseFixture};
 
     let record = ExchangeBuilder::http(Method::GET, "http://fixture.test/sorted-scale")?
         .connect_time(Duration::from_millis(120))

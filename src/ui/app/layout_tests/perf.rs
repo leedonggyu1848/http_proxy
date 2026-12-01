@@ -3,23 +3,24 @@
 use super::support::{render_settled, run_app_frame, test_app};
 use crate::ui::app::{InspectorApp, Layout, MAX_RECORDS, MainView};
 use eframe::egui;
-use http_inspector_analysis::pipeline::AnalysisPipeline;
-use http_inspector_analysis::url_map::UrlMap;
-use http_inspector_exchange::Exchange;
+use http_inspector_app::analysis::pipeline::AnalysisPipeline;
+use http_inspector_app::analysis::url_map::UrlMap;
+use http_inspector_app::exchange::Exchange;
 use std::time::Duration;
 
 fn bulk_fixture(
     count: usize,
-) -> Result<(Vec<Exchange>, http_inspector_analysis::url::OriginKey), Box<dyn std::error::Error>> {
+) -> Result<(Vec<Exchange>, http_inspector_app::analysis::url::OriginKey), Box<dyn std::error::Error>>
+{
     use http_inspector_app::test_support::{FIXTURE_HOST, FIXTURE_PORT, bulk_exchanges};
     let origin =
-        http_inspector_analysis::url::OriginKey::new("http", FIXTURE_HOST, Some(FIXTURE_PORT));
+        http_inspector_app::analysis::url::OriginKey::new("http", FIXTURE_HOST, Some(FIXTURE_PORT));
     Ok((bulk_exchanges(count)?, origin))
 }
 
 fn seed_scale_workload(map: &mut UrlMap, count: usize) -> Duration {
-    use http_inspector_analysis::url::{parse_origin_header, parse_url};
-    use http_inspector_analysis::url_map::{ObservedInput, StatusBucket};
+    use http_inspector_app::analysis::url::{parse_origin_header, parse_url};
+    use http_inspector_app::analysis::url_map::{ObservedInput, StatusBucket};
     use std::time::{Instant, SystemTime};
 
     let hosts = [
@@ -107,7 +108,7 @@ fn measure_map_ui_frame_time_at_scale() -> Result<(), Box<dyn std::error::Error>
     let node_count = app.session.analysis().url_map().node_count();
     let retained_count = app.session.records().len();
 
-    let selected_key = http_inspector_analysis::url_map::ViewNodeKey {
+    let selected_key = http_inspector_app::analysis::url_map::ViewNodeKey {
         origin: local_origin,
         path: Vec::new(),
     };
@@ -124,9 +125,9 @@ fn measure_map_ui_frame_time_at_scale() -> Result<(), Box<dyn std::error::Error>
 
     app.handle_map_action(
         &app.context.clone(),
-        super::MapAction::ShowInRequests(http_inspector_analysis::url_map::RequestScope::subtree(
-            selected_key,
-        )),
+        super::MapAction::ShowInRequests(
+            http_inspector_app::analysis::url_map::RequestScope::subtree(selected_key),
+        ),
     );
     let req_cold = measure_frames(&mut app, &mut time, 1);
     let req_frames = measure_frames(&mut app, &mut time, 60);
@@ -161,8 +162,8 @@ fn measure_map_ui_frame_time_at_scale() -> Result<(), Box<dyn std::error::Error>
 fn measure_structured_filter_at_scale() -> Result<(), Box<dyn std::error::Error>> {
     use http::header::{CONTENT_TYPE, HeaderValue};
     use http::{Method, StatusCode};
-    use http_inspector_analysis::search::{MatchOptions, SearchScope};
-    use http_inspector_exchange::{ExchangeBuilder, ResponseFixture};
+    use http_inspector_app::analysis::search::{MatchOptions, SearchScope};
+    use http_inspector_app::exchange::{ExchangeBuilder, ResponseFixture};
     use std::hint::black_box;
     use std::time::Instant;
 

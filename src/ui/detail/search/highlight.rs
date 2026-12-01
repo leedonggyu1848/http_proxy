@@ -4,7 +4,7 @@ use std::ops::Range;
 
 use eframe::egui::text::{ByteIndex, LayoutJob, LayoutSection, TextFormat};
 use eframe::egui::{Color32, FontId, Stroke};
-use http_inspector_analysis::search::TextTerms;
+use http_inspector_app::analysis::search::TextTerms;
 
 use crate::ui::style::theme::MatchColors;
 use crate::ui::style::tokens::StrokeWidth;
@@ -90,7 +90,7 @@ mod tests {
         fonts,
         theme::{Palette, Theme},
     };
-    use http_inspector_analysis::search::{MatchOptions, Matcher};
+    use http_inspector_app::analysis::search::{MatchOptions, Matcher};
 
     fn sections(job: &LayoutJob) -> Vec<(&str, bool)> {
         job.sections

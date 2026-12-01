@@ -42,7 +42,7 @@ fn adding_letters_narrows_but_removing_them_does_not() -> Result<(), Box<dyn std
 #[test]
 fn adds_cell_filters_before_an_unclosed_term() -> Result<(), Box<dyn std::error::Error>> {
     use http::{Method, StatusCode};
-    use http_inspector_exchange::{ExchangeBuilder, ResponseFixture};
+    use http_inspector_app::exchange::{ExchangeBuilder, ResponseFixture};
 
     let captured = |status| {
         ExchangeBuilder::http(Method::POST, "http://localhost:8080/api")?
@@ -112,7 +112,7 @@ fn coverage_lists_only_what_was_not_fully_searched() {
 fn a_locked_request_preview_is_rechecked_while_the_response_streams()
 -> Result<(), Box<dyn std::error::Error>> {
     use http::{Method, StatusCode};
-    use http_inspector_exchange::{BodyLifecycle, ExchangeBuilder, ResponseFixture};
+    use http_inspector_app::exchange::{BodyLifecycle, ExchangeBuilder, ResponseFixture};
 
     let record = ExchangeBuilder::http(Method::POST, "http://api.example.test/")?
         .request_body("search needle", BodyLifecycle::Complete)
@@ -193,8 +193,8 @@ fn coverage_tooltip_is_single_sentence_in_both_languages() {
 fn list_filter_matches_the_shared_request_query() -> Result<(), Box<dyn std::error::Error>> {
     use http::header::CONTENT_TYPE;
     use http::{HeaderValue, Method, StatusCode};
-    use http_inspector_analysis::filter::RequestQuery;
-    use http_inspector_exchange::{BodyLifecycle, ExchangeBuilder, ResponseFixture};
+    use http_inspector_app::analysis::filter::RequestQuery;
+    use http_inspector_app::exchange::{BodyLifecycle, ExchangeBuilder, ResponseFixture};
 
     let json = HeaderValue::from_static("application/json");
     let fixtures = [
@@ -208,8 +208,10 @@ fn list_filter_matches_the_shared_request_query() -> Result<(), Box<dyn std::err
             .respond(ResponseFixture::new(StatusCode::CREATED).header(CONTENT_TYPE, json))?,
         ExchangeBuilder::http(Method::DELETE, "http://cdn.example.test/img/logo.png")?
             .respond(ResponseFixture::new(StatusCode::NOT_FOUND))?,
-        ExchangeBuilder::http(Method::GET, "http://cdn.example.test/down")?
-            .fail(http_inspector_exchange::FailureStage::Connect, "refused")?,
+        ExchangeBuilder::http(Method::GET, "http://cdn.example.test/down")?.fail(
+            http_inspector_app::exchange::FailureStage::Connect,
+            "refused",
+        )?,
         ExchangeBuilder::connect("secure.example.test:443").inspection_established()?,
     ];
     let mut records = RecordList::new(fixtures.len());

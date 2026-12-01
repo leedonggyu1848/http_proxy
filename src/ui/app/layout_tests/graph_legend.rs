@@ -9,8 +9,8 @@ use crate::ui::app::{
     InspectorApp, Layout, MainView, StrokeWidth, can_dock_graph_legend, graph_legend_width,
 };
 use eframe::egui;
-use http_inspector_analysis::pipeline::AnalysisPipeline;
-use http_inspector_analysis::url_map::UrlMap;
+use http_inspector_app::analysis::pipeline::AnalysisPipeline;
+use http_inspector_app::analysis::url_map::UrlMap;
 use std::time::Duration;
 
 /// Finds the clip rectangle of the first painted text equal to `needle`.
@@ -311,8 +311,8 @@ fn graph_legend_hidden_in_tree_and_toggles_docked_panel() -> Result<(), Box<dyn 
 #[test]
 fn graph_legend_resize_and_toggle_preserve_graph_state() -> Result<(), Box<dyn std::error::Error>> {
     use crate::ui::map::EdgeVisibility;
-    use http_inspector_analysis::url::OriginKey;
-    use http_inspector_analysis::url_map::ViewNodeKey;
+    use http_inspector_app::analysis::url::OriginKey;
+    use http_inspector_app::analysis::url_map::ViewNodeKey;
 
     let mut app = seeded_graph_app()?;
     let selected = ViewNodeKey {

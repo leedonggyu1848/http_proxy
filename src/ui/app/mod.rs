@@ -18,7 +18,7 @@ use crate::ui::style::tokens::{Layout, Radius, Space, StrokeWidth};
 use crate::ui::terminal::TerminalPanel;
 
 use eframe::egui;
-use http_inspector_exchange::Exchange;
+use http_inspector_app::exchange::Exchange;
 
 pub(super) use http_inspector_app::session::MAX_RECORDS;
 pub fn main() -> eframe::Result {
@@ -30,7 +30,7 @@ pub fn main() -> eframe::Result {
         ..eframe::NativeOptions::default()
     };
     eframe::run_native(
-        http_inspector_exchange::APP_NAME,
+        http_inspector_app::exchange::APP_NAME,
         options,
         Box::new(|context| {
             fonts::configure_fonts(&context.egui_ctx);

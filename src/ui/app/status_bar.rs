@@ -7,8 +7,8 @@
 //! [`crate::ui::workbench::status`]).
 
 use eframe::egui;
-use http_inspector_analysis::filter::{self as analysis_filter, RecordFilter};
-use http_inspector_exchange::ByteSize;
+use http_inspector_app::analysis::filter::{self as analysis_filter, RecordFilter};
+use http_inspector_app::exchange::ByteSize;
 
 use super::state::MainView;
 use super::{AppAction, InspectorApp, MAX_RECORDS};
