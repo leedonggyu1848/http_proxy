@@ -61,3 +61,20 @@ fn an_occupied_port_reports_a_start_notice_and_stays_stopped() -> Result<(), Box
     ));
     Ok(())
 }
+
+#[test]
+fn replay_needs_a_running_proxy() -> Result<(), Box<dyn Error>> {
+    use http_inspector_exchange::{BodyLifecycle, ExchangeBuilder};
+
+    let exchange = ExchangeBuilder::http(http::Method::GET, "http://example.test/p")?
+        .request_body(Vec::new(), BodyLifecycle::Complete)
+        .in_flight()?;
+    let draft = ReplayDraft::new(exchange)?;
+    let mut capture = Capture::detached();
+    assert!(capture.replay(&draft).is_none());
+
+    capture.start(None, || {});
+    assert!(capture.replay(&draft).is_some());
+    let _dropped = capture.stop();
+    Ok(())
+}

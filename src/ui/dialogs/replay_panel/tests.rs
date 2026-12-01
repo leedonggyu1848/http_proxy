@@ -62,7 +62,7 @@ fn opening_a_table_does_not_change_the_text() {
 #[test]
 fn editing_query_rows_preserves_fragments_for_request_validation()
 -> Result<(), Box<dyn std::error::Error>> {
-    use http_inspector_core::replay::ReplayUrlError;
+    use http_inspector_app::replay::ReplayUrlError;
     use http_inspector_exchange::{BodyLifecycle, ExchangeBuilder};
 
     let exchange = ExchangeBuilder::http(http::Method::GET, "http://example.test/p")?

@@ -4,10 +4,9 @@ use eframe::egui;
 use http_inspector_analysis::filter::{RecordFilter, RecordList};
 use http_inspector_analysis::pipeline::AnalysisPipeline;
 use http_inspector_analysis::url_map::RequestScope;
+use http_inspector_app::replay::ReplayError;
 use http_inspector_content::format::ViewMode;
-use http_inspector_core::interception::ProxyHandle;
 use http_inspector_core::recording::PreviewBodies;
-use http_inspector_core::replay::ReplayError;
 use http_inspector_exchange::ProcessIdentity;
 use http_inspector_exchange::{BodySource, Exchange, RecordId};
 
@@ -216,11 +215,11 @@ impl DetailState {
         panel.show(context, proxy_running, latest, lang)
     }
 
-    pub(super) fn apply_replay(&mut self, action: ReplayAction, proxy: Option<&ProxyHandle>) {
+    pub(super) fn apply_replay(&mut self, action: ReplayAction, capture: &Capture) {
         if matches!(action, ReplayAction::Close) {
             self.replay = None;
         } else if let Some(panel) = self.replay.as_mut() {
-            panel.apply(action, proxy);
+            panel.apply(action, capture);
         }
     }
 }

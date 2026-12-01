@@ -156,9 +156,7 @@ impl InspectorApp {
                 }
             }
             AppAction::Har(action) => self.apply_har_action(context, action),
-            AppAction::Replay(action) => self
-                .detail
-                .apply_replay(action, self.session.capture().proxy_handle()),
+            AppAction::Replay(action) => self.detail.apply_replay(action, self.session.capture()),
             AppAction::ConfirmBodySave(choice) => {
                 self.session.body_saving.apply_confirmation(choice);
             }

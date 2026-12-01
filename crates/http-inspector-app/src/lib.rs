@@ -14,6 +14,7 @@ pub use http_inspector_exchange as exchange;
 pub use http_inspector_interop as interop;
 
 pub mod capture;
+pub mod replay;
 pub mod search;
 pub mod session;
 pub mod settings;
