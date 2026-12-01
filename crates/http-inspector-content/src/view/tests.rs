@@ -248,26 +248,72 @@ fn decode_body_limited_and_for_view_preserve_default_preview_and_warn_only_when_
             "Showing the first 4 KiB; the body is larger"
         )]
     );
+    Ok(())
+}
 
-    // Compressed body whose decoded output exceeds limit with `Whole` coverage:
-    // caller could not predict size before decoding, yet gets `cut == true` and DisplayLimit Warning.
+#[test]
+fn decode_body_for_view_warns_when_compressed_body_exceeds_limit() -> TestResult {
+    let small_limit = 4 * 1024;
+    // Compressed input is smaller than `small_limit`, but decoded output exceeds it.
     let compressed_large = gzip(&vec![b'a'; 256 * 1024])?;
     assert!(compressed_large.len() < small_limit);
-    let cut_gzip = decode_body_for_view(&ViewBodyInput {
-        bytes: &compressed_large,
-        encodings: &["gzip"],
+    for coverage in [
+        BodyCoverage::Whole,
+        BodyCoverage::DisplayLimit { limit: small_limit },
+    ] {
+        let cut_gzip = decode_body_for_view(&ViewBodyInput {
+            bytes: &compressed_large,
+            encodings: &["gzip"],
+            media_type: None,
+            coverage,
+            limit: small_limit,
+        })?;
+        assert!(cut_gzip.cut);
+        assert_eq!(cut_gzip.text.len(), small_limit);
+        assert_eq!(
+            cut_gzip.notices,
+            vec![
+                Notice::info("Content-Encoding: gzip · first 4 KiB of decoded bytes"),
+                Notice::warning("Showing the first 4 KiB; the body is larger"),
+            ]
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn display_limit_coverage_honors_upstream_truncation_only_at_or_above_limit() -> TestResult {
+    let limit = 4 * 1024;
+    let exact = "a".repeat(limit);
+    let below = "a".repeat(limit - 1);
+
+    // Upstream store cut at `limit` (bytes.len() == limit): preserves `cut == true` and warning.
+    let at_limit = decode_body_for_view(&ViewBodyInput {
+        bytes: exact.as_bytes(),
+        encodings: &[],
         media_type: None,
-        coverage: BodyCoverage::Whole,
-        limit: small_limit,
+        coverage: BodyCoverage::DisplayLimit { limit },
+        limit,
     })?;
-    assert!(cut_gzip.cut);
-    assert_eq!(cut_gzip.text.len(), small_limit);
+    assert!(at_limit.cut);
+    assert_eq!(at_limit.text.len(), limit);
     assert_eq!(
-        cut_gzip.notices,
-        vec![
-            Notice::info("Content-Encoding: gzip · first 4 KiB of decoded bytes"),
-            Notice::warning("Showing the first 4 KiB; the body is larger"),
-        ]
+        at_limit.notices,
+        vec![Notice::warning(
+            "Showing the first 4 KiB; the body is larger"
+        )]
     );
+
+    // One byte under `limit` (bytes.len() == limit - 1): not cut, no false warning.
+    let under_limit = decode_body_for_view(&ViewBodyInput {
+        bytes: below.as_bytes(),
+        encodings: &[],
+        media_type: None,
+        coverage: BodyCoverage::DisplayLimit { limit },
+        limit,
+    })?;
+    assert!(!under_limit.cut);
+    assert_eq!(under_limit.text.len(), limit - 1);
+    assert_eq!(under_limit.notices, []);
     Ok(())
 }

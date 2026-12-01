@@ -241,8 +241,10 @@ pub fn decode_body_limited(input: &BodyInput<'_>, limit: usize) -> Result<Decode
 /// Removes `Content-Encoding` up to `input.limit` decoded bytes and settles the format.
 ///
 /// Reports non-limit `input.coverage` notices and attaches a
-/// [`BodyCoverage::DisplayLimit`] warning notice only when decoding actually
-/// cuts the output at `input.limit` (`DecodedBody::cut == true`).
+/// [`BodyCoverage::DisplayLimit`] warning notice when decoding cuts the output
+/// at `input.limit`, or when `input.coverage` is
+/// [`BodyCoverage::DisplayLimit`] and `input.bytes` reaches that upstream
+/// limit (`DecodedBody::cut == true`).
 pub fn decode_body_for_view(input: &ViewBodyInput<'_>) -> Result<DecodedBody, String> {
     decode_body_inner(
         input.bytes,
@@ -262,16 +264,33 @@ fn decode_body_inner(
     limit: usize,
     preview_mode: bool,
 ) -> Result<DecodedBody, String> {
-    let (text, decoding, cut) =
+    let (text, decoding, decode_cut) =
         match decode::decode_limited(bytes, encodings, coverage.is_whole(), limit) {
             BodyText::Ready { text, notice, cut } => (text, notice, cut),
             BodyText::Unavailable(message) => return Err(message),
         };
+    // Upstream (e.g. BodyStore::read_for_view) may already have cut the bytes
+    // at `upstream_limit` and reported `BodyCoverage::DisplayLimit`. Honor
+    // that only when the input actually reaches `upstream_limit` so an
+    // under-limit body cannot produce a false "the body is larger" warning.
+    let upstream_limit_cut = match coverage {
+        BodyCoverage::DisplayLimit {
+            limit: upstream_limit,
+        } if bytes.len() >= *upstream_limit => Some(*upstream_limit),
+        _ => None,
+    };
+    let display_limit = match (decode_cut, upstream_limit_cut) {
+        (true, Some(upstream)) => Some(limit.min(upstream)),
+        (true, None) => Some(limit),
+        (false, Some(upstream)) => Some(upstream),
+        (false, None) => None,
+    };
+    let cut = display_limit.is_some();
     let format = detect::settle(media_type, text.as_bytes());
     let mut notices = Vec::new();
     // In non-preview mode, a cut unencoded body is reported via the
     // DisplayLimit warning below instead of a duplicate Info notice.
-    let keep_decoding_notice = preview_mode || !cut || !encodings.is_empty();
+    let keep_decoding_notice = preview_mode || !decode_cut || !encodings.is_empty();
     if keep_decoding_notice && let Some(info) = decoding {
         notices.push(Notice::info(info));
     }
@@ -285,7 +304,12 @@ fn decode_body_inner(
         {
             notices.push(notice);
         }
-        if cut && let Some(notice) = (BodyCoverage::DisplayLimit { limit }).notice() {
+        if let Some(effective_limit) = display_limit
+            && let Some(notice) = (BodyCoverage::DisplayLimit {
+                limit: effective_limit,
+            })
+            .notice()
+        {
             notices.push(notice);
         }
     }
