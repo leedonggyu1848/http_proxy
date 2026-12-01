@@ -53,10 +53,8 @@ fn a_running_save_blocks_a_new_request() -> io::Result<()> {
         merge: crate::ui::dialogs::range_merge::MergeControls::default(),
     };
     assert!(saving.is_busy());
-    let runtime = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()?;
-    let exchange = runtime.block_on(sample_exchange())?;
+    let exchange =
+        http_inspector_app::test_support::rejected_exchange().map_err(io::Error::other)?;
     saving.request(
         &exchange,
         BodySide::Request,
@@ -71,27 +69,6 @@ fn a_running_save_blocks_a_new_request() -> io::Result<()> {
         )))
     );
     Ok(())
-}
-
-/// Captures one rejected request through a real proxy.
-async fn sample_exchange() -> io::Result<Exchange> {
-    use tokio::io::{AsyncReadExt, AsyncWriteExt};
-    let mut proxy = http_inspector_core::interception::ProxyHandle::start(
-        http_inspector_core::interception::ProxyConfig::loopback(0),
-    )
-    .map_err(io::Error::other)?;
-    let mut client = tokio::net::TcpStream::connect(proxy.local_addr()).await?;
-    client
-        .write_all(b"GET ftp://example.invalid/ HTTP/1.1\r\nHost: example.invalid\r\nConnection: close\r\n\r\n")
-        .await?;
-    let mut response = Vec::new();
-    client.read_to_end(&mut response).await?;
-    let exchange = proxy
-        .receive()
-        .await
-        .ok_or_else(|| io::Error::other("no capture"))?;
-    proxy.stop().map_err(io::Error::other)?;
-    Ok(exchange)
 }
 
 fn collect_text_shapes(shapes: &[egui::Shape], out: &mut Vec<(String, bool)>) {

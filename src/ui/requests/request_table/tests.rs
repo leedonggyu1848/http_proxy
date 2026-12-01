@@ -39,32 +39,17 @@ fn moves_within_the_visible_row_order() {
     assert_eq!(move_selection(Key::PageDown, Some(6), 8, 3), Some(7));
 }
 
-#[tokio::test]
-async fn keyboard_selection_uses_sorted_filtered_records() -> Result<(), Box<dyn std::error::Error>>
-{
-    use tokio::io::AsyncWriteExt;
-    use tokio::net::{TcpListener, TcpStream};
+#[test]
+fn keyboard_selection_uses_sorted_filtered_records() -> Result<(), Box<dyn std::error::Error>> {
+    use http::Method;
+    use http_inspector_exchange::ExchangeBuilder;
 
-    let upstream = TcpListener::bind("127.0.0.1:0").await?;
-    let upstream_addr = upstream.local_addr()?;
-    let mut proxy = http_inspector_core::interception::ProxyHandle::start(
-        http_inspector_core::interception::ProxyConfig::loopback(0),
-    )?;
     let mut records = Vec::new();
     for path in ["visible-z", "hidden", "visible-a", "visible-m"] {
-        let mut client = TcpStream::connect(proxy.local_addr()).await?;
-        client
-            .write_all(
-                format!(
-                    "GET http://{upstream_addr}/{path} HTTP/1.1\r\nHost: {upstream_addr}\r\n\r\n"
-                )
-                .as_bytes(),
-            )
-            .await?;
-        let record = tokio::time::timeout(Duration::from_secs(5), proxy.receive())
-            .await?
-            .ok_or("capture channel closed")?;
-        records.push(record);
+        records.push(
+            ExchangeBuilder::http(Method::GET, format!("http://fixture.test/{path}"))?
+                .in_flight()?,
+        );
     }
 
     let id_for = |path: &str| {
@@ -121,7 +106,6 @@ async fn keyboard_selection_uses_sorted_filtered_records() -> Result<(), Box<dyn
         assert!(!table.follow_newest);
         assert_accessible_requests(&output)?;
     }
-    proxy.stop()?;
     Ok(())
 }
 

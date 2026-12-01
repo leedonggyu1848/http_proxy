@@ -1,19 +1,16 @@
 //! Detail panel tests: inspector rows and the audio player.
 
 use super::support::{
-    DrawnText, capture_sample_exchanges, render_frame, render_settled, test_app, text_left,
-    text_top,
+    DrawnText, render_frame, render_settled, sample_exchanges, test_app, text_left, text_top,
 };
 use crate::ui::app::{InspectorApp, Layout};
 use crate::ui::detail::detail_tabs::DetailTab;
 use eframe::egui;
 use std::time::Duration;
-use tokio::time::timeout;
 
-#[tokio::test]
-async fn inspector_rows_follow_the_tree_grid_in_every_tab() -> Result<(), Box<dyn std::error::Error>>
-{
-    let exchanges = timeout(Duration::from_secs(5), capture_sample_exchanges()).await??;
+#[test]
+fn inspector_rows_follow_the_tree_grid_in_every_tab() -> Result<(), Box<dyn std::error::Error>> {
+    let exchanges = sample_exchanges()?;
     let mut app = test_app(egui::Context::default());
     for exchange in exchanges {
         app.requests.selected = Some(exchange.id());

@@ -2,8 +2,8 @@
 //! minimums and painted text never overlaps.
 
 use super::support::{
-    assert_no_text_overlap, capture_sample_exchanges, collect_text_shapes, render_frame,
-    render_settled, test_app, text_left,
+    assert_no_text_overlap, collect_text_shapes, render_frame, render_settled, sample_exchanges,
+    test_app, text_left,
 };
 use crate::ui::app::{InspectorApp, Layout, MainView, fonts, main_height, split_detail_width};
 use crate::ui::detail::detail_tabs::DetailTab;
@@ -11,7 +11,6 @@ use crate::ui::dialogs::{har_dialog, replay_panel};
 use eframe::egui;
 use http_inspector_content::format as body_format;
 use std::time::Duration;
-use tokio::time::timeout;
 
 #[test]
 fn eviction_events_clear_only_the_evicted_selection() -> Result<(), Box<dyn std::error::Error>> {
@@ -156,10 +155,9 @@ fn split_detail_width_clamps_narrow_and_restores_wide() {
     assert!(wide_total.mul_add(-0.55, custom_wide).abs() < 1.0);
 }
 
-#[tokio::test]
-async fn narrow_and_resized_windows_do_not_overlap_text() -> Result<(), Box<dyn std::error::Error>>
-{
-    let exchanges = timeout(Duration::from_secs(5), capture_sample_exchanges()).await??;
+#[test]
+fn narrow_and_resized_windows_do_not_overlap_text() -> Result<(), Box<dyn std::error::Error>> {
+    let exchanges = sample_exchanges()?;
     let ctx = egui::Context::default();
     let mut app = test_app(ctx);
     for exchange in exchanges {
@@ -270,10 +268,10 @@ fn drag_pointer(
     (drag_delay, release_delay)
 }
 
-#[tokio::test]
-async fn split_divider_drag_repaints_and_restores_across_resize()
--> Result<(), Box<dyn std::error::Error>> {
-    let exchanges = timeout(Duration::from_secs(5), capture_sample_exchanges()).await??;
+#[test]
+fn split_divider_drag_repaints_and_restores_across_resize() -> Result<(), Box<dyn std::error::Error>>
+{
+    let exchanges = sample_exchanges()?;
     let mut app = test_app(egui::Context::default());
     for exchange in exchanges {
         app.requests.selected = Some(exchange.id());
@@ -339,10 +337,9 @@ async fn split_divider_drag_repaints_and_restores_across_resize()
     Ok(())
 }
 
-#[tokio::test]
-async fn dialogs_fit_minimum_window_without_text_overlap() -> Result<(), Box<dyn std::error::Error>>
-{
-    let exchanges = timeout(Duration::from_secs(5), capture_sample_exchanges()).await??;
+#[test]
+fn dialogs_fit_minimum_window_without_text_overlap() -> Result<(), Box<dyn std::error::Error>> {
+    let exchanges = sample_exchanges()?;
     let sample = exchanges.last().cloned().ok_or("missing sample exchange")?;
     let viewport = egui::Rect::from_min_size(
         egui::Pos2::ZERO,

@@ -2,8 +2,8 @@
 //! never reach the screen.
 
 use super::support::{
-    DrawnText, assert_no_text_overlap, capture_sample_exchanges, press_key, render_settled,
-    run_app_frame, test_app, text_top,
+    DrawnText, assert_no_text_overlap, press_key, render_settled, run_app_frame, sample_exchanges,
+    test_app, text_top,
 };
 use crate::ui::app::{InspectorApp, Layout, MainView};
 use eframe::egui;
@@ -145,7 +145,7 @@ fn endpoint_filter_marks_unanalyzed_evictions_as_estimates()
 #[tokio::test]
 async fn map_detail_shows_endpoint_structure_without_values()
 -> Result<(), Box<dyn std::error::Error>> {
-    let exchanges = timeout(Duration::from_secs(5), capture_sample_exchanges()).await??;
+    let exchanges = sample_exchanges()?;
     let context = egui::Context::default();
     let mut app = test_app(context.clone());
     let wake_context = context.clone();
@@ -214,10 +214,10 @@ async fn map_detail_shows_endpoint_structure_without_values()
     Ok(())
 }
 
-#[tokio::test]
-async fn map_views_avoid_overlap_never_leak_query_values_and_filter_requests()
+#[test]
+fn map_views_avoid_overlap_never_leak_query_values_and_filter_requests()
 -> Result<(), Box<dyn std::error::Error>> {
-    let exchanges = timeout(Duration::from_secs(5), capture_sample_exchanges()).await??;
+    let exchanges = sample_exchanges()?;
     let mut app = test_app(egui::Context::default());
     load_synthetic_map(&mut app, exchanges)?;
 
@@ -303,9 +303,9 @@ async fn map_views_avoid_overlap_never_leak_query_values_and_filter_requests()
     Ok(())
 }
 
-#[tokio::test]
-async fn map_panes_have_headers_and_tree_rows() -> Result<(), Box<dyn std::error::Error>> {
-    let exchanges = timeout(Duration::from_secs(5), capture_sample_exchanges()).await??;
+#[test]
+fn map_panes_have_headers_and_tree_rows() -> Result<(), Box<dyn std::error::Error>> {
+    let exchanges = sample_exchanges()?;
     let mut app = test_app(egui::Context::default());
     load_synthetic_map(&mut app, exchanges)?;
     app.layout.main_view = MainView::Map;

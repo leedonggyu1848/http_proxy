@@ -18,6 +18,8 @@ pub mod search;
 pub mod session;
 pub mod settings;
 pub mod task;
+#[cfg(feature = "test-support")]
+pub mod test_support;
 pub mod trust;
 
 /// Wakes the UI when background work has something to show.

@@ -2,23 +2,22 @@
 //! tab lists, and the docked terminal.
 
 use super::support::{
-    assert_no_text_overlap, capture_sample_exchanges, render_frame, render_settled, run_app_frame,
+    assert_no_text_overlap, render_frame, render_settled, run_app_frame, sample_exchanges,
     test_app, text_center_y,
 };
 use crate::ui::app::{Layout, MainView, StrokeWidth};
 use crate::ui::detail::detail_tabs::DetailTab;
 use eframe::egui;
 use std::time::Duration;
-use tokio::time::timeout;
 
-#[tokio::test]
-async fn korean_layout_has_no_text_overlap_in_default_and_narrow_windows()
+#[test]
+fn korean_layout_has_no_text_overlap_in_default_and_narrow_windows()
 -> Result<(), Box<dyn std::error::Error>> {
     use crate::ui::i18n::{Language, LanguageSettings};
 
     let mut app = test_app(egui::Context::default());
     app.layout.language = LanguageSettings::fixed(Language::Korean);
-    for record in capture_sample_exchanges().await? {
+    for record in sample_exchanges()? {
         let _events = app.session.service.push_record(record);
     }
 
@@ -86,10 +85,10 @@ fn switching_language_updates_ui_immediately_without_restart() {
     assert!(!restored_drawn.iter().any(|item| item.text == "요청"));
 }
 
-#[tokio::test]
-async fn shell_bands_keep_their_heights_and_positions_in_both_themes()
+#[test]
+fn shell_bands_keep_their_heights_and_positions_in_both_themes()
 -> Result<(), Box<dyn std::error::Error>> {
-    let exchanges = timeout(Duration::from_secs(5), capture_sample_exchanges()).await??;
+    let exchanges = sample_exchanges()?;
     let mut app = test_app(egui::Context::default());
     for exchange in exchanges {
         app.requests.selected = Some(exchange.id());

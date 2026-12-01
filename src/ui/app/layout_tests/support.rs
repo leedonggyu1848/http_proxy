@@ -1,16 +1,13 @@
 //! Shared fixtures for the layout tests: the test app, frame rendering,
-//! painted-text collection, and captured sample exchanges.
+//! and painted-text collection.
 
 use crate::ui::app::{
     DetailState, Dialogs, InspectorApp, LayoutState, MapState, RequestsState, SessionState, fonts,
 };
 use crate::ui::dialogs::body_saving::BodySaving;
 use eframe::egui;
-use http_inspector_core::interception::{ProxyConfig, ProxyHandle};
-use http_inspector_exchange::Exchange;
+pub(super) use http_inspector_app::test_support::{json_body_exchanges, sample_exchanges};
 use std::time::Duration;
-use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
-use tokio::net::{TcpListener, TcpStream};
 
 pub(super) fn test_app(context: egui::Context) -> InspectorApp {
     fonts::configure_fonts(&context);
@@ -133,64 +130,6 @@ pub(super) fn render_settled(app: &mut InspectorApp, size: [f32; 2]) -> Vec<Draw
         drawn = frame_drawn;
     }
     drawn
-}
-
-pub(super) async fn read_head(stream: &mut TcpStream) -> std::io::Result<()> {
-    let mut head = Vec::new();
-    let mut byte = [0; 1];
-    while !head.ends_with(b"\r\n\r\n") {
-        stream.read_exact(&mut byte).await?;
-        head.extend_from_slice(&byte);
-    }
-    Ok(())
-}
-
-pub(super) async fn capture_sample_exchanges() -> Result<Vec<Exchange>, Box<dyn std::error::Error>>
-{
-    let upstream = TcpListener::bind("127.0.0.1:0").await?;
-    let address = upstream.local_addr()?;
-    let mut proxy = ProxyHandle::start(ProxyConfig::loopback(0))?;
-    let mut captured = Vec::new();
-
-    let cases: [(&str, &str, &str); 3] = [
-        (
-            "OPTIONS",
-            "/api/v2/users",
-            "HTTP/1.1 204 No Content\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
-        ),
-        (
-            "POST",
-            "/api/v2/orders",
-            "HTTP/1.1 201 Created\r\nContent-Type: application/json\r\nContent-Length: 18\r\nConnection: close\r\n\r\n{\"created\":true}\r\n",
-        ),
-        (
-            "GET",
-            "/api/v2/users?page=7&filter=active&sort=created_at_desc&token=abcdef0123456789",
-            "HTTP/1.1 200 OK\r\nContent-Type: application/json; charset=utf-8\r\nX-Request-Id: req-20261123-abcdef0123456789-extra-long-value\r\nX-Custom-Very-Long-Response-Header-Name: value-spanning-more-than-narrow-detail-pane\r\nCache-Control: no-store, max-age=0\r\nContent-Length: 59\r\nConnection: close\r\n\r\n{\"users\":[{\"id\":1,\"name\":\"Alice\"},{\"id\":2,\"name\":\"Bob\"}]}\r\n",
-        ),
-    ];
-
-    for (method, path, response) in cases {
-        let mut client = TcpStream::connect(proxy.local_addr()).await?;
-        let request = format!(
-            "{method} http://{address}{path} HTTP/1.1\r\nHost: {address}\r\nX-Custom-Very-Long-Request-Header-Name: long-request-header-value-0123456789abcdef\r\nConnection: close\r\n\r\n"
-        );
-        client.write_all(request.as_bytes()).await?;
-        let (mut server, _) = upstream.accept().await?;
-        let record = proxy.receive().await.ok_or("missing captured exchange")?;
-        read_head(&mut server).await?;
-        server.write_all(response.as_bytes()).await?;
-        drop(server);
-        let mut sink = Vec::new();
-        client.read_to_end(&mut sink).await?;
-        while record.outcome().is_in_flight() {
-            tokio::time::sleep(Duration::from_millis(1)).await;
-        }
-        captured.push(record);
-    }
-
-    proxy.stop()?;
-    Ok(captured)
 }
 
 pub(super) fn text_left(drawn: &[DrawnText], label: &str) -> Result<f32, String> {
