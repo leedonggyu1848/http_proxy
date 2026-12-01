@@ -4,16 +4,16 @@
 use std::net::SocketAddr;
 use std::path::PathBuf;
 
-use http_inspector_core::hls::{
+use http_inspector_exchange::Exchange;
+use http_inspector_hls::{
     HlsDownloadConfig, HlsDownloadHandle, inspect_hls_session, start_hls_download,
 };
-use http_inspector_exchange::Exchange;
 
 use crate::Wake;
 use crate::storage::Storage;
 use crate::task::BackgroundTask;
 
-pub use http_inspector_core::hls::{
+pub use http_inspector_hls::{
     HlsBlockedReason, HlsDownloadError, HlsDownloadOutcome, HlsDownloadPhase, HlsDownloadProgress,
     HlsDownloadSummary, HlsInspectError, HlsSessionPlan, HlsVariantEntry, MediaDownloadPlan,
     SegmentPlan, SegmentStatus, UnsupportedHlsFeature, VariantMediaState, is_hls_playlist_record,

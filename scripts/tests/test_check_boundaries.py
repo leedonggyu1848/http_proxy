@@ -232,6 +232,34 @@ class StoreCrateManifestTests(TempRepo):
         self.assertIn("crates/http-inspector-store/src", cb.NO_WRITER_CRATE_SRCS)
 
 
+class HlsCrateManifestTests(TempRepo):
+    manifest = AppCrateManifestTests.manifest
+    violations = AppCrateManifestTests.violations
+
+    def test_hls_may_depend_on_store_and_trust(self):
+        self.manifest(
+            "http-inspector-hls",
+            deps='http-inspector-store = { path = "s" }\nhttp-inspector-trust = { path = "t" }\n',
+        )
+        self.manifest("http-inspector-store")
+        self.manifest("http-inspector-trust")
+        self.assertEqual(self.violations(), [])
+
+    def test_hls_rejects_core_and_ui_dependencies(self):
+        self.manifest(
+            "http-inspector-hls",
+            deps='http-inspector-core = { path = "c" }\negui = "0.37"\n',
+            dev_deps='http-inspector-core = { path = "c" }\neframe = "0.37"\n',
+        )
+        self.manifest("http-inspector-core")
+        messages = self.violations()
+        for name in ("http-inspector-core", "egui", "eframe"):
+            self.assertTrue(any(name in m for m in messages), name)
+
+    def test_hls_source_may_not_use_write_handles(self):
+        self.assertIn("crates/http-inspector-hls/src", cb.NO_WRITER_CRATE_SRCS)
+
+
 class TrustCrateManifestTests(TempRepo):
     manifest = AppCrateManifestTests.manifest
     violations = AppCrateManifestTests.violations

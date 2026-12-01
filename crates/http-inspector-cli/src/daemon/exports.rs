@@ -9,12 +9,12 @@ use std::sync::atomic::Ordering;
 use std::sync::mpsc;
 use std::time::{Duration, SystemTime};
 
-use http_inspector_core::hls::{
+use http_inspector_exchange::Exchange;
+use http_inspector_hls::{
     HlsBlockedReason, HlsDownloadConfig, HlsDownloadError, HlsDownloadHandle, HlsDownloadOutcome,
     HlsDownloadPhase, HlsDownloadProgress, HlsDownloadSummary, HlsSessionPlan, HlsVariantEntry,
     VariantMediaState, inspect_hls_session, start_hls_download,
 };
-use http_inspector_exchange::Exchange;
 use http_inspector_interop::har::{self, HarOptions};
 use serde_json::{Value, json};
 
@@ -95,7 +95,7 @@ fn plan(shared: &Shared, request: &HlsRequest) -> Result<HlsSessionPlan, CliErro
     let record = session.find(request.id)?.clone();
     let records: Vec<Exchange> = session.records().iter().cloned().collect();
     drop(session);
-    if !http_inspector_core::hls::is_hls_playlist_record(&record) {
+    if !http_inspector_hls::is_hls_playlist_record(&record) {
         return Err(
             hls_error("The record is not a captured 200 OK HLS playlist")
                 .with_hint("pick a `.m3u8` record from `http-proxy records list --filter m3u8`"),

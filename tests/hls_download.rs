@@ -8,12 +8,12 @@ use std::time::Duration;
 
 use flate2::Compression;
 use flate2::write::GzEncoder;
-use http_inspector_core::hls::{
+use http_inspector_core::interception::{ProxyConfig, ProxyHandle};
+use http_inspector_exchange::{Exchange, Outcome};
+use http_inspector_hls::{
     HlsBlockedReason, HlsDownloadConfig, HlsDownloadError, HlsDownloadOutcome, SegmentSource,
     UnsupportedHlsFeature, inspect_hls_session, is_hls_playlist_record, start_hls_download,
 };
-use http_inspector_core::interception::{ProxyConfig, ProxyHandle};
-use http_inspector_exchange::{Exchange, Outcome};
 use http_inspector_store::BodyStore;
 use tempfile::TempDir;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -414,7 +414,7 @@ fn build_merge_fixture() -> TestResult<MergeFixture> {
 }
 
 fn assert_safe_fetch_headers(
-    segments: &[http_inspector_core::hls::SegmentPlan],
+    segments: &[http_inspector_hls::SegmentPlan],
     expected_referer: &str,
 ) -> TestResult {
     for seg in segments {

@@ -28,6 +28,7 @@ HTTP Inspector에 처음 기여하는 개발자를 위한 가이드다. 로컬 H
 | [앱 바이너리](../../src/) | eframe 시작, 프록시와 분석기 연결, 화면 상태와 사용자 동작 |
 | [`http-inspector-app`](../../crates/http-inspector-app/) | 화면이 프레임마다 확인하는 앱 서비스: 프록시 시작·중지, 포트, 기록 수신·보존 한도, 분석 파이프라인 |
 | [`http-inspector-core`](../../crates/http-inspector-core/) | 프록시 런타임, 브라우저 연동, 재전송 |
+| [`http-inspector-hls`](../../crates/http-inspector-hls/) | HLS 재생목록 분석과 미디어 다운로드 |
 | [`http-inspector-trust`](../../crates/http-inspector-trust/) | CA 생성, 인증서 발급, OS 신뢰 저장소 등록 |
 | [`http-inspector-settings`](../../crates/http-inspector-settings/) | 설정 파일 위치, 프록시 포트, 본문 저장 한도, 언어와 테마 설정 |
 | [`http-inspector-store`](../../crates/http-inspector-store/) | 세션 로그와 본문 저장 |
