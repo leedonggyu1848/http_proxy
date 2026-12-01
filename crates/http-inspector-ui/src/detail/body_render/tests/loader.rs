@@ -389,3 +389,78 @@ fn decode_failed_shows_localized_unavailable_message() -> Result<(), Box<dyn Err
     ));
     Ok(())
 }
+
+#[test]
+fn huge_body_is_capped_at_render_limit_and_skips_pretty_for_large_json()
+-> Result<(), Box<dyn Error>> {
+    use crate::detail::body_cache::RENDER_BODY_LIMIT_BYTES;
+
+    let big_text = "huge line sample data 0123456789\n".repeat(40_000);
+    assert!(big_text.len() > RENDER_BODY_LIMIT_BYTES * 2);
+    let text_exchange = response_exchange(
+        "huge-text",
+        "text/plain",
+        Some("gzip"),
+        gzip(big_text.as_bytes())?,
+        BodyLifecycle::Complete,
+    )?;
+    let storage = Storage::unavailable();
+    let ctx = egui::Context::default();
+    ctx.enable_accesskit();
+    let mut cache = BodyViewCache::default();
+
+    settle(
+        &mut cache,
+        &ctx,
+        &text_exchange,
+        &storage,
+        ViewMode::Pretty,
+        Language::English,
+    )?;
+    match &cache.response.shown {
+        Some(Content::Ready { job, notices, .. }) => {
+            assert_eq!(job.text.len(), RENDER_BODY_LIMIT_BYTES);
+            assert_eq!(
+                notices,
+                &[Notice::warning(
+                    "Showing the first 512 KiB; the body is larger"
+                )]
+            );
+        }
+        _ => return Err("expected capped Ready content for huge text".into()),
+    }
+
+    let big_json = format!(
+        r#"{{"pad":"{}"}}"#,
+        "x".repeat(RENDER_BODY_LIMIT_BYTES + 4096)
+    );
+    let json_exchange = response_exchange(
+        "huge-json",
+        "application/json",
+        Some("gzip"),
+        gzip(big_json.as_bytes())?,
+        BodyLifecycle::Complete,
+    )?;
+    settle(
+        &mut cache,
+        &ctx,
+        &json_exchange,
+        &storage,
+        ViewMode::Pretty,
+        Language::English,
+    )?;
+    match &cache.response.shown {
+        Some(Content::Ready { job, notices, .. }) => {
+            assert_eq!(job.text.len(), RENDER_BODY_LIMIT_BYTES);
+            assert_eq!(
+                notices,
+                &[
+                    Notice::warning("Showing the first 512 KiB; the body is larger"),
+                    Notice::info("Showing raw text: body is larger than 256 KiB."),
+                ]
+            );
+        }
+        _ => return Err("expected capped Raw-fallback Ready content for huge JSON".into()),
+    }
+    Ok(())
+}

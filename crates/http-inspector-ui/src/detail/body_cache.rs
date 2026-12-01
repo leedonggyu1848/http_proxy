@@ -23,6 +23,21 @@ pub(super) use http_inspector_app::content::view::BodyCoverage;
 /// Cached parsed tree or the parse error that fell back to Pretty.
 pub(super) type CachedTree = Result<Arc<TreeModel>, Arc<FormatError>>;
 
+/// Pre-virtualization render cap for the non-virtualized `TextEdit` body view.
+///
+/// Until line virtualization lands, `TextEdit::multiline` builds one full
+/// galley and one AccessKit node per row; capping text-view reads at 512 KiB
+/// keeps frame time under ~15 ms (even with AT-SPI enabled) and prevents
+/// multi-megabyte bodies from stalling or exhausting memory.
+pub(super) const RENDER_BODY_LIMIT_BYTES: usize = 512 * 1024;
+
+/// Maximum decoded text size formatted as Pretty or parsed into a Tree.
+///
+/// Above 256 KiB, Pretty/Tree formatting is skipped and the body is shown as
+/// Raw text so minified JSON/JS/CSS payloads do not expand into hundreds of
+/// thousands of highlighted layout sections before line virtualization lands.
+pub(super) const FORMAT_BODY_LIMIT_BYTES: usize = 256 * 1024;
+
 /// Maps a storage [`ViewCoverage`] into the content crate's [`BodyCoverage`].
 #[must_use]
 pub(super) fn coverage_from_view(coverage: ViewCoverage, limit: usize) -> BodyCoverage {
@@ -61,6 +76,17 @@ pub(super) fn prepare_view(
     };
     for notice in &mut decoded.notices {
         notice.text = domain::localize_content_notice(lang, &notice.text);
+    }
+    if decoded.text.len() > FORMAT_BODY_LIMIT_BYTES && mode != ViewMode::Raw {
+        if mode == ViewMode::Tree || decoded.format != BodyFormat::Text {
+            decoded
+                .notices
+                .push(Notice::info(crate::i18n::detail::raw_fallback_too_large(
+                    lang,
+                    FORMAT_BODY_LIMIT_BYTES,
+                )));
+        }
+        return (prepare_text_view(decoded, ViewMode::Raw, lang), cached_tree);
     }
     let mut tree_out = cached_tree;
     if mode == ViewMode::Tree {
@@ -108,19 +134,20 @@ pub(super) fn prepare_view(
             }
         }
     }
+    (prepare_text_view(decoded, mode, lang), tree_out)
+}
+
+fn prepare_text_view(decoded: view::DecodedBody, mode: ViewMode, lang: Language) -> PreparedBody {
     let prefix_len = decoded.notices.len();
     let mut shown = view::text_view(decoded, mode);
     for notice in shown.notices.iter_mut().skip(prefix_len) {
         notice.text = domain::localize_content_notice(lang, &notice.text);
     }
-    (
-        PreparedBody::Text {
-            format: shown.format,
-            notices: shown.notices,
-            styled: shown.styled,
-        },
-        tree_out,
-    )
+    PreparedBody::Text {
+        format: shown.format,
+        notices: shown.notices,
+        styled: shown.styled,
+    }
 }
 
 /// A body to prepare synchronously for display.

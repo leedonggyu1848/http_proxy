@@ -158,6 +158,67 @@ fn body_larger_than_8kib_is_not_truncated_under_view_limit()
 }
 
 #[test]
+fn skips_pretty_and_tree_above_format_limit_with_localized_notice()
+-> Result<(), Box<dyn std::error::Error>> {
+    let payload = format!(
+        r#"{{"pad":"{}"}}"#,
+        "x".repeat(FORMAT_BODY_LIMIT_BYTES + 1024)
+    );
+    let mut cache = BodyCache::<()>::default();
+
+    for mode in [ViewMode::Pretty, ViewMode::Tree] {
+        let Some(BodyUpdate {
+            content: PreparedBody::Text {
+                notices, styled, ..
+            },
+            ..
+        }) = cache.update(&source(1, payload.as_bytes()), mode, &(), Language::English)
+        else {
+            return Err(format!("expected Raw fallback for {mode:?}").into());
+        };
+        assert_eq!(styled.text(), payload);
+        assert_eq!(
+            notices,
+            [Notice::info(
+                "Showing raw text: body is larger than 256 KiB."
+            )]
+        );
+    }
+
+    let Some(BodyUpdate {
+        content: PreparedBody::Text {
+            notices: ko_notices,
+            ..
+        },
+        ..
+    }) = cache.update(
+        &source(1, payload.as_bytes()),
+        ViewMode::Pretty,
+        &(),
+        Language::Korean,
+    )
+    else {
+        return Err("expected Korean Raw fallback".into());
+    };
+    assert_eq!(
+        ko_notices,
+        [Notice::info("원문으로 표시: 본문이 256 KiB보다 큽니다.")]
+    );
+
+    // Plain text has no Pretty formatting, so it does not emit a redundant Raw fallback notice.
+    let plain = "a".repeat(FORMAT_BODY_LIMIT_BYTES + 1024);
+    let text_source = BodySource {
+        media_type: media("text/plain"),
+        ..source(2, plain.as_bytes())
+    };
+    assert_eq!(
+        notices(cache.update(&text_source, ViewMode::Pretty, &(), Language::English)),
+        Vec::<Notice>::new()
+    );
+    Ok(())
+}
+
+#[test]
 fn pretty_shows_indented_text_and_raw_the_original() {
     let mut cache = BodyCache::<()>::default();
     let body = br#"{"a":true}"#;

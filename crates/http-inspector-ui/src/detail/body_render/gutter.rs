@@ -78,18 +78,28 @@ pub(super) fn beside_text(
     let rect = egui::Rect::from_min_size(top_left, egui::vec2(full_width, height));
     ui.allocate_rect(rect, egui::Sense::hover());
     if ui.is_rect_visible(rect) {
+        let clip = ui.clip_rect();
         let gutter_right = top_left.x + gutter_width;
         let mut number = 1;
         let mut starts_line = true;
         for row in &output.galley.rows {
             if starts_line {
-                let center_y = output.galley_pos.y + row.rect().center().y;
-                paint_number(ui, number, gutter_right, center_y);
+                let row_rect = row.rect().translate(output.galley_pos.to_vec2());
+                if row_rect.top() > clip.bottom() {
+                    break;
+                }
+                if row_rect.bottom() >= clip.top() {
+                    paint_number(ui, number, gutter_right, row_rect.center().y);
+                }
                 number += 1;
             }
             starts_line = row.ends_with_newline;
         }
-        paint_edge(ui, gutter_right, rect.y_range());
+        paint_edge(
+            ui,
+            gutter_right,
+            rect.y_range().intersection(clip.y_range()),
+        );
     }
     output
 }

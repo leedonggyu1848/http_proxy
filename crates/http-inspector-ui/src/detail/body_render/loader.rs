@@ -5,7 +5,7 @@ use std::sync::Arc;
 use eframe::egui;
 use http_inspector_app::analysis::search::Query;
 use http_inspector_app::content::format::ViewMode;
-use http_inspector_app::content::view::{self, VIEW_BODY_LIMIT_BYTES, ViewBodyInput};
+use http_inspector_app::content::view::{self, ViewBodyInput};
 use http_inspector_app::exchange::capture::BODY_PREVIEW_BYTES;
 use http_inspector_app::exchange::{
     BodyLifecycle, BodySide, BodySnapshot, Exchange, MediaType, RecordId,
@@ -13,7 +13,8 @@ use http_inspector_app::exchange::{
 use http_inspector_app::storage::{Storage, ViewRead};
 
 use crate::detail::body_cache::{
-    BodyCoverage, CachedTree, Capture, PreparedBody, coverage_from_view, prepare_view,
+    BodyCoverage, CachedTree, Capture, PreparedBody, RENDER_BODY_LIMIT_BYTES, coverage_from_view,
+    prepare_view,
 };
 use crate::detail::body_render::view_cache::RenderStyle;
 use crate::dialogs::background_task::{BackgroundTask, TaskPoll};
@@ -173,9 +174,9 @@ impl BodyLoader {
         let load = LoadKey::of(body);
         let key = PrepareKey { load, mode, lang };
         #[cfg(test)]
-        let limit = self.limit_override.unwrap_or(VIEW_BODY_LIMIT_BYTES);
+        let limit = self.limit_override.unwrap_or(RENDER_BODY_LIMIT_BYTES);
         #[cfg(not(test))]
-        let limit = VIEW_BODY_LIMIT_BYTES;
+        let limit = RENDER_BODY_LIMIT_BYTES;
         if self.state.key() != Some(key) {
             let reset_selection = self.state.key().is_some_and(|prev| {
                 prev.load.record != key.load.record

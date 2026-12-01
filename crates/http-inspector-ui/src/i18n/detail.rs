@@ -246,6 +246,16 @@ pub(crate) fn body_decode_failed(lang: Language, encodings: &[String]) -> String
     }
 }
 
+/// Notice shown when Pretty or Tree view is skipped for a large body and Raw is shown instead.
+#[must_use]
+pub(crate) fn raw_fallback_too_large(lang: Language, limit_bytes: usize) -> String {
+    let kib = limit_bytes / 1024;
+    match lang {
+        Language::English => format!("Showing raw text: body is larger than {kib} KiB."),
+        Language::Korean => format!("원문으로 표시: 본문이 {kib} KiB보다 큽니다."),
+    }
+}
+
 /// Warning notice when Tree view falls back to Pretty because parsing failed.
 #[must_use]
 pub(crate) fn tree_fallback_error(

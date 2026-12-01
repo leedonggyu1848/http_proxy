@@ -455,3 +455,48 @@ fn body_tab_renders_store_gap_preview_only_and_interrupted_notices()
     render_until(&mut no_store, "Ended early; showing what arrived")?;
     Ok(())
 }
+
+#[test]
+fn body_over_render_limit_settles_with_display_limit_notice_and_clipped_gutter()
+-> Result<(), Box<dyn std::error::Error>> {
+    use std::net::TcpListener;
+
+    // 1 MiB text body (> 512 KiB render cap) with ~31,776 lines.
+    let huge = "huge line sample data 0123456789\n".repeat(32_000);
+    assert!(huge.len() > 1024 * 1024);
+
+    let listener = TcpListener::bind("127.0.0.1:0")?;
+    let origin_addr = listener.local_addr()?;
+    let server = std::thread::spawn(move || -> std::io::Result<()> {
+        let (mut conn, _) = listener.accept()?;
+        serve_text_response(&mut conn, &huge)
+    });
+
+    let (_dir, mut app, proxy_addr) = start_proxy_with_store(16)?;
+    app.context.enable_accesskit();
+    let _ = fetch_via_proxy(proxy_addr, origin_addr, "/huge")?;
+    let huge_id = wait_for_record(&mut app, 0, response_complete)?;
+
+    app.requests.selected = Some(huge_id);
+    app.detail.tab = DetailTab::Body;
+
+    let drawn = render_until(&mut app, "Showing the first 512 KiB; the body is larger")?;
+    assert!(text_top(&drawn, "Loading full body…").is_err());
+
+    // Gutter must clip line numbers to the viewport instead of painting all ~15,888 rows.
+    let gutter_numbers = drawn
+        .iter()
+        .filter(|item| item.text.bytes().all(|b| b.is_ascii_digit()))
+        .count();
+    assert!(
+        gutter_numbers < 100,
+        "gutter painted {gutter_numbers} unclipped line numbers"
+    );
+
+    app.layout.language = crate::i18n::LanguageSettings::fixed(crate::i18n::Language::Korean);
+    render_until(&mut app, "표시 상한으로 처음 512 KiB만 표시")?;
+
+    app.session.service.stop_proxy();
+    let _ = server.join();
+    Ok(())
+}
