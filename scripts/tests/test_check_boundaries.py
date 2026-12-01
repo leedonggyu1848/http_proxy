@@ -134,6 +134,19 @@ class AppCrateManifestTests(TempRepo):
         self.write("Cargo.toml", text='[workspace]\n\n[package]\nname = "http-proxy"\n')
         return [v.message for v in cb.check_manifest_deps(self.root)]
 
+    def test_root_may_use_optional_ui_dependency(self):
+        self.manifest("http-inspector-ui")
+        self.write(
+            "Cargo.toml",
+            text=(
+                '[workspace]\n[workspace.dependencies]\nhttp-inspector-ui = { path = "crates/http-inspector-ui" }\n'
+                '[package]\nname = "http-proxy"\n[features]\ndefault = ["gui"]\n'
+                'gui = ["dep:http-inspector-ui"]\n[dependencies]\n'
+                'http-inspector-ui = { workspace = true, optional = true }\n'
+            ),
+        )
+        self.assertEqual(cb.check_manifest_deps(self.root), [])
+
     def test_app_may_use_backend_crates_and_runtime_dev_deps(self):
         self.manifest(
             "http-inspector-app",

@@ -8,7 +8,7 @@
 
 명령은 앱과 같은 실행 파일 `http-proxy`로 실행한다. 이슈 #126의 `http-inspector`는 이 실행 파일을 가리킨다. 실행 파일 이름 변경은 설치 경로·데스크톱 항목과 함께 바뀌는 별도의 호환성 변경으로 다룬다.
 
-- 인자 없이 실행하거나 `--port N`만 주면 지금처럼 데스크톱 앱이 열린다.
+- 기본 빌드에서 인자 없이 실행하거나 `--port N`만 주면 데스크톱 앱이 열린다. `--no-default-features` 빌드에서는 GUI 미포함 안내를 stderr에 출력하고 종료 코드 `2`로 끝난다.
 - 첫 인자가 `proxy`, `records`, `log`, `ca`, `shell`, `exec`, `schema`, `help`, `--help`, `--version`, `--json`이면 명령줄로 동작한다.
 
 ## 에이전트용 안내
@@ -329,7 +329,7 @@ http-proxy exec -- python3 -c 'import requests; requests.get("https://example.te
 | --- | --- |
 | `0` | 성공 |
 | `1` | 실패. `error.code`로 이유를 구분한다 |
-| `2` | 잘못된 명령줄 또는 필터 |
+| `2` | 잘못된 명령줄 또는 필터. CLI 전용 빌드에서 GUI 실행 시도 |
 | `3` | 데몬이 실행 중이 아님 |
 | `4` | 기록, 본문, 트리 경로가 없음 |
 | `5` | 서버 상태를 바꿀 수 있는 요청이라 `--yes`가 필요함 |

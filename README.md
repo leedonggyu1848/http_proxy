@@ -72,7 +72,7 @@ xattr -d com.apple.quarantine ./http-proxy-v0.1.0-aarch64-apple-darwin/http-prox
 
 한글은 앱에 내장한 폰트로 표시하므로 폰트 패키지가 필요하지 않다. 화면 언어는 영어와 한국어를 지원하며 툴바의 **Settings**(**설정**) 메뉴에서 즉시 전환할 수 있다([화면과 조작](docs/guide/interface.md#화면-언어)).
 
-**Linux (Ubuntu 계열)**
+**Linux GUI 빌드 (Ubuntu 계열)**
 
 ```bash
 sudo apt-get update
@@ -99,6 +99,16 @@ Fedora에서는 NSS 도구를 `sudo dnf install nss-tools`로 설치한다.
 # 선택: Firefox 검사 창에서 HTTPS를 복호화할 때만 필요
 brew install nss
 ```
+
+**CLI 전용 빌드**
+
+화면이 없는 Linux 서버에서는 저장소 루트에서 다음 명령으로 빌드한다. X11, OpenGL, ALSA 개발 패키지는 필요하지 않다. HTTPS CA 등록에는 `libnss3-tools`가 필요하다.
+
+```bash
+cargo build --release --no-default-features
+```
+
+완성된 `target/release/http-proxy`는 [명령줄 명령](docs/cli.md)을 실행한다. 인자 없이 실행하면 GUI가 빠졌다는 안내를 stderr에 출력하고 종료 코드 `2`로 끝난다.
 
 ## 빠른 시작
 

@@ -95,6 +95,14 @@ def steps(base: str) -> list[Step]:
         ),
         Step("test", ["cargo", "test", "--workspace", "--all-features"], quick=True),
         Step(
+            "cli-only",
+            [
+                "cargo", "test", "--workspace", "--exclude", "http-inspector-ui",
+                "--no-default-features",
+            ],
+            quick=False,
+        ),
+        Step(
             "doc",
             ["cargo", "doc", "--workspace", "--all-features", "--no-deps"],
             quick=False,
