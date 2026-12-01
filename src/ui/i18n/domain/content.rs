@@ -1,9 +1,9 @@
 //! Body decode, image, storage gap, content notice, and format error text.
 
+use http_inspector_app::content::decode::DecodeError;
+use http_inspector_app::content::image::ImageError;
+use http_inspector_app::exchange::BodyLifecycle;
 use http_inspector_app::storage::{RangePlan, StoreGap, StoredBody};
-use http_inspector_content::decode::DecodeError;
-use http_inspector_content::image::ImageError;
-use http_inspector_exchange::BodyLifecycle;
 
 use crate::ui::i18n::Language;
 
@@ -422,11 +422,11 @@ fn localize_decode_unavailable_ko(raw: &str) -> Option<String> {
     None
 }
 
-/// Translates [`http_inspector_content::format::FormatError`] into the active UI language.
+/// Translates [`http_inspector_app::content::format::FormatError`] into the active UI language.
 #[must_use]
 pub(crate) fn format_error(
     lang: Language,
-    error: &http_inspector_content::format::FormatError,
+    error: &http_inspector_app::content::format::FormatError,
 ) -> String {
     let raw = error.to_string();
     match lang {

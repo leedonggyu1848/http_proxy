@@ -10,8 +10,8 @@ mod tests;
 use std::sync::Arc;
 
 use eframe::egui::{self, text::LayoutJob};
-use http_inspector_content::format::{BodyFormat, Notice, NoticeLevel, ViewMode};
-use http_inspector_exchange::BodySide;
+use http_inspector_app::content::format::{BodyFormat, Notice, NoticeLevel, ViewMode};
+use http_inspector_app::exchange::BodySide;
 
 use crate::ui::detail::body_cache::BodySource;
 use crate::ui::detail::body_matches::Hit;

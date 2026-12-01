@@ -6,7 +6,7 @@ use crate::ui::i18n::{self, Language};
 use crate::ui::style::tokens::{Layout, Radius, Space, StrokeWidth, ThemeTokens};
 use crate::ui::style::{fonts, theme::Palette};
 use eframe::egui::{self, Align2, Color32, Pos2, Rect, Sense, Stroke, Vec2};
-use http_inspector_analysis::url_map::{
+use http_inspector_app::analysis::url_map::{
     EdgeKind, ForceLayout, GraphEdge, GraphNode, RelationshipGraph, STEPS_PER_FRAME,
 };
 

@@ -1,13 +1,13 @@
 //! Request filtering controls above the list, backed by
-//! [`http_inspector_analysis::filter`].
+//! [`http_inspector_app::analysis::filter`].
 
 use eframe::egui;
-use http_inspector_analysis::filter::{
+use http_inspector_app::analysis::filter::{
     self as analysis_filter, RecordFilter, RecordList, ScopeFilter,
 };
-use http_inspector_analysis::pipeline::AnalysisPipeline;
-use http_inspector_analysis::url_map::RequestScope;
-use http_inspector_exchange::{Exchange, RecordId};
+use http_inspector_app::analysis::pipeline::AnalysisPipeline;
+use http_inspector_app::analysis::url_map::RequestScope;
+use http_inspector_app::exchange::{Exchange, RecordId};
 use std::net::SocketAddr;
 
 use super::request_table::{RequestTable, TableMenus};

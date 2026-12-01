@@ -1,6 +1,6 @@
 //! Shared outcome presentation for the request list, details, and search.
 
-use http_inspector_exchange::{Outcome, TunnelState};
+use http_inspector_app::exchange::{Outcome, TunnelState};
 
 use crate::ui::i18n::{Language, requests};
 use crate::ui::style::tokens::Tone;

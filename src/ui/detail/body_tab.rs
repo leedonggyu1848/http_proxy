@@ -2,10 +2,10 @@
 //! header (name, format, size, and its Save menu) over the raw viewer.
 
 use eframe::egui;
-use http_inspector_content::audio::{self, AudioFormat};
-use http_inspector_content::detect;
-use http_inspector_content::format::{BodyFormat, ViewMode};
-use http_inspector_exchange::{
+use http_inspector_app::content::audio::{self, AudioFormat};
+use http_inspector_app::content::detect;
+use http_inspector_app::content::format::{BodyFormat, ViewMode};
+use http_inspector_app::exchange::{
     BodyPreview, BodyRetention, BodySide, BodySnapshot, ByteSize, Exchange, HeaderPreview,
     ImageFormat, MediaType, Outcome, RecordId,
 };
@@ -446,7 +446,7 @@ fn meta(ui: &mut egui::Ui, body: Option<&Body<'_>>, format: Option<BodyFormat>, 
 mod tests {
     use std::error::Error;
 
-    use http_inspector_exchange::{BodyPreviewWriter, BodySnapshot, ImageFormat};
+    use http_inspector_app::exchange::{BodyPreviewWriter, BodySnapshot, ImageFormat};
 
     use super::{Capture, Shown, empty_state};
     use crate::ui::i18n::Language;

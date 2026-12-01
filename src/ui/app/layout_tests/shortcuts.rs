@@ -7,7 +7,7 @@ use super::support::{
 use crate::ui::app::{DetailState, InspectorApp, Layout};
 use crate::ui::detail::detail_tabs::DetailTab;
 use eframe::egui;
-use http_inspector_content::format as body_format;
+use http_inspector_app::content::format as body_format;
 
 fn find_galley(
     shapes: &[egui::epaint::ClippedShape],
@@ -124,7 +124,7 @@ fn escape_closes_the_body_modal_before_export_har() {
 #[test]
 fn dialogs_suspend_request_shortcuts_until_they_close() -> Result<(), Box<dyn std::error::Error>> {
     use http::Method;
-    use http_inspector_exchange::ExchangeBuilder;
+    use http_inspector_app::exchange::ExchangeBuilder;
 
     let mut app = test_app(egui::Context::default());
     let first = ExchangeBuilder::http(Method::GET, "http://fixture.test/first")?.in_flight()?;

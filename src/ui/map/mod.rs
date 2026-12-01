@@ -17,15 +17,15 @@ use crate::ui::workbench::{chrome, controls};
 use std::collections::{HashMap, HashSet};
 
 use eframe::egui;
-use http_inspector_analysis::endpoint_schema::EndpointSchemas;
-use http_inspector_analysis::filter::RecordList;
-use http_inspector_analysis::url_map::{
+use http_inspector_app::analysis::endpoint_schema::EndpointSchemas;
+use http_inspector_app::analysis::filter::RecordList;
+use http_inspector_app::analysis::url_map::{
     ContentTypeFilter, DEFAULT_MAX_GRAPH_DOMAINS, EdgeKind, ForceLayout, PartyFilter, RequestScope,
     SortDirection, StatusFilter, TreeFilter, TreeSortField, UrlMap, ViewNode, ViewNodeKey,
     VisibleRow, build_view_roots, find_view_node, flatten_visible,
 };
+use http_inspector_app::exchange::{Exchange, RecordId};
 pub(super) use http_inspector_app::storage::MapExportFormat;
-use http_inspector_exchange::{Exchange, RecordId};
 
 /// Active sub-view inside the Map tab.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]

@@ -2,9 +2,9 @@ use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use eframe::egui;
-use http_inspector_analysis::filter::{FilterDiagnostic, FilterKey, RecordList, TargetParts};
-use http_inspector_analysis::search::{MatchOptions, SearchScope};
-use http_inspector_exchange::Exchange;
+use http_inspector_app::analysis::filter::{FilterDiagnostic, FilterKey, RecordList, TargetParts};
+use http_inspector_app::analysis::search::{MatchOptions, SearchScope};
+use http_inspector_app::exchange::Exchange;
 
 use super::{RequestSearch, SearchSettings};
 use crate::ui::i18n::{self, Language, domain};

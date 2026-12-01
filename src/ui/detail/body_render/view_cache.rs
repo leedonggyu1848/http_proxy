@@ -3,9 +3,9 @@
 use std::sync::Arc;
 
 use eframe::egui::{self, Galley, text::LayoutJob};
-use http_inspector_analysis::search::Query;
-use http_inspector_content::format::{BodyFormat, Notice, Styled, ViewMode};
-use http_inspector_exchange::BodySide;
+use http_inspector_app::analysis::search::Query;
+use http_inspector_app::content::format::{BodyFormat, Notice, Styled, ViewMode};
+use http_inspector_app::exchange::BodySide;
 
 use crate::ui::detail::body_cache::{BodyCache, BodySource, PreparedBody};
 use crate::ui::detail::body_matches::BodyMatches;

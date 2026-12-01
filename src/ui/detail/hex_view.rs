@@ -2,10 +2,10 @@
 //! binary bodies that cannot be shown as text.
 
 use eframe::egui;
-use http_inspector_content::binary;
-use http_inspector_content::hex::{self, HEX_VIEW_BYTES};
-use http_inspector_content::view::BodyCapture;
-use http_inspector_exchange::{BodySide, MediaType, RecordId};
+use http_inspector_app::content::binary;
+use http_inspector_app::content::hex::{self, HEX_VIEW_BYTES};
+use http_inspector_app::content::view::BodyCapture;
+use http_inspector_app::exchange::{BodySide, MediaType, RecordId};
 
 use crate::ui::i18n::{self, Language};
 use crate::ui::style::theme::Palette;
@@ -110,9 +110,9 @@ impl BinaryBodies {
 
 #[cfg(test)]
 mod tests {
-    use http_inspector_content::hex;
-    use http_inspector_content::view::BodyCapture;
-    use http_inspector_exchange::{BodySide, MediaType, RecordId};
+    use http_inspector_app::content::hex;
+    use http_inspector_app::content::view::BodyCapture;
+    use http_inspector_app::exchange::{BodySide, MediaType, RecordId};
 
     use super::{BinaryBodies, BodyBytes};
 

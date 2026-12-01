@@ -7,11 +7,11 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use eframe::egui;
+use http_inspector_app::exchange::{BodySide, Exchange};
 use http_inspector_app::settings::{MAX_LIMIT_MIB, SaveError, Settings};
 use http_inspector_app::storage::{
     DEFAULT_LIMIT_MIB, SaveBody, SaveFormat, SavedBody, Storage, StoreInitError, StoredBody,
 };
-use http_inspector_exchange::{BodySide, Exchange};
 
 use crate::ui::AppAction;
 use crate::ui::style::indicator;

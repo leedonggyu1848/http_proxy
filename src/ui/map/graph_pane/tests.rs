@@ -1,5 +1,5 @@
 use super::*;
-use http_inspector_analysis::url::OriginKey;
+use http_inspector_app::analysis::url::OriginKey;
 
 #[test]
 fn legend_reflects_filtered_edge_count() {

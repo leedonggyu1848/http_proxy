@@ -4,7 +4,7 @@
 use std::time::Instant;
 
 use eframe::egui;
-use http_inspector_exchange::Exchange;
+use http_inspector_app::exchange::Exchange;
 
 use crate::ui::i18n::Language;
 use crate::ui::style::fonts;
@@ -86,7 +86,7 @@ fn row(ui: &mut egui::Ui, phase: &TimingEntry, label_width: f32, lang: Language)
 mod tests {
     use super::*;
     use http::{Method, StatusCode};
-    use http_inspector_exchange::{ExchangeBuilder, ResponseFixture};
+    use http_inspector_app::exchange::{ExchangeBuilder, ResponseFixture};
 
     #[test]
     fn timing_rows_announce_phase_and_time() -> Result<(), Box<dyn std::error::Error>> {

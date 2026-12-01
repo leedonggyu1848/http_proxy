@@ -1,6 +1,6 @@
 //! Copy as cURL action and redaction settings UI text catalog.
 
-use http_inspector_interop::curl::CURL_REDACTED_PLACEHOLDER;
+use http_inspector_app::interop::curl::CURL_REDACTED_PLACEHOLDER;
 
 use crate::ui::i18n::Language;
 

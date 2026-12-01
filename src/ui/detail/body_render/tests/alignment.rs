@@ -5,8 +5,8 @@ use super::support::{cached_text_galley, run};
 use crate::ui::detail::body_cache::Capture;
 use crate::ui::detail::body_cache::fixtures::{media, source};
 use eframe::egui::Galley;
-use http_inspector_analysis::search::Query;
-use http_inspector_content::format::tree;
+use http_inspector_app::analysis::search::Query;
+use http_inspector_app::content::format::tree;
 
 fn glyph_x(galley: &Galley, text: &str, needle: &str) -> Result<f32, String> {
     let byte_index = text
@@ -193,14 +193,14 @@ fn preserves_multiline_alignment_with_active_search_highlights() -> Result<(), S
     let mut cache = BodyViewCache::default();
     let query = Query {
         generation: 1,
-        terms: http_inspector_analysis::search::TextTerms::single(
-            http_inspector_analysis::search::Matcher::new(
+        terms: http_inspector_app::analysis::search::TextTerms::single(
+            http_inspector_app::analysis::search::Matcher::new(
                 "line",
-                http_inspector_analysis::search::MatchOptions::default(),
+                http_inspector_app::analysis::search::MatchOptions::default(),
             )
             .map_err(|e| e.to_string())?,
         ),
-        scope: http_inspector_analysis::search::SearchScope::All,
+        scope: http_inspector_app::analysis::search::SearchScope::All,
     };
     let xml = BodySource {
         media_type: media("application/xml"),

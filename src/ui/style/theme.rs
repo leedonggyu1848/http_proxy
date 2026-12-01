@@ -8,7 +8,7 @@ use super::tokens::{
 };
 
 pub(crate) use super::tokens::{MatchColors, SyntaxPalette};
-use http_inspector_content::format::TokenKind;
+use http_inspector_app::content::format::TokenKind;
 
 impl SyntaxPalette {
     pub(crate) const fn color(&self, kind: TokenKind, text: Color32) -> Color32 {

@@ -6,12 +6,12 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use eframe::egui::{self, Key, RichText};
+use http_inspector_app::exchange::{Exchange, RecordId};
 use http_inspector_app::hls::{
     self, HlsDownload, HlsDownloadOutcome, HlsDownloadProgress, HlsInspectError, HlsSessionPlan,
     HlsVariantEntry, SegmentStatus,
 };
 use http_inspector_app::storage::Storage;
-use http_inspector_exchange::{Exchange, RecordId};
 
 use super::background_task::TaskPoll;
 use crate::ui::i18n::{Language, domain};

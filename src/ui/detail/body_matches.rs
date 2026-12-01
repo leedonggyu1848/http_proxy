@@ -4,7 +4,7 @@
 use std::ops::Range;
 
 use eframe::egui::{self, text::LayoutJob};
-use http_inspector_analysis::search::TextTerms;
+use http_inspector_app::analysis::search::TextTerms;
 
 use crate::ui::detail::search::highlight;
 use crate::ui::style::fonts;
@@ -167,7 +167,7 @@ mod tests {
     use super::*;
     use crate::ui::style::theme::Theme;
     use eframe::egui::text::TextFormat;
-    use http_inspector_analysis::search::{MatchOptions, Matcher};
+    use http_inspector_app::analysis::search::{MatchOptions, Matcher};
 
     fn job(text: &str) -> LayoutJob {
         let mut job = LayoutJob::default();

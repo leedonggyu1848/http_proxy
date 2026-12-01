@@ -1,5 +1,5 @@
 use super::*;
-use http_inspector_content::format::{BodyFormat, tree};
+use http_inspector_app::content::format::{BodyFormat, tree};
 
 fn view(format: BodyFormat, text: &str) -> Result<TreeView, String> {
     tree::build(format, text)

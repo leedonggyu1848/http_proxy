@@ -4,8 +4,8 @@
 use std::cmp::Ordering;
 
 use egui_extras::Column;
-use http_inspector_analysis::filter::content_type;
-use http_inspector_exchange::Exchange;
+use http_inspector_app::analysis::filter::content_type;
+use http_inspector_app::exchange::Exchange;
 
 use super::cells::{duration, target_text};
 use crate::ui::i18n::Language;

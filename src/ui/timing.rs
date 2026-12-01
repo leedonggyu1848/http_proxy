@@ -4,7 +4,7 @@
 
 use std::time::{Duration, Instant};
 
-use http_inspector_exchange::{Exchange, Outcome, PhaseSpan, UpstreamConnection};
+use http_inspector_app::exchange::{Exchange, Outcome, PhaseSpan, UpstreamConnection};
 
 use crate::ui::i18n::Language;
 use crate::ui::requests::outcome_view;

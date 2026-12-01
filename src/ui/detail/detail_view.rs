@@ -14,8 +14,8 @@ use crate::ui::style::theme::{MatchColors, Palette};
 use crate::ui::style::tokens::{Layout, Space, StrokeWidth};
 use crate::ui::workbench::{chrome, controls};
 use eframe::egui;
-use http_inspector_content::format::ViewMode;
-use http_inspector_exchange::{CaptureSource, Exchange, RecordId};
+use http_inspector_app::content::format::ViewMode;
+use http_inspector_app::exchange::{CaptureSource, Exchange, RecordId};
 
 #[derive(Default)]
 pub(crate) struct DetailWidgets {

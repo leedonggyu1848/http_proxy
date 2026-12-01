@@ -4,8 +4,8 @@ use std::time::Instant;
 
 use eframe::egui::{self, RichText};
 use egui_extras::TableBuilder;
-use http_inspector_analysis::filter::FilterKey;
-use http_inspector_exchange::{Exchange, RecordId};
+use http_inspector_app::analysis::filter::FilterKey;
+use http_inspector_app::exchange::{Exchange, RecordId};
 
 use crate::ui::AppAction;
 use crate::ui::i18n::Language;

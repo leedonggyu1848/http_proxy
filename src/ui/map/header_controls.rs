@@ -7,7 +7,7 @@ use crate::ui::style::tokens::Layout;
 use crate::ui::workbench::field::{self, Field};
 use crate::ui::workbench::{controls, text};
 use eframe::egui;
-use http_inspector_analysis::url_map::{
+use http_inspector_app::analysis::url_map::{
     ContentTypeFilter, ForceLayout, PartyFilter, SortDirection, StatusFilter, TreeSortField, UrlMap,
 };
 

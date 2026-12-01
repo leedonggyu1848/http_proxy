@@ -4,8 +4,8 @@
 use std::borrow::Cow;
 
 use eframe::egui::{self};
-use http_inspector_analysis::filter::{FilterKey, TargetParts};
-use http_inspector_exchange::{Exchange, Outcome};
+use http_inspector_app::analysis::filter::{FilterKey, TargetParts};
+use http_inspector_app::exchange::{Exchange, Outcome};
 
 use super::TableMenus;
 use super::columns::Field;
@@ -31,7 +31,7 @@ pub(super) fn row_menu(
         }
         if ui
             .add_enabled(
-                record.source() != http_inspector_exchange::CaptureSource::Connect,
+                record.source() != http_inspector_app::exchange::CaptureSource::Connect,
                 egui::Button::new(lang.shared().edit_and_resend),
             )
             .clicked()
@@ -57,21 +57,21 @@ fn save_body_items(
     record: &Exchange,
     idle: bool,
     lang: Language,
-) -> Option<http_inspector_exchange::BodySide> {
+) -> Option<http_inspector_app::exchange::BodySide> {
     let text = lang.requests();
     let has_response = matches!(
         record.outcome(),
-        http_inspector_exchange::Outcome::Response(_)
+        http_inspector_app::exchange::Outcome::Response(_)
     );
     let mut chosen = None;
     for (side, label, enabled) in [
         (
-            http_inspector_exchange::BodySide::Response,
+            http_inspector_app::exchange::BodySide::Response,
             text.save_response_body,
             has_response,
         ),
         (
-            http_inspector_exchange::BodySide::Request,
+            http_inspector_app::exchange::BodySide::Request,
             text.save_request_body,
             record.request().body().is_some(),
         ),

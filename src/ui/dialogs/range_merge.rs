@@ -8,8 +8,8 @@ use crate::ui::style::tokens::Layout;
 use std::time::Duration;
 
 use eframe::egui;
+use http_inspector_app::exchange::Exchange;
 use http_inspector_app::storage::{RangePlan, Storage};
-use http_inspector_exchange::Exchange;
 
 use crate::ui::InspectorApp;
 

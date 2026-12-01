@@ -1,11 +1,11 @@
 use eframe::egui;
-use http_inspector_analysis::filter::{RecordFilter, RecordList};
-use http_inspector_analysis::pipeline::AnalysisPipeline;
-use http_inspector_analysis::url_map::RequestScope;
+use http_inspector_app::analysis::filter::{RecordFilter, RecordList};
+use http_inspector_app::analysis::pipeline::AnalysisPipeline;
+use http_inspector_app::analysis::url_map::RequestScope;
+use http_inspector_app::content::format::ViewMode;
+use http_inspector_app::exchange::ProcessIdentity;
+use http_inspector_app::exchange::{Exchange, RecordId};
 use http_inspector_app::replay::ReplayError;
-use http_inspector_content::format::ViewMode;
-use http_inspector_exchange::ProcessIdentity;
-use http_inspector_exchange::{Exchange, RecordId};
 
 use crate::ui::detail::detail_tabs::DetailTab;
 use crate::ui::detail::{detail_view::DetailWidgets, search::RequestSearch};

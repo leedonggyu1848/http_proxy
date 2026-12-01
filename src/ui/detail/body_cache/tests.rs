@@ -1,6 +1,6 @@
 use super::fixtures::{media, partial_capture, source};
 use super::*;
-use http_inspector_content::format::NoticeLevel;
+use http_inspector_app::content::format::NoticeLevel;
 
 fn notices(update: Option<BodyUpdate>) -> Vec<Notice> {
     match update.map(|update| update.content) {
@@ -11,14 +11,14 @@ fn notices(update: Option<BodyUpdate>) -> Vec<Notice> {
 
 #[test]
 fn rebuilds_for_view_inputs_and_resets_selection_on_record_or_mode_change()
--> Result<(), http_inspector_analysis::search::MatcherError> {
-    use http_inspector_analysis::search::{MatchOptions, Matcher, SearchScope};
+-> Result<(), http_inspector_app::analysis::search::MatcherError> {
+    use http_inspector_app::analysis::search::{MatchOptions, Matcher, SearchScope};
 
     let mut cache = BodyCache::default();
     let body = source(1, b"abc");
     let query = Query {
         generation: 1,
-        terms: http_inspector_analysis::search::TextTerms::single(Matcher::new(
+        terms: http_inspector_app::analysis::search::TextTerms::single(Matcher::new(
             "abc",
             MatchOptions::default(),
         )?),

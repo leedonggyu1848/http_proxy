@@ -5,7 +5,7 @@
 use std::time::{Duration, Instant};
 
 use eframe::egui::{self, Pos2, Rect, RichText, Sense, Stroke, StrokeKind};
-use http_inspector_exchange::{Exchange, Outcome};
+use http_inspector_app::exchange::{Exchange, Outcome};
 
 use crate::ui::i18n::Language;
 use crate::ui::requests::outcome_view;

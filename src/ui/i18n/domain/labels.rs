@@ -1,14 +1,14 @@
 //! Labels for analysis, content, and exchange enums shown in filters and tables.
 
-use http_inspector_analysis::endpoint_schema::ExclusionReason;
-use http_inspector_analysis::filter::RecordFilter;
-use http_inspector_analysis::search::SearchScope;
-use http_inspector_analysis::url::IdKind;
-use http_inspector_analysis::url_map::{
+use http_inspector_app::analysis::endpoint_schema::ExclusionReason;
+use http_inspector_app::analysis::filter::RecordFilter;
+use http_inspector_app::analysis::search::SearchScope;
+use http_inspector_app::analysis::url::IdKind;
+use http_inspector_app::analysis::url_map::{
     ContentTypeFilter, PartyFilter, StatusFilter, TreeSortField,
 };
-use http_inspector_content::format::{BodyFormat, ViewMode};
-use http_inspector_exchange::{FailureStage, TunnelState};
+use http_inspector_app::content::format::{BodyFormat, ViewMode};
+use http_inspector_app::exchange::{FailureStage, TunnelState};
 
 use crate::ui::i18n::Language;
 

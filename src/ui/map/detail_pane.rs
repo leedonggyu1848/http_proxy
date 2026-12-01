@@ -8,11 +8,11 @@ use std::collections::HashSet;
 use std::time::SystemTime;
 
 use eframe::egui::{self, RichText};
-use http_inspector_analysis::endpoint_schema::EndpointSchema;
-use http_inspector_analysis::filter::RecordList;
-use http_inspector_analysis::url::{parse_exchange_target, percent_decode_display};
-use http_inspector_analysis::url_map::{NodeStats, RequestScope, ViewNode};
-use http_inspector_exchange::{ByteSize, Exchange, RecordId};
+use http_inspector_app::analysis::endpoint_schema::EndpointSchema;
+use http_inspector_app::analysis::filter::RecordList;
+use http_inspector_app::analysis::url::{parse_exchange_target, percent_decode_display};
+use http_inspector_app::analysis::url_map::{NodeStats, RequestScope, ViewNode};
+use http_inspector_app::exchange::{ByteSize, Exchange, RecordId};
 
 use super::{MapAction, endpoint_view};
 use crate::ui::i18n::{self, Language, domain};

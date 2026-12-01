@@ -8,7 +8,7 @@ use http_inspector_app::replay::{
     ReplayBodyFileError, ReplayDraft, ReplayError, ReplayField, ReplayTask,
 };
 
-use http_inspector_exchange::{Exchange, RecordId};
+use http_inspector_app::exchange::{Exchange, RecordId};
 
 use std::path::Path;
 

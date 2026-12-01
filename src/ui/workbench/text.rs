@@ -14,7 +14,7 @@ pub(crate) fn milliseconds_running(millis: f64) -> String {
 
 /// A byte count in the units of the request list.
 pub(crate) fn byte_count(bytes: u64) -> String {
-    http_inspector_exchange::ByteSize::new(bytes).to_string()
+    http_inspector_app::exchange::ByteSize::new(bytes).to_string()
 }
 
 /// Status bar entries left out for lack of room.

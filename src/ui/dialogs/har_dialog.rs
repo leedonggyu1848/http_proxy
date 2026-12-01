@@ -6,7 +6,7 @@ use crate::ui::workbench::field::{self, Field};
 use std::path::PathBuf;
 
 use eframe::egui;
-use http_inspector_interop::har::HarOptions;
+use http_inspector_app::interop::har::HarOptions;
 
 /// Which records an export contains.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]

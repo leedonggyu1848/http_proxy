@@ -5,14 +5,14 @@ use std::fmt::Write as _;
 use crate::ui::style::tokens::{Layout, Radius};
 
 use eframe::egui::{self, TextureHandle, TextureOptions};
-use http_inspector_exchange::{BodyLifecycle, BodySnapshot, ImageFormat, RecordId};
+use http_inspector_app::exchange::{BodyLifecycle, BodySnapshot, ImageFormat, RecordId};
 
 use crate::ui::detail::hex_view;
 use crate::ui::i18n::{self, Language, domain};
 use crate::ui::style::theme::Palette;
-use http_inspector_content::decode as body_view;
-use http_inspector_content::image::{self as image_decode, PreviewImage};
-use http_inspector_content::image_file::ImageFile;
+use http_inspector_app::content::decode as body_view;
+use http_inspector_app::content::image::{self as image_decode, PreviewImage};
+use http_inspector_app::content::image_file::ImageFile;
 
 /// SVG source bytes shown in the source view.
 const SOURCE_BYTES: usize = 256 * 1024;
@@ -366,7 +366,7 @@ fn checkerboard(ui: &egui::Ui, rect: egui::Rect) {
 mod tests {
     use std::error::Error;
 
-    use http_inspector_exchange::ImageFormat;
+    use http_inspector_app::exchange::ImageFormat;
 
     use super::Language;
     use crate::ui::i18n::detail::{image_mismatch, image_unavailable_reason};
@@ -384,7 +384,7 @@ mod tests {
             None
         );
 
-        let body = http_inspector_exchange::BodyPreviewWriter::new(32);
+        let body = http_inspector_app::exchange::BodyPreviewWriter::new(32);
         body.observe(b"image prefix");
         body.interrupt();
         let snapshot = body.preview().snapshot().ok_or("missing snapshot")?;

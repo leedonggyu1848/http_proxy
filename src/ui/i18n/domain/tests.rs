@@ -1,11 +1,11 @@
 use std::ffi::OsString;
 use std::io;
 
-use http_inspector_analysis::filter::FilterQuery;
+use http_inspector_app::analysis::filter::FilterQuery;
+use http_inspector_app::content::decode::{BodyText, decode};
+use http_inspector_app::content::format::{BodyFormat, ViewMode, format as format_body};
 use http_inspector_app::hls::HlsDownloadError;
 use http_inspector_app::test_support::launch_port;
-use http_inspector_content::decode::{BodyText, decode};
-use http_inspector_content::format::{BodyFormat, ViewMode, format as format_body};
 
 use super::*;
 use crate::ui::i18n::Language;
@@ -162,7 +162,7 @@ fn localize_filter_diagnostic_translates_parser_messages() {
 
 #[test]
 fn format_error_localizes_json_and_xml_errors() {
-    use http_inspector_content::format::{FormatError, JsonFormatError, XmlFormatError};
+    use http_inspector_app::content::format::{FormatError, JsonFormatError, XmlFormatError};
 
     let cases: [(FormatError, &str); 3] = [
         (

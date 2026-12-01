@@ -107,7 +107,7 @@ fn shell_bands_keep_their_heights_and_positions_in_both_themes()
         app.context.set_theme(theme);
         let drawn = render_settled(&mut app, size);
         let placed = [
-            (http_inspector_exchange::APP_NAME, &toolbar),
+            (http_inspector_app::exchange::APP_NAME, &toolbar),
             ("Requests", &toolbar),
             ("Settings", &toolbar),
             ("All", &header),

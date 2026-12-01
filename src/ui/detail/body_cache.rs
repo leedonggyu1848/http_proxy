@@ -1,22 +1,22 @@
 //! Prepares captured text for display and checks which body changes need a rebuild.
 
-use http_inspector_analysis::search::Query;
-use http_inspector_content::format::{
+use http_inspector_app::analysis::search::Query;
+use http_inspector_app::content::format::{
     BodyFormat, FormatError, Notice, Styled, ViewMode,
     tree::{self, TreeModel},
 };
-use http_inspector_content::view::{self, BodyInput};
-use http_inspector_exchange::{BodySide, MediaType};
+use http_inspector_app::content::view::{self, BodyInput};
+use http_inspector_app::exchange::{BodySide, MediaType};
 use std::sync::Arc;
 
 use crate::ui::i18n::{Language, domain};
 
 /// How much of a body the retained bytes cover; shared with the command line.
-pub(super) use http_inspector_content::view::BodyCapture as Capture;
+pub(super) use http_inspector_app::content::view::BodyCapture as Capture;
 
 /// A captured body preview to show.
 pub(super) struct BodySource<'a> {
-    /// [`http_inspector_exchange::RecordId::value`] of the exchange the body belongs to.
+    /// [`http_inspector_app::exchange::RecordId::value`] of the exchange the body belongs to.
     pub(super) record: u64,
     pub(super) side: BodySide,
     pub(super) bytes: &'a [u8],

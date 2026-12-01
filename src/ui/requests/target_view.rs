@@ -4,7 +4,7 @@ use std::borrow::Cow;
 
 const ELLIPSIS: char = '…';
 
-use http_inspector_analysis::filter::TargetParts;
+use http_inspector_app::analysis::filter::TargetParts;
 
 /// The host every target shares, or `None` when they differ or are empty.
 pub(super) fn shared_host<'a>(mut targets: impl Iterator<Item = &'a str>) -> Option<&'a str> {

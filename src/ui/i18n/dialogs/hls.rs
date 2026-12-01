@@ -1,6 +1,6 @@
 //! HLS playlist inspection and MPEG-TS segment download dialog UI text catalog.
 
-use http_inspector_exchange::ByteSize;
+use http_inspector_app::exchange::ByteSize;
 
 use crate::ui::i18n::Language;
 

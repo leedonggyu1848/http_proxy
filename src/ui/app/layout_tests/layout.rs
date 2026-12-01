@@ -9,13 +9,13 @@ use crate::ui::app::{InspectorApp, Layout, MainView, fonts, main_height, split_d
 use crate::ui::detail::detail_tabs::DetailTab;
 use crate::ui::dialogs::{har_dialog, replay_panel};
 use eframe::egui;
-use http_inspector_content::format as body_format;
+use http_inspector_app::content::format as body_format;
 use std::time::Duration;
 
 #[test]
 fn eviction_events_clear_only_the_evicted_selection() -> Result<(), Box<dyn std::error::Error>> {
     use http::Method;
-    use http_inspector_exchange::ExchangeBuilder;
+    use http_inspector_app::exchange::ExchangeBuilder;
 
     let mut app = test_app(egui::Context::default());
     app.session.service = http_inspector_app::session::Session::detached(2);
@@ -42,10 +42,10 @@ fn eviction_events_clear_only_the_evicted_selection() -> Result<(), Box<dyn std:
 fn clear_drops_capture_state_and_keeps_view_preferences() -> Result<(), Box<dyn std::error::Error>>
 {
     use http::Method;
-    use http_inspector_analysis::filter::RecordFilter;
-    use http_inspector_analysis::url::OriginKey;
-    use http_inspector_analysis::url_map::{RequestScope, ViewNodeKey};
-    use http_inspector_exchange::ExchangeBuilder;
+    use http_inspector_app::analysis::filter::RecordFilter;
+    use http_inspector_app::analysis::url::OriginKey;
+    use http_inspector_app::analysis::url_map::{RequestScope, ViewNodeKey};
+    use http_inspector_app::exchange::ExchangeBuilder;
 
     let mut app = test_app(egui::Context::default());
     let record = ExchangeBuilder::http(Method::GET, "http://fixture.test/api")?.in_flight()?;

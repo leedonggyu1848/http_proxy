@@ -3,8 +3,8 @@
 use std::time::{Duration, Instant};
 
 use eframe::egui::{self, RichText};
-use http_inspector_analysis::filter::{TargetParts, content_type};
-use http_inspector_exchange::{ByteSize, Exchange, Outcome};
+use http_inspector_app::analysis::filter::{TargetParts, content_type};
+use http_inspector_app::exchange::{ByteSize, Exchange, Outcome};
 
 use super::TableMenus;
 use super::columns::{Field, ROW_LEAD};

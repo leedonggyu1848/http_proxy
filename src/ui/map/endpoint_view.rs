@@ -11,11 +11,11 @@ use std::fmt::Write as _;
 
 use eframe::egui::{self, RichText};
 use http::Method;
-use http_inspector_analysis::endpoint_schema::{
+use http_inspector_app::analysis::endpoint_schema::{
     BodySchema, EndpointSchema, EndpointSchemas, FieldShape, ResponseKey, TypeCounts, ValueKind,
 };
-use http_inspector_analysis::url::{PathSegmentPattern, percent_decode_display};
-use http_inspector_analysis::url_map::{NodeId, RequestScope, ViewNode, ViewNodeKey};
+use http_inspector_app::analysis::url::{PathSegmentPattern, percent_decode_display};
+use http_inspector_app::analysis::url_map::{NodeId, RequestScope, ViewNode, ViewNodeKey};
 
 use super::MapAction;
 use crate::ui::i18n::{self, Language, domain};

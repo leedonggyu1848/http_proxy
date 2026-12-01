@@ -2,9 +2,9 @@ use std::io::Write as _;
 
 use http::header::{CONTENT_ENCODING, CONTENT_TYPE};
 use http::{HeaderValue, Method, StatusCode};
-use http_inspector_analysis::search::{MatchOptions, SearchScope};
-use http_inspector_exchange::BodyLifecycle;
-use http_inspector_exchange::{ExchangeBuilder, ResponseFixture};
+use http_inspector_app::analysis::search::{MatchOptions, SearchScope};
+use http_inspector_app::exchange::BodyLifecycle;
+use http_inspector_app::exchange::{ExchangeBuilder, ResponseFixture};
 
 use super::*;
 
@@ -86,7 +86,7 @@ fn request_search_filters_decoded_bodies() -> Result<(), Box<dyn std::error::Err
 fn request_search_counts_partially_searched_previews() -> Result<(), Box<dyn std::error::Error>> {
     let body = format!(
         "{}tail-word",
-        "a".repeat(http_inspector_exchange::capture::BODY_PREVIEW_BYTES + 100)
+        "a".repeat(http_inspector_app::exchange::capture::BODY_PREVIEW_BYTES + 100)
     );
     let record = ExchangeBuilder::http(Method::GET, "http://api.example.test/large")?.respond(
         ResponseFixture::new(StatusCode::OK)
