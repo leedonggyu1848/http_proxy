@@ -20,6 +20,7 @@ use http_inspector_store::{
 
 use crate::settings;
 
+pub use http_inspector_content::view::VIEW_BODY_LIMIT_BYTES;
 pub use http_inspector_file::save::{
     BODIES_FOLDER_PREFIX, MissingSaveDirectory, existing_directory, is_missing_directory,
     new_folder_path, save_bytes_new, save_rgba_png, unique_file_path,
@@ -31,8 +32,6 @@ pub use http_inspector_store::{
 
 const MIB: u64 = 1024 * 1024;
 pub const DEFAULT_LIMIT_MIB: u64 = BODY_STORE_LIMIT_BYTES / MIB;
-/// Maximum number of bytes read into memory for displaying a single body.
-pub const VIEW_BODY_LIMIT_BYTES: usize = 64 * 1024 * 1024;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum StoreInitError {
