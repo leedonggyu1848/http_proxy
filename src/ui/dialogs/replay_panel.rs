@@ -3,8 +3,8 @@ use crate::ui::i18n::{self, Language, domain};
 use crate::ui::style::{theme::Palette, tokens::Layout};
 use crate::ui::workbench::field::{self as input, Field};
 use eframe::egui;
-use http_inspector_core::interception::ProxyHandle;
-use http_inspector_core::replay::{
+use http_inspector_app::capture::Capture;
+use http_inspector_app::replay::{
     ReplayBodyFileError, ReplayDraft, ReplayError, ReplayField, ReplayTask,
 };
 
@@ -294,7 +294,7 @@ impl ReplayPanel {
         }
     }
 
-    pub(crate) fn apply(&mut self, action: ReplayAction, proxy: Option<&ProxyHandle>) {
+    pub(crate) fn apply(&mut self, action: ReplayAction, capture: &Capture) {
         match action {
             ReplayAction::LoadBody => match self.draft.load_body_file(Path::new(&self.file)) {
                 Ok(()) => {
@@ -304,18 +304,15 @@ impl ReplayPanel {
                 }
                 Err(error) => self.error = Some(ReplayPanelError::BodyFile(error)),
             },
-            ReplayAction::Send => {
-                if let Some(proxy) = proxy {
-                    match proxy.replay(&self.draft) {
-                        Ok(task) => {
-                            self.task = Some(task);
-                            self.error = None;
-                            self.confirmed = false;
-                        }
-                        Err(error) => self.error = Some(ReplayPanelError::Replay(error)),
-                    }
+            ReplayAction::Send => match capture.replay(&self.draft) {
+                Some(Ok(task)) => {
+                    self.task = Some(task);
+                    self.error = None;
+                    self.confirmed = false;
                 }
-            }
+                Some(Err(error)) => self.error = Some(ReplayPanelError::Replay(error)),
+                None => {}
+            },
             ReplayAction::Cancel => {
                 if let Some(task) = &self.task {
                     task.cancel();

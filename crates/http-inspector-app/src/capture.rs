@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use http_inspector_core::https::HttpsInspection;
 use http_inspector_core::interception::{EngineState, ProxyConfig, ProxyHandle};
 use http_inspector_core::recording::{BodyStore, FullLog};
+use http_inspector_core::replay::{ReplayDraft, ReplayError, ReplayTask};
 use http_inspector_core::settings;
 use http_inspector_exchange::Exchange;
 
@@ -271,11 +272,12 @@ impl Capture {
         self.log_init_error.as_ref()
     }
 
-    /// Replay still needs the running proxy; removed once replay moves here.
-    #[doc(hidden)]
+    /// Sends a user-approved draft through the running proxy.
+    ///
+    /// Returns `None` when the proxy is not running, so nothing is sent.
     #[must_use]
-    pub const fn proxy_handle(&self) -> Option<&ProxyHandle> {
-        self.proxy.as_ref()
+    pub fn replay(&self, draft: &ReplayDraft) -> Option<Result<ReplayTask, ReplayError>> {
+        self.proxy.as_ref().map(|proxy| proxy.replay(draft))
     }
 
     /// A capture with no log, CA directory, or settings, on port 0.

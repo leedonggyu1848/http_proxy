@@ -1,7 +1,7 @@
 //! Replay, search matcher, and curl export error text.
 
 use http_inspector_analysis::search::MatcherError;
-use http_inspector_core::replay::{
+use http_inspector_app::replay::{
     REPLAY_BODY_FILE_LIMIT_BYTES, ReplayBodyFileError, ReplayError, ReplayHeaderError,
     ReplayUrlError,
 };
