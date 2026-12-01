@@ -72,6 +72,7 @@ mod unsupported {
 
     pub struct BrowserRegistration;
 
+    #[must_use]
     pub const fn register_browser(
         _pid: Option<u32>,
         _proxy: SocketAddr,
