@@ -4,15 +4,16 @@ use crate::ui::workbench::controls;
 use crate::ui::workbench::field::{self, Field};
 use std::io;
 use std::path::{Path, PathBuf};
-use std::time::{Duration, SystemTime};
+use std::time::Duration;
 
 use eframe::egui::{self, Color32};
-use http_inspector_core::recording::FullLog;
+use http_inspector_app::capture::Capture;
+use http_inspector_app::storage;
 use http_inspector_exchange::Exchange;
 use http_inspector_file::save::{
     existing_directory, is_missing_directory, save_bytes_new, save_rgba_png, unique_file_path,
 };
-use http_inspector_interop::har::{self, HarOptions};
+use http_inspector_interop::har::HarOptions;
 
 use super::background_task::{BackgroundTask, TaskPoll};
 
@@ -107,10 +108,14 @@ impl SaveControls {
         self.directory = directory;
     }
 
-    pub(crate) fn save_logs(&mut self, log: &FullLog) {
+    pub(crate) fn save_logs(&mut self, capture: &Capture) {
         self.status = None;
-        match self.destination("log").and_then(|path| log.export(path)) {
-            Ok(receiver) => self.pending = Some(BackgroundTask::track(receiver)),
+        match self
+            .destination("log")
+            .and_then(|path| capture.export_session_log(path))
+        {
+            Ok(Some(receiver)) => self.pending = Some(BackgroundTask::track(receiver)),
+            Ok(None) => {}
             Err(error) => self.status = Some(Err(SaveFailure::from_io(error))),
         }
     }
@@ -136,9 +141,7 @@ impl SaveControls {
     ) {
         self.status = None;
         self.pending = Some(BackgroundTask::start("export-har", context, move || {
-            let document = har::document(&records, options, SystemTime::now());
-            drop(records);
-            har::write(&path, &document)
+            storage::export_har(records, options, &path)
         }));
     }
 

@@ -3,14 +3,11 @@
 use crate::ui::i18n::{self, Language};
 use crate::ui::style::tokens::Layout;
 use std::io;
-use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use eframe::egui;
-use http_inspector_app::storage::{
-    BodyLayout, BulkSave, BulkSummary, SaveBody, SaveFormat, Storage,
-};
-use http_inspector_exchange::{BodySide, Exchange};
+use http_inspector_app::storage::{BulkBodyFormat, BulkLayout, BulkRun, BulkSides, BulkSummary};
+use http_inspector_exchange::Exchange;
 use http_inspector_file::save::{BODIES_FOLDER_PREFIX, new_folder_path};
 
 use crate::ui::InspectorApp;
@@ -25,31 +22,13 @@ pub(super) enum BulkScope {
     Selected,
 }
 
-/// Which bodies of each request are saved.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(super) enum BulkSides {
-    Responses,
-    Requests,
-    Both,
-}
-
-impl BulkSides {
-    const fn sides(self) -> &'static [BodySide] {
-        match self {
-            Self::Responses => &[BodySide::Response],
-            Self::Requests => &[BodySide::Request],
-            Self::Both => &[BodySide::Request, BodySide::Response],
-        }
-    }
-}
-
 /// Choices made in the dialog.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct BulkChoice {
     pub(super) scope: BulkScope,
     pub(super) sides: BulkSides,
-    pub(super) format: SaveFormat,
-    pub(super) layout: BodyLayout,
+    pub(super) format: BulkBodyFormat,
+    pub(super) layout: BulkLayout,
 }
 
 impl Default for BulkChoice {
@@ -57,8 +36,8 @@ impl Default for BulkChoice {
         Self {
             scope: BulkScope::Filtered,
             sides: BulkSides::Responses,
-            format: SaveFormat::Decoded,
-            layout: BodyLayout::Flat,
+            format: BulkBodyFormat::Decoded,
+            layout: BulkLayout::Flat,
         }
     }
 }
@@ -104,7 +83,7 @@ enum BulkResult {
 pub(super) struct BulkControls {
     dialog: Option<BulkChoice>,
     last_choice: Option<BulkChoice>,
-    running: Option<BulkSave>,
+    running: Option<BulkRun>,
     result: Option<BulkResult>,
 }
 
@@ -194,17 +173,17 @@ impl BulkControls {
                 clippy::cast_precision_loss,
                 reason = "The fraction only sizes a progress bar"
             )]
-            let fraction = progress.done() as f32 / progress.total().max(1) as f32;
+            let fraction = progress.done as f32 / progress.total.max(1) as f32;
             ui.add(
                 egui::ProgressBar::new(fraction)
                     .desired_width(Layout::BULK_PROGRESS_WIDTH)
-                    .text(format!("{}/{}", progress.done(), progress.total())),
+                    .text(format!("{}/{}", progress.done, progress.total)),
             );
             ui.label(i18n::dialogs::bulk_save::saving_progress(
                 lang,
-                progress.bytes(),
+                progress.bytes,
             ));
-            if progress.is_cancelled() {
+            if progress.cancelled {
                 ui.weak(lang.bulk_save().cancelling);
                 return false;
             }
@@ -236,15 +215,9 @@ impl BulkControls {
         }
     }
 
-    fn start(
-        &mut self,
-        storage: &Storage,
-        bodies: Vec<SaveBody>,
-        layout: BodyLayout,
-        folder: PathBuf,
-    ) {
+    fn start(&mut self, started: io::Result<BulkRun>) {
         self.result = None;
-        match storage.save_all(bodies, layout, folder) {
+        match started {
             Ok(running) => self.running = Some(running),
             Err(error) => {
                 self.result = Some(BulkResult::Failed(BulkFailure::Io(error.to_string())));
@@ -277,17 +250,21 @@ fn choice_options(ui: &mut egui::Ui, choice: &mut BulkChoice, counts: ScopeCount
     });
     ui.label(text.format_label);
     ui.horizontal_wrapped(|ui| {
-        ui.radio_value(&mut choice.format, SaveFormat::Decoded, text.decoded)
+        ui.radio_value(&mut choice.format, BulkBodyFormat::Decoded, text.decoded)
             .on_hover_text(text.tooltips.decoded_hint);
-        ui.radio_value(&mut choice.format, SaveFormat::AsReceived, text.as_received)
-            .on_hover_text(text.tooltips.as_received_hint);
+        ui.radio_value(
+            &mut choice.format,
+            BulkBodyFormat::AsReceived,
+            text.as_received,
+        )
+        .on_hover_text(text.tooltips.as_received_hint);
     });
     ui.label(text.folders_label);
     ui.horizontal_wrapped(|ui| {
-        ui.radio_value(&mut choice.layout, BodyLayout::Flat, text.one_folder);
+        ui.radio_value(&mut choice.layout, BulkLayout::Flat, text.one_folder);
         ui.radio_value(
             &mut choice.layout,
-            BodyLayout::HostPath,
+            BulkLayout::HostPath,
             text.host_path_folders,
         );
     });
@@ -307,35 +284,6 @@ fn confirm_buttons(ui: &mut egui::Ui, lang: Language) -> Option<bool> {
         }
     });
     confirmed
-}
-
-/// Builds the bodies to save, skipping empty complete bodies and responses
-/// that never arrived. Bodies the store never saw are kept so the manifest
-/// can report them.
-pub(super) fn bodies_to_save(
-    records: &[&Exchange],
-    choice: BulkChoice,
-    storage: &Storage,
-    folder: &Path,
-) -> Vec<SaveBody> {
-    records
-        .iter()
-        .flat_map(|record| {
-            choice
-                .sides
-                .sides()
-                .iter()
-                .map(move |&side| (*record, side))
-        })
-        .filter(|(record, side)| {
-            storage
-                .body(record.id(), *side)
-                .is_none_or(|stored| stored.stored_bytes() > 0 || !stored.is_complete())
-        })
-        .filter_map(|(record, side)| {
-            SaveBody::new(record, side, choice.format, folder.to_path_buf())
-        })
-        .collect()
 }
 
 impl InspectorApp {
@@ -382,11 +330,9 @@ impl InspectorApp {
                 .collect(),
         };
         let folder = new_folder_path(&directory, BODIES_FOLDER_PREFIX);
-        let bodies = bodies_to_save(&records, choice, &storage, &folder);
-        self.session
-            .body_saving
-            .bulk
-            .start(&storage, bodies, choice.layout, folder);
+        let started =
+            storage.save_all(&records, choice.sides, choice.format, choice.layout, folder);
+        self.session.body_saving.bulk.start(started);
     }
 }
 
@@ -413,15 +359,5 @@ mod tests {
 
         controls.open();
         assert_eq!(controls.dialog, Some(choice));
-    }
-
-    #[test]
-    fn sides_cover_the_chosen_bodies() {
-        assert_eq!(BulkSides::Responses.sides(), [BodySide::Response]);
-        assert_eq!(BulkSides::Requests.sides(), [BodySide::Request]);
-        assert_eq!(
-            BulkSides::Both.sides(),
-            [BodySide::Request, BodySide::Response]
-        );
     }
 }

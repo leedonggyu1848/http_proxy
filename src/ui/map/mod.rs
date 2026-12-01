@@ -24,6 +24,7 @@ use http_inspector_analysis::url_map::{
     SortDirection, StatusFilter, TreeFilter, TreeSortField, UrlMap, ViewNode, ViewNodeKey,
     VisibleRow, build_view_roots, find_view_node, flatten_visible,
 };
+pub(super) use http_inspector_app::storage::MapExportFormat;
 use http_inspector_exchange::{Exchange, RecordId};
 
 /// Active sub-view inside the Map tab.
@@ -34,37 +35,6 @@ pub(super) enum MapSubView {
     Tree,
     /// Force-directed domain relationship graph (`Referer`, `Origin`, `Redirect`).
     Graph,
-}
-
-/// File export formats supported from the Map panel.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(super) enum MapExportFormat {
-    /// Indented plain-text tree.
-    TreeText,
-    /// Structured JSON (nodes, aggregates, query names, domain & URL edges).
-    TreeJson,
-    /// Mermaid flowchart of the domain relationship graph.
-    GraphMermaid,
-    /// Graphviz DOT of the domain relationship graph.
-    GraphDot,
-}
-
-impl MapExportFormat {
-    pub(super) const fn file_prefix(self) -> &'static str {
-        match self {
-            Self::TreeText | Self::TreeJson => "http-inspector-url-map",
-            Self::GraphMermaid | Self::GraphDot => "http-inspector-url-graph",
-        }
-    }
-
-    pub(super) const fn extension(self) -> &'static str {
-        match self {
-            Self::TreeText => "txt",
-            Self::TreeJson => "json",
-            Self::GraphMermaid => "mmd",
-            Self::GraphDot => "dot",
-        }
-    }
 }
 
 /// Actions emitted by [`MapPanel`] for [`crate::ui::InspectorApp`] to handle.

@@ -1,4 +1,11 @@
-//! Session body storage, reads, single-file saves, and range merges.
+//! Session body storage, reads, saves, and exports.
+
+mod bulk;
+mod export;
+
+use bulk::bodies_to_save;
+pub use bulk::{BulkBodyFormat, BulkLayout, BulkRun, BulkSides, BulkSummary};
+pub use export::{MapExportFormat, export_har, map_export_text};
 
 use std::io;
 use std::path::{Path, PathBuf};
@@ -18,8 +25,7 @@ use http_inspector_exchange::{BodySide, BodySource, Exchange, ReadBodyOutcome, R
 use crate::settings;
 
 pub use http_inspector_core::recording::{
-    BodyLayout, BulkSave, BulkSummary, ContentRange, RangePlan, SaveBody, SaveFormat, SavedBody,
-    StoredBody,
+    ContentRange, RangePlan, SaveBody, SaveFormat, SavedBody, StoredBody,
 };
 
 const MIB: u64 = 1024 * 1024;
@@ -187,14 +193,18 @@ impl Storage {
 
     pub fn save_all(
         &self,
-        bodies: Vec<SaveBody>,
-        layout: BodyLayout,
+        records: &[&Exchange],
+        sides: BulkSides,
+        format: BulkBodyFormat,
+        layout: BulkLayout,
         folder: PathBuf,
-    ) -> io::Result<BulkSave> {
+    ) -> io::Result<BulkRun> {
+        let bodies = bodies_to_save(records, sides, format, self, &folder);
         self.store
             .as_ref()
             .ok_or_else(|| io::Error::other("body store unavailable"))?
-            .save_all(bodies, layout, folder)
+            .save_all(bodies, layout.into(), folder)
+            .map(BulkRun::new)
     }
 
     pub fn inspect_hls(
@@ -273,6 +283,36 @@ mod tests {
                 .plan_ranges(&record, std::iter::once(&record))
                 .is_err()
         );
+        Ok(())
+    }
+
+    #[test]
+    fn bulk_run_reports_completion_without_exposing_the_worker()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let root = tempfile::tempdir()?;
+        let storage = Storage::at(root.path(), 1, 0);
+        let folder = root.path().join("bulk");
+        let run = storage.save_all(
+            &[],
+            BulkSides::Responses,
+            BulkBodyFormat::Decoded,
+            BulkLayout::Flat,
+            folder.clone(),
+        )?;
+        assert_eq!(run.progress().total, 0);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        let summary = loop {
+            if let Some(result) = run.try_finish() {
+                break result?;
+            }
+            if std::time::Instant::now() >= deadline {
+                return Err("bulk save did not finish".into());
+            }
+            std::thread::yield_now();
+        };
+        assert_eq!(summary.directory(), folder);
+        assert_eq!(summary.saved(), 0);
+        assert!(folder.join("manifest.json").is_file());
         Ok(())
     }
 }

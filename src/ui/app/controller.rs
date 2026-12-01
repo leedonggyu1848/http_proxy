@@ -11,15 +11,13 @@ use crate::ui::terminal::TerminalAction;
 use eframe::egui;
 use http_inspector_analysis::filter::RecordFilter;
 use http_inspector_app::host::{ShellTarget, shell_target};
+use http_inspector_app::storage::map_export_text;
 use http_inspector_content::format::ViewMode;
 use http_inspector_core::recording::SaveFormat;
 use http_inspector_exchange::Exchange;
 use http_inspector_exchange::ProcessIdentity;
 use http_inspector_exchange::{BodySide, RecordId};
 use http_inspector_interop::curl::RedactedHeaders;
-use http_inspector_interop::map_export::{
-    export_graph_dot, export_graph_mermaid, export_tree_json, export_tree_text,
-};
 
 use super::state::{HlsSessionError, SessionError};
 use super::{InspectorApp, MainView};
@@ -242,8 +240,8 @@ impl InspectorApp {
             SaveMenuAction::Directory(directory) => self.dialogs.save.set_directory(directory),
             SaveMenuAction::SavePng => self.dialogs.save.start_screenshot(context),
             SaveMenuAction::SaveLogs => {
-                if let Some(log) = self.session.capture().session_log() {
-                    self.dialogs.save.save_logs(log);
+                if self.session.capture().has_session_log() {
+                    self.dialogs.save.save_logs(self.session.capture());
                 }
             }
             SaveMenuAction::ExportHar => self
@@ -352,24 +350,12 @@ impl InspectorApp {
     }
 
     fn map_export_text(&self, format: MapExportFormat) -> String {
-        match format {
-            MapExportFormat::TreeText => {
-                export_tree_text(self.session.analysis().url_map(), self.map.panel.fold_ids())
-            }
-            MapExportFormat::TreeJson => serde_json::to_string_pretty(&export_tree_json(
-                self.session.analysis().url_map(),
-                self.map.panel.fold_ids(),
-            ))
-            .unwrap_or_else(|_| "{}".to_owned()),
-            MapExportFormat::GraphMermaid => export_graph_mermaid(
-                self.session.analysis().url_map(),
-                self.map.panel.max_graph_domains(),
-            ),
-            MapExportFormat::GraphDot => export_graph_dot(
-                self.session.analysis().url_map(),
-                self.map.panel.max_graph_domains(),
-            ),
-        }
+        map_export_text(
+            self.session.analysis().url_map(),
+            self.map.panel.fold_ids(),
+            self.map.panel.max_graph_domains(),
+            format,
+        )
     }
 
     fn apply_har_action(&mut self, context: &egui::Context, action: har_dialog::HarAction) {

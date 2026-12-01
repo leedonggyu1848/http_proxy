@@ -256,12 +256,15 @@ impl Capture {
             .map(FullLog::body_limit)
     }
 
-    /// The session log handle for saving it; removed when session log export
-    /// moves into this crate (P7).
-    #[doc(hidden)]
-    #[must_use]
-    pub const fn session_log(&self) -> Option<&FullLog> {
-        self.full_log.as_ref()
+    /// Exports the current session log without exposing its writer handle.
+    pub fn export_session_log(
+        &self,
+        path: PathBuf,
+    ) -> io::Result<Option<std::sync::mpsc::Receiver<io::Result<PathBuf>>>> {
+        self.full_log
+            .as_ref()
+            .map(|log| log.export(path))
+            .transpose()
     }
 
     #[must_use]

@@ -1,6 +1,6 @@
 //! Bulk body save dialog and status bar progress UI text catalog.
 
-use http_inspector_core::recording::BulkSummary;
+use http_inspector_app::storage::BulkSummary;
 use http_inspector_exchange::ByteSize;
 
 use crate::ui::i18n::Language;
