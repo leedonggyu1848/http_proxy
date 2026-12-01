@@ -6,9 +6,9 @@ use std::io;
 use std::time::Duration;
 
 use eframe::egui;
+use http_inspector_app::storage::{BODIES_FOLDER_PREFIX, new_folder_path};
 use http_inspector_app::storage::{BulkBodyFormat, BulkLayout, BulkRun, BulkSides, BulkSummary};
 use http_inspector_exchange::Exchange;
-use http_inspector_file::save::{BODIES_FOLDER_PREFIX, new_folder_path};
 
 use crate::ui::InspectorApp;
 use crate::ui::dialogs::body_saving::privacy_notice;

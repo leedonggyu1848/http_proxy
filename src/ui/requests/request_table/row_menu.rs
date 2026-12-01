@@ -13,7 +13,7 @@ use crate::ui::AppAction;
 use crate::ui::dialogs::copy_curl;
 use crate::ui::i18n::Language;
 use crate::ui::requests::filter_menu;
-use http_inspector_core::recording::SaveFormat;
+use http_inspector_app::storage::SaveFormat;
 
 /// Offers resending, copying, or saving a body of the row's request on right click.
 pub(super) fn row_menu(

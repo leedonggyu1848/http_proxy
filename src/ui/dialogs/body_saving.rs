@@ -62,7 +62,7 @@ impl BodySaveFailure {
     fn from_dir_error(error: &io::Error) -> Self {
         Self::Directory(
             error.to_string(),
-            http_inspector_file::save::is_missing_directory(error),
+            http_inspector_app::storage::is_missing_directory(error),
         )
     }
 

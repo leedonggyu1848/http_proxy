@@ -19,7 +19,7 @@ fn session_errors_retranslate_when_language_switches() {
     let missing_dir = || {
         io::Error::new(
             io::ErrorKind::NotADirectory,
-            http_inspector_file::save::MissingSaveDirectory,
+            http_inspector_app::storage::MissingSaveDirectory,
         )
     };
 

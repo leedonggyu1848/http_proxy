@@ -13,7 +13,7 @@ pub(crate) fn full_log_error(lang: Language, error: &io::Error) -> String {
     }
 }
 
-/// Translates runtime errors reported by [`http_inspector_core::recording::FullLog::error`].
+/// Translates runtime errors reported by [`http_inspector_app::capture::Capture::session_log_error`].
 #[must_use]
 pub(crate) fn localize_full_log_runtime_error(lang: Language, raw: &str) -> String {
     match lang {

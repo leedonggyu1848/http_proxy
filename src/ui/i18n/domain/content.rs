@@ -1,8 +1,8 @@
 //! Body decode, image, storage gap, content notice, and format error text.
 
+use http_inspector_app::storage::{RangePlan, StoreGap, StoredBody};
 use http_inspector_content::decode::DecodeError;
 use http_inspector_content::image::ImageError;
-use http_inspector_core::recording::{RangePlan, StoreGap, StoredBody};
 use http_inspector_exchange::BodyLifecycle;
 
 use crate::ui::i18n::Language;
