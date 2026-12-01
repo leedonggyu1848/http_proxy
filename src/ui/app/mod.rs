@@ -17,8 +17,6 @@ use crate::ui::style::theme::{self, Palette};
 use crate::ui::style::tokens::{Layout, Radius, Space, StrokeWidth};
 use crate::ui::terminal::TerminalPanel;
 
-use std::sync::Arc;
-
 use eframe::egui;
 use http_inspector_exchange::Exchange;
 
@@ -68,8 +66,7 @@ pub(super) struct InspectorApp {
 impl InspectorApp {
     fn new(context: &egui::Context) -> Self {
         let layout = LayoutState::new(context);
-        let wake_context = context.clone();
-        let session = SessionState::new(Arc::new(move || wake_context.request_repaint()));
+        let session = SessionState::new(crate::ui::dialogs::background_task::wake(context));
         let mut app = Self {
             session,
             requests: RequestsState::new(context),
