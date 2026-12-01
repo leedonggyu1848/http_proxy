@@ -25,11 +25,14 @@ pub use http_inspector_file::save::{
     new_folder_path, save_bytes_new, save_rgba_png, unique_file_path,
 };
 pub use http_inspector_store::{
-    ContentRange, RangePlan, SaveBody, SaveFormat, SavedBody, StoreGap, StoredBody,
+    ContentRange, RangePlan, SaveBody, SaveFormat, SavedBody, StoreGap, StoredBody, ViewCoverage,
+    ViewRead,
 };
 
 const MIB: u64 = 1024 * 1024;
 pub const DEFAULT_LIMIT_MIB: u64 = BODY_STORE_LIMIT_BYTES / MIB;
+/// Maximum number of bytes read into memory for displaying a single body.
+pub const VIEW_BODY_LIMIT_BYTES: usize = 64 * 1024 * 1024;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum StoreInitError {
@@ -143,6 +146,51 @@ impl Storage {
         )
     }
 
+    /// Reads and decompresses one body for display, bounded by `max_decoded_bytes`.
+    ///
+    /// Incomplete bodies still return whatever prefix is available together
+    /// with a [`ViewCoverage`] explaining why the bytes are partial.
+    ///
+    /// Call only from a background thread: when the in-memory preview is not
+    /// complete, this waits for the store writer barrier and reads from disk.
+    #[must_use]
+    pub fn read_for_view(
+        &self,
+        record: &Exchange,
+        side: BodySide,
+        max_decoded_bytes: usize,
+    ) -> ViewRead {
+        self.read_view_format(record, side, SaveFormat::Decoded, max_decoded_bytes)
+    }
+
+    /// Reads one body for display exactly as received (without removing
+    /// `Content-Encoding` layers), bounded by `max_bytes`.
+    ///
+    /// Call only from a background thread: when the in-memory preview is not
+    /// complete, this waits for the store writer barrier and reads from disk.
+    #[must_use]
+    pub fn read_for_view_as_received(
+        &self,
+        record: &Exchange,
+        side: BodySide,
+        max_bytes: usize,
+    ) -> ViewRead {
+        self.read_view_format(record, side, SaveFormat::AsReceived, max_bytes)
+    }
+
+    fn read_view_format(
+        &self,
+        record: &Exchange,
+        side: BodySide,
+        format: SaveFormat,
+        max_bytes: usize,
+    ) -> ViewRead {
+        self.store.as_ref().map_or_else(
+            || PreviewBodies.read_for_view(record, side, format, max_bytes),
+            |store| store.read_exchange_for_view(record, side, format, max_bytes),
+        )
+    }
+
     pub fn save_body(&self, request: SaveBody) -> io::Result<Receiver<io::Result<SavedBody>>> {
         self.store
             .as_ref()
@@ -209,90 +257,4 @@ impl Storage {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use http::StatusCode;
-    use http_inspector_exchange::{BodyLifecycle, ExchangeBuilder, ResponseFixture};
-
-    fn response() -> Result<Exchange, Box<dyn std::error::Error>> {
-        Ok(
-            ExchangeBuilder::http(http::Method::GET, "http://fixture.test/body")?.respond(
-                ResponseFixture::new(StatusCode::OK).body("complete", BodyLifecycle::Complete),
-            )?,
-        )
-    }
-
-    #[test]
-    fn unavailable_storage_reads_complete_preview() -> Result<(), Box<dyn std::error::Error>> {
-        let record = response()?;
-        assert_eq!(
-            Storage::unavailable().read(&record, BodySide::Response, 128),
-            ReadBodyOutcome::Complete(b"complete".to_vec()),
-        );
-        Ok(())
-    }
-
-    #[test]
-    fn limits_and_store_status_follow_the_session() -> Result<(), Box<dyn std::error::Error>> {
-        let root = tempfile::tempdir()?;
-        let storage = Storage::at(root.path(), 1, 0);
-        assert!(storage.is_available());
-        assert_eq!(storage.status().map(|status| status.limit_bytes), Some(MIB));
-        storage.set_limit_mib(2);
-        assert_eq!(
-            storage.status().map(|status| status.limit_bytes),
-            Some(2 * MIB)
-        );
-        assert_eq!(storage.body(RecordId::new(999), BodySide::Response), None);
-        Ok(())
-    }
-
-    #[test]
-    fn unavailable_storage_rejects_save_and_merge() -> Result<(), Box<dyn std::error::Error>> {
-        let record = response()?;
-        let request = SaveBody::new(
-            &record,
-            BodySide::Response,
-            SaveFormat::Decoded,
-            PathBuf::new(),
-        )
-        .ok_or("response has no body")?;
-        assert!(Storage::unavailable().save_body(request).is_err());
-        assert!(
-            Storage::unavailable()
-                .plan_ranges(&record, std::iter::once(&record))
-                .is_err()
-        );
-        Ok(())
-    }
-
-    #[test]
-    fn bulk_run_reports_completion_without_exposing_the_worker()
-    -> Result<(), Box<dyn std::error::Error>> {
-        let root = tempfile::tempdir()?;
-        let storage = Storage::at(root.path(), 1, 0);
-        let folder = root.path().join("bulk");
-        let run = storage.save_all(
-            &[],
-            BulkSides::Responses,
-            BulkBodyFormat::Decoded,
-            BulkLayout::Flat,
-            folder.clone(),
-        )?;
-        assert_eq!(run.progress().total, 0);
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-        let summary = loop {
-            if let Some(result) = run.try_finish() {
-                break result?;
-            }
-            if std::time::Instant::now() >= deadline {
-                return Err("bulk save did not finish".into());
-            }
-            std::thread::yield_now();
-        };
-        assert_eq!(summary.directory(), folder);
-        assert_eq!(summary.saved(), 0);
-        assert!(folder.join("manifest.json").is_file());
-        Ok(())
-    }
-}
+mod tests;
