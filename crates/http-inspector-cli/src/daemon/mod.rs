@@ -235,7 +235,7 @@ fn respond(shared: &Shared, request: Request) -> Result<Value, CliError> {
             // Remove the `proxy env --ca-bundle` bundle before replying, so
             // it is gone when `proxy stop` returns; closing the control
             // socket later removes it again in case another run made one.
-            http_inspector_core::shell::remove_shared(shared.control.directory());
+            http_inspector_host::shell::remove_shared(shared.control.directory());
             shared.stopping.store(true, Ordering::Release);
             shared.changed.notify_all();
             Ok(json!({ "stopped": true, "records": session.records().len() }))

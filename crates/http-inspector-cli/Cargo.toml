@@ -14,6 +14,7 @@ http.workspace = true
 http-inspector-analysis.workspace = true
 http-inspector-content.workspace = true
 http-inspector-core.workspace = true
+http-inspector-host.workspace = true
 http-inspector-exchange.workspace = true
 http-inspector-hls.workspace = true
 http-inspector-store.workspace = true

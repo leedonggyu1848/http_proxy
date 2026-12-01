@@ -3,7 +3,7 @@
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use http_inspector_core::shell::{
+use http_inspector_host::shell::{
     BUNDLE_VARIABLES, CaBundle, Change, NoProxy, ShellEnvironment, SystemRoots,
 };
 use http_inspector_settings::paths;
@@ -165,7 +165,7 @@ const fn civil_from_days(days: i64) -> (i64, i64, i64) {
 mod tests {
     use std::time::Duration;
 
-    use http_inspector_core::shell::PROXY_VARIABLES;
+    use http_inspector_host::shell::PROXY_VARIABLES;
 
     use super::*;
 

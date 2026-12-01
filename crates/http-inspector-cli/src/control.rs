@@ -194,7 +194,7 @@ impl ControlPath {
         let lock = self.lock();
         let _already_gone = fs::remove_file(&self.socket).is_err();
         // The `proxy env --ca-bundle` bundle names this daemon's CA setup.
-        http_inspector_core::shell::remove_shared(&self.directory);
+        http_inspector_host::shell::remove_shared(&self.directory);
         drop(bound.listener);
         drop(lock);
     }

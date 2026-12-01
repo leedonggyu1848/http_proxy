@@ -229,9 +229,9 @@ pub(super) fn status(identity: ProcessIdentity) -> ProcessStatus {
     }
 }
 
-pub(crate) struct BrowserRegistration(ProcessIdentity);
+pub struct BrowserRegistration(ProcessIdentity);
 
-pub(crate) fn register_browser(pid: Option<u32>, proxy: SocketAddr) -> Option<BrowserRegistration> {
+pub fn register_browser(pid: Option<u32>, proxy: SocketAddr) -> Option<BrowserRegistration> {
     let identity = ProcStat::read(pid?).ok()?.identity;
     BROWSERS
         .lock()

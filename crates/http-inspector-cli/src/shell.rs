@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitStatus;
 use std::time::Duration;
 
-use http_inspector_core::shell::{self, NoProxy, ShellEnvironment, SystemRoots};
+use http_inspector_host::shell::{self, NoProxy, ShellEnvironment, SystemRoots};
 use rustix::process::{Pid, Signal};
 use serde_json::Value;
 use tokio::signal::unix::{SignalKind, signal};
