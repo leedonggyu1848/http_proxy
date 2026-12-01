@@ -18,13 +18,13 @@ http-inspector-encoding.workspace = true
 http-inspector-exchange.workspace = true
 http-inspector-file.workspace = true
 http-inspector-settings.workspace = true
+http-inspector-store.workspace = true
 hyper.workspace = true
 hyper-util.workspace = true
 portable-pty.workspace = true
 rcgen.workspace = true
 rustls.workspace = true
 rustls-native-certs.workspace = true
-serde_json.workspace = true
 sha2.workspace = true
 tempfile.workspace = true
 thiserror.workspace = true
@@ -39,9 +39,7 @@ x509-parser.workspace = true
 rustix = { workspace = true, features = ["fs", "net", "param"] }
 
 [dev-dependencies]
-flate2.workspace = true
 http-inspector-exchange = { workspace = true, features = ["test-support"] }
-zstd.workspace = true
 
 [lints]
 workspace = true

@@ -3,10 +3,10 @@
 use std::io;
 use std::path::{Path, PathBuf};
 
-use http_inspector_core::recording::{
+use http_inspector_exchange::{BodySide, Exchange};
+use http_inspector_store::{
     BodyLayout, BulkSave, BulkSummary as CoreBulkSummary, SaveBody, SaveFormat,
 };
-use http_inspector_exchange::{BodySide, Exchange};
 
 use super::Storage;
 

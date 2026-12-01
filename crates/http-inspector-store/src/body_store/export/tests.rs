@@ -134,8 +134,8 @@ fn decode_errors_fail_complete_bodies_but_keep_incomplete_prefixes() -> io::Resu
 
 #[test]
 fn decodes_brotli_and_zstd() -> io::Result<()> {
-    const EXPECTED: &[u8] = include_bytes!("../../../../../../tests/fixtures/body-preview.json");
-    const BROTLI: &[u8] = include_bytes!("../../../../../../tests/fixtures/body-preview.json.br");
+    const EXPECTED: &[u8] = include_bytes!("../../../../../tests/fixtures/body-preview.json");
+    const BROTLI: &[u8] = include_bytes!("../../../../../tests/fixtures/body-preview.json.br");
     let directory = tempfile::tempdir()?;
     let (_file, data) = data_file(BROTLI)?;
     let segments = vec![Segment {

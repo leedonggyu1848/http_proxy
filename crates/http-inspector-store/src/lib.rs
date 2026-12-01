@@ -1,5 +1,7 @@
 //! Session traffic recording: full-session journal logs and disk-backed body storage.
 
+#![forbid(unsafe_code)]
+
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 pub mod body_store;

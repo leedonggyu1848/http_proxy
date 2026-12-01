@@ -10,8 +10,8 @@ use http_inspector_exchange::{
 };
 use hyper::ext::ReasonPhrase;
 
-use crate::recording::body_store::BodyRecorder;
-use crate::recording::journal::FullLog;
+use http_inspector_store::body_store::BodyRecorder;
+use http_inspector_store::journal::FullLog;
 
 pub(super) use http_inspector_exchange::capture::{
     BODY_PREVIEW_BYTES, ERROR_BYTES, bounded_text, captured_request, response_body_preview,

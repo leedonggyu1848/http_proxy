@@ -13,8 +13,8 @@ use http_inspector_analysis::url_map::{
     RequestScope, SortDirection, TreeFilter, TreeSortField, UrlMap, ViewNode, build_view_roots,
 };
 use http_inspector_core::interception::{ProxyConfig, ProxyHandle};
-use http_inspector_core::recording::BodyStore;
 use http_inspector_exchange::{AuthScheme, Exchange};
+use http_inspector_store::BodyStore;
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::time::timeout;

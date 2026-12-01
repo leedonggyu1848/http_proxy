@@ -191,6 +191,32 @@ class SettingsCrateManifestTests(TempRepo):
         messages = self.violations()
         for name in ("tokio", "eframe", "hyper", "egui"):
             self.assertTrue(any(name in m for m in messages), name)
+class StoreCrateManifestTests(TempRepo):
+    manifest = AppCrateManifestTests.manifest
+    violations = AppCrateManifestTests.violations
+
+    def test_store_may_depend_on_storage_primitives(self):
+        self.manifest(
+            "http-inspector-store",
+            deps='http-inspector-exchange = { path = "x" }\n',
+        )
+        self.manifest("http-inspector-exchange")
+        self.assertEqual(self.violations(), [])
+
+    def test_store_rejects_core_and_ui_dependencies(self):
+        self.manifest(
+            "http-inspector-store",
+            deps='http-inspector-core = { path = "x" }\negui = "0.37"\n',
+            dev_deps='hyper = "1"\n',
+        )
+        self.manifest("http-inspector-core")
+        messages = self.violations()
+        self.assertTrue(any("http-inspector-core" in m for m in messages))
+        self.assertTrue(any("egui" in m for m in messages))
+        self.assertTrue(any("hyper" in m for m in messages))
+
+    def test_store_source_may_not_use_write_handles(self):
+        self.assertIn("crates/http-inspector-store/src", cb.NO_WRITER_CRATE_SRCS)
 
 
 class UiCrateManifestTests(TempRepo):

@@ -7,11 +7,9 @@ use std::time::{Duration, Instant, SystemTime};
 
 use http_inspector_content::decode::{BodyText, decode};
 use http_inspector_core::interception::{ProxyConfig, ProxyHandle};
-use http_inspector_core::recording::{
-    BodyLayout, BodyStore, SaveBody, SaveFormat, SavedBody, StoreGap,
-};
 use http_inspector_exchange::{BodyLifecycle, BodySide, Exchange, Outcome};
 use http_inspector_interop::har::{HarOptions, document};
+use http_inspector_store::{BodyLayout, BodyStore, SaveBody, SaveFormat, SavedBody, StoreGap};
 use sha2::{Digest, Sha256};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};

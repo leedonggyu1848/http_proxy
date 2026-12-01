@@ -13,7 +13,7 @@ use http_inspector_exchange::{
 use super::headers::{SafeRequestHeaders, is_chrome_request};
 use super::playlist::{MAX_PLAYLIST_BYTES, MediaPlaylist, Playlist, VariantStream, parse_playlist};
 use super::url::{HlsUrl, Origin};
-use crate::recording::{BodyStore, PreviewBodies, body_store};
+use http_inspector_store::{BodyStore, PreviewBodies, body_store};
 
 pub use model::{
     CachedSegment, HlsBlockedReason, HlsInspectError, HlsSessionPlan, HlsVariantEntry,

@@ -1895,6 +1895,7 @@ dependencies = [
  "http-inspector-file",
  "http-inspector-interop",
  "http-inspector-settings",
+ "http-inspector-store",
  "serde_json",
  "skrifa",
  "tempfile",
@@ -1915,6 +1916,7 @@ dependencies = [
  "http-inspector-exchange",
  "http-inspector-interop",
  "http-inspector-settings",
+ "http-inspector-store",
  "rustix 1.1.6",
  "serde_json",
  "tempfile",
@@ -1947,7 +1949,6 @@ name = "http-inspector-core"
 version = "0.1.0"
 dependencies = [
  "bytes",
- "flate2",
  "fs2",
  "http",
  "http-body",
@@ -1956,6 +1957,7 @@ dependencies = [
  "http-inspector-exchange",
  "http-inspector-file",
  "http-inspector-settings",
+ "http-inspector-store",
  "hyper",
  "hyper-util",
  "portable-pty",
@@ -1963,7 +1965,6 @@ dependencies = [
  "rustix 1.1.6",
  "rustls",
  "rustls-native-certs",
- "serde_json",
  "sha2",
  "tempfile",
  "thiserror 2.0.21",
@@ -1973,7 +1974,6 @@ dependencies = [
  "tracing",
  "vt100",
  "x509-parser",
- "zstd",
 ]
 
 [[package]]
@@ -2029,6 +2029,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "http-inspector-store"
+version = "0.1.0"
+dependencies = [
+ "flate2",
+ "fs2",
+ "http",
+ "http-inspector-encoding",
+ "http-inspector-exchange",
+ "http-inspector-file",
+ "serde_json",
+ "sha2",
+ "tempfile",
+ "tokio",
+ "tracing",
+ "zstd",
+]
+
+[[package]]
 name = "http-inspector-ui"
 version = "0.1.0"
 dependencies = [
@@ -2066,6 +2084,7 @@ dependencies = [
  "http-inspector-core",
  "http-inspector-exchange",
  "http-inspector-interop",
+ "http-inspector-store",
  "http-inspector-ui",
  "hyper",
  "hyper-util",

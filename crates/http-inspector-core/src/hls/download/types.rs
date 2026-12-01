@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use thiserror::Error;
 
 use super::super::plan::{HlsBlockedReason, MediaDownloadPlan};
-use crate::recording::BodyStore;
+use http_inspector_store::BodyStore;
 
 const DEFAULT_MAX_CONCURRENCY: usize = 4;
 

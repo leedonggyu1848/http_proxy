@@ -3,7 +3,7 @@ use std::io;
 use std::path::Path;
 
 use http_inspector_core::interception::{ProxyConfig, ProxyHandle};
-use http_inspector_core::recording::FullLog;
+use http_inspector_store::FullLog;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::time::timeout;

@@ -13,13 +13,14 @@ use super::file_name;
 use super::{BodyStore, ContentRange, SaveBody, SaveFormat};
 
 /// Reduces an untrusted file name candidate to one safe path component.
-pub(crate) fn sanitize_file_name(name: &str) -> Option<String> {
+#[must_use]
+pub fn sanitize_file_name(name: &str) -> Option<String> {
     file_name::sanitize(name)
 }
 
 /// Persists `file` into `directory` under `name`, or a numbered variant when
 /// `name` already exists, without overwriting existing files.
-pub(crate) fn persist_unique_file(
+pub fn persist_unique_file(
     file: tempfile::NamedTempFile,
     directory: &Path,
     name: &str,

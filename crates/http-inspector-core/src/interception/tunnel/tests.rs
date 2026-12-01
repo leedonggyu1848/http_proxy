@@ -9,8 +9,8 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt, DuplexStream, duplex};
 
 use super::relay;
 use crate::interception::capture_context::{CaptureContext, TunnelCapture};
-use crate::recording::journal::FullLog;
 use http_inspector_exchange::{FailureStage, TunnelState};
+use http_inspector_store::journal::FullLog;
 
 fn test_tunnel(log: Option<FullLog>, stopped: bool) -> (u64, TunnelCapture) {
     let capture = CaptureContext::for_test(log, Arc::new(AtomicBool::new(stopped)));

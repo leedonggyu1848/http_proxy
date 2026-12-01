@@ -13,16 +13,8 @@ mod file_name;
 mod index;
 mod location;
 mod ranges;
-#[expect(
-    clippy::redundant_pub_crate,
-    reason = "crate-wide items of a private module; `pub` would trip `unreachable_pub`"
-)]
 mod recorder;
 mod save_body;
-#[expect(
-    clippy::redundant_pub_crate,
-    reason = "crate-wide items of a private module; `pub` would trip `unreachable_pub`"
-)]
 mod source;
 mod writer;
 
@@ -50,9 +42,9 @@ pub use bulk::{BodyLayout, BulkProgress, BulkSave, BulkSummary};
 pub use export::SaveFormat;
 pub use index::{StoreGap, StoredBody};
 pub use ranges::{ContentRange, RangePlan};
-pub(crate) use recorder::BodyRecorder;
+pub use recorder::BodyRecorder;
 pub use source::{PreviewBodies, response_range};
-pub(crate) use source::{persist_unique_file, sanitize_file_name};
+pub use source::{persist_unique_file, sanitize_file_name};
 
 /// Default limit on body bytes one session stores.
 pub const BODY_STORE_LIMIT_BYTES: u64 = 2 * 1024 * 1024 * 1024;
@@ -314,7 +306,7 @@ impl BodyStore {
     /// Streams a complete stored body into `output`, removing any `Content-Encoding`
     /// layers. Call only from a background worker because this waits on the store
     /// writer barrier and reads from disk.
-    pub(crate) fn copy_complete_decoded_to(
+    pub fn copy_complete_decoded_to(
         &self,
         record: RecordId,
         side: BodySide,

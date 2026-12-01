@@ -8,8 +8,8 @@
 use std::time::{Duration, Instant};
 
 use http_inspector_core::interception::{ProxyConfig, ProxyHandle};
-use http_inspector_core::recording::BodyStore;
 use http_inspector_exchange::BodySide;
+use http_inspector_store::BodyStore;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 
