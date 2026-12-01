@@ -95,6 +95,10 @@ pub(super) struct SideView {
     pub(super) loader: BodyLoader,
     pub(super) is_loading: bool,
     pub(super) shown: Option<Content>,
+    /// [`http_inspector_app::exchange::RecordId::value`] of the body shown.
+    pub(super) record: u64,
+    /// The record the last drawn frame showed.
+    pub(super) drawn_record: Option<u64>,
     /// The background preparation `shown` was built from.
     shown_key: Option<PrepareKey>,
     /// Views built into `shown`, counted to check idle frames build none.
@@ -142,6 +146,7 @@ impl SideView {
         self.loader.clear();
         self.is_loading = false;
         self.shown_key = None;
+        self.record = source.record;
         self.update_sync(ctx, source, mode, style, NoticeFilter::All)
     }
 
@@ -155,6 +160,7 @@ impl SideView {
         mode: ViewMode,
         style: &RenderStyle,
     ) -> bool {
+        self.record = body.record.id().value();
         if !needs_background_load(body) {
             return self.update_in_memory(ctx, body, mode, style);
         }

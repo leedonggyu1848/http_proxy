@@ -93,11 +93,16 @@ impl BodyViewCache {
     ) -> Option<String> {
         let style = RenderStyle::of(ui, lang);
         let view = self.side(side);
+        let pane = Pane {
+            side,
+            record: view.record,
+            opened: view.drawn_record.replace(view.record) != Some(view.record),
+        };
         render(
             ui,
             view.shown.as_mut(),
             view.is_loading,
-            side,
+            pane,
             &style,
             view.tree.as_mut(),
         )
@@ -112,15 +117,50 @@ const fn shown_format(content: Option<&Content>) -> Option<BodyFormat> {
     }
 }
 
+/// One side's body pane and the record it shows.
+///
+/// Scroll positions are kept per pane: another record or the other side
+/// opens at the top, while a mode or language switch of the same body keeps
+/// its position.
+#[derive(Clone, Copy)]
+struct Pane {
+    side: BodySide,
+    record: u64,
+    /// This frame is the first to draw `record` since another was drawn.
+    opened: bool,
+}
+
+impl Pane {
+    /// Salt of the pane's scroll area, distinct for each record and side.
+    const fn scroll_id(self, kind: &'static str) -> (&'static str, BodySide, u64) {
+        (kind, self.side, self.record)
+    }
+
+    /// A row scroll area for this pane, at the top when the record was just
+    /// opened, even if it was scrolled when last shown.
+    fn rows_area(self) -> egui::ScrollArea {
+        let area = egui::ScrollArea::both()
+            .id_salt(self.scroll_id("body-lines"))
+            .max_height(Layout::BODY_LINE_VIEW_HEIGHT)
+            .auto_shrink([false, true]);
+        if self.opened {
+            area.scroll_offset(egui::Vec2::ZERO)
+        } else {
+            area
+        }
+    }
+}
+
 fn render(
     ui: &mut egui::Ui,
     content: Option<&mut Content>,
     loading: bool,
-    side: BodySide,
+    pane: Pane,
     style: &RenderStyle,
     tree: Option<&mut TreeView>,
 ) -> Option<String> {
     let lang = style.language;
+    let side = pane.side;
     let Some(content) = content else {
         if loading {
             padded(ui, |ui| {
@@ -142,7 +182,7 @@ fn render(
         Content::Tree { notices, .. } => {
             render_notices(ui, loading, notices, lang);
             return ui
-                .push_id(("body-tree", side), |ui| {
+                .push_id(pane.scroll_id("body-tree"), |ui| {
                     tree.and_then(|view| view.show(ui, style.theme, &style.font, lang))
                 })
                 .inner;
@@ -157,7 +197,7 @@ fn render(
         } => (&*notices, job, lines, matches, galley),
         Content::Rows(rows) => {
             render_notices(ui, loading, &rows.notices, lang);
-            render_rows(ui, rows, side, style);
+            render_rows(ui, rows, pane, style);
             return None;
         }
     };
@@ -170,7 +210,7 @@ fn render(
         marked.matches.take_scroll()
     });
     if let Some(lines) = lines {
-        render_numbered_lines(ui, lines, side, scroll.map(|hit| hit.line));
+        render_numbered_lines(ui, lines, pane, scroll.map(|hit| hit.line));
         return None;
     }
     render_inline(ui, job, galley, side, lang, scroll.as_ref());
@@ -310,16 +350,13 @@ fn centered_row_offset(ui: &egui::Ui, row: usize) -> f32 {
 /// Draws a large body with a line number gutter, laying out only the visual
 /// rows scrolled into view. A wrapped long line numbers its first row only;
 /// rows scroll sideways instead of wrapping to the pane.
-fn render_rows(ui: &mut egui::Ui, view: &mut RowsView, side: BodySide, style: &RenderStyle) {
+fn render_rows(ui: &mut egui::Ui, view: &mut RowsView, pane: Pane, style: &RenderStyle) {
     let lang = style.language;
     let scroll_to = view.matches.as_mut().and_then(|matches| {
         let _ = padded(ui, |ui| matches.controls(ui, lang));
         matches.take_scroll().map(|hit| hit.line)
     });
-    let mut area = egui::ScrollArea::both()
-        .id_salt(("body-lines", side))
-        .max_height(Layout::BODY_LINE_VIEW_HEIGHT)
-        .auto_shrink([false, true]);
+    let mut area = pane.rows_area();
     if let Some(row) = scroll_to {
         area = area.vertical_scroll_offset(centered_row_offset(ui, row));
     }
@@ -328,7 +365,7 @@ fn render_rows(ui: &mut egui::Ui, view: &mut RowsView, side: BodySide, style: &R
     // Screen readers and the AT-SPI driver find the body by this name, as
     // they do the text edit of a small body; the rows inside are its text.
     let named = egui::UiBuilder::new()
-        .accessibility_label(side_title(side, lang))
+        .accessibility_label(side_title(pane.side, lang))
         .accessibility_role(egui::accesskit::Role::Document);
     ui.scope_builder(named, |ui| {
         render_visible_rows(ui, area, view, &text, style, gutter_width);
@@ -395,14 +432,11 @@ fn render_visible_rows(
 fn render_numbered_lines(
     ui: &mut egui::Ui,
     lines: &[LayoutJob],
-    side: BodySide,
+    pane: Pane,
     scroll_to: Option<usize>,
 ) {
     let row_height = TypeScale::DATA_LINE_HEIGHT;
-    let mut area = egui::ScrollArea::both()
-        .id_salt(("body-lines", side))
-        .max_height(Layout::BODY_LINE_VIEW_HEIGHT)
-        .auto_shrink([false, true]);
+    let mut area = pane.rows_area();
     if let Some(line) = scroll_to {
         area = area.vertical_scroll_offset(centered_row_offset(ui, line));
     }

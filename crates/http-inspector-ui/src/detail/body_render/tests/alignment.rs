@@ -396,3 +396,52 @@ fn row_view_moves_to_a_match_on_the_last_row() -> Result<(), String> {
     );
     Ok(())
 }
+
+#[test]
+fn row_view_scroll_resets_for_another_record_and_stays_for_a_mode_switch() -> Result<(), String> {
+    let ctx = egui::Context::default();
+    let mut cache = BodyViewCache::default();
+    let query = Query {
+        generation: 1,
+        terms: http_inspector_app::analysis::search::TextTerms::single(
+            http_inspector_app::analysis::search::Matcher::new(
+                "NEEDLE",
+                http_inspector_app::analysis::search::MatchOptions::default(),
+            )
+            .map_err(|e| e.to_string())?,
+        ),
+        scope: http_inspector_app::analysis::search::SearchScope::All,
+    };
+    let mut body = "plain row of text 0123456789\n".repeat(2_000);
+    body.push_str("last NEEDLE row");
+    let laid_out = |cache: &BodyViewCache| match &cache.response.shown {
+        Some(Content::Rows(rows)) => Ok(rows.laid_out_rows.clone()),
+        _ => Err("expected a row view".to_owned()),
+    };
+    // Moving to the match scrolls record 40 near its end.
+    let searched = BodySource {
+        search: Some(&query),
+        ..source(40, body.as_bytes())
+    };
+    run(&mut cache, &ctx, &searched, ViewMode::Raw);
+    run(&mut cache, &ctx, &searched, ViewMode::Raw);
+    assert!(laid_out(&cache)?.start > 1_000);
+
+    // The same body in another mode keeps its position.
+    let plain = source(40, body.as_bytes());
+    run(&mut cache, &ctx, &plain, ViewMode::Pretty);
+    run(&mut cache, &ctx, &plain, ViewMode::Pretty);
+    assert!(laid_out(&cache)?.start > 1_000);
+
+    // Another record opens at the top.
+    let other = source(41, body.as_bytes());
+    run(&mut cache, &ctx, &other, ViewMode::Pretty);
+    run(&mut cache, &ctx, &other, ViewMode::Pretty);
+    assert_eq!(laid_out(&cache)?.start, 0);
+
+    // Coming back to record 40 opens it at the top as well.
+    run(&mut cache, &ctx, &plain, ViewMode::Pretty);
+    run(&mut cache, &ctx, &plain, ViewMode::Pretty);
+    assert_eq!(laid_out(&cache)?.start, 0);
+    Ok(())
+}
