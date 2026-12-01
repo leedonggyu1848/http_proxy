@@ -10,13 +10,20 @@ pub(super) use http_inspector_app::test_support::{json_body_exchanges, sample_ex
 use std::time::Duration;
 
 pub(super) fn test_app(context: egui::Context) -> InspectorApp {
+    test_app_with_storage(context, http_inspector_app::storage::Storage::unavailable())
+}
+
+pub(super) fn test_app_with_storage(
+    context: egui::Context,
+    storage: http_inspector_app::storage::Storage,
+) -> InspectorApp {
     fonts::configure_fonts(&context);
     let mut layout = LayoutState::new(&context);
     layout.language = crate::i18n::LanguageSettings::fixed(crate::i18n::Language::English);
     InspectorApp {
         session: SessionState {
             service: http_inspector_app::session::Session::detached(crate::app::MAX_RECORDS),
-            body_saving: BodySaving::without_store(),
+            body_saving: BodySaving::with_storage(storage),
             error: None,
         },
         requests: RequestsState::new(&context),

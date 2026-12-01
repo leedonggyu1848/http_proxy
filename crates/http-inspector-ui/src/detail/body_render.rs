@@ -2,6 +2,7 @@
 
 mod gutter;
 mod layout;
+mod loader;
 mod view_cache;
 
 #[cfg(test)]
@@ -13,6 +14,7 @@ use eframe::egui::{self, text::LayoutJob};
 use http_inspector_app::content::format::{BodyFormat, Notice, NoticeLevel, ViewMode};
 use http_inspector_app::exchange::BodySide;
 
+#[cfg(test)]
 use crate::detail::body_cache::BodySource;
 use crate::detail::body_matches::Hit;
 use crate::detail::tree_view::TreeView;
@@ -20,6 +22,7 @@ use crate::i18n::Language;
 use crate::style::theme::Palette;
 use crate::style::tokens::{Layout, TypeScale};
 
+pub(super) use loader::ExchangeBody;
 pub(crate) use view_cache::BodyViewCache;
 use view_cache::{Content, RenderStyle};
 
@@ -40,6 +43,7 @@ impl BodyViewCache {
 
     /// Builds the view of `source` again when its bytes, mode, search, or
     /// style changed, and returns the format it was read as, if any.
+    #[cfg(test)]
     pub(super) fn prepare(
         &mut self,
         ui: &egui::Ui,
@@ -52,52 +56,88 @@ impl BodyViewCache {
         if side.update(ui.ctx(), source, mode, &style) {
             reset_text_selection(ui, source.side);
         }
-        match side.shown.as_ref()? {
-            Content::Unavailable(_) => None,
-            Content::Tree { format, .. } | Content::Ready { format, .. } => Some(*format),
-        }
+        shown_format(side.shown.as_ref())
     }
 
-    /// Draws the view [`Self::prepare`] built for `side`. Returns text the
-    /// user chose to copy.
+    /// Prepares one exchange body for display, loading full stored or encoded
+    /// bodies on a background thread and returning the settled format, if any.
+    pub(super) fn prepare_exchange(
+        &mut self,
+        ui: &egui::Ui,
+        body: &ExchangeBody<'_>,
+        mode: ViewMode,
+        lang: Language,
+    ) -> Option<BodyFormat> {
+        let style = RenderStyle::of(ui, lang);
+        let side = self.side(body.side);
+        if side.update_exchange(ui.ctx(), body, mode, &style) {
+            reset_text_selection(ui, body.side);
+        }
+        shown_format(side.shown.as_ref())
+    }
+
+    /// Releases cached state and cancels any pending load for `side`.
+    pub(super) fn clear_side(&mut self, side: BodySide) {
+        self.side(side).clear();
+    }
+
+    /// Draws the view prepared for `side`. Returns text the user chose to copy.
     pub(super) fn render(
         &mut self,
         ui: &mut egui::Ui,
         side: BodySide,
-        mode: ViewMode,
+        _mode: ViewMode,
         lang: Language,
     ) -> Option<String> {
         let style = RenderStyle::of(ui, lang);
         let view = self.side(side);
         render(
             ui,
-            view.shown.as_mut()?,
+            view.shown.as_mut(),
+            view.is_loading,
             side,
-            mode,
             &style,
             view.tree.as_mut(),
         )
     }
 }
 
+const fn shown_format(content: Option<&Content>) -> Option<BodyFormat> {
+    match content {
+        Some(Content::Tree { format, .. } | Content::Ready { format, .. }) => Some(*format),
+        Some(Content::Unavailable(_)) | None => None,
+    }
+}
+
 fn render(
     ui: &mut egui::Ui,
-    content: &mut Content,
+    content: Option<&mut Content>,
+    loading: bool,
     side: BodySide,
-    _mode: ViewMode,
     style: &RenderStyle,
     tree: Option<&mut TreeView>,
 ) -> Option<String> {
     let lang = style.language;
+    let Some(content) = content else {
+        if loading {
+            padded(ui, |ui| {
+                ui.weak(lang.detail().body_loading);
+            });
+        }
+        return None;
+    };
     let (notices, job, lines, matches, galley) = match content {
         Content::Unavailable(message) => {
             padded(ui, |ui| {
+                if loading {
+                    ui.weak(lang.detail().body_loading);
+                }
                 ui.colored_label(Palette::of(ui).warning, message.as_str());
             });
             return None;
         }
         Content::Tree { notices, .. } => {
-            render_notices(ui, notices);
+            render_notices(ui, loading, notices, lang);
             return ui
                 .push_id(("body-tree", side), |ui| {
                     tree.and_then(|view| view.show(ui, style.theme, &style.font, lang))
@@ -113,7 +153,7 @@ fn render(
             ..
         } => (&*notices, job, lines, matches, galley),
     };
-    render_notices(ui, notices);
+    render_notices(ui, loading, notices, lang);
     let scroll = matches.as_mut().and_then(|marked| {
         if padded(ui, |ui| marked.matches.controls(ui, lang)) {
             (*job, *lines) = marked.matches.mark(&marked.job, marked.lines.as_deref());
@@ -211,13 +251,16 @@ fn scroll_to_hit(ui: &egui::Ui, output: &egui::text_edit::TextEditOutput, text: 
     ui.scroll_to_rect(rect, Some(egui::Align::Center));
 }
 
-/// Each notice of the view, in order: why the view ends early, how the
-/// body was decoded, or why another view was shown instead.
-fn render_notices(ui: &mut egui::Ui, notices: &[Notice]) {
-    if notices.is_empty() {
+/// Each notice of the view, in order: loading indicator, why the view ends
+/// early, how the body was decoded, or why another view was shown instead.
+fn render_notices(ui: &mut egui::Ui, loading: bool, notices: &[Notice], lang: Language) {
+    if !loading && notices.is_empty() {
         return;
     }
     padded(ui, |ui| {
+        if loading {
+            ui.weak(lang.detail().body_loading);
+        }
         for notice in notices {
             match notice.level {
                 NoticeLevel::Info => {

@@ -4,4 +4,5 @@
 mod alignment;
 mod cache;
 mod copy;
+mod loader;
 mod support;

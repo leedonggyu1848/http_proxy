@@ -11,8 +11,8 @@ use http_inspector_app::exchange::{
 };
 
 use crate::AppAction;
-use crate::detail::body_cache::{BodySource, Capture};
-use crate::detail::body_render::{self, BodyViewCache};
+use crate::detail::body_cache::Capture;
+use crate::detail::body_render::{self, BodyViewCache, ExchangeBody};
 use crate::detail::search::Query;
 use crate::detail::{audio_view, hex_view, image_view};
 use crate::dialogs::body_saving::BodySaving;
@@ -259,23 +259,41 @@ fn section(
         let snapshot = body.snapshot.as_ref()?;
         (body.shown == Shown::Text).then_some((snapshot, body))
     });
-    let format = source.and_then(|(snapshot, body)| {
-        panel
-            .cache
-            .prepare(ui, &body_source(panel, side, snapshot, body), mode, lang)
-    });
+    let format = if let Some((snapshot, body)) = source {
+        panel.cache.prepare_exchange(
+            ui,
+            &exchange_body(record, panel, side, snapshot, body),
+            mode,
+            lang,
+        )
+    } else {
+        panel.cache.clear_side(side);
+        None
+    };
     let action = section_header(ui, record, panel, side, body, format);
-    let Some(body) = body else {
-        return action;
-    };
-    let Some(snapshot) = body.snapshot.as_ref() else {
-        return action;
-    };
+    if let Some(body) = body
+        && let Some(snapshot) = body.snapshot.as_ref()
+    {
+        section_content(ui, record, panel, side, body, snapshot);
+    }
+    action
+}
+
+fn section_content(
+    ui: &mut egui::Ui,
+    record: &Exchange,
+    panel: &mut BodyPanel<'_>,
+    side: BodySide,
+    body: &Body<'_>,
+    snapshot: &BodySnapshot,
+) {
+    let mode = panel.mode;
+    let lang = panel.lang;
     match body.shown {
         Shown::Nothing => {}
         Shown::Empty(capture) => {
             let Some((text, warning)) = empty_state(capture, lang) else {
-                return action;
+                return;
             };
             row(ui, |ui| {
                 if warning {
@@ -331,7 +349,6 @@ fn section(
             }
         }
     }
-    action
 }
 
 /// Content under a section header, inset like the other pane rows.
@@ -341,19 +358,20 @@ fn row(ui: &mut egui::Ui, content: impl FnOnce(&mut egui::Ui)) {
         .show(ui, content);
 }
 
-fn body_source<'a>(
+fn exchange_body<'a>(
+    record: &'a Exchange,
     panel: &BodyPanel<'a>,
     side: BodySide,
     snapshot: &'a BodySnapshot,
     body: &'a Body<'a>,
-) -> BodySource<'a> {
-    BodySource {
-        record: panel.record.value(),
+) -> ExchangeBody<'a> {
+    ExchangeBody {
+        record,
         side,
-        bytes: snapshot.bytes(),
+        snapshot,
         encodings: &body.encodings,
         media_type: body.media_type,
-        capture: Capture::of(snapshot),
+        storage: panel.saving.storage(),
         search: panel.search.filter(|query| query.scope.covers_body(side)),
     }
 }

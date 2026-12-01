@@ -69,6 +69,13 @@ pub(crate) fn image_error(lang: Language, error: &ImageError) -> String {
     }
 }
 
+/// English store-gap reason string embedded into [`http_inspector_app::content::view::BodyCoverage::StorePartial`]
+/// so the content crate's notice formatter and `localize_content_notice` share one vocabulary.
+#[must_use]
+pub(crate) const fn store_gap_notice_reason(gap: StoreGap) -> &'static str {
+    store_gap(Language::English, gap)
+}
+
 #[must_use]
 pub(crate) const fn store_gap(lang: Language, gap: StoreGap) -> &'static str {
     match gap {
@@ -186,32 +193,11 @@ pub(crate) fn localize_content_notice(lang: Language, raw: &str) -> String {
 
 fn localize_content_notice_ko(raw: &str) -> String {
     let detail_text = Language::Korean.detail();
-    if raw == "first 8 KiB of retained bytes" {
-        return detail_text.notice_first_8kib_retained.to_owned();
+    if let Some(translated) = localize_coverage_notice_ko(raw, detail_text) {
+        return translated;
     }
-    if let Some(rest) = raw.strip_prefix("Showing the first ")
-        && let Some(kib) = rest.strip_suffix(" KiB captured")
-    {
-        return format!("캡처된 처음 {kib} KiB 표시");
-    }
-    if raw == "Still receiving; showing what arrived" {
-        return "수신 중이며 지금까지 도착한 내용 표시".to_owned();
-    }
-    if raw == "Ended early; showing what arrived" {
-        return "중간에 종료되어 지금까지 도착한 내용 표시".to_owned();
-    }
-    if let Some(rest) = raw.strip_prefix("Content-Encoding: ")
-        && let Some((names, detail)) = rest.split_once(" · ")
-    {
-        let translated_detail = match detail {
-            "first 8 KiB of decoded bytes" => detail_text.notice_first_8kib_decoded,
-            "complete decoded preview" => detail_text.notice_complete_decoded,
-            "decoded prefix; compressed capture is incomplete" => {
-                detail_text.notice_incomplete_decoded
-            }
-            other => other,
-        };
-        return format!("Content-Encoding: {names} · {translated_detail}");
+    if let Some(translated) = localize_encoding_notice_ko(raw, detail_text) {
+        return translated;
     }
     if let Some(rest) = raw.strip_prefix("Source map: ")
         && let Some(url) = rest.strip_suffix(" (not fetched).")
@@ -259,6 +245,85 @@ fn localize_content_notice_ko(raw: &str) -> String {
         return translated;
     }
     raw.to_owned()
+}
+
+fn localize_coverage_notice_ko(
+    raw: &str,
+    detail_text: &crate::i18n::detail::DetailText,
+) -> Option<String> {
+    if raw == "first 8 KiB of retained bytes" {
+        return Some(detail_text.notice_first_8kib_retained.to_owned());
+    }
+    if let Some(rest) = raw.strip_prefix("first ")
+        && let Some(limit) = rest.strip_suffix(" of retained bytes")
+    {
+        return Some(format!("보관된 바이트의 처음 {limit}"));
+    }
+    if let Some(rest) = raw.strip_prefix("Showing the first ") {
+        if let Some(kib) = rest.strip_suffix(" KiB captured") {
+            return Some(format!("캡처된 처음 {kib} KiB 표시"));
+        }
+        if let Some(limit) = rest.strip_suffix("; the body is larger") {
+            return Some(format!("표시 상한으로 처음 {limit}만 표시"));
+        }
+    }
+    if raw == "Still receiving; showing what arrived" {
+        return Some("수신 중이며 지금까지 도착한 내용 표시".to_owned());
+    }
+    if raw == "Ended early; showing what arrived" {
+        return Some("중간에 종료되어 지금까지 도착한 내용 표시".to_owned());
+    }
+    if raw == "Showing only what the body store kept" {
+        return Some(detail_text.notice_store_partial.to_owned());
+    }
+    if let Some(reason) = raw.strip_prefix("Showing what the body store kept: ") {
+        let translated = localize_store_gap_ko(reason);
+        return Some(format!(
+            "{}: {translated}",
+            detail_text.notice_store_partial
+        ));
+    }
+    None
+}
+
+fn localize_encoding_notice_ko(
+    raw: &str,
+    detail_text: &crate::i18n::detail::DetailText,
+) -> Option<String> {
+    let rest = raw.strip_prefix("Content-Encoding: ")?;
+    let (names, detail) = rest.split_once(" · ")?;
+    let translated_detail = match detail {
+        "first 8 KiB of decoded bytes" => detail_text.notice_first_8kib_decoded.to_owned(),
+        "complete decoded preview" => detail_text.notice_complete_decoded.to_owned(),
+        "decoded prefix; compressed capture is incomplete" => {
+            detail_text.notice_incomplete_decoded.to_owned()
+        }
+        other => {
+            if let Some(rest) = other.strip_prefix("first ")
+                && let Some(limit) = rest.strip_suffix(" of decoded bytes")
+            {
+                format!("디코딩된 바이트의 처음 {limit}")
+            } else {
+                other.to_owned()
+            }
+        }
+    };
+    Some(format!("Content-Encoding: {names} · {translated_detail}"))
+}
+
+fn localize_store_gap_ko(reason: &str) -> &str {
+    for gap in [
+        StoreGap::QueueFull,
+        StoreGap::SessionLimit,
+        StoreGap::LowDiskSpace,
+        StoreGap::WriteFailed,
+        StoreGap::StoreClosed,
+    ] {
+        if reason == store_gap(Language::English, gap) {
+            return store_gap(Language::Korean, gap);
+        }
+    }
+    reason
 }
 
 fn localize_js_unfinished_ko(unfinished: &str) -> &str {
