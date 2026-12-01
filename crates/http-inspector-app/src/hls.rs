@@ -16,7 +16,7 @@ use crate::task::BackgroundTask;
 pub use http_inspector_core::hls::{
     HlsBlockedReason, HlsDownloadError, HlsDownloadOutcome, HlsDownloadPhase, HlsDownloadProgress,
     HlsDownloadSummary, HlsInspectError, HlsSessionPlan, HlsVariantEntry, MediaDownloadPlan,
-    SegmentPlan, SegmentStatus, VariantMediaState, is_hls_playlist_record,
+    SegmentPlan, SegmentStatus, UnsupportedHlsFeature, VariantMediaState, is_hls_playlist_record,
 };
 
 /// Inspects the captured playlist on a worker and wakes the caller when ready.

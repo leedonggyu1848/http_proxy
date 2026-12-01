@@ -2,9 +2,9 @@ use std::ffi::OsString;
 use std::io;
 
 use http_inspector_analysis::filter::FilterQuery;
+use http_inspector_app::hls::HlsDownloadError;
 use http_inspector_content::decode::{BodyText, decode};
 use http_inspector_content::format::{BodyFormat, ViewMode, format as format_body};
-use http_inspector_core::hls::HlsDownloadError;
 use http_inspector_core::settings::port::launch_port;
 
 use super::*;

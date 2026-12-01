@@ -1,6 +1,6 @@
 //! HLS playlist feature, inspection, download, and segment failure text.
 
-use http_inspector_core::hls::{
+use http_inspector_app::hls::{
     HlsBlockedReason, HlsDownloadError, HlsInspectError, UnsupportedHlsFeature,
 };
 
@@ -216,7 +216,7 @@ fn hls_download_error_ko(error: &HlsDownloadError) -> String {
     }
 }
 
-/// Translates [`http_inspector_core::hls::SegmentStatus::Failed`] messages into
+/// Translates [`http_inspector_app::hls::SegmentStatus::Failed`] messages into
 /// the active UI language without adding UI language awareness to core crates.
 #[must_use]
 pub(crate) fn localize_hls_segment_failure(lang: Language, raw: &str) -> String {
