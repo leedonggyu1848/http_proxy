@@ -37,6 +37,7 @@ http = "1"
 http-body = "1"
 http-body-util = "0.1"
 http-inspector-analysis = { path = "crates/http-inspector-analysis" }
+http-inspector-app = { path = "crates/http-inspector-app" }
 http-inspector-cli = { path = "crates/http-inspector-cli" }
 http-inspector-content = { path = "crates/http-inspector-content" }
 http-inspector-core = { path = "crates/http-inspector-core" }
@@ -146,6 +147,7 @@ eframe.workspace = true
 egui_extras.workspace = true
 http.workspace = true
 http-inspector-analysis.workspace = true
+http-inspector-app.workspace = true
 http-inspector-cli.workspace = true
 http-inspector-content.workspace = true
 http-inspector-core.workspace = true

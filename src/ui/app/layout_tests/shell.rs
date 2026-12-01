@@ -20,7 +20,7 @@ async fn korean_layout_has_no_text_overlap_in_default_and_narrow_windows()
     app.layout.language = LanguageSettings::fixed(Language::Korean);
     for record in capture_sample_exchanges().await? {
         app.map.analysis.record_added(&record);
-        let _evicted = super::capture::add_record(
+        let _evicted = http_inspector_app::capture::add_record(
             &mut app.requests.records,
             &mut app.requests.selected,
             record,

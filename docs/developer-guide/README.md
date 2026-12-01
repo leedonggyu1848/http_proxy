@@ -26,6 +26,7 @@ HTTP Inspector에 처음 기여하는 개발자를 위한 가이드다. 로컬 H
 | 위치 | 맡는 일 |
 | --- | --- |
 | [앱 바이너리](../../src/) | eframe 시작, 프록시와 분석기 연결, 화면 상태와 사용자 동작 |
+| [`http-inspector-app`](../../crates/http-inspector-app/) | 화면이 프레임마다 확인하는 앱 서비스: 프록시 시작·중지, 포트, 기록 수신 |
 | [`http-inspector-core`](../../crates/http-inspector-core/) | 프록시 런타임, HTTPS와 브라우저 연동, 재전송, 세션 로그와 본문 저장 |
 | [`http-inspector-exchange`](../../crates/http-inspector-exchange/) | 공유 캡처 타입, 헤더 가림, 미리보기 한도와 상태 |
 | [`http-inspector-content`](../../crates/http-inspector-content/) | 압축 해제, 본문 형식 감지와 정리, 이미지 디코딩 |

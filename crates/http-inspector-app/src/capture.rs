@@ -1,31 +1,30 @@
 //! The running proxy and exchange ingestion. Neither needs a display.
 
 use std::io;
-use std::path::PathBuf;
+use std::net::SocketAddr;
+use std::path::{Path, PathBuf};
 
 use http_inspector_analysis::filter::RecordList;
 use http_inspector_analysis::pipeline::AnalysisPipeline;
 use http_inspector_core::https::HttpsInspection;
-use http_inspector_core::interception::{
-    EngineState, ProxyConfig, ProxyHandle, StartError, StopError,
-};
+use http_inspector_core::interception::{EngineState, ProxyConfig, ProxyHandle};
 use http_inspector_core::recording::{BodyStore, FullLog};
-use http_inspector_core::settings::{
-    self,
-    port::{PortError, PortSaveError, ProxyPort},
-};
+use http_inspector_core::settings;
 use http_inspector_exchange::{Exchange, RecordId};
 
+pub use http_inspector_core::interception::{StartError, StopError};
+pub use http_inspector_core::settings::port::{PortError, PortOrigin, PortSaveError, ProxyPort};
+
 /// Port typed in the toolbar and where its current value came from.
-pub(crate) struct PortChoice {
-    pub(crate) text: String,
-    pub(crate) origin: settings::port::PortOrigin,
-    pub(crate) settings_directory: Option<PathBuf>,
-    pub(crate) launch_warning: Option<String>,
+struct PortChoice {
+    text: String,
+    origin: PortOrigin,
+    settings_directory: Option<PathBuf>,
+    launch_warning: Option<String>,
 }
 
 impl PortChoice {
-    pub(crate) fn from_launch() -> Self {
+    fn from_launch() -> Self {
         let settings_directory = settings::paths::settings_directory(|name| std::env::var_os(name));
         let saved = settings_directory
             .as_deref()
@@ -44,21 +43,19 @@ impl PortChoice {
     }
 
     /// Remembers a port the user typed once the proxy started on it.
-    pub(crate) fn remember(
-        &self,
-        port: settings::port::ProxyPort,
-    ) -> Result<(), settings::port::PortSaveError> {
-        if self.origin != settings::port::PortOrigin::User {
+    fn remember(&self, port: ProxyPort) -> Result<(), PortSaveError> {
+        if self.origin != PortOrigin::User {
             return Ok(());
         }
         let Some(directory) = self.settings_directory.as_deref() else {
-            return Err(settings::port::PortSaveError::SettingsDirectoryUnavailable);
+            return Err(PortSaveError::SettingsDirectoryUnavailable);
         };
-        settings::port::save_port(directory, port).map_err(settings::port::PortSaveError::Save)
+        settings::port::save_port(directory, port).map_err(PortSaveError::Save)
     }
 }
 
-pub(crate) enum CaptureNotice {
+/// Why the last start, stop, or run of the proxy needs the user's attention.
+pub enum CaptureNotice {
     InvalidPort(PortError),
     MissingCaDirectory,
     Start {
@@ -73,18 +70,21 @@ pub(crate) enum CaptureNotice {
     },
 }
 
-pub(crate) struct CaptureSession {
-    pub(crate) proxy: Option<ProxyHandle>,
-    pub(crate) full_log: Option<FullLog>,
-    pub(crate) log_init_error: Option<io::Error>,
-    pub(crate) https_inspection: bool,
-    pub(crate) ca_directory: Option<PathBuf>,
-    pub(crate) port: PortChoice,
-    pub(crate) error: Option<CaptureNotice>,
+/// The proxy lifecycle: its port, HTTPS choice, session log, and last notice.
+pub struct Capture {
+    proxy: Option<ProxyHandle>,
+    full_log: Option<FullLog>,
+    log_init_error: Option<io::Error>,
+    https_inspection: bool,
+    ca_directory: Option<PathBuf>,
+    port: PortChoice,
+    notice: Option<CaptureNotice>,
 }
 
-impl CaptureSession {
-    pub(super) fn new() -> Self {
+impl Capture {
+    /// Reads the launch port, settings, and CA directory from the environment.
+    #[must_use]
+    pub fn from_environment() -> Self {
         let (full_log, log_init_error) = match FullLog::new() {
             Ok(log) => (Some(log), None),
             Err(error) => (None, Some(error)),
@@ -96,24 +96,21 @@ impl CaptureSession {
             https_inspection: false,
             ca_directory: settings::paths::ca_directory(|name| std::env::var_os(name)),
             port: PortChoice::from_launch(),
-            error: None,
+            notice: None,
         }
     }
 
-    pub(super) fn start(
-        &mut self,
-        store: Option<&BodyStore>,
-        notify: impl Fn() + Send + Sync + 'static,
-    ) {
+    /// Starts the proxy on the typed port, replacing any earlier notice.
+    pub fn start(&mut self, store: Option<&BodyStore>, notify: impl Fn() + Send + Sync + 'static) {
         match self.start_handle(store, notify) {
             Ok(port) => {
-                self.error = self
+                self.notice = self
                     .port
                     .remember(port)
                     .err()
                     .map(CaptureNotice::RememberPort);
             }
-            Err(error) => self.error = Some(error),
+            Err(error) => self.notice = Some(error),
         }
     }
 
@@ -144,15 +141,11 @@ impl CaptureSession {
         Ok(port)
     }
 
-    pub(crate) fn engine_dropped(&self) -> u64 {
-        self.proxy.as_ref().map_or(0, ProxyHandle::dropped_records)
-    }
-
-    pub(super) fn stop(&mut self, records: &mut RecordList<Exchange>) {
+    pub fn stop(&mut self, records: &mut RecordList<Exchange>) {
         if let Some(proxy) = self.take_proxy(records)
             && let Err(error) = proxy.stop()
         {
-            self.error = Some(CaptureNotice::Stop(error));
+            self.notice = Some(CaptureNotice::Stop(error));
         }
     }
 
@@ -162,7 +155,7 @@ impl CaptureSession {
         Some(proxy)
     }
 
-    pub(super) fn release_failed(
+    pub fn release_failed(
         &mut self,
         records: &mut RecordList<Exchange>,
         selected: &mut Option<RecordId>,
@@ -184,13 +177,13 @@ impl CaptureSession {
         let stop_error = self
             .take_proxy(records)
             .and_then(|proxy| proxy.stop().err());
-        self.error = Some(CaptureNotice::Failed {
+        self.notice = Some(CaptureNotice::Failed {
             message,
             stop_error,
         });
     }
 
-    pub(super) fn receive(
+    pub fn receive(
         &mut self,
         records: &mut RecordList<Exchange>,
         selected: &mut Option<RecordId>,
@@ -207,8 +200,89 @@ impl CaptureSession {
         }
     }
 
-    #[cfg(test)]
-    pub(super) fn fixture() -> Self {
+    pub fn set_port_text(&mut self, text: String) {
+        self.port.text = text;
+        self.port.origin = PortOrigin::User;
+    }
+
+    pub const fn set_https_inspection(&mut self, enabled: bool) {
+        self.https_inspection = enabled;
+    }
+
+    pub fn clear_notice(&mut self) {
+        self.notice = None;
+    }
+
+    #[must_use]
+    pub const fn is_running(&self) -> bool {
+        self.proxy.is_some()
+    }
+
+    #[must_use]
+    pub fn proxy_addr(&self) -> Option<SocketAddr> {
+        self.proxy.as_ref().map(ProxyHandle::local_addr)
+    }
+
+    #[must_use]
+    pub fn engine_dropped(&self) -> u64 {
+        self.proxy.as_ref().map_or(0, ProxyHandle::dropped_records)
+    }
+
+    #[must_use]
+    pub fn port_text(&self) -> &str {
+        &self.port.text
+    }
+
+    #[must_use]
+    pub const fn port_origin(&self) -> PortOrigin {
+        self.port.origin
+    }
+
+    #[must_use]
+    pub fn launch_warning(&self) -> Option<&str> {
+        self.port.launch_warning.as_deref()
+    }
+
+    #[must_use]
+    pub const fn https_inspection(&self) -> bool {
+        self.https_inspection
+    }
+
+    #[must_use]
+    pub fn ca_directory(&self) -> Option<&Path> {
+        self.ca_directory.as_deref()
+    }
+
+    #[must_use]
+    pub const fn notice(&self) -> Option<&CaptureNotice> {
+        self.notice.as_ref()
+    }
+
+    #[must_use]
+    pub const fn has_session_log(&self) -> bool {
+        self.full_log.is_some()
+    }
+
+    #[must_use]
+    pub const fn session_log(&self) -> Option<&FullLog> {
+        self.full_log.as_ref()
+    }
+
+    #[must_use]
+    pub const fn log_init_error(&self) -> Option<&io::Error> {
+        self.log_init_error.as_ref()
+    }
+
+    /// Replay still needs the running proxy; removed once replay moves here.
+    #[doc(hidden)]
+    #[must_use]
+    pub const fn proxy_handle(&self) -> Option<&ProxyHandle> {
+        self.proxy.as_ref()
+    }
+
+    /// A capture with no log, CA directory, or settings, on port 0.
+    #[must_use]
+    pub fn detached() -> Self {
         Self {
             proxy: None,
             full_log: None,
@@ -217,16 +291,17 @@ impl CaptureSession {
             ca_directory: None,
             port: PortChoice {
                 text: "0".to_owned(),
-                origin: settings::port::PortOrigin::Default,
+                origin: PortOrigin::Default,
                 settings_directory: None,
                 launch_warning: None,
             },
-            error: None,
+            notice: None,
         }
     }
 }
 
-pub(super) fn add_record(
+/// Adds a record, clearing the selection when the record it displaced was selected.
+pub fn add_record(
     records: &mut RecordList<Exchange>,
     selected: &mut Option<RecordId>,
     record: Exchange,

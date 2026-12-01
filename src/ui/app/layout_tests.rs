@@ -3,7 +3,7 @@
 
 // Test bodies refer to these as `super::...`; re-importing them here keeps
 // those paths valid one module level down.
-use super::{MapAction, MapSubView, RequestTable, capture, request_shortcuts_allowed};
+use super::{MapAction, MapSubView, RequestTable, request_shortcuts_allowed};
 
 mod detail;
 mod filter;

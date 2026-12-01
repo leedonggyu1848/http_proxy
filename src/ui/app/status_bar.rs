@@ -152,14 +152,12 @@ impl InspectorApp {
         let log_error = self
             .session
             .capture
-            .log_init_error
-            .as_ref()
+            .log_init_error()
             .map(|error| domain::full_log_error(lang, error))
             .or_else(|| {
                 self.session
                     .capture
-                    .full_log
-                    .as_ref()
+                    .session_log()
                     .and_then(FullLog::error)
                     .map(|raw| domain::localize_full_log_runtime_error(lang, &raw))
             });
@@ -173,8 +171,7 @@ impl InspectorApp {
         if let Some(log) = self
             .session
             .capture
-            .full_log
-            .as_ref()
+            .session_log()
             .filter(|log| log.body_limit_reached())
         {
             items.push(StatusItem::marked(

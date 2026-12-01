@@ -93,3 +93,44 @@ class CfgTestDiscoveryTests(TempRepo):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class AppCrateManifestTests(TempRepo):
+    def manifest(self, name: str, deps: str = "", dev_deps: str = "") -> None:
+        self.write(
+            f"crates/{name}/Cargo.toml",
+            text=(
+                f'[package]\nname = "{name}"\n\n[dependencies]\n{deps}\n'
+                f"[dev-dependencies]\n{dev_deps}\n"
+            ),
+        )
+
+    def violations(self) -> list[str]:
+        self.write("Cargo.toml", text='[workspace]\n\n[package]\nname = "http-proxy"\n')
+        return [v.message for v in cb.check_manifest_deps(self.root)]
+
+    def test_app_may_use_backend_crates_and_runtime_dev_deps(self):
+        self.manifest(
+            "http-inspector-app",
+            deps='http-inspector-core = { path = "x" }\nhttp-inspector-exchange = { path = "y" }\n',
+            dev_deps="tokio = '1'\n",
+        )
+        self.manifest("http-inspector-core")
+        self.manifest("http-inspector-exchange")
+        self.assertEqual(self.violations(), [])
+
+    def test_app_rejects_ui_crates_in_normal_and_dev_deps(self):
+        self.manifest(
+            "http-inspector-app", deps="eframe = '0.37'\n", dev_deps="egui = '0.37'\n"
+        )
+        messages = self.violations()
+        self.assertTrue(any("eframe" in m and "dependencies" in m for m in messages))
+        self.assertTrue(any("egui" in m and "dev-dependencies" in m for m in messages))
+
+    def test_app_rejects_the_root_ui_package(self):
+        self.manifest("http-inspector-app", deps='http-proxy = { path = "." }\n')
+        [message] = self.violations()
+        self.assertIn("http-proxy", message)
+
+    def test_app_source_may_not_use_write_handles(self):
+        self.assertIn("crates/http-inspector-app/src", cb.NO_WRITER_CRATE_SRCS)

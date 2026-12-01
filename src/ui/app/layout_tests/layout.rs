@@ -34,7 +34,7 @@ fn clear_drops_capture_state_and_keeps_view_preferences() -> Result<(), Box<dyn 
     app.map.panel.legend_open = true;
     app.map.panel.legend_width = 310.0;
     let id = record.id();
-    let _evicted = super::capture::add_record(
+    let _evicted = http_inspector_app::capture::add_record(
         &mut app.requests.records,
         &mut app.requests.selected,
         record,
@@ -45,7 +45,7 @@ fn clear_drops_capture_state_and_keeps_view_preferences() -> Result<(), Box<dyn 
     app.detail.tab = DetailTab::Body;
     app.detail.body_mode = body_format::ViewMode::Raw;
     app.dialogs.har.open("fixture.har".to_owned());
-    app.session.capture.port.text = "8081".to_owned();
+    app.session.capture.set_port_text("8081".to_owned());
     app.layout.main_view = MainView::Map;
     app.layout.detail_share = 0.52;
     assert!(app.map.analysis.url_map().node_count() > 0);
@@ -68,7 +68,7 @@ fn clear_drops_capture_state_and_keeps_view_preferences() -> Result<(), Box<dyn 
     assert_eq!(app.detail.tab, DetailTab::Body);
     assert_eq!(app.detail.body_mode, body_format::ViewMode::Raw);
     assert!(app.dialogs.har.is_open());
-    assert_eq!(app.session.capture.port.text, "8081");
+    assert_eq!(app.session.capture.port_text(), "8081");
     assert_eq!(app.layout.main_view, MainView::Map);
     assert!((app.layout.detail_share - 0.52).abs() < f32::EPSILON);
     Ok(())
@@ -77,16 +77,15 @@ fn clear_drops_capture_state_and_keeps_view_preferences() -> Result<(), Box<dyn 
 #[test]
 fn invalid_port_leaves_proxy_stopped_with_a_toolbar_error() {
     let mut app = test_app(egui::Context::default());
-    app.session.capture.port.text.clear();
+    app.session.capture.set_port_text(String::new());
 
     app.start_proxy();
 
-    assert!(app.session.capture.proxy.is_none());
+    assert!(!app.session.capture.is_running());
     assert_eq!(
         app.session
             .capture
-            .error
-            .as_ref()
+            .notice()
             .map(|notice| {
                 crate::ui::requests::toolbar::notice_text(
                     notice,

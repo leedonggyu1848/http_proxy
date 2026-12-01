@@ -1,8 +1,5 @@
 //! Toolbar controls, launch port choice, and clipboard actions.
 
-use crate::ui::app::capture::CaptureNotice;
-#[cfg(test)]
-use crate::ui::app::capture::PortChoice;
 use crate::ui::app::state::{HlsSessionError, MainView, RangeMergeError, SessionError};
 use crate::ui::dialogs::save::localize_directory_error;
 use crate::ui::i18n::{Language, domain, toolbar};
@@ -16,16 +13,11 @@ use crate::ui::workbench::field::{self, Field};
 use crate::ui::workbench::{chrome, controls};
 use crate::ui::{AppAction, InspectorApp};
 use eframe::egui;
-use http_inspector_core::interception::{ProxyHandle, StartError};
-use http_inspector_core::settings;
+use http_inspector_app::capture::{CaptureNotice, ProxyPort, StartError};
 use std::borrow::Cow;
 
 /// Explains a failed start in terms of what the user can change.
-pub(crate) fn start_error_text(
-    error: &StartError,
-    port: settings::port::ProxyPort,
-    lang: Language,
-) -> String {
+pub(crate) fn start_error_text(error: &StartError, port: ProxyPort, lang: Language) -> String {
     domain::start_error(lang, error, port)
 }
 
@@ -136,7 +128,7 @@ impl InspectorApp {
             actions.extend(
                 self.dialogs
                     .save
-                    .menu(ui, self.session.capture.full_log.is_some(), lang)
+                    .menu(ui, self.session.capture.has_session_log(), lang)
                     .into_iter()
                     .map(AppAction::SaveMenu),
             );
@@ -219,8 +211,7 @@ impl InspectorApp {
         let text = lang.toolbar();
         ui.scope(|ui| {
             ui.spacing_mut().item_spacing.x = Space::XS;
-            if let Some(proxy) = self.session.capture.proxy.as_ref() {
-                let address = proxy.local_addr();
+            if let Some(address) = self.session.capture.proxy_addr() {
                 indicator::dot(ui, Tone::Success);
                 let label = egui::RichText::new(format!("{address} ▼")).font(fonts::data());
                 let menu = controls::ghost_menu(ui, label, Layout::TOOLBAR_BUTTON_HEIGHT, |ui| {
@@ -234,7 +225,7 @@ impl InspectorApp {
                 ui.label(text.stopped);
                 ui.add_space(Space::SM);
                 ui.label(text.port);
-                let mut port = self.session.capture.port.text.clone();
+                let mut port = self.session.capture.port_text().to_owned();
                 let edited = field::single_line(
                     ui,
                     &mut port,
@@ -257,8 +248,8 @@ impl InspectorApp {
         let capture = &self.session.capture;
         ui.scope(|ui| {
             ui.spacing_mut().item_spacing.x = Space::XS;
-            let label = if capture.https_inspection {
-                if let Some(tone) = self.dialogs.ca_panel.tone(capture.ca_directory.as_deref()) {
+            let label = if capture.https_inspection() {
+                if let Some(tone) = self.dialogs.ca_panel.tone(capture.ca_directory()) {
                     indicator::dot(ui, tone);
                 }
                 text.https_on
@@ -280,15 +271,15 @@ impl InspectorApp {
         let text = lang.toolbar();
         let capture = &self.session.capture;
         let mut actions = Vec::new();
-        let hover = if capture.proxy.is_some() {
+        let hover = if capture.is_running() {
             text.tooltips.https_stop_to_change
         } else {
             text.tooltips.https_decrypt_new
         };
-        let mut enabled = capture.https_inspection;
+        let mut enabled = capture.https_inspection();
         let toggled = ui
             .add_enabled(
-                capture.proxy.is_none(),
+                !capture.is_running(),
                 egui::Checkbox::new(&mut enabled, text.decrypt_https),
             )
             .on_hover_text(hover)
@@ -297,13 +288,13 @@ impl InspectorApp {
         if toggled {
             actions.push(AppAction::SetHttpsInspection(enabled));
         }
-        if capture.https_inspection {
+        if capture.https_inspection() {
             ui.separator();
-            actions.extend(self.dialogs.ca_panel.summary(
-                ui,
-                capture.ca_directory.as_deref(),
-                lang,
-            ));
+            actions.extend(
+                self.dialogs
+                    .ca_panel
+                    .summary(ui, capture.ca_directory(), lang),
+            );
         }
         actions
     }
@@ -333,11 +324,7 @@ impl InspectorApp {
                     ui.separator();
                     crate::ui::dialogs::scope_help::submenu(
                         ui,
-                        self.session
-                            .capture
-                            .proxy
-                            .as_ref()
-                            .map(ProxyHandle::local_addr),
+                        self.session.capture.proxy_addr(),
                         lang,
                     );
                 });
@@ -355,7 +342,7 @@ impl InspectorApp {
     /// stopped, with the reason as tooltip.
     fn primary_action(&self, ui: &mut egui::Ui, actions: &mut Vec<AppAction>) {
         let lang = self.language();
-        let running = self.session.capture.proxy.is_some();
+        let running = self.session.capture.is_running();
         if !running {
             if ui
                 .add(controls::primary(ui, lang.toolbar().start))
@@ -371,8 +358,8 @@ impl InspectorApp {
                 .browsers
                 .toolbar(
                     ui,
-                    self.session.capture.ca_directory.is_some()
-                        && self.session.capture.https_inspection,
+                    self.session.capture.ca_directory().is_some()
+                        && self.session.capture.https_inspection(),
                     lang,
                 )
                 .map(AppAction::Browser),
@@ -422,13 +409,13 @@ impl InspectorApp {
             shown = true;
             notice_row(ui, add);
         };
-        if let Some(warning) = self.session.capture.port.launch_warning.as_ref() {
+        if let Some(warning) = self.session.capture.launch_warning() {
             let text = domain::localize_port_launch_warning(lang, warning);
             line(ui, &mut |ui| {
                 indicator::dot_label(ui, Tone::Warning, &text);
             });
         }
-        if let Some(error) = self.session.capture.error.as_ref() {
+        if let Some(error) = self.session.capture.notice() {
             let text = notice_text(error, lang);
             line(ui, &mut |ui| {
                 indicator::dot_label(ui, Tone::Danger, text.as_ref());
@@ -456,7 +443,7 @@ impl InspectorApp {
                 }
             });
         }
-        if self.session.capture.https_inspection {
+        if self.session.capture.https_inspection() {
             if self.dialogs.ca_panel.has_messages() {
                 line(ui, &mut |ui| {
                     if self.dialogs.ca_panel.messages(ui, lang) {

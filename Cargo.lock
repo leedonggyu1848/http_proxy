@@ -1884,6 +1884,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "http-inspector-app"
+version = "0.1.0"
+dependencies = [
+ "http",
+ "http-inspector-analysis",
+ "http-inspector-content",
+ "http-inspector-core",
+ "http-inspector-exchange",
+ "http-inspector-interop",
+ "tempfile",
+ "tokio",
+]
+
+[[package]]
 name = "http-inspector-cli"
 version = "0.1.0"
 dependencies = [
@@ -2011,6 +2025,7 @@ dependencies = [
  "http-body",
  "http-body-util",
  "http-inspector-analysis",
+ "http-inspector-app",
  "http-inspector-cli",
  "http-inspector-content",
  "http-inspector-core",
