@@ -51,7 +51,7 @@ cargo deny check
 cargo build --release
 ```
 
-- 검증은 `scripts/verify-pr.py`로 한 번에 실행한다. 기본 모드는 위 전체 검증과 `git diff --check`, `python3 scripts/check-boundaries.py`를 순서대로 실행하고, `--quick`은 개발 중 반복용으로 `git diff --check`, 경계 검사, 스크립트 테스트(`script-tests`), `fmt`, `clippy`, `test`만 실행한다.
+- 검증은 `scripts/verify-pr.py`로 한 번에 실행한다. 기본 모드는 위 전체 검증과 `git diff --check`, `python3 scripts/check-boundaries.py`를 순서대로 실행하고, `--quick`은 개발 중 반복용으로 `git diff --check`, 경계 검사, 스크립트 테스트(`script-tests`), `fmt`, `clippy`, `test`만 실행한다. `--quick`의 `clippy`·`test`는 변경 크레이트와 그 역의존 크레이트만 대상으로 하고, 앱 서비스(`http-inspector-app`) 공개 API가 바뀌지 않았으면 UI 크레이트의 clippy·test를 `SKIP: <step> (<reason>)`로 생략하며 `check-ui`(컴파일 확인)만 실행한다. 기본 모드와 CI는 항상 전체를 실행하고, `--full-quick`은 이전처럼 워크스페이스 전체 quick 검사를 실행한다.
 
 ```bash
 python3 scripts/verify-pr.py --quick --keep-going   # 개발 중
@@ -77,8 +77,10 @@ agent의 토큰은 대부분 매 턴 컨텍스트 전체를 다시 읽는 데 �
    - 수정 대상 파일 목록과 핵심 심볼·라인 범위·시그니처
    - 수정 지점마다 실제 코드 발췌(시그니처와 핵심 10~20줄). 재사용할 헬퍼와 대표 테스트 헬퍼도 시그니처와 사용 예 한 줄을 넣는다.
    - 호출·의존 관계(영향받는 테스트·CLI·직렬화 지점 포함)
+   - 변경 크레이트 이름 목록과 앱 서비스(`http-inspector-app`) 공개 API 변경 여부(`yes`/`no`). 변경 크레이트에 `http-inspector-ui`가 없고 앱 API 변경이 `no`인 백엔드 전용 변경이면 UI 변경은 `no`이며, UI 설계 문서 열람, 캡처 agent, UI 테스트·렌더 테스트 작성과 실행을 모두 생략한다.
    - UI 변경 여부(`yes`/`no`)와 화면 모양 변경 여부(`yes`/`no`). 화면 모양 변경은 새 위젯, 배치, 스타일 토큰, 화면 문구가 바뀌는 경우다. UI 변경이 `yes`면 해당 `S`·`D` 규칙 번호를, 화면 모양 변경이 `yes`면 캡처할 상태 목록을 넣는다.
 2. **작성**: 작성 agent 하나를 생성해 탐색 브리프 경로를 전달하고, 브랜치·워크트리 생성부터 구현, 검증, PR 생성까지 맡긴다.
+   - 백엔드 전용 변경이면 UI 테스트를 직접 실행하지 않는다. `--quick`이 UI 단계를 `SKIP`으로 처리하며 이는 정상이다. 앱 API가 바뀌면 UI 테스트와 UI 영향 확인이 필요하다.
    - 작성 중에는 `verify-pr.py --quick`만 반복하고, 전체 검증은 PR 직전에 한 번만 실행한다. 검증 뒤 `git status --short`에 생성물(`__pycache__`, 로그 등)이 보이면 커밋하지 않고 `.gitignore`에 추가한다.
    - 편집할 파일만 연다. 브리프에 발췌된 참고 파일은 다시 열지 않고, 브리프에 없는 심볼만 `rg -n`이나 줄 범위로 읽는다.
    - 화면에 보일 내용은 테스트로 확인한다. 무엇을 보여 줄지는 뷰모델 단위 테스트로, 위젯에 그려지는 글자·값은 `egui_kittest` 렌더 테스트로 확인한다.

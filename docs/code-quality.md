@@ -37,8 +37,9 @@ cargo build --release
 | 2 | `check-boundaries` | `python3 scripts/check-boundaries.py` | 실행 |
 | 3 | `script-tests` | `python3 -m unittest discover -s scripts/tests` | 실행 |
 | 4 | `fmt` | `cargo fmt --all --check` | 실행 |
-| 5 | `clippy` | `cargo clippy --workspace --all-targets --all-features -- -D warnings` | 실행 |
-| 6 | `test` | `cargo test --workspace --all-features` | 실행 |
+| 5 | `clippy` | `cargo clippy --workspace --all-targets --all-features -- -D warnings` | 영향 범위만 실행 |
+| 6 | `test` | `cargo test --workspace --all-features` | 영향 범위만 실행 |
+| 6a | `clippy-ui`, `test-ui`, `check-ui` | UI 크레이트 `-p http-inspector-ui` clippy·test·`cargo check --all-targets` | `--quick`에서만, 아래 규칙대로 |
 | 7 | `doc` | `RUSTDOCFLAGS="-D warnings" cargo doc --workspace --all-features --no-deps` | 생략 |
 | 8 | `deny` | `cargo deny check` | 생략 |
 | 9 | `build-release` | `cargo build --release` | 생략 |
@@ -49,6 +50,18 @@ python3 scripts/verify-pr.py                        # PR 전 전체 검사
 ```
 
 `diff-check`는 `origin/main`(없으면 `main`)과 `HEAD`의 merge base를 작업 트리와 비교해 브랜치의 커밋과 미커밋 변경의 공백 오류를 함께 검사한다. 다른 기준이 필요하면 `--base <rev>`를 준다. 추적하지 않는 새 파일은 검사하지 않으므로 먼저 스테이징한다.
+
+#### 영향 범위 모드
+
+`--quick`은 `git diff <merge-base>`와 추적하지 않는 새 파일을 `cargo metadata`의 워크스페이스 의존 그래프(dev 의존 포함)에 대응시켜 `clippy`·`test`를 `-p <크레이트>`로 제한한다. 크레이트 이름 목록은 스크립트에 두지 않으므로 `crates/*`에 새 크레이트를 추가해도 스크립트를 고칠 필요가 없다.
+
+- 영향 크레이트는 변경 크레이트와 그 역의존 닫힘이다. 루트 `src/`, `tests/`, `benches/`는 루트 패키지가 소유한다.
+- `docs/`, `scripts/`, `.github/`, `.agents/`, `graphify-out/`, `*.md`만 바뀌면 Rust 단계를 `SKIP: clippy (no Rust-affecting changes)`처럼 생략한다.
+- `Cargo.lock`, 루트 `Cargo.toml`, `rust-toolchain.toml`, `deny.toml`, `.cargo/`, 알 수 없는 경로가 바뀌거나 merge base를 구할 수 없으면 워크스페이스 전체를 실행한다(`NOTE: affected-range disabled (...)`).
+- UI 크레이트가 앱을 거쳐서만 영향권에 들면 앱 공개 API가 바뀌지 않은 것으로 보고 `clippy-ui`, `test-ui`를 `SKIP: <step> (app API unchanged)`로 생략하고 `check-ui`로 컴파일만 확인한다. UI 크레이트 자체가 바뀌면 항상 실행한다.
+- "앱 API 변경 가능"은 `http-inspector-app`의 테스트 전용이 아닌 파일(`src`, `Cargo.toml`) 변경이거나, 앱이 `pub use`로 통째로 재노출하는 크레이트(`crates/http-inspector-app/src/lib.rs`에서 도출)의 변경이다. `cargo public-api`·`cargo-semver-checks`는 설치와 nightly가 필요해 `--quick`에 맞지 않아 쓰지 않고 이 보수적 휴리스틱을 쓴다.
+- 앱 파일이 그대로인 채 백엔드 동작 변화가 UI 테스트에만 드러나는 경우는 놓칠 수 있다. 전체 모드와 CI가 이를 잡는다.
+- `--full-quick`은 이전처럼 워크스페이스 전체 quick 검사를 실행한다. 기본(전체) 모드와 CI는 영향 범위 모드를 쓰지 않는다.
 
 로그 확인 기준은 다음과 같다.
 
