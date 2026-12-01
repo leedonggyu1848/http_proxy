@@ -79,7 +79,7 @@ impl FullLog {
         Self::with_body_limit(SESSION_BODY_LIMIT_BYTES)
     }
 
-    pub(crate) fn with_body_limit(body_limit: u64) -> io::Result<Self> {
+    pub fn with_body_limit(body_limit: u64) -> io::Result<Self> {
         let journal = tempfile::tempfile()?;
         let writer = BufWriter::new(journal.try_clone()?);
         let (sender, receiver) = mpsc::sync_channel(QUEUE_CAPACITY);
@@ -153,7 +153,7 @@ impl FullLog {
         lock_recovering(&self.failure).get_or_insert_with(|| message.to_owned());
     }
 
-    pub(crate) fn request_head(
+    pub fn request_head(
         &self,
         id: u64,
         method: &Method,
@@ -172,7 +172,7 @@ impl FullLog {
         self.text(text);
     }
 
-    pub(crate) fn connection_process(&self, connection: u64, info: &ProcessInfo) {
+    pub fn connection_process(&self, connection: u64, info: &ProcessInfo) {
         let mut line = format!(
             "[Connection #{connection}] Process {} · PID {}",
             info.name.escape_debug(),
@@ -185,25 +185,25 @@ impl FullLog {
         self.text(line);
     }
 
-    pub(crate) fn replay_of(&self, id: u64, original: RecordId) {
+    pub fn replay_of(&self, id: u64, original: RecordId) {
         self.text(format!("[{id}] Replay of #{}\n", original.value()));
     }
 
-    pub(crate) fn response_head(&self, id: u64, headers: &HeaderMap) {
+    pub fn response_head(&self, id: u64, headers: &HeaderMap) {
         self.text(format!(
             "[{id}] Response headers\n{}",
             full_headers(headers)
         ));
     }
 
-    pub(crate) fn failure(&self, id: u64, stage: FailureStage, message: &str) {
+    pub fn failure(&self, id: u64, stage: FailureStage, message: &str) {
         self.text(format!(
             "[{id}] Failure {stage}: {}\n",
             message.escape_debug()
         ));
     }
 
-    pub(crate) fn settled(&self, id: u64, outcome: &Outcome, elapsed: Duration) {
+    pub fn settled(&self, id: u64, outcome: &Outcome, elapsed: Duration) {
         let timing_label = if matches!(outcome, Outcome::Response(_)) {
             "Response headers in"
         } else {
@@ -215,18 +215,19 @@ impl FullLog {
         ));
     }
 
-    pub(crate) fn tunnel_ended(&self, id: u64, tunnel: &TunnelSnapshot) {
+    pub fn tunnel_ended(&self, id: u64, tunnel: &TunnelSnapshot) {
         self.text(format!("[{id}] Tunnel ended {:?} · {} bytes client→upstream · {} bytes upstream→client · {:.1} ms\n", tunnel.state(), tunnel.client_to_upstream(), tunnel.upstream_to_client(), tunnel.duration().as_secs_f64() * 1000.0));
     }
 
-    pub(crate) fn trailers(&self, id: u64, side: BodySide, headers: &HeaderMap) {
+    pub fn trailers(&self, id: u64, side: BodySide, headers: &HeaderMap) {
         self.text(format!("[{id}] {side} trailers\n{}", full_headers(headers)));
     }
 
     /// Writes body bytes while the session body budget lasts.
     ///
     /// Returns `false` when some of `bytes` were not written.
-    pub(crate) fn body(&self, id: u64, side: BodySide, bytes: &[u8]) -> bool {
+    #[must_use]
+    pub fn body(&self, id: u64, side: BodySide, bytes: &[u8]) -> bool {
         let allowed = self.reserve_body(bytes.len());
         let written = bytes.get(..allowed).unwrap_or_default();
         for chunk in written.chunks(BODY_CHUNK_BYTES) {
@@ -238,7 +239,7 @@ impl FullLog {
         allowed == bytes.len()
     }
 
-    pub(crate) fn body_omitted(&self, id: u64, side: BodySide) {
+    pub fn body_omitted(&self, id: u64, side: BodySide) {
         self.text(format!(
             "[{id}] {side} body: later bytes omitted because the session body limit of {} was reached",
             ByteSize::new(self.body_limit()).exact()
@@ -257,7 +258,7 @@ impl FullLog {
         usize::try_from(remaining.min(wanted)).unwrap_or(length)
     }
 
-    pub(crate) fn body_end(&self, id: u64, side: BodySide, state: BodyLifecycle) {
+    pub fn body_end(&self, id: u64, side: BodySide, state: BodyLifecycle) {
         let state = match state {
             BodyLifecycle::Streaming => "streaming",
             BodyLifecycle::Complete => "complete",

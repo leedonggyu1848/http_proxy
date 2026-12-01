@@ -15,7 +15,7 @@ use super::progress::SharedProgress;
 use super::types::{
     HlsDownloadConfig, HlsDownloadError, HlsDownloadOutcome, HlsDownloadSummary, SegmentStatus,
 };
-use crate::recording::{BodyStore, body_store};
+use http_inspector_store::{BodyStore, body_store};
 
 const BROTLI_BUFFER: usize = 64 * 1024;
 const MAX_DECODED_CACHED_BYTES: u64 = 512 * 1024 * 1024;

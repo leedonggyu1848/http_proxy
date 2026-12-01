@@ -11,7 +11,7 @@ use super::export::{self, Part};
 use super::file_name::{self, NameSource};
 use super::index::{BodyKey, Segment};
 use super::{BodyStore, SaveBody, SavedBody, encoding_layers};
-use crate::recording::lock_recovering;
+use crate::lock_recovering;
 use http_inspector_exchange::BodyLifecycle;
 use http_inspector_exchange::BodySide;
 

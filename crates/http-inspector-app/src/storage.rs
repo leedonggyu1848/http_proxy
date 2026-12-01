@@ -12,20 +12,20 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::mpsc::Receiver;
 
-use http_inspector_core::recording::body_store::response_range;
-use http_inspector_core::recording::{
+use http_inspector_exchange::{BodySide, BodySource, Exchange, ReadBodyOutcome, RecordId};
+use http_inspector_store::body_store::response_range;
+use http_inspector_store::{
     BODY_STORE_LIMIT_BYTES, BODY_STORE_MIN_FREE_BYTES, BodyStore, PreviewBodies,
 };
-use http_inspector_exchange::{BodySide, BodySource, Exchange, ReadBodyOutcome, RecordId};
 
 use crate::settings;
 
-pub use http_inspector_core::recording::{
-    ContentRange, RangePlan, SaveBody, SaveFormat, SavedBody, StoreGap, StoredBody,
-};
 pub use http_inspector_file::save::{
     BODIES_FOLDER_PREFIX, MissingSaveDirectory, existing_directory, is_missing_directory,
     new_folder_path, save_bytes_new, save_rgba_png, unique_file_path,
+};
+pub use http_inspector_store::{
+    ContentRange, RangePlan, SaveBody, SaveFormat, SavedBody, StoreGap, StoredBody,
 };
 
 const MIB: u64 = 1024 * 1024;

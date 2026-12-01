@@ -1,5 +1,5 @@
 use crate::https::HttpsInspection;
-use crate::recording::body_store::BodyStore;
+use http_inspector_store::body_store::BodyStore;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::time::Duration;
 

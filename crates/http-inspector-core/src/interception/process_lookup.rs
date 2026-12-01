@@ -6,7 +6,7 @@ use http_inspector_exchange::{ClientConnection, ProcessUnavailable};
 use tokio::sync::Semaphore;
 
 use crate::process::Lookup;
-use crate::recording::FullLog;
+use http_inspector_store::FullLog;
 
 // Keep /proc scans off forwarding threads and bound work even when
 // many short connections close before their lookup gets a worker.

@@ -27,8 +27,9 @@ HTTP Inspector에 처음 기여하는 개발자를 위한 가이드다. 로컬 H
 | --- | --- |
 | [앱 바이너리](../../src/) | eframe 시작, 프록시와 분석기 연결, 화면 상태와 사용자 동작 |
 | [`http-inspector-app`](../../crates/http-inspector-app/) | 화면이 프레임마다 확인하는 앱 서비스: 프록시 시작·중지, 포트, 기록 수신·보존 한도, 분석 파이프라인 |
-| [`http-inspector-core`](../../crates/http-inspector-core/) | 프록시 런타임, HTTPS와 브라우저 연동, 재전송, 세션 로그와 본문 저장 |
+| [`http-inspector-core`](../../crates/http-inspector-core/) | 프록시 런타임, HTTPS와 브라우저 연동, 재전송 |
 | [`http-inspector-settings`](../../crates/http-inspector-settings/) | 설정 파일 위치, 프록시 포트, 본문 저장 한도, 언어와 테마 설정 |
+| [`http-inspector-store`](../../crates/http-inspector-store/) | 세션 로그와 본문 저장 |
 | [`http-inspector-exchange`](../../crates/http-inspector-exchange/) | 공유 캡처 타입, 헤더 가림, 미리보기 한도와 상태 |
 | [`http-inspector-content`](../../crates/http-inspector-content/) | 압축 해제, 본문 형식 감지와 정리, 이미지 디코딩 |
 | [`http-inspector-analysis`](../../crates/http-inspector-analysis/) | 레코드 목록과 필터, 검색, URL 맵과 엔드포인트 집계 |
@@ -44,5 +45,5 @@ UI 크레이트는 `http-inspector-app`에만 의존하고 `std::fs`·스레드 
 | 상태 코드는 있지만 본문이 끝나지 않았다 | [`Exchange::is_live`](../../crates/http-inspector-exchange/src/exchange/record.rs)와 [`ObservedBody`](../../crates/http-inspector-core/src/interception/capture.rs) |
 | 화면에 보이는 본문의 뒷부분을 검색할 수 없다 | [검색 문서 생성과 본문 범위](../../crates/http-inspector-analysis/src/search/document.rs) |
 | 요청 행은 있지만 엔드포인트 구조가 아직 비어 있다 | [`AnalysisPipeline::update`](../../crates/http-inspector-analysis/src/pipeline.rs)와 [본문 분석 작업](../../crates/http-inspector-analysis/src/endpoint_analysis.rs) |
-| **Clear** 뒤에도 전체 로그에서 요청을 찾을 수 있다 | [`InspectorApp::clear_session`](../../crates/http-inspector-ui/src/app/mod.rs)과 [세션 저널](../../crates/http-inspector-core/src/recording/journal.rs) |
+| **Clear** 뒤에도 전체 로그에서 요청을 찾을 수 있다 | [`InspectorApp::clear_session`](../../crates/http-inspector-ui/src/app/mod.rs)과 [세션 저널](../../crates/http-inspector-store/src/journal.rs) |
 | UI 문구를 추가하거나 번역 경계 검사에 걸린다 | [UI 번역 카탈로그](ui-and-analysis.md#ui-번역-카탈로그-crateshttp-inspector-uisrci18n)와 [`crates/http-inspector-ui/src/i18n/`](../../crates/http-inspector-ui/src/i18n/mod.rs) |

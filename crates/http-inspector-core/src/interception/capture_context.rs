@@ -1,8 +1,6 @@
 use super::capture::{BodyLog, BodySinks};
 use super::capture::{ERROR_BYTES, bounded_text, captured_request};
 use super::handle::Engine;
-use crate::recording::body_store::{BodyRecorder, BodyStore};
-use crate::recording::journal::FullLog;
 use http::Request;
 #[cfg(test)]
 use http::{HeaderMap, Method};
@@ -11,6 +9,8 @@ use http_inspector_exchange::{
     CaptureSource, ClientConnection, Exchange, ExchangeWriter, FailureStage, Outcome, RecordId,
     TunnelSnapshot, TunnelWriter,
 };
+use http_inspector_store::body_store::{BodyRecorder, BodyStore};
+use http_inspector_store::journal::FullLog;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
 use tokio::sync::mpsc;
@@ -232,8 +232,8 @@ mod tests {
     use std::sync::atomic::AtomicBool;
 
     use super::{CaptureContext, TunnelCapture};
-    use crate::recording::journal::FullLog;
     use http_inspector_exchange::{Outcome, TunnelState};
+    use http_inspector_store::journal::FullLog;
 
     fn export_log(log: &FullLog) -> io::Result<String> {
         let directory = tempfile::tempdir()?;

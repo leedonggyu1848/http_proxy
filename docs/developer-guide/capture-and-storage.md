@@ -21,14 +21,14 @@
 | 저장 경로 | 구현과 주요 소비자 |
 | --- | --- |
 | 메모리 미리보기 | `BodyPreview`가 제한된 바이트와 진행 상태를 갖는다. 상세 화면, 검색, HAR이 캡처된 미리보기를 사용한다. [캡처 한도](../../crates/http-inspector-exchange/src/capture.rs) |
-| 전체 로그 | `FullLog`가 요청·응답 헤더, 본문, 결과를 세션 임시 파일에 기록한다. 큐가 차면 자리가 날 때까지 해당 기록 쓰기가 대기한다. **Save all logs**는 그 시점의 저널을 내보낸다. [저널](../../crates/http-inspector-core/src/recording/journal.rs) |
-| 파일 저장용 본문 | `BodyStore`가 레코드 ID와 방향별로 바이트를 보관한다. 저장 경로가 한도를 만나면 해당 본문을 불완전으로 표시하고 프록시는 전달을 계속한다. 개별·일괄 본문 저장과 범위 합치기가 이 저장소를 읽는다. [본문 저장소](../../crates/http-inspector-core/src/recording/body_store.rs) |
+| 전체 로그 | `FullLog`가 요청·응답 헤더, 본문, 결과를 세션 임시 파일에 기록한다. 큐가 차면 자리가 날 때까지 해당 기록 쓰기가 대기한다. **Save all logs**는 그 시점의 저널을 내보낸다. [저널](../../crates/http-inspector-store/src/journal.rs) |
+| 파일 저장용 본문 | `BodyStore`가 레코드 ID와 방향별로 바이트를 보관한다. 저장 경로가 한도를 만나면 해당 본문을 불완전으로 표시하고 프록시는 전달을 계속한다. 개별·일괄 본문 저장과 범위 합치기가 이 저장소를 읽는다. [본문 저장소](../../crates/http-inspector-store/src/body_store.rs) |
 
 **Clear**는 요청 목록과 URL 맵의 상태를 비운다. 전체 로그와 본문 저장소는 앱 세션의 상태로 유지한다. 각 한도와 저장 절차는 [창, 로그와 본문 저장](../guide/logs.md)에 있다.
 
 ## 기능이 읽는 데이터
 
 - **HAR와 cURL 복사.** 화면에서 선택한 캡처 레코드를 `http-inspector-interop`에 넘긴다. HAR은 설정에 따라 본문 미리보기를 포함한다. cURL 복사는 요청 본문을 온전히 재현할 수 있는지 검사한다. [HAR](../../crates/http-inspector-interop/src/har/mod.rs) · [cURL](../../crates/http-inspector-interop/src/curl.rs)
-- **엔드포인트의 본문 구조 분석.** 분석 작업은 `BodySource`를 통해 크기 제한 안에서 완전한 본문을 압축 해제해 읽는다. `BodyStore` 구현은 미리보기의 바이트가 충분하면 메모리에서, 부족하면 저장 파일에서 읽는다. 저장소 없이 시작한 세션은 미리보기만 사용하는 `PreviewBodies`를 제공한다. 파일 읽기나 쓰기 대기가 있을 수 있으므로 분석 작업은 백그라운드에서 읽는다. [`BodySource`](../../crates/http-inspector-exchange/src/exchange/body_source.rs) · [저장소 구현](../../crates/http-inspector-core/src/recording/body_store.rs)
+- **엔드포인트의 본문 구조 분석.** 분석 작업은 `BodySource`를 통해 크기 제한 안에서 완전한 본문을 압축 해제해 읽는다. `BodyStore` 구현은 미리보기의 바이트가 충분하면 메모리에서, 부족하면 저장 파일에서 읽는다. 저장소 없이 시작한 세션은 미리보기만 사용하는 `PreviewBodies`를 제공한다. 파일 읽기나 쓰기 대기가 있을 수 있으므로 분석 작업은 백그라운드에서 읽는다. [`BodySource`](../../crates/http-inspector-exchange/src/exchange/body_source.rs) · [저장소 구현](../../crates/http-inspector-store/src/body_store.rs)
 
 민감 헤더의 값을 가리는 규칙은 공유 [HTTP 헤더 처리 코드](../../crates/http-inspector-exchange/src/http_semantics/sensitive.rs)에 있다. 값 가림은 URL이나 본문에 적용되지 않는다. 헤더 캡처를 바꿀 때는 [전체 로그 테스트](../../tests/full_log.rs)와 [HAR 테스트](../../tests/har_export.rs)도 확인한다.

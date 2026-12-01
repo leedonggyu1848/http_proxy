@@ -62,7 +62,8 @@ ALLOWED_WORKSPACE_DEPS: dict[str, frozenset[str]] = {
             "http-inspector-file",
         }
     ),
-    "http-inspector-core": frozenset({"http-inspector-encoding", "http-inspector-exchange", "http-inspector-file", "http-inspector-settings"}),
+    "http-inspector-store": frozenset({"http-inspector-encoding", "http-inspector-exchange", "http-inspector-file"}),
+    "http-inspector-core": frozenset({"http-inspector-encoding", "http-inspector-exchange", "http-inspector-file", "http-inspector-settings", "http-inspector-store"}),
     "http-inspector-app": frozenset(
         {
             "http-inspector-encoding",
@@ -73,6 +74,7 @@ ALLOWED_WORKSPACE_DEPS: dict[str, frozenset[str]] = {
             "http-inspector-file",
             "http-inspector-core",
             "http-inspector-settings",
+            "http-inspector-store",
         }
     ),
     "http-inspector-ui": frozenset({"http-inspector-app"}),
@@ -86,6 +88,7 @@ ALLOWED_WORKSPACE_DEPS: dict[str, frozenset[str]] = {
             "http-inspector-file",
             "http-inspector-core",
             "http-inspector-settings",
+            "http-inspector-store",
         }
     ),
 }
@@ -98,6 +101,7 @@ FORBIDDEN_NORMAL_DEPS: dict[str, frozenset[str]] = {
     "http-inspector-content": UI_CRATES | RUNTIME_CRATES,
     "http-inspector-analysis": UI_CRATES | RUNTIME_CRATES,
     "http-inspector-interop": UI_CRATES | RUNTIME_CRATES,
+    "http-inspector-store": UI_CRATES | frozenset({"hyper", "hyper-util"}),
     "http-inspector-core": UI_CRATES,
     "http-inspector-app": UI_CRATES,
     "http-inspector-cli": UI_CRATES,
@@ -124,6 +128,7 @@ FORBIDDEN_DEV_DEPS: dict[str, frozenset[str]] = {
     "http-inspector-interop": (
         UI_CRATES | RUNTIME_CRATES | frozenset({"http-inspector-core"})
     ),
+    "http-inspector-store": UI_CRATES | frozenset({"hyper", "hyper-util"}),
     "http-inspector-core": UI_CRATES,
     "http-inspector-app": UI_CRATES,
     "http-inspector-cli": UI_CRATES,
@@ -162,6 +167,16 @@ INTRA_CRATE_SPECS: tuple[CrateBoundarySpec, ...] = (
         ),
     ),
     CrateBoundarySpec(
+        crate_dir="crates/http-inspector-store",
+        crate_ident="http_inspector_store",
+        allowed_deps={
+            "body_store": frozenset(),
+            "journal": frozenset(),
+        },
+        root_constants=frozenset({"lock_recovering", "poison"}),
+        writer_allowed_modules=frozenset(),
+    ),
+    CrateBoundarySpec(
         crate_dir="crates/http-inspector-core",
         crate_ident="http_inspector_core",
         allowed_deps={
@@ -170,9 +185,8 @@ INTRA_CRATE_SPECS: tuple[CrateBoundarySpec, ...] = (
             "process": frozenset(),
             "shell": frozenset({"https"}),
             "terminal": frozenset({"https", "shell"}),
-            "recording": frozenset(),
-            "hls": frozenset({"https", "recording"}),
-            "interception": frozenset({"https", "process", "recording"}),
+            "hls": frozenset({"https"}),
+            "interception": frozenset({"https", "process"}),
             "replay": frozenset({"interception"}),
         },
         root_constants=frozenset({"DEFAULT_PORT"}),
@@ -188,6 +202,7 @@ NO_WRITER_CRATE_SRCS: tuple[str, ...] = (
     "crates/http-inspector-content/src",
     "crates/http-inspector-analysis/src",
     "crates/http-inspector-interop/src",
+    "crates/http-inspector-store/src",
     "crates/http-inspector-app/src",
     "crates/http-inspector-cli/src",
     UI_CRATE_SRC,

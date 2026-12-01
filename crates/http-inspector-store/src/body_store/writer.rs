@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use super::Shared;
 use super::index::{BodyKey, StoreGap};
-use crate::recording::lock_recovering;
+use crate::lock_recovering;
 
 /// Commands processed before the index is updated, so a busy writer still
 /// publishes progress regularly.

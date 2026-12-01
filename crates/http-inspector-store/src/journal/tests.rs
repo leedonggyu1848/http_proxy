@@ -451,7 +451,7 @@ fn journal_write_failure_is_reported_to_export() -> io::Result<()> {
 fn poisoned_failure_slot_still_records_and_reports_errors() {
     let (sender, _receiver) = mpsc::sync_channel(1);
     let failure = Arc::new(Mutex::new(None));
-    crate::recording::poison(&failure);
+    crate::poison(&failure);
     let log = FullLog::from_parts(sender, Arc::clone(&failure), SESSION_BODY_LIMIT_BYTES);
 
     assert_eq!(log.error(), None);
@@ -459,7 +459,7 @@ fn poisoned_failure_slot_still_records_and_reports_errors() {
     assert_eq!(log.error().as_deref(), Some("disk full"));
 
     let write_failure = Arc::new(Mutex::new(None));
-    crate::recording::poison(&write_failure);
+    crate::poison(&write_failure);
     let mut local = None;
     record_write_failure(&write_failure, &mut local, &io::Error::other("io error"));
     assert!(
@@ -473,14 +473,14 @@ fn poisoned_failure_slot_still_records_and_reports_errors() {
 fn poisoned_sender_marks_journal_failed_and_blocks_export() {
     let (sender, _receiver) = mpsc::sync_channel(1);
     let log = FullLog::from_parts(sender, Arc::new(Mutex::new(None)), SESSION_BODY_LIMIT_BYTES);
-    crate::recording::poison(&log.sender);
+    crate::poison(&log.sender);
 
     assert!(log.export(PathBuf::from("unused.txt")).is_err());
     assert_eq!(log.error().as_deref(), Some(QUEUE_UNAVAILABLE));
 
     let (sender, _receiver) = mpsc::sync_channel(1);
     let log = FullLog::from_parts(sender, Arc::new(Mutex::new(None)), SESSION_BODY_LIMIT_BYTES);
-    crate::recording::poison(&log.sender);
+    crate::poison(&log.sender);
     log.text("lost".to_owned());
     assert_eq!(log.error().as_deref(), Some(QUEUE_UNAVAILABLE));
 }

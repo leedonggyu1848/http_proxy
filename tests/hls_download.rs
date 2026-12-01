@@ -13,8 +13,8 @@ use http_inspector_core::hls::{
     UnsupportedHlsFeature, inspect_hls_session, is_hls_playlist_record, start_hls_download,
 };
 use http_inspector_core::interception::{ProxyConfig, ProxyHandle};
-use http_inspector_core::recording::BodyStore;
 use http_inspector_exchange::{Exchange, Outcome};
+use http_inspector_store::BodyStore;
 use tempfile::TempDir;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};

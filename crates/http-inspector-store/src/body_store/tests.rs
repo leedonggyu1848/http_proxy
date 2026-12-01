@@ -262,7 +262,7 @@ fn poisoned_index_recovers_recorded_bodies_and_accepts_new_updates() -> io::Resu
     first.end(BodyLifecycle::Complete);
     store.wait_for_writer()?;
 
-    crate::recording::poison(&store.shared.index);
+    crate::poison(&store.shared.index);
 
     let body = store.body(RecordId::new(1), BodySide::Response);
     assert_eq!(body.map(|body| body.stored_bytes()), Some(5));
@@ -299,7 +299,7 @@ fn poisoned_index_recovers_recorded_bodies_and_accepts_new_updates() -> io::Resu
 fn poisoned_error_slot_still_records_and_reports_write_errors() -> io::Result<()> {
     let root = tempfile::tempdir()?;
     let store = BodyStore::with_limits(root.path(), 1024, 0)?;
-    crate::recording::poison(&store.shared.error);
+    crate::poison(&store.shared.error);
 
     assert_eq!(store.error(), None);
     store

@@ -17,8 +17,8 @@ use http_inspector_analysis::url::{IdKind, PathSegmentPattern};
 use http_inspector_analysis::url_map::{
     SortDirection, TreeFilter, TreeSortField, UrlMap, ViewNode, ViewNodeKey, build_view_roots,
 };
-use http_inspector_core::recording::PreviewBodies;
 use http_inspector_exchange::{CaptureSource, Exchange};
+use http_inspector_store::PreviewBodies;
 use serde_json::{Map, Value, json};
 
 use crate::error::{CliError, ErrorCode};

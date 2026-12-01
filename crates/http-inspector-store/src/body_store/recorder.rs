@@ -14,7 +14,7 @@ use super::{BodyStore, QUEUE_BYTES, StoreGap, lock_recovering};
 ///
 /// After the first chunk that cannot be stored, later chunks are skipped so
 /// the stored bytes are always an exact prefix of the body.
-pub(crate) struct BodyRecorder {
+pub struct BodyRecorder {
     store: BodyStore,
     key: BodyKey,
     stopped: bool,
@@ -22,7 +22,8 @@ pub(crate) struct BodyRecorder {
 }
 
 impl BodyRecorder {
-    pub(crate) fn new(store: BodyStore, record: u64, side: BodySide) -> Self {
+    #[must_use]
+    pub fn new(store: BodyStore, record: u64, side: BodySide) -> Self {
         let key = BodyKey { record, side };
         store.update_index(|index| index.begin(key));
         Self {
@@ -33,7 +34,7 @@ impl BodyRecorder {
         }
     }
 
-    pub(crate) fn observe(&mut self, data: &[u8]) {
+    pub fn observe(&mut self, data: &[u8]) {
         if self.stopped || data.is_empty() {
             return;
         }
@@ -44,7 +45,7 @@ impl BodyRecorder {
     }
 
     /// Records how the body ended. Only the first call has an effect.
-    pub(crate) fn end(&mut self, lifecycle: BodyLifecycle) {
+    pub fn end(&mut self, lifecycle: BodyLifecycle) {
         if !self.ended {
             self.ended = true;
             let key = self.key;

@@ -1,5 +1,5 @@
 use super::*;
-use crate::recording::body_store::BodyRecorder;
+use crate::body_store::BodyRecorder;
 use http_inspector_exchange::{BodyLifecycle, RecordId};
 
 fn body(record: u64, target: &str, directory: &Path) -> SaveBody {
