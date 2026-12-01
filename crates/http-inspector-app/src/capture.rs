@@ -263,6 +263,24 @@ impl Capture {
         self.full_log.is_some()
     }
 
+    /// The session log's last write error, if any.
+    #[must_use]
+    pub fn session_log_error(&self) -> Option<String> {
+        self.full_log.as_ref().and_then(FullLog::error)
+    }
+
+    /// The session log's per-body byte limit, once a body has hit it.
+    #[must_use]
+    pub fn log_body_limit_reached(&self) -> Option<u64> {
+        self.full_log
+            .as_ref()
+            .filter(|log| log.body_limit_reached())
+            .map(FullLog::body_limit)
+    }
+
+    /// The session log handle for saving it; removed when session log export
+    /// moves into this crate (P7).
+    #[doc(hidden)]
     #[must_use]
     pub const fn session_log(&self) -> Option<&FullLog> {
         self.full_log.as_ref()
