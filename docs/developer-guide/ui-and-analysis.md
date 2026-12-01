@@ -37,7 +37,7 @@
 | [`requests.rs`](../../crates/http-inspector-ui/src/i18n/requests.rs) | 요청 목록, 필터, 워터폴, 결과 상태 (`Language::requests`) |
 | [`detail.rs`](../../crates/http-inspector-ui/src/i18n/detail.rs) | 요청·응답 상세 탭, 본문·이미지·트리·검색 (`Language::detail`) |
 | [`map.rs`](../../crates/http-inspector-ui/src/i18n/map.rs) | URL 맵 트리, 관계 그래프, 범례, 엔드포인트 상세 (`Language::map`) |
-| [`dialogs/`](../../crates/http-inspector-ui/src/i18n/dialogs/mod.rs) | 대화상자·메뉴별 1:1 카탈로그(`browser`, `ca`, `copy_curl`, `har`, `scope_help`, `save`, `bulk_save`, `body_saving`, `range_merge`, `replay`, `hls`) |
+| [`dialogs/`](../../crates/http-inspector-ui/src/i18n/dialogs/mod.rs) | 대화상자·메뉴별 1:1 카탈로그(`browser`, `ca`, `copy_curl`, `har`, `save`, `bulk_save`, `body_saving`, `range_merge`, `replay`, `hls`) |
 | [`domain.rs`](../../crates/http-inspector-ui/src/i18n/domain.rs) | `crates/*`의 도메인 오류·열거형을 사용자 문구로 변환 |
 | [`fmt.rs`](../../crates/http-inspector-ui/src/i18n/fmt.rs) | 언어·테마 설정 저장 오류(`SettingsSaveError`) 현지화 |
 

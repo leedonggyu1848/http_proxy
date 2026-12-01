@@ -22,7 +22,6 @@ use crate::dialogs::{
 use crate::i18n::{Language, LanguageSettings};
 use crate::map::{MapPanel, RecordMatchCache};
 use crate::requests::filter;
-use crate::requests::toolbar::AuthorizationNotice;
 use crate::style::theme::ThemeSettings;
 
 use crate::style::tokens::Layout;
@@ -240,7 +239,6 @@ pub(crate) struct Dialogs {
     pub(crate) save: SaveControls,
     pub(crate) har: HarDialog,
     pub(crate) hls: HlsDialog,
-    pub(crate) authorization_notice: AuthorizationNotice,
 }
 
 impl Dialogs {
@@ -251,7 +249,6 @@ impl Dialogs {
             save: SaveControls::new(),
             har: HarDialog::default(),
             hls: HlsDialog::default(),
-            authorization_notice: AuthorizationNotice::default(),
         }
     }
 

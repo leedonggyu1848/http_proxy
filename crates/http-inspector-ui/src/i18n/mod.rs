@@ -234,12 +234,6 @@ impl Language {
         dialogs::har::HarText::for_language(self)
     }
 
-    /// Returns the capture scope help popover UI text catalog for this language.
-    #[must_use]
-    pub(crate) const fn scope_help(self) -> &'static dialogs::scope_help::ScopeHelpText {
-        dialogs::scope_help::ScopeHelpText::for_language(self)
-    }
-
     /// Returns the Save menu UI text catalog for this language.
     #[must_use]
     pub(crate) const fn save(self) -> &'static dialogs::save::SaveText {

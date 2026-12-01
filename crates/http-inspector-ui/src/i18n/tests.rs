@@ -115,11 +115,6 @@ fn all_static_entries(lang: Language) -> Vec<(&'static str, &'static str, &'stat
     );
     push("dialogs::har", lang.har().entries());
     push("dialogs::har.tooltips", lang.har().tooltips.entries());
-    push("dialogs::scope_help", lang.scope_help().entries());
-    push(
-        "dialogs::scope_help.tooltips",
-        lang.scope_help().tooltips.entries(),
-    );
     push("dialogs::save", lang.save().entries());
     push("dialogs::save.tooltips", lang.save().tooltips.entries());
     push("dialogs::bulk_save", lang.bulk_save().entries());
@@ -173,10 +168,6 @@ fn all_static_tooltips(lang: Language) -> Vec<(&'static str, &'static str, &'sta
         lang.copy_curl().tooltips.entries(),
     );
     push("dialogs::har.tooltips", lang.har().tooltips.entries());
-    push(
-        "dialogs::scope_help.tooltips",
-        lang.scope_help().tooltips.entries(),
-    );
     push("dialogs::save.tooltips", lang.save().tooltips.entries());
     push(
         "dialogs::bulk_save.tooltips",
