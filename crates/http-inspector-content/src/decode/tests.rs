@@ -1,7 +1,10 @@
 use std::error::Error;
 use std::io::{Read, Write};
 
-use super::{BodyText, PREVIEW_BYTES, decode, decode_complete, decode_prefix};
+use super::{
+    BodyText, INTERMEDIATE_BYTES, PREVIEW_BYTES, decode, decode_complete, decode_limited,
+    decode_prefix, preview_encodings, read_decoded,
+};
 
 const EXPECTED: &[u8] = include_bytes!("../../../../tests/fixtures/body-preview.json");
 const BROTLI: &[u8] = include_bytes!("../../../../tests/fixtures/body-preview.json.br");
@@ -9,7 +12,7 @@ const GZIP: &[u8] = include_bytes!("../../../../tests/fixtures/body-preview.json
 
 fn ready(result: BodyText) -> Result<(String, Option<String>), String> {
     match result {
-        BodyText::Ready { text, notice } => Ok((text, notice)),
+        BodyText::Ready { text, notice, .. } => Ok((text, notice)),
         BodyText::Unavailable(message) => Err(message),
     }
 }
@@ -159,5 +162,80 @@ fn decodes_complete_bodies_within_a_limit() -> Result<(), Box<dyn Error>> {
         decode_complete(GZIP, &["gzip,gzip,gzip,gzip,gzip"], 1 << 20),
         Err(super::DecodeError::TooManyLayers)
     ));
+    Ok(())
+}
+
+#[test]
+fn decode_limited_allows_bodies_larger_than_preview() -> Result<(), Box<dyn Error>> {
+    let body = "a".repeat(20 * 1024);
+    let (text, notice) = ready(decode_limited(body.as_bytes(), &[], true, 1 << 20))?;
+    assert_eq!(text.len(), body.len());
+    assert!(notice.is_none());
+
+    let (preview_text, preview_notice) = ready(decode(body.as_bytes(), &[], true))?;
+    assert_eq!(preview_text.len(), PREVIEW_BYTES);
+    assert_eq!(
+        preview_notice.as_deref(),
+        Some("first 8 KiB of retained bytes")
+    );
+    Ok(())
+}
+
+#[test]
+fn decode_limited_cuts_gzip_at_caller_limit_and_reports_size() -> Result<(), Box<dyn Error>> {
+    let original = "b".repeat(20 * 1024);
+    let compressed = gzip(original.as_bytes())?;
+    let limit = 16 * 1024;
+    let (text, notice) = ready(decode_limited(&compressed, &["gzip"], true, limit))?;
+    assert_eq!(text.len(), limit);
+    assert_eq!(
+        notice.as_deref(),
+        Some("Content-Encoding: gzip · first 16 KiB of decoded bytes")
+    );
+
+    let (full_text, full_notice) = ready(decode_limited(&compressed, &["gzip"], true, 1 << 20))?;
+    assert_eq!(full_text.len(), original.len());
+    assert_eq!(
+        full_notice.as_deref(),
+        Some("Content-Encoding: gzip · complete decoded preview")
+    );
+    Ok(())
+}
+
+#[test]
+fn decode_limited_scales_intermediate_bound_for_stacked_encodings() -> Result<(), Box<dyn Error>> {
+    let original = "c".repeat(80 * 1024);
+    let inner = gzip(original.as_bytes())?;
+    let stacked = gzip(&inner)?;
+    let (text, notice) = ready(decode_limited(&stacked, &["gzip, gzip"], true, 128 * 1024))?;
+    assert_eq!(text.len(), original.len());
+    assert!(notice.is_some_and(|value| value.contains("complete decoded preview")));
+    Ok(())
+}
+
+#[test]
+fn decode_limited_stops_high_compression_gzip_at_limit_plus_one() -> Result<(), Box<dyn Error>> {
+    // 2 MiB of repeated ASCII compresses to a few KiB.
+    let original = "z".repeat(2 * 1024 * 1024);
+    let compressed = gzip(original.as_bytes())?;
+    assert!(compressed.len() < 4 * 1024);
+
+    let limit = 4 * 1024;
+    let encodings = preview_encodings(&["gzip"])?;
+    let (raw_decoded, error) = read_decoded(&compressed, &encodings, limit, INTERMEDIATE_BYTES)?;
+    assert!(error.is_none());
+    assert_eq!(raw_decoded.len(), limit + 1);
+
+    match decode_limited(&compressed, &["gzip"], true, limit) {
+        BodyText::Ready { text, notice, cut } => {
+            assert!(cut);
+            assert_eq!(text.len(), limit);
+            assert_eq!(
+                notice.as_deref(),
+                Some("Content-Encoding: gzip · first 4 KiB of decoded bytes")
+            );
+        }
+        BodyText::Unavailable(message) => return Err(message.into()),
+    }
     Ok(())
 }
