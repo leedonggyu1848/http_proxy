@@ -12,7 +12,7 @@ use tokio::process::Command;
 
 use super::{CaTrustError, CaTrustStatus};
 #[cfg(target_os = "linux")]
-use crate::settings::paths;
+use http_inspector_settings::paths;
 
 const COMMAND_TIMEOUT: Duration = Duration::from_secs(10);
 /// How long `lock` keeps retrying a contended lock before reporting another registration.

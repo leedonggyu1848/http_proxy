@@ -1894,6 +1894,7 @@ dependencies = [
  "http-inspector-exchange",
  "http-inspector-file",
  "http-inspector-interop",
+ "http-inspector-settings",
  "serde_json",
  "skrifa",
  "tempfile",
@@ -1913,6 +1914,7 @@ dependencies = [
  "http-inspector-core",
  "http-inspector-exchange",
  "http-inspector-interop",
+ "http-inspector-settings",
  "rustix 1.1.6",
  "serde_json",
  "tempfile",
@@ -1953,6 +1955,7 @@ dependencies = [
  "http-inspector-encoding",
  "http-inspector-exchange",
  "http-inspector-file",
+ "http-inspector-settings",
  "hyper",
  "hyper-util",
  "portable-pty",
@@ -2014,6 +2017,15 @@ dependencies = [
  "serde_json",
  "tempfile",
  "time",
+]
+
+[[package]]
+name = "http-inspector-settings"
+version = "0.1.0"
+dependencies = [
+ "http-inspector-file",
+ "tempfile",
+ "thiserror 2.0.21",
 ]
 
 [[package]]

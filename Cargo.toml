@@ -45,6 +45,7 @@ http-inspector-encoding = { path = "crates/http-inspector-encoding" }
 http-inspector-exchange = { path = "crates/http-inspector-exchange" }
 http-inspector-file = { path = "crates/http-inspector-file" }
 http-inspector-interop = { path = "crates/http-inspector-interop" }
+http-inspector-settings = { path = "crates/http-inspector-settings" }
 http-inspector-ui = { path = "crates/http-inspector-ui" }
 hyper = { version = "1", features = ["client", "http1", "server"] }
 hyper-util = { version = "0.1", features = ["tokio"] }

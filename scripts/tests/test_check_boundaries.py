@@ -161,6 +161,38 @@ class AppCrateManifestTests(TempRepo):
         self.assertIn("crates/http-inspector-app/src", cb.NO_WRITER_CRATE_SRCS)
 
 
+class SettingsCrateManifestTests(TempRepo):
+    manifest = AppCrateManifestTests.manifest
+    violations = AppCrateManifestTests.violations
+
+    def test_settings_may_use_file_crate(self):
+        self.manifest("http-inspector-settings", deps='http-inspector-file = { path = "f" }\n')
+        self.manifest("http-inspector-file")
+        self.assertEqual(self.violations(), [])
+
+    def test_settings_rejects_backend_and_ui_workspace_crates(self):
+        self.manifest(
+            "http-inspector-settings",
+            deps='http-inspector-core = { path = "c" }\n',
+            dev_deps='http-inspector-app = { path = "a" }\n',
+        )
+        self.manifest("http-inspector-core")
+        self.manifest("http-inspector-app")
+        messages = self.violations()
+        self.assertTrue(any("http-inspector-core" in m and "`dependencies`" in m for m in messages))
+        self.assertTrue(any("http-inspector-app" in m and "dev-dependencies" in m for m in messages))
+
+    def test_settings_rejects_runtime_and_ui_normal_and_dev_deps(self):
+        self.manifest(
+            "http-inspector-settings",
+            deps="tokio = '1'\neframe = '0.37'\n",
+            dev_deps="hyper = '1'\negui = '0.37'\n",
+        )
+        messages = self.violations()
+        for name in ("tokio", "eframe", "hyper", "egui"):
+            self.assertTrue(any(name in m for m in messages), name)
+
+
 class UiCrateManifestTests(TempRepo):
     manifest = AppCrateManifestTests.manifest
     violations = AppCrateManifestTests.violations

@@ -7,7 +7,7 @@
 
 use http::header::{CACHE_CONTROL, CONNECTION, CONTENT_LENGTH, CONTENT_TYPE, HOST};
 use http::{HeaderName, HeaderValue, Method, StatusCode};
-pub use http_inspector_core::settings::port::launch_port;
+pub use http_inspector_settings::port::launch_port;
 
 use crate::exchange::{
     BodyLifecycle, Exchange, ExchangeBuilder, FailureStage, FixtureError, ResponseFixture,

@@ -1,6 +1,6 @@
 [package]
 name = "http-inspector-core"
-description = "Local HTTP/HTTPS proxy interception, CA and trust store management, recording, replay, browser launcher, inspection terminal sessions, and settings for HTTP Inspector"
+description = "Local HTTP/HTTPS proxy interception, CA and trust store management, recording, replay, browser launcher, and inspection terminal sessions for HTTP Inspector"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -17,6 +17,7 @@ http-body-util.workspace = true
 http-inspector-encoding.workspace = true
 http-inspector-exchange.workspace = true
 http-inspector-file.workspace = true
+http-inspector-settings.workspace = true
 hyper.workspace = true
 hyper-util.workspace = true
 portable-pty.workspace = true

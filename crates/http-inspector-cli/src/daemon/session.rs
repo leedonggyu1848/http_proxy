@@ -10,8 +10,8 @@ use http_inspector_core::https::HttpsInspection;
 use http_inspector_core::interception::{EngineState, ProxyConfig, ProxyHandle, StartError};
 use http_inspector_core::recording::FullLog;
 use http_inspector_core::replay::{ReplayDraft, ReplayError, ReplayTask};
-use http_inspector_core::settings::{paths, port};
 use http_inspector_exchange::Exchange;
+use http_inspector_settings::{paths, port};
 use serde_json::{Value, json};
 
 use crate::error::{CliError, ErrorCode};
