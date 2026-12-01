@@ -1,6 +1,12 @@
 //! HLS playlist inspection, Chrome `.ts` segment gating, and MPEG-TS media downloading.
 
+#![forbid(unsafe_code)]
+
 mod download;
+#[expect(
+    clippy::redundant_pub_crate,
+    reason = "crate-wide items of a private module; `pub` would trip `unreachable_pub`"
+)]
 mod fetch;
 mod headers;
 mod plan;

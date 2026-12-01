@@ -35,7 +35,7 @@ const MAX_DECODED_SEGMENT_BYTES: u64 = 512 * 1024 * 1024;
 
 /// Shared network configuration for fetching missing HLS segments.
 #[derive(Clone)]
-pub(super) struct SegmentFetcher {
+pub(crate) struct SegmentFetcher {
     tls: Arc<OnceCell<Arc<TlsConnector>>>,
     additional_root: Option<std::path::PathBuf>,
     proxy_addr: Option<SocketAddr>,
@@ -72,7 +72,7 @@ impl SegmentFetcher {
 
 /// Failure while fetching one HLS segment.
 #[derive(Debug)]
-pub(super) enum FetchError {
+pub(crate) enum FetchError {
     Cancelled,
     HttpStatus { status: u16, reason: String },
     TooManyRedirects,
@@ -84,7 +84,7 @@ pub(super) enum FetchError {
 }
 
 /// Fetches `url` into `destination_path`, following safe redirects and decoding `Content-Encoding`.
-pub(super) async fn fetch_segment_to_file(
+pub(crate) async fn fetch_segment_to_file(
     fetcher: &SegmentFetcher,
     initial_url: &HlsUrl,
     initial_headers: &SafeRequestHeaders,

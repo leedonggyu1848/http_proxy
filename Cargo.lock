@@ -1893,6 +1893,7 @@ dependencies = [
  "http-inspector-core",
  "http-inspector-exchange",
  "http-inspector-file",
+ "http-inspector-hls",
  "http-inspector-interop",
  "http-inspector-settings",
  "http-inspector-store",
@@ -1915,6 +1916,7 @@ dependencies = [
  "http-inspector-content",
  "http-inspector-core",
  "http-inspector-exchange",
+ "http-inspector-hls",
  "http-inspector-interop",
  "http-inspector-settings",
  "http-inspector-store",
@@ -1954,9 +1956,7 @@ dependencies = [
  "http",
  "http-body",
  "http-body-util",
- "http-inspector-encoding",
  "http-inspector-exchange",
- "http-inspector-file",
  "http-inspector-settings",
  "http-inspector-store",
  "http-inspector-trust",
@@ -2000,6 +2000,28 @@ version = "0.1.0"
 dependencies = [
  "png",
  "tempfile",
+]
+
+[[package]]
+name = "http-inspector-hls"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "http",
+ "http-body-util",
+ "http-inspector-encoding",
+ "http-inspector-exchange",
+ "http-inspector-store",
+ "http-inspector-trust",
+ "hyper",
+ "hyper-util",
+ "rustls",
+ "tempfile",
+ "thiserror 2.0.21",
+ "time",
+ "tokio",
+ "tokio-rustls",
+ "tracing",
 ]
 
 [[package]]
@@ -2101,6 +2123,7 @@ dependencies = [
  "http-inspector-content",
  "http-inspector-core",
  "http-inspector-exchange",
+ "http-inspector-hls",
  "http-inspector-interop",
  "http-inspector-store",
  "http-inspector-trust",

@@ -7,7 +7,6 @@
 
 #![forbid(unsafe_code)]
 
-pub mod hls;
 pub mod interception;
 pub mod launcher;
 pub mod process;
