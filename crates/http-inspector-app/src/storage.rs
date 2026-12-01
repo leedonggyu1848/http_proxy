@@ -21,7 +21,11 @@ use http_inspector_exchange::{BodySide, BodySource, Exchange, ReadBodyOutcome, R
 use crate::settings;
 
 pub use http_inspector_core::recording::{
-    ContentRange, RangePlan, SaveBody, SaveFormat, SavedBody, StoredBody,
+    ContentRange, RangePlan, SaveBody, SaveFormat, SavedBody, StoreGap, StoredBody,
+};
+pub use http_inspector_file::save::{
+    BODIES_FOLDER_PREFIX, MissingSaveDirectory, existing_directory, is_missing_directory,
+    new_folder_path, save_bytes_new, save_rgba_png, unique_file_path,
 };
 
 const MIB: u64 = 1024 * 1024;
