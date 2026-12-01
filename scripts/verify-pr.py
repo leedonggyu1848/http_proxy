@@ -92,7 +92,7 @@ def load_packages() -> dict[str, Package]:
 
 def changed_files(base: str) -> list[str]:
     changed = subprocess.run(
-        ["git", "diff", "--name-only", "-z", base],
+        ["git", "diff", "--name-only", "--no-renames", "-z", base],
         cwd=REPO_ROOT, capture_output=True, check=True,
     ).stdout.decode().split("\0")
     untracked = subprocess.run(
@@ -103,10 +103,20 @@ def changed_files(base: str) -> list[str]:
 
 
 def reexported_packages(source: str) -> set[str]:
-    return {
+    """Packages named in `pub use` statements; raises when none can be found.
+
+    Grouped (`pub use {a as x, b};`) and leading-`::` forms are covered by
+    scanning every name inside each statement. An empty result means the
+    syntax is not understood, so the caller must not trust the affected range.
+    """
+    names = {
         crate.replace("_", "-")
-        for crate in re.findall(r"^pub use (http_inspector_\w+)\b", source, re.MULTILINE)
+        for statement in re.findall(r"^\s*pub use\b[^;]*;", source, re.MULTILINE)
+        for crate in re.findall(r"\bhttp_inspector_\w+", statement)
     }
+    if not names:
+        raise ValueError("no re-exported packages found in the app lib.rs")
+    return names
 
 
 def test_only_app_file(path: str) -> bool:

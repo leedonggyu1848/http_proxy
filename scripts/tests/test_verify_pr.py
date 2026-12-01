@@ -1,7 +1,9 @@
 """Tests for the affected-range planning of scripts/verify-pr.py."""
 
 import importlib.util
+import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -87,6 +89,36 @@ class AffectedRangeTest(unittest.TestCase):
     def test_reexports_derived_from_lib(self):
         source = "pub use http_inspector_exchange::*;\npub use http_inspector_store::Foo;\nuse x;\n"
         self.assertEqual(verify_pr.reexported_packages(source), {"http-inspector-exchange", "http-inspector-store"})
+
+    def test_grouped_and_absolute_reexports(self):
+        source = "pub use {http_inspector_a as a,\n    http_inspector_b};\npub use ::http_inspector_c;\n"
+        self.assertEqual(
+            verify_pr.reexported_packages(source),
+            {"http-inspector-a", "http-inspector-b", "http-inspector-c"},
+        )
+
+    def test_unparseable_reexports_raise_for_full_fallback(self):
+        with self.assertRaises(ValueError):
+            verify_pr.reexported_packages("pub use something_else::*;\n")
+
+    def test_cross_crate_move_reports_both_crates(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            def git(*args):
+                subprocess.run(["git", "-C", tmp, "-c", "user.name=t", "-c", "user.email=t@t", *args],
+                               check=True, capture_output=True)
+            git("init", "-q")
+            for crate in ("a", "b"):
+                (Path(tmp) / f"crates/{crate}/src").mkdir(parents=True)
+            (Path(tmp) / "crates/a/src/lib.rs").write_text("fn f() {}\n" * 20)
+            git("add", "-A")
+            git("commit", "-qm", "base")
+            git("mv", "crates/a/src/lib.rs", "crates/b/src/moved.rs")
+            original, verify_pr.REPO_ROOT = verify_pr.REPO_ROOT, Path(tmp)
+            try:
+                files = verify_pr.changed_files("HEAD")
+            finally:
+                verify_pr.REPO_ROOT = original
+        self.assertEqual(files, ["crates/a/src/lib.rs", "crates/b/src/moved.rs"])
 
     def test_parse_metadata_keeps_workspace_and_dev_dependencies(self):
         root = verify_pr.REPO_ROOT
