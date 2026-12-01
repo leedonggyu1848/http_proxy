@@ -163,7 +163,7 @@ http-proxy proxy stop
 | `pretty`(기본) | 정리한 텍스트(`text`). 형식이 정리를 지원하지 않으면 원문과 안내 |
 | `raw` | 압축만 푼 텍스트 |
 | `tree` | JSON·XML 트리 행(`nodes`: `depth`, `label`, `path`) |
-| `hex` | 받은 그대로의 바이트(압축 해제 전) 16진수 덤프. 기본 8 KiB, `--max-bytes`로 조정 |
+| `hex` | 받은 그대로의 바이트(압축 해제 전) 16진수 덤프. 기본 8 KiB, `--max-bytes`로 조정. 앱 Hex 보기의 64MiB 전체 보기와는 별개 |
 
 - `--json-path '$.data.items[3].id'`, `--xpath '/rss/channel/item[2]/title'`은 Tree 보기의 경로와 같은 형식으로 행 하나를 골라 그 값의 원문을 `text`로 출력한다. JSON 문자열은 따옴표가 붙은 JSON 원문(`"\"pro\""`)이다. 경로는 `--view tree`로 확인한다. 식별자가 아닌 키는 Tree 보기처럼 `$.echo["x-client"]`로 쓰며, `$.echo.x-client`처럼 점으로 써도 같은 행을 고른다.
 - `notices`는 앱이 본문 위에 보여 주는 안내(압축 방식, 잘림, 수신 중, 정리 실패)다.

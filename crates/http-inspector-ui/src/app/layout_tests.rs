@@ -8,6 +8,7 @@ use super::{MapAction, MapSubView, RequestTable, request_shortcuts_allowed};
 mod detail;
 mod filter;
 mod graph_legend;
+mod hex;
 mod layout;
 mod map;
 mod perf;

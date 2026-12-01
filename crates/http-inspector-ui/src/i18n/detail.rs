@@ -54,6 +54,7 @@ define_catalog! {
         audio_loading,
         audio_no_device,
         body_loading,
+        hex_as_received,
         search_matches_in_text_views,
         notice_first_8kib_retained,
         notice_first_8kib_decoded,
@@ -115,6 +116,7 @@ define_catalog! {
         audio_loading: "Loading audio…",
         audio_no_device: "No audio output device is available.",
         body_loading: "Loading full body…",
+        hex_as_received: "As received (Content-Encoding not removed)",
         search_matches_in_text_views: "Search matches are marked in Pretty and Raw.",
         notice_first_8kib_retained: "first 8 KiB of retained bytes",
         notice_first_8kib_decoded: "first 8 KiB of decoded bytes",
@@ -176,6 +178,7 @@ define_catalog! {
         audio_loading: "오디오 불러오는 중…",
         audio_no_device: "사용할 수 있는 오디오 출력 장치가 없습니다.",
         body_loading: "전체 본문 읽는 중…",
+        hex_as_received: "수신 원본 그대로 (Content-Encoding 제거 전)",
         search_matches_in_text_views: "검색 일치 항목은 서식 및 원문 보기에서 표시됩니다.",
         notice_first_8kib_retained: "보관된 바이트의 처음 8 KiB",
         notice_first_8kib_decoded: "디코딩된 바이트의 처음 8 KiB",
@@ -507,19 +510,6 @@ pub(crate) fn audio_meta(lang: Language, info: &AudioInfo) -> String {
     match lang {
         Language::English => format!("{format} · {rate} Hz · {channels} ch"),
         Language::Korean => format!("{format} · {rate} Hz · {channels}채널"),
-    }
-}
-
-/// Summary over the hexadecimal view of an image or binary body.
-#[must_use]
-pub(crate) fn hex_view_summary(lang: Language, shown_bytes: usize, total_bytes: usize) -> String {
-    match lang {
-        Language::English => format!(
-            "First {shown_bytes} of {total_bytes} kept bytes, as received (before Content-Encoding is removed)."
-        ),
-        Language::Korean => format!(
-            "보관된 {total_bytes}바이트 중 처음 {shown_bytes}바이트(Content-Encoding 제거 전 수신 원본)."
-        ),
     }
 }
 

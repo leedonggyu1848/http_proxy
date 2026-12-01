@@ -29,6 +29,7 @@ pub(super) struct BodyPanel<'a> {
     pub(super) cache: &'a mut BodyViewCache,
     pub(super) image: &'a mut image_view::ImagePanel,
     pub(super) binary: &'a mut hex_view::BinaryBodies,
+    pub(super) hex: &'a mut hex_view::HexPanel,
     pub(super) audio: &'a mut audio_view::AudioPanel,
     pub(super) saving: &'a BodySaving,
     /// How text bodies are shown.
@@ -320,25 +321,25 @@ fn section_content(
             panel.image.show(
                 ui,
                 &image_view::ImageBody {
-                    record: panel.record,
+                    record,
                     snapshot,
                     encodings: &body.encodings,
                     declared: format,
+                    storage: panel.saving.storage(),
                 },
                 lang,
             );
         }),
         Shown::Hex => row(ui, |ui| {
-            if let Some(notice) = Capture::of(snapshot).notice() {
-                ui.colored_label(
-                    Palette::of(ui).warning,
-                    domain::localize_content_notice(lang, &notice.text),
-                );
-            }
-            hex_view::show(
+            panel.hex.show(
                 ui,
-                snapshot.bytes(),
-                !body.encodings.is_empty(),
+                &hex_view::HexBody {
+                    record,
+                    side,
+                    snapshot,
+                    storage: panel.saving.storage(),
+                    encoded: !body.encodings.is_empty(),
+                },
                 hex_salt(side),
                 lang,
             );
