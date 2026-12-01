@@ -1,56 +1,151 @@
-//! Hexadecimal view of retained body bytes, shared by image bodies and
-//! binary bodies that cannot be shown as text.
+//! Virtualized hexadecimal view of raw as-received body bytes, shared by
+//! binary, image, and audio bodies.
+
+mod loader;
 
 use eframe::egui;
 use http_inspector_app::content::binary;
-use http_inspector_app::content::hex::{self, HEX_VIEW_BYTES};
+use http_inspector_app::content::hex::{self, HEX_BYTES_PER_LINE};
 use http_inspector_app::content::view::BodyCapture;
 use http_inspector_app::exchange::{BodySide, MediaType, RecordId};
 
-use crate::i18n::{self, Language};
+use crate::i18n::Language;
 use crate::style::theme::Palette;
-use crate::style::tokens::Layout;
+use crate::style::tokens::{Layout, Space, ThemeTokens, TypeScale};
 
-/// Draws the first [`HEX_VIEW_BYTES`] of `bytes` as offset, hexadecimal,
-/// and ASCII columns. A line above says which bytes they are when the view
-/// is cut or the bytes still carry `Content-Encoding`; the section header
-/// already gives the size otherwise. `salt` keeps the scroll position of
-/// each view apart.
-pub(super) fn show(
-    ui: &mut egui::Ui,
-    bytes: &[u8],
-    encoded: bool,
-    salt: &'static str,
-    lang: Language,
-) {
-    let (shown, _) = bytes.split_at(bytes.len().min(HEX_VIEW_BYTES));
-    if encoded || shown.len() < bytes.len() {
-        ui.weak(i18n::detail::hex_view_summary(
-            lang,
-            shown.len(),
-            bytes.len(),
-        ));
+use loader::HexViewData;
+pub(in crate::detail) use loader::{HexBody, HexLoader};
+
+/// Holds per-side background Hex loaders for the Body tab's binary sections.
+#[derive(Default)]
+pub(crate) struct HexPanel {
+    request: HexLoader,
+    response: HexLoader,
+}
+
+impl HexPanel {
+    /// Resolves and draws the virtualized hexadecimal view for `body`.
+    pub(super) fn show(
+        &mut self,
+        ui: &mut egui::Ui,
+        body: &HexBody<'_>,
+        salt: &'static str,
+        lang: Language,
+    ) {
+        self.side_mut(body.side).show(ui, body, salt, lang);
     }
-    let dump = hex::dump(shown);
-    let mut text = dump.as_str();
+
+    /// Releases any loaded Hex buffers whose side was not shown this frame.
+    pub(crate) fn finish_frame(&mut self) {
+        self.request.finish_frame();
+        self.response.finish_frame();
+    }
+
+    const fn side_mut(&mut self, side: BodySide) -> &mut HexLoader {
+        match side {
+            BodySide::Request => &mut self.request,
+            BodySide::Response => &mut self.response,
+        }
+    }
+}
+
+impl HexLoader {
+    /// Resolves and draws the virtualized hexadecimal view for `body`.
+    pub(in crate::detail) fn show(
+        &mut self,
+        ui: &mut egui::Ui,
+        body: &HexBody<'_>,
+        salt: &'static str,
+        lang: Language,
+    ) {
+        let view = self.resolve(ui.ctx(), body);
+        render_view(ui, &view, salt, lang);
+    }
+}
+
+/// Draws notices (loading, coverage, encoded) followed by virtualized hex rows.
+fn render_view(ui: &mut egui::Ui, view: &HexViewData<'_>, salt: &'static str, lang: Language) {
+    let notice = view.notice(lang);
+    let has_header_lines = view.loading || notice.is_some() || view.encoded;
+    if view.loading {
+        ui.weak(lang.detail().body_loading);
+    }
+    if let Some(text) = notice {
+        ui.colored_label(Palette::of(ui).warning, text);
+    }
+    if view.encoded {
+        ui.weak(lang.detail().hex_as_received);
+    }
+    if view.bytes.is_empty() {
+        return;
+    }
+    if has_header_lines {
+        ui.add_space(Space::XS);
+    }
+    let _rendered = render_rows(ui, view.bytes, salt);
+}
+
+/// Draws only the rows scrolled into the viewport using [`hex::dump_line`].
+/// Returns the number of rows formatted during this frame.
+fn render_rows(ui: &mut egui::Ui, bytes: &[u8], salt: &'static str) -> usize {
+    let total_rows = bytes.len().div_ceil(HEX_BYTES_PER_LINE);
+    if total_rows == 0 {
+        return 0;
+    }
+    let row_height = TypeScale::DATA_LINE_HEIGHT;
     let font = egui::TextStyle::Monospace.resolve(ui.style());
-    let mut layouter = |ui: &egui::Ui, text: &dyn egui::TextBuffer, _: f32| {
-        ui.painter()
-            .layout_no_wrap(text.as_str().to_owned(), font.clone(), Palette::of(ui).text)
+    let palette = Palette::of(ui);
+    let muted = ThemeTokens::for_theme(ui.ctx().theme()).text.muted;
+    ui.scope(|ui| {
+        ui.spacing_mut().item_spacing.y = 0.0;
+        egui::ScrollArea::both()
+            .id_salt(salt)
+            .auto_shrink([false, true])
+            .max_height(Layout::BODY_LINE_VIEW_HEIGHT)
+            .show_rows(ui, row_height, total_rows, |ui, rows| {
+                let mut rendered = 0;
+                for row in rows {
+                    let offset = row.saturating_mul(HEX_BYTES_PER_LINE);
+                    let Some(chunk) = bytes.get(offset..) else {
+                        break;
+                    };
+                    let line = hex::dump_line(offset, chunk);
+                    let job = hex_line_job(&line, &font, palette.text, muted);
+                    ui.add(egui::Label::new(job).wrap_mode(egui::TextWrapMode::Extend));
+                    rendered += 1;
+                }
+                rendered
+            })
+            .inner
+    })
+    .inner
+}
+
+/// Builds a single-line [`egui::text::LayoutJob`] with the offset column in
+/// `text.muted` (D8) and the hex/ASCII columns in `text.primary`.
+fn hex_line_job(
+    line: &str,
+    font: &egui::FontId,
+    text: egui::Color32,
+    muted: egui::Color32,
+) -> egui::text::LayoutJob {
+    let mut job = egui::text::LayoutJob::default();
+    let offset_len = line.find(' ').unwrap_or(0);
+    let make_format = |color| egui::TextFormat {
+        font_id: font.clone(),
+        color,
+        line_height: Some(TypeScale::DATA_LINE_HEIGHT),
+        ..Default::default()
     };
-    egui::ScrollArea::both()
-        .auto_shrink([false, true])
-        .id_salt(salt)
-        .max_height(Layout::IMAGE_DISPLAY_HEIGHT)
-        .show(ui, |ui| {
-            ui.add(
-                egui::TextEdit::multiline(&mut text)
-                    .frame(egui::Frame::NONE)
-                    .font(egui::TextStyle::Monospace)
-                    .desired_width(f32::INFINITY)
-                    .layouter(&mut layouter),
-            );
-        });
+    if let Some((offset, rest)) = line.split_at_checked(offset_len)
+        && !offset.is_empty()
+    {
+        job.append(offset, 0.0, make_format(muted));
+        job.append(rest, 0.0, make_format(text));
+    } else {
+        job.append(line, 0.0, make_format(text));
+    }
+    job
 }
 
 /// A retained body to classify as binary or text.
@@ -109,70 +204,4 @@ impl BinaryBodies {
 }
 
 #[cfg(test)]
-mod tests {
-    use http_inspector_app::content::hex;
-    use http_inspector_app::content::view::BodyCapture;
-    use http_inspector_app::exchange::{BodySide, MediaType, RecordId};
-
-    use super::{BinaryBodies, BodyBytes};
-
-    fn body<'a>(
-        side: BodySide,
-        bytes: &'a [u8],
-        media_type: Option<&'a MediaType>,
-        capture: BodyCapture,
-    ) -> BodyBytes<'a> {
-        BodyBytes {
-            record: RecordId::new(7),
-            side,
-            bytes,
-            encodings: &[],
-            media_type,
-            capture,
-        }
-    }
-
-    #[test]
-    fn known_bytes_dump_as_two_hex_digits_each() {
-        let bytes: Vec<u8> = (0..=0x11).collect();
-        assert_eq!(
-            hex::dump(&bytes),
-            "00000000  00 01 02 03 04 05 06 07 08 09 0a 0b 0c 0d 0e 0f  |................|\n\
-             00000010  10 11                                            |..|\n"
-        );
-    }
-
-    #[test]
-    fn classifies_mp3_and_sniffed_bodies_once_per_retained_length() {
-        let mp3 = MediaType::parse("audio/mpeg");
-        let json = MediaType::parse("application/json");
-        let mut bodies = BinaryBodies::default();
-        let frame = b"\xff\xfb\x90\x64\x00\x00";
-        assert!(bodies.is_binary(&body(
-            BodySide::Response,
-            frame,
-            mp3.as_ref(),
-            BodyCapture::Whole
-        )));
-        assert!(!bodies.is_binary(&body(
-            BodySide::Request,
-            b"{}",
-            json.as_ref(),
-            BodyCapture::Whole
-        )));
-        assert!(bodies.is_binary(&body(
-            BodySide::Response,
-            frame,
-            mp3.as_ref(),
-            BodyCapture::Whole
-        )));
-        assert_eq!(bodies.sniffs, 2);
-        assert!(bodies.is_binary(&body(
-            BodySide::Response,
-            b"ID3\x04\x00",
-            None,
-            BodyCapture::Streaming
-        )));
-        assert_eq!(bodies.sniffs, 3);
-    }
-}
+mod tests;

@@ -5,7 +5,10 @@ use std::fmt::Write as _;
 use crate::style::tokens::{Layout, Radius};
 
 use eframe::egui::{self, TextureHandle, TextureOptions};
-use http_inspector_app::exchange::{BodyLifecycle, BodySnapshot, ImageFormat, RecordId};
+use http_inspector_app::exchange::{
+    BodyLifecycle, BodySide, BodySnapshot, Exchange, ImageFormat, RecordId,
+};
+use http_inspector_app::storage::Storage;
 
 use crate::detail::hex_view;
 use crate::i18n::{self, Language, domain};
@@ -94,24 +97,33 @@ struct Loaded {
 pub(crate) struct ImagePanel {
     cached: Option<(BodyKey, Loaded)>,
     view: Option<(RecordId, View)>,
+    hex: hex_view::HexLoader,
 }
 
 /// Image body inputs for [`ImagePanel::show`].
 pub(super) struct ImageBody<'a> {
-    pub(super) record: RecordId,
+    pub(super) record: &'a Exchange,
     pub(super) snapshot: &'a BodySnapshot,
     pub(super) encodings: &'a [&'a str],
     pub(super) declared: ImageFormat,
+    pub(super) storage: &'a Storage,
 }
 
 impl ImagePanel {
+    /// Releases loaded Hex bytes when the image Hex view was not shown this frame.
+    pub(crate) fn finish_frame(&mut self) {
+        self.hex.finish_frame();
+    }
+
     pub(super) fn show(&mut self, ui: &mut egui::Ui, body: &ImageBody<'_>, lang: Language) {
         let ImageBody {
-            record,
+            record: exchange,
             snapshot,
             encodings,
             declared,
+            storage,
         } = *body;
+        let record = exchange.id();
         let unavailable = i18n::detail::image_unavailable_reason(lang, snapshot);
         let key = BodyKey {
             record,
@@ -155,20 +167,30 @@ impl ImagePanel {
             ui.colored_label(Palette::of(ui).warning, text);
         }
         match (view, loaded) {
-            (View::Hex, _) => hex_view::show(
+            (View::Hex, _) => self.hex.show(
                 ui,
-                snapshot.bytes(),
-                !encodings.is_empty(),
+                &hex_view::HexBody {
+                    record: exchange,
+                    side: BodySide::Response,
+                    snapshot,
+                    storage,
+                    encoded: !encodings.is_empty(),
+                },
                 "image-body-hex",
                 lang,
             ),
             (_, None) => {
+                self.hex.clear();
                 if let Some(message) = unavailable {
                     ui.colored_label(Palette::of(ui).warning, message);
                 }
             }
-            (View::Source, Some(loaded)) => show_source(ui, loaded, lang),
+            (View::Source, Some(loaded)) => {
+                self.hex.clear();
+                show_source(ui, loaded, lang);
+            }
             (View::Image, Some(loaded)) => {
+                self.hex.clear();
                 if let Some(switch) = show_image(ui, loaded, snapshot.observed_bytes(), svg, lang) {
                     view = switch;
                 }

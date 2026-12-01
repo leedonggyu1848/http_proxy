@@ -80,6 +80,8 @@ pub(crate) struct AudioPanel {
     scrub: Option<Duration>,
     /// Why the last Play did not start.
     play_error: Option<PlaybackError>,
+    /// Virtualized Hex view loader for when the user switches to Hex.
+    hex: hex_view::HexLoader,
     /// Whether the body was shown this frame.
     shown: bool,
 }
@@ -123,14 +125,22 @@ impl AudioPanel {
         });
         ui.add_space(Space::XS);
         match view {
-            View::Hex => hex_view::show(
+            View::Hex => self.hex.show(
                 ui,
-                body.snapshot.bytes(),
-                body.encoded,
+                &hex_view::HexBody {
+                    record: body.record,
+                    side: BodySide::Response,
+                    snapshot: body.snapshot,
+                    storage: body.storage,
+                    encoded: body.encoded,
+                },
                 "audio-body-hex",
                 lang,
             ),
-            View::Player => self.show_player(ui, lang),
+            View::Player => {
+                self.hex.clear();
+                self.show_player(ui, lang);
+            }
         }
         self.view = Some((key.record, view));
     }
@@ -138,6 +148,7 @@ impl AudioPanel {
     /// Stops playback unless the body was shown since the last call, so it
     /// ends when another request, tab, or view is picked. Call once a frame.
     pub(crate) fn finish_frame(&mut self) {
+        self.hex.finish_frame();
         if !std::mem::take(&mut self.shown) {
             self.stop();
             // The decoded file can be large; load it again when shown.

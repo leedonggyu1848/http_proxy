@@ -23,13 +23,16 @@ pub(crate) struct DetailWidgets {
     image: image_view::ImagePanel,
     audio: audio_view::AudioPanel,
     binary: hex_view::BinaryBodies,
+    hex: hex_view::HexPanel,
     process: process_tab::ProcessPanel,
 }
 
 impl DetailWidgets {
-    /// Ends a frame: audio stops when its body was not shown in it.
+    /// Ends a frame: stops audio and drops loaded Hex buffers when not shown.
     pub(crate) fn finish_frame(&mut self) {
         self.audio.finish_frame();
+        self.image.finish_frame();
+        self.hex.finish_frame();
     }
 
     /// Stops audio playback, for example when the app closes.
@@ -113,6 +116,7 @@ impl DetailView<'_> {
                             image: &mut widgets.image,
                             audio: &mut widgets.audio,
                             binary: &mut widgets.binary,
+                            hex: &mut widgets.hex,
                             saving: self.body_saving,
                             mode: body_mode,
                             search,
