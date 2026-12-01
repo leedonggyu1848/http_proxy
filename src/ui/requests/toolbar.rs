@@ -128,7 +128,7 @@ impl InspectorApp {
             actions.extend(
                 self.dialogs
                     .save
-                    .menu(ui, self.session.capture.has_session_log(), lang)
+                    .menu(ui, self.session.capture().has_session_log(), lang)
                     .into_iter()
                     .map(AppAction::SaveMenu),
             );
@@ -195,7 +195,7 @@ impl InspectorApp {
             actions.extend(
                 self.requests
                     .search
-                    .controls(ui, width, &self.requests.records, dialog_open, lang)
+                    .controls(ui, width, self.session.records(), dialog_open, lang)
                     .map(AppAction::Search),
             );
         } else {
@@ -211,7 +211,7 @@ impl InspectorApp {
         let text = lang.toolbar();
         ui.scope(|ui| {
             ui.spacing_mut().item_spacing.x = Space::XS;
-            if let Some(address) = self.session.capture.proxy_addr() {
+            if let Some(address) = self.session.capture().proxy_addr() {
                 indicator::dot(ui, Tone::Success);
                 let label = egui::RichText::new(format!("{address} ▼")).font(fonts::data());
                 let menu = controls::ghost_menu(ui, label, Layout::TOOLBAR_BUTTON_HEIGHT, |ui| {
@@ -225,7 +225,7 @@ impl InspectorApp {
                 ui.label(text.stopped);
                 ui.add_space(Space::SM);
                 ui.label(text.port);
-                let mut port = self.session.capture.port_text().to_owned();
+                let mut port = self.session.capture().port_text().to_owned();
                 let edited = field::single_line(
                     ui,
                     &mut port,
@@ -245,7 +245,7 @@ impl InspectorApp {
     fn https_indicator(&self, ui: &mut egui::Ui, actions: &mut Vec<AppAction>) {
         let lang = self.language();
         let text = lang.toolbar();
-        let capture = &self.session.capture;
+        let capture = self.session.capture();
         ui.scope(|ui| {
             ui.spacing_mut().item_spacing.x = Space::XS;
             let label = if capture.https_inspection() {
@@ -269,7 +269,7 @@ impl InspectorApp {
     fn https_menu(&self, ui: &mut egui::Ui) -> Vec<AppAction> {
         let lang = self.language();
         let text = lang.toolbar();
-        let capture = &self.session.capture;
+        let capture = self.session.capture();
         let mut actions = Vec::new();
         let hover = if capture.is_running() {
             text.tooltips.https_stop_to_change
@@ -324,7 +324,7 @@ impl InspectorApp {
                     ui.separator();
                     crate::ui::dialogs::scope_help::submenu(
                         ui,
-                        self.session.capture.proxy_addr(),
+                        self.session.capture().proxy_addr(),
                         lang,
                     );
                 });
@@ -342,7 +342,7 @@ impl InspectorApp {
     /// stopped, with the reason as tooltip.
     fn primary_action(&self, ui: &mut egui::Ui, actions: &mut Vec<AppAction>) {
         let lang = self.language();
-        let running = self.session.capture.is_running();
+        let running = self.session.capture().is_running();
         if !running {
             if ui
                 .add(controls::primary(ui, lang.toolbar().start))
@@ -358,8 +358,8 @@ impl InspectorApp {
                 .browsers
                 .toolbar(
                     ui,
-                    self.session.capture.ca_directory().is_some()
-                        && self.session.capture.https_inspection(),
+                    self.session.capture().ca_directory().is_some()
+                        && self.session.capture().https_inspection(),
                     lang,
                 )
                 .map(AppAction::Browser),
@@ -409,13 +409,13 @@ impl InspectorApp {
             shown = true;
             notice_row(ui, add);
         };
-        if let Some(warning) = self.session.capture.launch_warning() {
+        if let Some(warning) = self.session.capture().launch_warning() {
             let text = domain::localize_port_launch_warning(lang, warning);
             line(ui, &mut |ui| {
                 indicator::dot_label(ui, Tone::Warning, &text);
             });
         }
-        if let Some(error) = self.session.capture.notice() {
+        if let Some(error) = self.session.capture().notice() {
             let text = notice_text(error, lang);
             line(ui, &mut |ui| {
                 indicator::dot_label(ui, Tone::Danger, text.as_ref());
@@ -443,7 +443,7 @@ impl InspectorApp {
                 }
             });
         }
-        if self.session.capture.https_inspection() {
+        if self.session.capture().https_inspection() {
             if self.dialogs.ca_panel.has_messages() {
                 line(ui, &mut |ui| {
                     if self.dialogs.ca_panel.messages(ui, lang) {

@@ -23,8 +23,8 @@ impl InspectorApp {
             self.detail
                 .show_replay(
                     context,
-                    self.session.capture.is_running(),
-                    &self.requests.records,
+                    self.session.capture().is_running(),
+                    self.session.records(),
                     lang,
                 )
                 .into_iter()
@@ -32,8 +32,8 @@ impl InspectorApp {
         );
         if self.dialogs.har.is_open() {
             let counts = har_dialog::ScopeCounts {
-                all: self.requests.records.len(),
-                filtered: self.requests.filtered_records().len(),
+                all: self.session.records().len(),
+                filtered: self.filtered_records().len(),
             };
             actions.extend(
                 self.dialogs

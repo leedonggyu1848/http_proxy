@@ -6,10 +6,10 @@ use super::support::{
     assert_no_text_overlap, collect_text_shapes, render_settled, run_app_frame, test_app,
 };
 use crate::ui::app::{
-    AnalysisPipeline, InspectorApp, Layout, MainView, StrokeWidth, can_dock_graph_legend,
-    graph_legend_width,
+    InspectorApp, Layout, MainView, StrokeWidth, can_dock_graph_legend, graph_legend_width,
 };
 use eframe::egui;
+use http_inspector_analysis::pipeline::AnalysisPipeline;
 use http_inspector_analysis::url_map::UrlMap;
 use std::time::Duration;
 
@@ -202,7 +202,9 @@ fn seeded_graph_app() -> Result<InspectorApp, Box<dyn std::error::Error>> {
     let mut app = test_app(egui::Context::default());
     let mut url_map = UrlMap::new();
     seed_synthetic_map_data(&mut url_map)?;
-    app.map.analysis = AnalysisPipeline::seeded(url_map);
+    app.session
+        .service
+        .set_analysis(AnalysisPipeline::seeded(url_map));
     app.layout.main_view = MainView::Map;
     app.map.panel.sub_view = super::MapSubView::Graph;
     Ok(app)
@@ -423,7 +425,9 @@ fn graph_legend_toggle_and_labels_are_accessible() -> Result<(), Box<dyn std::er
     app.context.enable_accesskit();
     let mut url_map = UrlMap::new();
     seed_synthetic_map_data(&mut url_map)?;
-    app.map.analysis = AnalysisPipeline::seeded(url_map);
+    app.session
+        .service
+        .set_analysis(AnalysisPipeline::seeded(url_map));
     app.layout.main_view = MainView::Map;
     app.map.panel.sub_view = super::MapSubView::Graph;
 

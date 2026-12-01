@@ -342,8 +342,8 @@ impl InspectorApp {
     /// Shows the `Save bodies…` dialog and reports the user action.
     pub(crate) fn show_bulk_save(&mut self, context: &egui::Context) -> Option<BulkAction> {
         let counts = ScopeCounts {
-            all: self.requests.records.len(),
-            filtered: self.requests.filtered_records().len(),
+            all: self.session.records().len(),
+            filtered: self.filtered_records().len(),
             selected: usize::from(self.requests.selected.is_some()),
         };
         let lang = self.language();
@@ -371,11 +371,11 @@ impl InspectorApp {
             return;
         };
         let records: Vec<&Exchange> = match choice.scope {
-            BulkScope::All => self.requests.records.iter().collect(),
-            BulkScope::Filtered => self.requests.filtered_records(),
+            BulkScope::All => self.session.records().iter().collect(),
+            BulkScope::Filtered => self.filtered_records(),
             BulkScope::Selected => self
-                .requests
-                .records
+                .session
+                .records()
                 .iter()
                 .filter(|record| Some(record.id()) == self.requests.selected)
                 .collect(),

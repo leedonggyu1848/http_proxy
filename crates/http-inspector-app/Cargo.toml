@@ -8,6 +8,9 @@ license.workspace = true
 repository.workspace = true
 publish.workspace = true
 
+[features]
+test-support = ["http-inspector-exchange/test-support"]
+
 [dependencies]
 http-inspector-analysis.workspace = true
 http-inspector-content.workspace = true

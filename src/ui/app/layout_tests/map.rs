@@ -5,8 +5,9 @@ use super::support::{
     DrawnText, assert_no_text_overlap, capture_sample_exchanges, press_key, render_settled,
     run_app_frame, test_app, text_top,
 };
-use crate::ui::app::{AnalysisPipeline, InspectorApp, Layout, MainView};
+use crate::ui::app::{InspectorApp, Layout, MainView};
 use eframe::egui;
+use http_inspector_analysis::pipeline::AnalysisPipeline;
 use http_inspector_analysis::url_map::UrlMap;
 use http_inspector_core::recording::PreviewBodies;
 use http_inspector_exchange::Exchange;
@@ -69,11 +70,13 @@ fn load_synthetic_map(
     let mut url_map = UrlMap::new();
     for exchange in exchanges {
         let _ = url_map.observe_exchange(&exchange);
-        let _evicted = app.requests.records.push(exchange);
+        let _evicted = app.session.service.records_mut().push(exchange);
     }
     let _ = url_map.sync_live();
     seed_synthetic_map_data(&mut url_map)?;
-    app.map.analysis = AnalysisPipeline::seeded(url_map);
+    app.session
+        .service
+        .set_analysis(AnalysisPipeline::seeded(url_map));
     Ok(())
 }
 
@@ -102,27 +105,25 @@ fn assert_no_secrets_painted(drawn: &[DrawnText], label: &str) {
 fn endpoint_filter_marks_unanalyzed_evictions_as_estimates()
 -> Result<(), Box<dyn std::error::Error>> {
     use http::Method;
-    use http_inspector_analysis::filter::RecordList;
     use http_inspector_analysis::url::{OriginKey, PathSegmentPattern};
     use http_inspector_analysis::url_map::{RequestScope, ViewNodeKey};
     use http_inspector_exchange::ExchangeBuilder;
 
     let mut app = test_app(egui::Context::default());
-    app.requests.records = RecordList::new(1);
+    app.session.service = http_inspector_app::session::Session::detached(1);
     let key = ViewNodeKey {
         origin: OriginKey::new("http", "fixture.test", None),
         path: vec![PathSegmentPattern::Literal("api".to_owned())],
     };
     for _ in 0..2 {
         let record = ExchangeBuilder::http(Method::GET, "http://fixture.test/api")?.in_flight()?;
-        app.map.analysis.record_added(&record);
-        if let Some(evicted) = app.requests.record_added(record) {
-            app.map.analysis.record_evicted(&evicted);
-        }
+        let _events = app.session.service.push_record(record);
     }
 
-    app.requests
-        .show_map_scope(RequestScope::endpoint(key.clone(), Method::GET));
+    app.requests.show_map_scope(
+        RequestScope::endpoint(key.clone(), Method::GET),
+        app.session.records(),
+    );
     let drawn = render_settled(&mut app, Layout::WINDOW);
     assert!(
         drawn
@@ -130,7 +131,8 @@ fn endpoint_filter_marks_unanalyzed_evictions_as_estimates()
             .any(|item| item.text == "(1 retained · ≈0 older removed)")
     );
 
-    app.requests.show_map_scope(RequestScope::subtree(key));
+    app.requests
+        .show_map_scope(RequestScope::subtree(key), app.session.records());
     let drawn = render_settled(&mut app, Layout::WINDOW);
     assert!(
         drawn
@@ -147,24 +149,26 @@ async fn map_detail_shows_endpoint_structure_without_values()
     let context = egui::Context::default();
     let mut app = test_app(context.clone());
     let wake_context = context.clone();
-    app.map.analysis = AnalysisPipeline::start(Arc::new(PreviewBodies), move || {
-        wake_context.request_repaint();
-    });
+    app.session.service.set_analysis(AnalysisPipeline::start(
+        Arc::new(PreviewBodies),
+        move || {
+            wake_context.request_repaint();
+        },
+    ));
     for exchange in exchanges {
-        app.map.analysis.record_added(&exchange);
-        let _evicted = app.requests.records.push(exchange);
+        let _events = app.session.service.push_record(exchange);
     }
     timeout(Duration::from_secs(5), async {
-        while app.map.analysis.endpoint_schemas().version() < 3 {
-            let _changed = app.map.analysis.update();
+        while app.session.analysis().endpoint_schemas().version() < 3 {
+            let _events = app.session.service.poll();
             tokio::time::sleep(Duration::from_millis(5)).await;
         }
     })
     .await?;
 
     let origin = app
-        .map
-        .analysis
+        .session
+        .analysis()
         .url_map()
         .origins()
         .keys()
@@ -219,8 +223,8 @@ async fn map_views_avoid_overlap_never_leak_query_values_and_filter_requests()
 
     app.layout.main_view = MainView::Map;
     let first_origin = app
-        .map
-        .analysis
+        .session
+        .analysis()
         .url_map()
         .origins()
         .keys()
@@ -255,8 +259,8 @@ async fn map_views_avoid_overlap_never_leak_query_values_and_filter_requests()
     let _ = run_app_frame(&mut app, Layout::WINDOW, time + 0.05, Vec::new());
 
     let local_origin = app
-        .map
-        .analysis
+        .session
+        .analysis()
         .url_map()
         .origins()
         .keys()
@@ -278,7 +282,7 @@ async fn map_views_avoid_overlap_never_leak_query_values_and_filter_requests()
         )),
     );
     assert_eq!(app.layout.main_view, MainView::Requests);
-    assert_eq!(app.requests.filtered_records().len(), 2);
+    assert_eq!(app.filtered_records().len(), 2);
 
     let min_viewport = egui::Rect::from_min_size(
         egui::Pos2::ZERO,
@@ -293,8 +297,8 @@ async fn map_views_avoid_overlap_never_leak_query_values_and_filter_requests()
     );
 
     app.clear_session();
-    assert_eq!(app.requests.records.len(), 0);
-    assert_eq!(app.map.analysis.url_map().node_count(), 0);
+    assert_eq!(app.session.records().len(), 0);
+    assert_eq!(app.session.analysis().url_map().node_count(), 0);
     assert!(app.requests.map_path_filter.is_none());
     Ok(())
 }

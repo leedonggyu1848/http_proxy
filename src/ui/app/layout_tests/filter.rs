@@ -15,7 +15,7 @@ fn invalid_pattern_is_reported_inside_the_filter_input() {
     let context = app.context.clone();
     app.requests.search.search_now(
         ("users[", SearchScope::All, options),
-        &app.requests.records,
+        app.session.records(),
         &context,
     );
     let drawn = render_settled(&mut app, Layout::WINDOW);
@@ -48,7 +48,7 @@ fn structured_filter_displays_the_actual_combined_count_and_diagnostic()
     ] {
         let record = ExchangeBuilder::http(method, format!("http://localhost:8080{path}"))?
             .respond(ResponseFixture::new(status))?;
-        let _evicted = app.requests.records.push(record);
+        let _evicted = app.session.service.records_mut().push(record);
     }
     let context = app.context.clone();
     app.requests.search.search_now(
@@ -57,11 +57,11 @@ fn structured_filter_displays_the_actual_combined_count_and_diagnostic()
             SearchScope::All,
             MatchOptions::default(),
         ),
-        &app.requests.records,
+        app.session.records(),
         &context,
     );
     app.requests.record_filter = RecordFilter::Responses;
-    let filtered = app.requests.filtered_records();
+    let filtered = app.filtered_records();
     assert_eq!(filtered.len(), 1);
     assert_eq!(
         filtered.first().map(|record| record.request().method()),
@@ -75,7 +75,7 @@ fn structured_filter_displays_the_actual_combined_count_and_diagnostic()
         assert!(!drawn.iter().any(|item| item.text == "3 requests"));
     }
     app.requests.record_filter = RecordFilter::Failures;
-    assert!(app.requests.filtered_records().is_empty());
+    assert!(app.filtered_records().is_empty());
     Ok(())
 }
 

@@ -196,7 +196,8 @@ impl InspectorApp {
         let Some(target) = response(record) else {
             return;
         };
-        let candidates: Vec<SaveBody> = self.requests.records.iter().filter_map(response).collect();
+        let candidates: Vec<SaveBody> =
+            self.session.records().iter().filter_map(response).collect();
         match store.plan_ranges_in_background(target, candidates) {
             Ok(receiver) => {
                 self.session.body_saving.merge.planning = Some(BackgroundTask::track(receiver));

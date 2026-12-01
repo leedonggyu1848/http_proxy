@@ -171,6 +171,7 @@ criterion.workspace = true
 flate2.workspace = true
 http-body.workspace = true
 http-body-util.workspace = true
+http-inspector-app = { workspace = true, features = ["test-support"] }
 http-inspector-exchange = { workspace = true, features = ["test-support"] }
 hyper.workspace = true
 hyper-util.workspace = true

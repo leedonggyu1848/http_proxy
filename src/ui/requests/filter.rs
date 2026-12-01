@@ -23,6 +23,7 @@ use crate::ui::workbench::{chrome, controls};
 
 pub(crate) struct ListView<'a> {
     pub(crate) requests: &'a RequestsState,
+    pub(crate) records: &'a RecordList<Exchange>,
     pub(crate) analysis: &'a AnalysisPipeline,
     pub(crate) proxy: Option<SocketAddr>,
     pub(crate) saving_body: bool,
@@ -97,7 +98,7 @@ impl ListView<'_> {
         let retained = self.requests.map_filter_cache.matched_count();
         let counted = self.map_scope_total(key);
         let evicted = counted.saturating_sub(u64::try_from(retained).unwrap_or(u64::MAX));
-        let approximate = key.method.is_some() && self.requests.records.evicted() > 0;
+        let approximate = key.method.is_some() && self.records.evicted() > 0;
         let frame = egui::Frame::new().inner_margin(Layout::PANE_ROW_MARGIN);
         let row = frame.show(ui, |ui| {
             ui.horizontal_wrapped(|ui| {
@@ -150,7 +151,7 @@ impl ListView<'_> {
     ) -> Option<RecordId> {
         let requests = self.requests;
         if rows.is_empty() {
-            let message = empty_list_text(requests.records.len(), self.proxy, self.lang);
+            let message = empty_list_text(self.records.len(), self.proxy, self.lang);
             ui.centered_and_justified(|ui| {
                 ui.add(egui::Label::new(egui::RichText::new(message).weak()).wrap());
             });

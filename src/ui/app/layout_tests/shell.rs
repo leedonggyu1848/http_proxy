@@ -19,12 +19,7 @@ async fn korean_layout_has_no_text_overlap_in_default_and_narrow_windows()
     let mut app = test_app(egui::Context::default());
     app.layout.language = LanguageSettings::fixed(Language::Korean);
     for record in capture_sample_exchanges().await? {
-        app.map.analysis.record_added(&record);
-        let _evicted = http_inspector_app::capture::add_record(
-            &mut app.requests.records,
-            &mut app.requests.selected,
-            record,
-        );
+        let _events = app.session.service.push_record(record);
     }
 
     for (label, size) in [
@@ -98,9 +93,9 @@ async fn shell_bands_keep_their_heights_and_positions_in_both_themes()
     let mut app = test_app(egui::Context::default());
     for exchange in exchanges {
         app.requests.selected = Some(exchange.id());
-        let _evicted = app.requests.records.push(exchange);
+        let _evicted = app.session.service.records_mut().push(exchange);
     }
-    let count = format!("{} requests", app.requests.records.len());
+    let count = format!("{} requests", app.session.records().len());
     // `render_frame` wraps the app in a CentralPanel with an 8px margin.
     let margin = 8.0;
     let size = Layout::WINDOW;

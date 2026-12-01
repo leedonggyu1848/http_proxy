@@ -62,7 +62,7 @@ impl InspectorApp {
     /// Requests and failures, hosts and nodes in the Map tree, or domains
     /// and edges in the Map graph.
     fn counts(&self, shown: Option<usize>, lang: Language) -> Vec<StatusItem> {
-        let records = &self.requests.records;
+        let records = self.session.records();
         let mut items = Vec::new();
         match self.layout.main_view {
             MainView::Requests => {
@@ -88,7 +88,7 @@ impl InspectorApp {
                 items.extend(self.requests.search.status_items(lang));
             }
             MainView::Map => {
-                let map = self.map.analysis.url_map();
+                let map = self.session.analysis().url_map();
                 items.push(StatusItem::count(toolbar::request_count(
                     lang,
                     records.len(),
@@ -122,9 +122,9 @@ impl InspectorApp {
         let text = lang.toolbar();
         let mut items = Vec::new();
         let dropped = self
-            .requests
-            .records
-            .dropped(self.session.capture.engine_dropped());
+            .session
+            .records()
+            .dropped(self.session.capture().engine_dropped());
         if dropped > 0 {
             items.push(StatusItem::marked(
                 Tone::Danger,
@@ -132,7 +132,7 @@ impl InspectorApp {
                 text.tooltips.dropped_hint,
             ));
         }
-        let evicted = self.requests.records.evicted();
+        let evicted = self.session.records().evicted();
         if evicted > 0 {
             items.push(StatusItem::marked(
                 Tone::Warning,
@@ -140,7 +140,7 @@ impl InspectorApp {
                 toolbar::older_removed_hint(lang, MAX_RECORDS),
             ));
         }
-        let map = self.map.analysis.url_map();
+        let map = self.session.analysis().url_map();
         if map.node_limit_reached() {
             items.push(StatusItem::marked(
                 Tone::Warning,
@@ -150,12 +150,12 @@ impl InspectorApp {
         }
         let log_error = self
             .session
-            .capture
+            .capture()
             .log_init_error()
             .map(|error| domain::full_log_error(lang, error))
             .or_else(|| {
                 self.session
-                    .capture
+                    .capture()
                     .session_log_error()
                     .map(|raw| domain::localize_full_log_runtime_error(lang, &raw))
             });
@@ -166,7 +166,7 @@ impl InspectorApp {
                 error,
             ));
         }
-        if let Some(limit) = self.session.capture.log_body_limit_reached() {
+        if let Some(limit) = self.session.capture().log_body_limit_reached() {
             items.push(StatusItem::marked(
                 Tone::Warning,
                 text.log_body_limit,

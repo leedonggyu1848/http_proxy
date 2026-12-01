@@ -79,7 +79,8 @@ impl InspectorApp {
     pub(super) fn update(&mut self, context: &egui::Context) {
         self.update_capture();
         if self.layout.main_view == MainView::Requests {
-            self.requests.update_filters(context);
+            self.requests
+                .update_filters(self.session.records(), context);
         }
         self.detail.curl.expire_notice();
         self.dialogs.save.poll();
@@ -90,16 +91,16 @@ impl InspectorApp {
         if self.dialogs.browsers.receive() {
             self.dialogs.ca_panel.refresh();
         }
-        if self.session.capture.https_inspection() {
+        if self.session.capture().https_inspection() {
             self.dialogs
                 .ca_panel
-                .poll(context, self.session.capture.ca_directory());
+                .poll(context, self.session.capture().ca_directory());
         }
         // The proxy wakes the UI on capture events. Check periodically for
         // in-flight values and engine failures with no event of their own.
-        if self.requests.has_live_records() {
+        if self.session.records().iter().any(Exchange::is_live) {
             context.request_repaint_after(LIVE_REPAINT);
-        } else if self.session.capture.is_running() {
+        } else if self.session.capture().is_running() {
             context.request_repaint_after(IDLE_REPAINT);
         }
     }
@@ -118,10 +119,10 @@ impl InspectorApp {
             AppAction::StartProxy => self.start_proxy(),
             AppAction::StopProxy => self.stop_proxy(),
             AppAction::SetPort(text) => {
-                self.session.capture.set_port_text(text);
+                self.session.capture_mut().set_port_text(text);
             }
             AppAction::SetHttpsInspection(enabled) => {
-                self.session.capture.set_https_inspection(enabled);
+                self.session.capture_mut().set_https_inspection(enabled);
                 if enabled {
                     self.dialogs.authorization_notice =
                         self.dialogs.authorization_notice.inspection_enabled();
@@ -150,14 +151,14 @@ impl InspectorApp {
                 }
             }
             AppAction::Ca(action) => {
-                if let Some(directory) = self.session.capture.ca_directory() {
+                if let Some(directory) = self.session.capture().ca_directory() {
                     self.dialogs.ca_panel.start(action, directory, context);
                 }
             }
             AppAction::Har(action) => self.apply_har_action(context, action),
             AppAction::Replay(action) => self
                 .detail
-                .apply_replay(action, self.session.capture.proxy_handle()),
+                .apply_replay(action, self.session.capture().proxy_handle()),
             AppAction::ConfirmBodySave(choice) => {
                 self.session.body_saving.apply_confirmation(choice);
             }
@@ -215,7 +216,7 @@ impl InspectorApp {
         if matches!(action, BrowserAction::Close) {
             self.dialogs.ca_panel.refresh();
         }
-        let capture = &self.session.capture;
+        let capture = self.session.capture();
         self.dialogs.browsers.apply(
             action,
             capture.proxy_addr(),
@@ -227,7 +228,7 @@ impl InspectorApp {
 
     /// The proxy a new inspection shell uses, while it runs.
     pub(super) fn shell_target(&self) -> Option<ShellTarget> {
-        let capture = &self.session.capture;
+        let capture = self.session.capture();
         capture.proxy_addr().map(|address| {
             ShellTarget::new(
                 address,
@@ -243,7 +244,7 @@ impl InspectorApp {
             SaveMenuAction::Directory(directory) => self.dialogs.save.set_directory(directory),
             SaveMenuAction::SavePng => self.dialogs.save.start_screenshot(context),
             SaveMenuAction::SaveLogs => {
-                if let Some(log) = self.session.capture.session_log() {
+                if let Some(log) = self.session.capture().session_log() {
                     self.dialogs.save.save_logs(log);
                 }
             }
@@ -257,55 +258,35 @@ impl InspectorApp {
 
     pub(crate) fn report_error(&mut self, error: SessionError) {
         self.session.error = Some(error);
-        self.session.capture.clear_notice();
+        self.session.capture_mut().clear_notice();
     }
 
     fn record(&self, id: RecordId) -> Option<&Exchange> {
-        self.requests
-            .records
-            .iter()
-            .find(|record| record.id() == id)
+        self.session.service.record(id)
     }
 
     pub(super) fn start_proxy(&mut self) {
-        let context = self.context.clone();
         self.session.error = None;
         self.session
-            .capture
-            .start(self.session.body_saving.store(), move || {
-                context.request_repaint();
-            });
+            .service
+            .start_proxy(self.session.body_saving.store());
     }
 
     pub(crate) fn stop_proxy(&mut self) {
         self.dialogs.close_proxy_controls();
         self.terminal.clear_error();
-        self.session.capture.stop(&mut self.requests.records);
+        self.session.service.stop_proxy();
     }
 
     fn update_capture(&mut self) {
-        let Self {
-            session,
-            requests,
-            map,
-            ..
-        } = self;
-        session.capture.receive(
-            &mut requests.records,
-            &mut requests.selected,
-            &mut map.analysis,
-        );
-        let _changed = map.analysis.update();
-        session.capture.release_failed(
-            &mut requests.records,
-            &mut requests.selected,
-            &mut map.analysis,
-        );
+        let events = self.session.service.poll();
+        self.requests.records_evicted(&events.evicted);
     }
 
     pub(crate) fn clear_session(&mut self) {
         self.dialogs.hls.close();
-        self.requests.clear(self.session.capture.engine_dropped());
+        self.session.service.clear();
+        self.requests.clear();
         self.map.clear();
     }
 
@@ -313,7 +294,7 @@ impl InspectorApp {
         let Some(record) = self.record(id).cloned() else {
             return;
         };
-        let records: Vec<Exchange> = self.requests.records.iter().cloned().collect();
+        let records: Vec<Exchange> = self.session.records().iter().cloned().collect();
         let store = self.session.body_saving.store().cloned();
         self.dialogs.hls.open(record, records, store, context);
     }
@@ -329,7 +310,7 @@ impl InspectorApp {
             HlsAction::Download => match self.dialogs.save.directory() {
                 Ok(directory) => {
                     let store = self.session.body_saving.store().cloned();
-                    let proxy_addr = self.session.capture.proxy_addr();
+                    let proxy_addr = self.session.capture().proxy_addr();
                     self.dialogs
                         .hls
                         .start_download(directory, store, proxy_addr, context);
@@ -346,7 +327,7 @@ impl InspectorApp {
     pub(super) fn handle_map_action(&mut self, ctx: &egui::Context, action: MapAction) {
         match action {
             MapAction::ShowInRequests(key) => {
-                self.requests.show_map_scope(key);
+                self.requests.show_map_scope(key, self.session.records());
                 self.layout.main_view = MainView::Requests;
                 ctx.request_repaint();
             }
@@ -375,19 +356,19 @@ impl InspectorApp {
     fn map_export_text(&self, format: MapExportFormat) -> String {
         match format {
             MapExportFormat::TreeText => {
-                export_tree_text(self.map.analysis.url_map(), self.map.panel.fold_ids())
+                export_tree_text(self.session.analysis().url_map(), self.map.panel.fold_ids())
             }
             MapExportFormat::TreeJson => serde_json::to_string_pretty(&export_tree_json(
-                self.map.analysis.url_map(),
+                self.session.analysis().url_map(),
                 self.map.panel.fold_ids(),
             ))
             .unwrap_or_else(|_| "{}".to_owned()),
             MapExportFormat::GraphMermaid => export_graph_mermaid(
-                self.map.analysis.url_map(),
+                self.session.analysis().url_map(),
                 self.map.panel.max_graph_domains(),
             ),
             MapExportFormat::GraphDot => export_graph_dot(
-                self.map.analysis.url_map(),
+                self.session.analysis().url_map(),
                 self.map.panel.max_graph_domains(),
             ),
         }
@@ -402,13 +383,10 @@ impl InspectorApp {
 
     fn export_har(&mut self, context: &egui::Context, export: har_dialog::HarExport) {
         let records: Vec<Exchange> = match export.scope {
-            har_dialog::HarScope::All => self.requests.records.iter().cloned().collect(),
-            har_dialog::HarScope::Filtered => self
-                .requests
-                .filtered_records()
-                .into_iter()
-                .cloned()
-                .collect(),
+            har_dialog::HarScope::All => self.session.records().iter().cloned().collect(),
+            har_dialog::HarScope::Filtered => {
+                self.filtered_records().into_iter().cloned().collect()
+            }
         };
         self.dialogs
             .save
