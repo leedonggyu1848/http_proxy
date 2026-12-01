@@ -33,7 +33,7 @@ HTTP Inspector에 처음 기여하는 개발자를 위한 가이드다. 로컬 H
 | [`http-inspector-analysis`](../../crates/http-inspector-analysis/) | 레코드 목록과 필터, 검색, URL 맵과 엔드포인트 집계 |
 | [`http-inspector-interop`](../../crates/http-inspector-interop/) | HAR, cURL 명령, URL 맵의 내보내기 형식 |
 
-허용되는 크레이트 의존 방향과 캡처 쓰기 핸들의 소유권은 [워크스페이스 구조와 의존 규칙](../development.md#워크스페이스-구조와-의존-규칙)에 정리되어 있다.
+UI 크레이트는 `http-inspector-app`에만 의존하고 `std::fs`·스레드 생성·소켓·`tokio`를 쓰지 못한다([UI 크레이트 경계](../code-quality.md#ui-크레이트-경계)). 허용되는 크레이트 의존 방향과 캡처 쓰기 핸들의 소유권은 [워크스페이스 구조와 의존 규칙](../development.md#워크스페이스-구조와-의존-규칙)에 정리되어 있다.
 
 ## 증상별로 처음 볼 곳
 

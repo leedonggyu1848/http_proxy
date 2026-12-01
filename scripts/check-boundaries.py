@@ -1098,6 +1098,137 @@ def check_ui_i18n_boundary(root: Path) -> list[Violation]:
     return violations
 
 
+UI_FORBIDDEN_NET_TYPES: frozenset[str] = frozenset(
+    {"TcpListener", "TcpStream", "UdpSocket"}
+)
+UI_FORBIDDEN_THREAD_ITEMS: frozenset[str] = frozenset({"spawn", "Builder", "scope"})
+
+
+def _parse_use_bindings(
+    tokens: list[Token], pos: int, prefix: list[str]
+) -> tuple[list[tuple[list[str], str | None, int]], int]:
+    """Parse a `use` tree into `(full_path, bound_name, line)` entries.
+
+    `bound_name` is the local name (alias or last segment); `None` for globs.
+    """
+    results: list[tuple[list[str], str | None, int]] = []
+    n = len(tokens)
+    current = list(prefix)
+    line = tokens[pos].line if pos < n else 0
+    alias: str | None = None
+    while pos < n:
+        tok = tokens[pos]
+        if tok.text == "{":
+            pos += 1
+            while pos < n and tokens[pos].text != "}":
+                sub, pos = _parse_use_bindings(tokens, pos, current)
+                results.extend(sub)
+                if pos < n and tokens[pos].text == ",":
+                    pos += 1
+            return results, pos + 1
+        if tok.text in (",", "}", ";"):
+            break
+        if tok.kind == "IDENT" and tok.text == "as" and pos + 1 < n:
+            alias = tokens[pos + 1].text
+            pos += 2
+            continue
+        if tok.kind == "IDENT" or tok.text == "*":
+            if len(current) == len(prefix):
+                line = tok.line
+            current.append(tok.text)
+        pos += 1
+    if len(current) > len(prefix):
+        path = list(current)
+        if path[-1] == "self" and len(path) > 1:
+            path.pop()
+        name = None if path[-1] == "*" else (alias or path[-1])
+        results.append((path, name, line))
+    return results, pos
+
+
+def forbidden_ui_api(path: list[str]) -> str | None:
+    """Return the forbidden API a fully resolved path names, if any."""
+    if not path:
+        return None
+    if path[0] == "tokio":
+        return "`tokio`"
+    if path[0] != "std" or len(path) < 2:
+        return None
+    rest = path[2:]
+    if path[1] == "fs":
+        return "`std::fs`"
+    if path[1] == "thread" and rest and (rest[0] in UI_FORBIDDEN_THREAD_ITEMS or rest[0] == "*"):
+        return "`std::thread`"
+    if path[1] == "net" and rest and (rest[0] in UI_FORBIDDEN_NET_TYPES or rest[0] == "*"):
+        return f"`std::net::{rest[0]}`" if rest[0] != "*" else "a glob import of `std::net`"
+    return None
+
+
+def scan_ui_forbidden_apis(tokens: list[Token]) -> list[tuple[int, str]]:
+    """Find forbidden API uses in production tokens as `(line, description)`."""
+    found: list[tuple[int, str]] = []
+    bindings: dict[str, list[str]] = {}
+    skip: set[int] = set()
+    n = len(tokens)
+    i = 0
+    while i < n:
+        if tokens[i].kind == "IDENT" and tokens[i].text == "use" and not tokens[i].in_test:
+            entries, end = _parse_use_bindings(tokens, i + 1, [])
+            for path, name, line in entries:
+                api = forbidden_ui_api(path)
+                if api:
+                    found.append((line, f"{api} via `use {'::'.join(path)}`"))
+                if name:
+                    bindings[name] = path
+            skip.update(range(i, end + 1))
+            i = end + 1
+            continue
+        i += 1
+
+    i = 0
+    while i < n:
+        tok = tokens[i]
+        prev_is_path = i >= 2 and tokens[i - 1].text == "::" and tokens[i - 2].kind == "IDENT"
+        if tok.kind != "IDENT" or tok.in_test or i in skip or prev_is_path:
+            i += 1
+            continue
+        path = [tok.text]
+        j = i + 1
+        while j + 1 < n and tokens[j].text == "::" and tokens[j + 1].kind == "IDENT":
+            path.append(tokens[j + 1].text)
+            j += 2
+        api = forbidden_ui_api(bindings.get(path[0], [path[0]]) + path[1:])
+        if api and len(path) > 1:
+            found.append((tok.line, f"{api} via `{'::'.join(path)}`"))
+        i = j
+    return sorted(found)
+
+
+def check_ui_forbidden_apis(root: Path) -> list[Violation]:
+    """Forbid direct filesystem, thread, socket and tokio use in UI production code."""
+    src_dir = root / UI_CRATE_SRC
+    if not src_dir.exists():
+        return []
+    cfg_test_files = discover_cfg_test_files(src_dir)
+    violations: list[Violation] = []
+    for rs_file in sorted(src_dir.rglob("*.rs")):
+        if is_test_file(root, rs_file, cfg_test_files):
+            continue
+        tokens = annotate_scopes(
+            tokenize_rust(rs_file.read_text()), False, module_path_for(src_dir, rs_file)
+        )
+        for line, what in scan_ui_forbidden_apis(tokens):
+            violations.append(
+                Violation(
+                    rs_file,
+                    line,
+                    f"UI production code must not use {what}; "
+                    "go through `http-inspector-app` services instead",
+                )
+            )
+    return violations
+
+
 def tracked_rs_files(root: Path) -> list[Path]:
     """Return git-tracked `.rs` files, so build output and worktrees are skipped."""
     try:
@@ -1192,6 +1323,7 @@ def check_repository(root: Path) -> list[Violation]:
             )
 
     violations.extend(check_ui_i18n_boundary(root))
+    violations.extend(check_ui_forbidden_apis(root))
     violations.extend(check_file_lengths(root, tracked_rs_files(root)))
 
     return violations
@@ -1212,7 +1344,7 @@ def main(argv: list[str]) -> int:
 
     print(
         f"Boundary check passed ({len(FORBIDDEN_NORMAL_DEPS)} workspace crates, "
-        f"{len(INTRA_CRATE_SPECS)} intra-crate module graphs, and UI i18n boundary and file length limits verified, 0 violations)."
+        f"{len(INTRA_CRATE_SPECS)} intra-crate module graphs, and UI i18n/forbidden-API boundaries and file length limits verified, 0 violations)."
     )
     return 0
 

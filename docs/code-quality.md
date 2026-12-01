@@ -117,6 +117,16 @@ poison 처리는 잠금이 보호하는 불변식에 따라 다음 두 방식 �
 
 상한을 넘는 파일은 책임별로 나눈다. 생성 코드나 데이터 표처럼 나누는 것이 맞지 않을 때만 `scripts/check-boundaries.py`의 `FILE_LENGTH_EXCEPTIONS`에 `"저장소 기준 경로": "사유"`를 추가한다. 사유는 필수이고, PR 본문에 예외를 추가한 이유와 제거 조건을 적는다. 이 사전이 비어 있는 상태가 기본이다. 검사 로직은 `scripts/tests/test_check_boundaries.py`로 검증한다.
 
+### UI 크레이트 경계
+
+UI(`crates/http-inspector-ui`)는 화면만 맡고 백엔드는 `http-inspector-app` 서비스로만 접근한다. `python3 scripts/check-boundaries.py`가 다음을 검사하고, 위반하면 `경로:줄: 메시지`를 출력하며 실패한다.
+
+- 의존: UI 크레이트의 workspace 의존은 `http-inspector-app` 하나뿐이다. `dev-dependencies`도 앱 크레이트(`test-support` 기능)만 더할 수 있다.
+- 금지 API: UI 동작 코드에서 `std::fs`, `std::thread`의 `spawn`·`Builder`·`scope`, `std::net`의 `TcpListener`·`TcpStream`·`UdpSocket`(글롭 import 포함), `tokio`를 쓰지 않는다. `SocketAddr`, `IpAddr` 같은 값 타입과 `thread::sleep`은 허용한다. `use std::{fs, ...}` 묶음과 `as` 별칭도 따라간다.
+- 테스트 코드(`#[cfg(test)]`, `tests/`, `tests.rs`, `*_tests.rs`, `#[cfg(test)] mod x;`로 불러온 파일과 하위 파일)에는 금지 API 검사를 적용하지 않는다.
+
+파일 접근, 스레드, 소켓이 필요하면 앱 서비스에 기능을 추가하고 UI는 그 결과 값만 받는다. 검사 로직은 `scripts/tests/test_check_boundaries.py`로 검증한다.
+
 ## 주석과 문서
 
 코드가 이름과 타입만으로 설명할 수 없는 제약이 있을 때만 주석을 작성한다. 주석은 코드가 무엇을 하는지 반복하지 않는다.
