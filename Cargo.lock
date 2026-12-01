@@ -1893,6 +1893,7 @@ dependencies = [
  "http-inspector-core",
  "http-inspector-exchange",
  "http-inspector-interop",
+ "serde_json",
  "tempfile",
  "thiserror 2.0.21",
  "tokio",

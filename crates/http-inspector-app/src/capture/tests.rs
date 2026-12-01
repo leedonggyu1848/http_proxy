@@ -4,6 +4,22 @@ use std::net::TcpStream;
 use super::*;
 
 #[test]
+fn session_log_export_stays_behind_capture() -> Result<(), Box<dyn Error>> {
+    let mut capture = Capture::detached();
+    let directory = tempfile::tempdir()?;
+    let path = directory.path().join("session.log");
+    assert!(capture.export_session_log(path.clone())?.is_none());
+    capture.full_log = Some(FullLog::new()?);
+    let result = capture
+        .export_session_log(path.clone())?
+        .ok_or("session log missing")?
+        .recv_timeout(std::time::Duration::from_secs(5))??;
+    assert_eq!(result, path);
+    assert!(path.is_file());
+    Ok(())
+}
+
+#[test]
 fn proxy_can_start_stop_and_restart() -> Result<(), Box<dyn Error>> {
     let mut capture = Capture::detached();
     capture.start(&crate::storage::Storage::unavailable(), || {});
