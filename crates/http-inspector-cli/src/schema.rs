@@ -48,7 +48,7 @@ fn record_fields() -> Value {
 fn show_fields() -> Value {
     json!({
         "...": "every records list field",
-        "request": {"method": "string", "target": "string",
+        "request": {"method": "string", "target": "string", "version": "string",
             "headers": [{"name": "string", "value": "string, [REDACTED] for credentials", "redacted": "boolean"}],
             "headers_omitted": "boolean", "auth_schemes": ["string"],
             "query": [{"name": "string", "value": "string"}], "body": "body summary or null"},
