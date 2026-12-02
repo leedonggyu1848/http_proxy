@@ -3,11 +3,11 @@
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use http_inspector_host::shell::{
+use http_inspector_app::host::shell::{
     BUNDLE_VARIABLES, CaBundle, Change, NoProxy, ShellEnvironment, SystemRoots,
 };
-use http_inspector_settings::paths;
-use http_inspector_trust::CaInfo;
+use http_inspector_app::settings;
+use http_inspector_app::trust::CaInfo;
 use serde_json::{Value, json};
 
 use crate::control::ControlPath;
@@ -32,7 +32,7 @@ fn load_ca() -> Result<CaInfo, CliError> {
 
 /// The CA directory from `XDG_DATA_HOME` or `HOME`.
 pub(crate) fn ca_directory() -> Result<std::path::PathBuf, CliError> {
-    paths::ca_directory(|name| std::env::var_os(name)).ok_or_else(|| {
+    settings::ca_directory().ok_or_else(|| {
         CliError::new(
             ErrorCode::HttpsUnavailable,
             "No data directory for the HTTPS inspection CA",
@@ -165,7 +165,7 @@ const fn civil_from_days(days: i64) -> (i64, i64, i64) {
 mod tests {
     use std::time::Duration;
 
-    use http_inspector_host::shell::PROXY_VARIABLES;
+    use http_inspector_app::host::shell::PROXY_VARIABLES;
 
     use super::*;
 

@@ -8,9 +8,9 @@ use std::time::Duration;
 use http_inspector_analysis::filter::RecordList;
 use http_inspector_app::capture::{CaptureService, CaptureStartError, StartError};
 pub(crate) use http_inspector_app::session::MAX_RECORDS;
+use http_inspector_app::settings::{self, Settings};
 use http_inspector_core::replay::{ReplayDraft, ReplayError, ReplayTask};
 use http_inspector_exchange::Exchange;
-use http_inspector_settings::{paths, port};
 use serde_json::{Value, json};
 
 use crate::error::{CliError, ErrorCode};
@@ -50,10 +50,8 @@ impl Session {
             return Ok(true);
         }
         let port = options.port.unwrap_or_else(|| {
-            let saved = paths::settings_directory(|name| std::env::var_os(name))
-                .as_deref()
-                .and_then(port::load_port);
-            port::launch_port(std::iter::empty(), std::env::var_os(port::PORT_ENV), saved)
+            Settings::from_environment()
+                .launch_port(std::iter::empty())
                 .port
                 .value()
         });
@@ -93,9 +91,7 @@ impl Session {
     }
 
     fn launch(&mut self, port: u16, https_inspection: bool) -> Result<(), CliError> {
-        let ca_directory = https_inspection
-            .then(|| paths::ca_directory(|name| std::env::var_os(name)))
-            .flatten();
+        let ca_directory = https_inspection.then(settings::ca_directory).flatten();
         let address = self
             .capture
             .start(port, https_inspection, ca_directory.as_deref(), None)
