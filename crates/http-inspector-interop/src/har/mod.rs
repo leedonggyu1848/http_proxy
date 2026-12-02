@@ -25,6 +25,7 @@ use std::io::{self, BufWriter, Write};
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
+use http::Version;
 use http_inspector_exchange::http_semantics::is_sensitive_header;
 use http_inspector_exchange::http_semantics::urlencoded;
 use http_inspector_exchange::{CaptureSource, Exchange, HeaderPreview, Outcome, TunnelState};
@@ -147,7 +148,7 @@ fn request(record: &Exchange, options: HarOptions) -> Value {
     let _ = value.insert("method".into(), json!(request.method().as_str()));
     let _ = value.insert("queryString".into(), query_string(&url));
     let _ = value.insert("url".into(), json!(url));
-    let _ = value.insert("httpVersion".into(), json!("HTTP/1.1"));
+    let _ = value.insert("httpVersion".into(), json!(http_version(request.version())));
     let _ = value.insert("cookies".into(), json!([]));
     let _ = value.insert("headers".into(), headers(request.headers(), options));
     let _ = value.insert("headersSize".into(), json!(-1));
@@ -163,7 +164,7 @@ fn response(outcome: &Outcome, options: HarOptions) -> Value {
         Outcome::Response(response) => json!({
             "status": response.status().as_u16(),
             "statusText": response.reason(),
-            "httpVersion": format!("{:?}", response.version()),
+            "httpVersion": http_version(response.version()),
             "cookies": [],
             "headers": headers(response.headers(), options),
             "content": content::response_content(
@@ -198,6 +199,10 @@ fn response(outcome: &Outcome, options: HarOptions) -> Value {
             })
         }
     }
+}
+
+fn http_version(version: Version) -> String {
+    format!("{version:?}")
 }
 
 /// The `200` the proxy answers to a `CONNECT` it accepted.
