@@ -9,7 +9,7 @@ fn session_log_export_stays_behind_capture() -> Result<(), Box<dyn Error>> {
     let directory = tempfile::tempdir()?;
     let path = directory.path().join("session.log");
     assert!(capture.export_session_log(path.clone())?.is_none());
-    capture.full_log = Some(FullLog::new()?);
+    capture.service = CaptureService::new();
     let result = capture
         .export_session_log(path.clone())?
         .ok_or("session log missing")?
@@ -24,20 +24,16 @@ fn proxy_can_start_stop_and_restart() -> Result<(), Box<dyn Error>> {
     let mut capture = Capture::detached();
     capture.start(&crate::storage::Storage::unavailable(), || {});
     assert!(capture.notice.is_none());
-    let address = capture
-        .proxy
-        .as_ref()
-        .ok_or("proxy did not start")?
-        .local_addr();
+    let address = capture.proxy_addr().ok_or("proxy did not start")?;
     assert!(TcpStream::connect(address).is_ok());
 
     let _dropped = capture.stop();
     assert!(capture.notice.is_none());
-    assert!(capture.proxy.is_none());
+    assert!(!capture.is_running());
     assert!(TcpStream::connect(address).is_err());
 
     capture.start(&crate::storage::Storage::unavailable(), || {});
-    assert!(capture.proxy.is_some());
+    assert!(capture.is_running());
     let _dropped = capture.stop();
     Ok(())
 }

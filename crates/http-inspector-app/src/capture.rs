@@ -1,16 +1,16 @@
 //! The running proxy and exchange ingestion. Neither needs a display.
 
+mod service;
+pub use service::{CaptureService, CaptureStartError};
+
 use std::io;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 
 use crate::settings::{self, Settings};
 use crate::storage::Storage;
-use http_inspector_core::interception::{EngineState, ProxyConfig, ProxyHandle};
 use http_inspector_core::replay::{ReplayDraft, ReplayError, ReplayTask};
 use http_inspector_exchange::Exchange;
-use http_inspector_store::FullLog;
-use http_inspector_trust::HttpsInspection;
 
 pub use http_inspector_core::interception::{StartError, StopError};
 pub use http_inspector_settings::port::{PortError, PortOrigin, PortSaveError, ProxyPort};
@@ -62,9 +62,7 @@ pub enum CaptureNotice {
 
 /// The proxy lifecycle: its port, HTTPS choice, session log, and last notice.
 pub struct Capture {
-    proxy: Option<ProxyHandle>,
-    full_log: Option<FullLog>,
-    log_init_error: Option<io::Error>,
+    service: CaptureService,
     https_inspection: bool,
     ca_directory: Option<PathBuf>,
     port: PortChoice,
@@ -75,14 +73,8 @@ impl Capture {
     /// Reads the launch port, settings, and CA directory from the environment.
     #[must_use]
     pub fn from_environment() -> Self {
-        let (full_log, log_init_error) = match FullLog::new() {
-            Ok(log) => (Some(log), None),
-            Err(error) => (None, Some(error)),
-        };
         Self {
-            proxy: None,
-            full_log,
-            log_init_error,
+            service: CaptureService::new(),
             https_inspection: false,
             ca_directory: settings::ca_directory(),
             port: PortChoice::from_launch(),
@@ -110,33 +102,26 @@ impl Capture {
         notify: impl Fn() + Send + Sync + 'static,
     ) -> Result<ProxyPort, CaptureNotice> {
         let port = ProxyPort::parse(&self.port.text).map_err(CaptureNotice::InvalidPort)?;
-        let mut config = ProxyConfig::loopback(port.value());
-        if self.https_inspection {
-            let directory = self
-                .ca_directory
-                .clone()
-                .ok_or(CaptureNotice::MissingCaDirectory)?;
-            config = config.with_https_inspection(HttpsInspection::new(directory));
-        }
-        if let Some(store) = storage.store() {
-            config = config.with_body_store(store.clone());
-        }
-        let proxy = match &self.full_log {
-            Some(log) => ProxyHandle::start_recording(config, log.clone()),
-            None => ProxyHandle::start(config),
-        }
-        .map_err(|error| CaptureNotice::Start { port, error })?;
-        let _first_notifier = proxy.notify_on_event(notify);
-        self.proxy = Some(proxy);
+        self.service
+            .start_with_notifier(
+                port.value(),
+                self.https_inspection,
+                self.ca_directory.as_deref(),
+                storage.store(),
+                Some(notify),
+            )
+            .map_err(|error| match error {
+                CaptureStartError::MissingCaDirectory => CaptureNotice::MissingCaDirectory,
+                CaptureStartError::Engine(error) => CaptureNotice::Start { port, error },
+            })?;
         Ok(port)
     }
 
     /// Stops the proxy. Returns how many records its engine dropped, if it
     /// was running.
     pub(crate) fn stop(&mut self) -> Option<u64> {
-        let proxy = self.proxy.take()?;
-        let dropped = proxy.dropped_records();
-        if let Err(error) = proxy.stop() {
+        let (dropped, result) = self.service.stop()?;
+        if let Err(error) = result {
             self.notice = Some(CaptureNotice::Stop(error));
         }
         Some(dropped)
@@ -144,18 +129,14 @@ impl Capture {
 
     /// Why the running proxy's engine failed, if it did.
     pub(crate) fn failure(&self) -> Option<String> {
-        match self.proxy.as_ref().map(ProxyHandle::state) {
-            Some(EngineState::Failed { message }) => Some(message),
-            _ => None,
-        }
+        self.service.failure()
     }
 
     /// Releases a proxy whose engine failed with `message`. Returns how many
     /// records its engine dropped, if it was running.
     pub(crate) fn release_failed(&mut self, message: String) -> Option<u64> {
-        let proxy = self.proxy.take()?;
-        let dropped = proxy.dropped_records();
-        let stop_error = proxy.stop().err();
+        let (dropped, result) = self.service.stop()?;
+        let stop_error = result.err();
         self.notice = Some(CaptureNotice::Failed {
             message,
             stop_error,
@@ -165,7 +146,7 @@ impl Capture {
 
     /// The next record the running proxy captured, if any is waiting.
     pub(crate) fn try_receive(&mut self) -> Option<Exchange> {
-        self.proxy.as_mut()?.try_receive()
+        self.service.try_receive()
     }
 
     pub fn set_port_text(&mut self, text: String) {
@@ -183,17 +164,17 @@ impl Capture {
 
     #[must_use]
     pub const fn is_running(&self) -> bool {
-        self.proxy.is_some()
+        self.service.is_running()
     }
 
     #[must_use]
     pub fn proxy_addr(&self) -> Option<SocketAddr> {
-        self.proxy.as_ref().map(ProxyHandle::local_addr)
+        self.service.proxy_addr()
     }
 
     #[must_use]
     pub fn engine_dropped(&self) -> u64 {
-        self.proxy.as_ref().map_or(0, ProxyHandle::dropped_records)
+        self.service.engine_dropped()
     }
 
     #[must_use]
@@ -228,22 +209,21 @@ impl Capture {
 
     #[must_use]
     pub const fn has_session_log(&self) -> bool {
-        self.full_log.is_some()
+        self.service.has_session_log()
     }
 
     /// The session log's last write error, if any.
     #[must_use]
     pub fn session_log_error(&self) -> Option<String> {
-        self.full_log.as_ref().and_then(FullLog::error)
+        self.service.session_log_error()
     }
 
     /// The session log's per-body byte limit, once a body has hit it.
     #[must_use]
     pub fn log_body_limit_reached(&self) -> Option<u64> {
-        self.full_log
-            .as_ref()
-            .filter(|log| log.body_limit_reached())
-            .map(FullLog::body_limit)
+        self.service
+            .log_body_limit()
+            .filter(|_| self.service.log_body_limit_reached())
     }
 
     /// Exports the current session log without exposing its writer handle.
@@ -251,15 +231,12 @@ impl Capture {
         &self,
         path: PathBuf,
     ) -> io::Result<Option<std::sync::mpsc::Receiver<io::Result<PathBuf>>>> {
-        self.full_log
-            .as_ref()
-            .map(|log| log.export(path))
-            .transpose()
+        self.service.export_session_log(path)
     }
 
     #[must_use]
     pub const fn log_init_error(&self) -> Option<&io::Error> {
-        self.log_init_error.as_ref()
+        self.service.log_init_error()
     }
 
     /// Sends a user-approved draft through the running proxy.
@@ -267,16 +244,14 @@ impl Capture {
     /// Returns `None` when the proxy is not running, so nothing is sent.
     #[must_use]
     pub fn replay(&self, draft: &ReplayDraft) -> Option<Result<ReplayTask, ReplayError>> {
-        self.proxy.as_ref().map(|proxy| proxy.replay(draft))
+        self.service.replay(draft)
     }
 
     /// A capture with no log, CA directory, or settings, on port 0.
     #[must_use]
     pub fn detached() -> Self {
         Self {
-            proxy: None,
-            full_log: None,
-            log_init_error: None,
+            service: CaptureService::detached(),
             https_inspection: false,
             ca_directory: None,
             port: PortChoice {
