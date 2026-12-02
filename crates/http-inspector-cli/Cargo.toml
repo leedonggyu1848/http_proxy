@@ -12,6 +12,7 @@ publish.workspace = true
 clap.workspace = true
 http.workspace = true
 http-inspector-analysis.workspace = true
+http-inspector-app.workspace = true
 http-inspector-content.workspace = true
 http-inspector-core.workspace = true
 http-inspector-host.workspace = true

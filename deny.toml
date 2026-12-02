@@ -127,7 +127,7 @@ wrappers = ["http-inspector-app", "http-inspector-cli", "http-inspector-interop"
 
 [[bans.deny]]
 name = "http-inspector-app"
-wrappers = ["http-inspector-ui", "http-inspector-ui-model", "http-proxy"]
+wrappers = ["http-inspector-cli", "http-inspector-ui", "http-inspector-ui-model", "http-proxy"]
 
 [[bans.deny]]
 name = "http-inspector-cli"

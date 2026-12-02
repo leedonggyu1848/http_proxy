@@ -1914,6 +1914,7 @@ dependencies = [
  "clap",
  "http",
  "http-inspector-analysis",
+ "http-inspector-app",
  "http-inspector-content",
  "http-inspector-core",
  "http-inspector-exchange",
