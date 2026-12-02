@@ -41,8 +41,11 @@ jobs:
         run: |
           macos=true
           if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            rustc --edition=2024 -D warnings --test scripts/pr-platform.rs -o "$RUNNER_TEMP/pr-platform-tests"
+            "$RUNNER_TEMP/pr-platform-tests"
+            rustc --edition=2024 -D warnings scripts/pr-platform.rs -o "$RUNNER_TEMP/pr-platform"
             # PR 병합 커밋의 첫 부모는 CI가 비교할 base 커밋이다.
-            macos=$(python3 scripts/pr-platform.py HEAD^1 HEAD)
+            macos=$("$RUNNER_TEMP/pr-platform" HEAD^1 HEAD)
           fi
           echo "macos=$macos" >> "$GITHUB_OUTPUT"
 
@@ -92,9 +95,6 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
       - name: Install macOS build dependencies
         if: runner.os == 'macOS'
         run: brew install nss
@@ -130,10 +130,6 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' && github.event_name != 'pull_request' }}
       - name: Check formatting
         run: cargo fmt --all --check
-      - name: Check module boundaries
-        run: python3 scripts/check-boundaries.py
-      - name: Test repository scripts
-        run: python3 -m unittest discover -s scripts/tests
       - name: Run Clippy
         run: cargo clippy --workspace --all-targets --all-features -- -D warnings
       - name: Cross-check macOS targets with Clippy

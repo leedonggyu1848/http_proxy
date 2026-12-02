@@ -25,4 +25,4 @@
 | 내보내기 | `serde_json`으로 HAR, URL 맵과 일괄 본문 저장의 JSON 출력을 작성한다. |
 | 진단과 성능 | `tracing`과 `tracing-subscriber`로 진단 로그를 남긴다. `criterion`으로 검색과 URL 맵을 측정한다. |
 
-크레이트별 역할은 [코드의 책임](developer-guide/README.md#코드의-책임)에서 확인한다. 허용되는 워크스페이스 의존성은 [경계 검사 스크립트](../scripts/check-boundaries.py)의 `ALLOWED_WORKSPACE_DEPS`에 있다.
+크레이트별 역할은 [코드의 책임](developer-guide/README.md#코드의-책임)에서 확인한다. 허용되는 직접 의존 방향은 [`deny.toml`](../deny.toml)의 `[bans]` `wrappers` 목록에 있고 `cargo deny check bans`가 검사한다.

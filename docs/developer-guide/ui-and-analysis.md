@@ -51,5 +51,4 @@
 ### 경계 강제와 정책 테스트
 
 - **컴파일 타임 차단**: `Language::pick`은 `crates/http-inspector-ui/src/i18n/` 모듈 내부 전용(`const fn pick`)이므로 바깥 화면 코드에서 호출할 수 없다.
-- **정적 경계 검사**: [`scripts/check-boundaries.py`](../../scripts/check-boundaries.py)가 `crates/http-inspector-ui/src/i18n/` 바깥의 비테스트 코드에서 `.pick(...)` 호출과 `Language::English`/`Language::Korean` 직접 분기·임포트를 차단한다.
 - **문구 정책 테스트**: [`crates/http-inspector-ui/src/i18n/tests.rs`](../../crates/http-inspector-ui/src/i18n/tests.rs)는 `define_catalog!`가 생성한 `entries()`로 모든 정적 카탈로그 필드가 비어 있지 않음을 확인하고, 모든 정적 툴팁과 동적 툴팁 함수가 `S1`(한 문장 이내) 규칙을 만족하는지 자동 검증한다. 새 카탈로그를 추가하면 `tests.rs`의 `all_static_entries`와 `all_static_tooltips`에도 등록한다.

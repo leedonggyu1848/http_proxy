@@ -80,6 +80,143 @@ wildcards = "deny"
 allow-wildcard-paths = true
 highlight = "all"
 
+# Keep UI, runtime, and workspace dependencies within their owning layers.
+# Wrappers are allowed direct dependents. cargo-deny checks resolved edges
+# across dependency kinds, so test-only edges are listed here as well.
+[[bans.deny]]
+name = "eframe"
+wrappers = ["http-inspector-ui"]
+
+[[bans.deny]]
+name = "egui"
+wrappers = ["eframe", "egui-winit", "egui_extras", "egui_glow"]
+
+[[bans.deny]]
+name = "egui_extras"
+wrappers = ["http-inspector-ui"]
+
+[[bans.deny]]
+name = "hyper"
+wrappers = ["http-inspector-core", "http-inspector-hls", "http-proxy", "hyper-util"]
+
+[[bans.deny]]
+name = "hyper-util"
+wrappers = ["http-inspector-core", "http-inspector-hls", "http-proxy"]
+
+[[bans.deny]]
+name = "tokio"
+wrappers = [
+	"http-inspector-app",
+	"http-inspector-cli",
+	"http-inspector-core",
+	"http-inspector-hls",
+	"http-inspector-host",
+	"http-inspector-store",
+	"http-inspector-trust",
+	"http-inspector-ui", # UI tests
+	"http-proxy", # Integration tests and benchmarks
+	"hyper",
+	"hyper-util",
+	"tokio-rustls",
+	"wasm-bindgen-futures",
+]
+
+[[bans.deny]]
+name = "http-inspector-analysis"
+wrappers = ["http-inspector-app", "http-inspector-cli", "http-inspector-interop", "http-proxy"]
+
+[[bans.deny]]
+name = "http-inspector-app"
+wrappers = ["http-inspector-ui", "http-proxy"]
+
+[[bans.deny]]
+name = "http-inspector-cli"
+wrappers = ["http-proxy"]
+
+[[bans.deny]]
+name = "http-inspector-content"
+wrappers = [
+	"http-inspector-analysis",
+	"http-inspector-app",
+	"http-inspector-cli",
+	"http-inspector-interop",
+	"http-proxy",
+]
+
+[[bans.deny]]
+name = "http-inspector-core"
+wrappers = ["http-inspector-app", "http-inspector-cli", "http-inspector-host", "http-proxy"]
+
+[[bans.deny]]
+name = "http-inspector-encoding"
+wrappers = ["http-inspector-content", "http-inspector-hls", "http-inspector-interop", "http-inspector-store"]
+
+[[bans.deny]]
+name = "http-inspector-exchange"
+wrappers = [
+	"http-inspector-analysis",
+	"http-inspector-app",
+	"http-inspector-cli",
+	"http-inspector-content",
+	"http-inspector-core",
+	"http-inspector-exchange", # Enables test-support for its own tests
+	"http-inspector-hls",
+	"http-inspector-interop",
+	"http-inspector-store",
+	"http-proxy",
+]
+
+[[bans.deny]]
+name = "http-inspector-file"
+wrappers = ["http-inspector-app", "http-inspector-interop", "http-inspector-settings", "http-inspector-store"]
+
+[[bans.deny]]
+name = "http-inspector-hls"
+wrappers = ["http-inspector-app", "http-inspector-cli", "http-proxy"]
+
+[[bans.deny]]
+name = "http-inspector-host"
+wrappers = ["http-inspector-app", "http-inspector-cli", "http-proxy"]
+
+[[bans.deny]]
+name = "http-inspector-interop"
+wrappers = ["http-inspector-app", "http-inspector-cli", "http-proxy"]
+
+[[bans.deny]]
+name = "http-inspector-settings"
+wrappers = [
+	"http-inspector-app",
+	"http-inspector-cli",
+	"http-inspector-core",
+	"http-inspector-host",
+	"http-inspector-trust",
+]
+
+[[bans.deny]]
+name = "http-inspector-store"
+wrappers = [
+	"http-inspector-app",
+	"http-inspector-cli",
+	"http-inspector-core",
+	"http-inspector-hls",
+	"http-proxy",
+]
+
+[[bans.deny]]
+name = "http-inspector-trust"
+wrappers = [
+	"http-inspector-app",
+	"http-inspector-cli",
+	"http-inspector-core",
+	"http-inspector-hls",
+	"http-inspector-host",
+	"http-proxy", # Integration tests
+]
+
+[[bans.deny]]
+name = "http-inspector-ui"
+wrappers = ["http-proxy"]
+
 [sources]
 unknown-registry = "deny"
 unknown-git = "deny"
