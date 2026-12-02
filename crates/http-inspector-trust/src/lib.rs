@@ -14,7 +14,7 @@ mod trust;
 pub use ca::{CaInfo, HttpsSetupError};
 pub use issuer::HttpsInspection;
 pub use issuer::{
-    Destination, PreparedInspection, TlsInspector, UpstreamTlsError, UpstreamTlsKey,
-    build_upstream_connector,
+    Destination, HttpProtocol, PreparedInspection, TlsInspector, UpstreamTlsError, UpstreamTlsKey,
+    build_upstream_connector, downstream_protocol, upstream_protocol,
 };
 pub use trust::{CaTrustError, CaTrustStatus, CaTrustStore};

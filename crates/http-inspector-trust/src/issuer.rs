@@ -23,12 +23,45 @@ use tokio_rustls::{TlsAcceptor, TlsConnector};
 use super::ca::{CaInfo, CertificateAuthority, HttpsSetupError};
 
 const ALPN_HTTP_1_1: &[u8] = b"http/1.1";
+const ALPN_H2: &[u8] = b"h2";
+
+/// HTTP protocol negotiated through TLS ALPN.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub enum HttpProtocol {
+    Http1,
+    Http2,
+}
+
+impl HttpProtocol {
+    /// Treats absent or unrecognized ALPN as HTTP/1.1.
+    #[must_use]
+    pub fn from_alpn(alpn: Option<&[u8]>) -> Self {
+        if alpn == Some(ALPN_H2) {
+            Self::Http2
+        } else {
+            Self::Http1
+        }
+    }
+}
+
+/// Returns the protocol selected by the inspected client connection.
+#[must_use]
+pub fn downstream_protocol<IO>(stream: &ServerTlsStream<IO>) -> HttpProtocol {
+    HttpProtocol::from_alpn(stream.get_ref().1.alpn_protocol())
+}
+
+/// Returns the protocol selected by the upstream server connection.
+#[must_use]
+pub fn upstream_protocol<IO>(stream: &ClientTlsStream<IO>) -> HttpProtocol {
+    HttpProtocol::from_alpn(stream.get_ref().1.alpn_protocol())
+}
 
 /// Configuration for opt-in HTTPS inspection.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct HttpsInspection {
     ca_directory: PathBuf,
     additional_upstream_root: Option<PathBuf>,
+    http2: bool,
 }
 
 impl HttpsInspection {
@@ -38,6 +71,7 @@ impl HttpsInspection {
         Self {
             ca_directory,
             additional_upstream_root: None,
+            http2: false,
         }
     }
 
@@ -45,6 +79,13 @@ impl HttpsInspection {
     #[must_use]
     pub fn with_additional_upstream_root(mut self, path: PathBuf) -> Self {
         self.additional_upstream_root = Some(path);
+        self
+    }
+
+    /// Enables HTTP/2 ALPN for inspected client and upstream connections.
+    #[must_use]
+    pub const fn with_http2(mut self, enabled: bool) -> Self {
+        self.http2 = enabled;
         self
     }
 }
@@ -65,6 +106,7 @@ pub struct TlsInspector {
     issuer: Issuer<'static, KeyPair>,
     connector: TlsConnector,
     upstream_tls_key: UpstreamTlsKey,
+    http2: bool,
 }
 
 pub struct Destination {
@@ -107,13 +149,15 @@ impl TlsInspector {
     pub fn open(settings: &HttpsInspection) -> Result<(Arc<Self>, CaInfo), HttpsSetupError> {
         let (issuer, info) =
             CertificateAuthority::load_or_create(&settings.ca_directory)?.into_parts();
+        let alpn = alpn_protocols(settings.http2);
         let (connector, upstream_tls_key) =
-            build_upstream_connector_with_key(settings.additional_upstream_root.as_deref())?;
+            build_upstream_connector_with_key(settings.additional_upstream_root.as_deref(), &alpn)?;
         Ok((
             Arc::new(Self {
                 issuer,
                 connector,
                 upstream_tls_key,
+                http2: settings.http2,
             }),
             info,
         ))
@@ -146,7 +190,7 @@ impl TlsInspector {
             .with_no_client_auth()
             .with_single_cert(vec![certificate.der().clone()], private_key)
             .map_err(PrepareError::ServerConfig)?;
-        config.alpn_protocols = vec![ALPN_HTTP_1_1.to_vec()];
+        config.alpn_protocols = alpn_protocols(self.http2);
         Ok(PreparedInspection {
             acceptor: TlsAcceptor::from(Arc::new(config)),
         })
@@ -228,11 +272,21 @@ impl PreparedInspection {
 pub fn build_upstream_connector(
     additional_root: Option<&Path>,
 ) -> Result<TlsConnector, HttpsSetupError> {
-    build_upstream_connector_with_key(additional_root).map(|(connector, _)| connector)
+    build_upstream_connector_with_key(additional_root, &alpn_protocols(false))
+        .map(|(connector, _)| connector)
+}
+
+fn alpn_protocols(http2: bool) -> Vec<Vec<u8>> {
+    if http2 {
+        vec![ALPN_H2.to_vec(), ALPN_HTTP_1_1.to_vec()]
+    } else {
+        vec![ALPN_HTTP_1_1.to_vec()]
+    }
 }
 
 fn build_upstream_connector_with_key(
     additional_root: Option<&Path>,
+    alpn: &[Vec<u8>],
 ) -> Result<(TlsConnector, UpstreamTlsKey), HttpsSetupError> {
     let native = rustls_native_certs::load_native_certs();
     let mut roots = RootCertStore::empty();
@@ -271,7 +325,7 @@ fn build_upstream_connector_with_key(
     let mut config = ClientConfig::builder()
         .with_root_certificates(roots)
         .with_no_client_auth();
-    config.alpn_protocols = vec![ALPN_HTTP_1_1.to_vec()];
+    config.alpn_protocols = alpn.to_vec();
     Ok((TlsConnector::from(Arc::new(config)), upstream_tls_key))
 }
 
@@ -280,6 +334,75 @@ mod tests {
     use std::error::Error;
 
     use super::*;
+
+    use tokio::io::duplex;
+
+    #[test]
+    fn maps_alpn_to_http_protocol() {
+        assert_eq!(HttpProtocol::from_alpn(Some(b"h2")), HttpProtocol::Http2);
+        assert_eq!(
+            HttpProtocol::from_alpn(Some(b"http/1.1")),
+            HttpProtocol::Http1
+        );
+        assert_eq!(HttpProtocol::from_alpn(Some(b"other")), HttpProtocol::Http1);
+        assert_eq!(HttpProtocol::from_alpn(None), HttpProtocol::Http1);
+    }
+
+    #[tokio::test]
+    async fn inspection_negotiates_http2_only_when_enabled() -> Result<(), Box<dyn Error>> {
+        let root = tempfile::tempdir()?;
+        let ca_dir = root.path().join("ca");
+        let ca = CaInfo::load_or_create(&ca_dir)?;
+        let mut roots = RootCertStore::empty();
+        for certificate in CertificateDer::pem_file_iter(ca.certificate_path())? {
+            roots.add(certificate?)?;
+        }
+        let destination = Destination::from_authority(&Authority::from_static("example.com"))?;
+
+        for (enabled, expected) in [(false, HttpProtocol::Http1), (true, HttpProtocol::Http2)] {
+            let settings = HttpsInspection::new(ca_dir.clone())
+                .with_additional_upstream_root(ca.certificate_path().to_owned())
+                .with_http2(enabled);
+            let (inspector, _) = TlsInspector::open(&settings)?;
+            let prepared = inspector.prepare(&destination)?;
+            let mut client_config = ClientConfig::builder()
+                .with_root_certificates(roots.clone())
+                .with_no_client_auth();
+            client_config.alpn_protocols = alpn_protocols(true);
+            let client = TlsConnector::from(Arc::new(client_config));
+
+            let (client_io, server_io) = duplex(4096);
+            let (server, client) = tokio::join!(
+                prepared.accept(server_io),
+                client.connect(destination.server_name.clone(), client_io)
+            );
+            assert_eq!(downstream_protocol(&server?), expected);
+            assert_eq!(upstream_protocol(&client?), expected);
+
+            let upstream_server = inspector.prepare(&destination)?;
+            let (client_io, server_io) = duplex(4096);
+            let (server, client) = tokio::join!(
+                upstream_server.accept(server_io),
+                inspector
+                    .connector
+                    .connect(destination.server_name.clone(), client_io)
+            );
+            assert_eq!(downstream_protocol(&server?), expected);
+            assert_eq!(upstream_protocol(&client?), expected);
+
+            if enabled {
+                let hls_connector = build_upstream_connector(Some(ca.certificate_path()))?;
+                let (client_io, server_io) = duplex(4096);
+                let (server, client) = tokio::join!(
+                    upstream_server.accept(server_io),
+                    hls_connector.connect(destination.server_name.clone(), client_io)
+                );
+                assert_eq!(downstream_protocol(&server?), HttpProtocol::Http1);
+                assert_eq!(upstream_protocol(&client?), HttpProtocol::Http1);
+            }
+        }
+        Ok(())
+    }
 
     #[test]
     fn destination_parses_and_formats_dns_and_ip_authorities() -> Result<(), Box<dyn Error>> {
