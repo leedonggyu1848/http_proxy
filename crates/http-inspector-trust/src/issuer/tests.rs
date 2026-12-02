@@ -27,6 +27,10 @@ async fn inspection_negotiates_http2_only_when_enabled() -> Result<(), Box<dyn E
         roots.add(certificate?)?;
     }
     let destination = Destination::from_authority(&Authority::from_static("example.com"))?;
+    let h2_server_settings = HttpsInspection::new(ca_dir.clone())
+        .with_additional_upstream_root(ca.certificate_path().to_owned())
+        .with_http2(true);
+    let (h2_server_inspector, _) = TlsInspector::open(&h2_server_settings)?;
 
     for (enabled, expected) in [(false, HttpProtocol::Http1), (true, HttpProtocol::Http2)] {
         let settings = HttpsInspection::new(ca_dir.clone())
@@ -48,7 +52,7 @@ async fn inspection_negotiates_http2_only_when_enabled() -> Result<(), Box<dyn E
         assert_eq!(downstream_protocol(&server?), expected);
         assert_eq!(upstream_protocol(&client?), expected);
 
-        let upstream_server = inspector.prepare(&destination)?;
+        let upstream_server = h2_server_inspector.prepare(&destination)?;
         let (client_io, server_io) = duplex(4096);
         let (server, client) = tokio::join!(
             upstream_server.accept(server_io),

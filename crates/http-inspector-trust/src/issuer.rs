@@ -92,6 +92,7 @@ impl HttpsInspection {
 
 /// Fingerprint of upstream TLS verification settings used to isolate pooled
 /// HTTPS connections by certificate trust configuration.
+/// ALPN is not part of this key because each proxy run has one inspector.
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
 pub enum UpstreamTlsKey {
     /// Verifies upstream certificates only against platform native roots.
