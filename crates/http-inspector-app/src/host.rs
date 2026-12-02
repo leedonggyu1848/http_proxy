@@ -15,6 +15,7 @@ use crate::Wake;
 
 pub use http_inspector_core::process::ProcessStatus;
 pub use http_inspector_host::launcher::{Browser, BrowserEvent, BrowserLaunchError};
+pub use http_inspector_host::shell;
 pub use http_inspector_host::terminal::{
     Cell, Color, Screen, ShellTarget, TerminalError, TerminalSize,
 };

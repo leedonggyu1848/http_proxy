@@ -8,10 +8,11 @@ use std::ffi::OsString;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use http_inspector_settings::{body_store, language, paths, theme};
+use http_inspector_settings::{body_store, language, paths, port, theme};
 
 pub use http_inspector_settings::body_store::MAX_LIMIT_MIB;
 pub use http_inspector_settings::language::LanguageSetting;
+pub use http_inspector_settings::port::LaunchPort;
 pub use http_inspector_settings::theme::ThemePreference;
 
 /// Reason a preference file could not be saved.
@@ -55,6 +56,20 @@ impl Settings {
 
     fn directory(&self) -> Option<&Path> {
         self.directory.as_deref()
+    }
+
+    /// Selects the port from launch arguments, the environment and saved settings.
+    #[must_use]
+    pub fn launch_port(&self, args: impl IntoIterator<Item = OsString>) -> LaunchPort {
+        let saved = self.directory().and_then(port::load_port);
+        port::launch_port(args, std::env::var_os(port::PORT_ENV), saved)
+    }
+
+    pub(crate) fn save_port(&self, port: port::ProxyPort) -> Result<(), port::PortSaveError> {
+        let directory = self
+            .directory()
+            .ok_or(port::PortSaveError::SettingsDirectoryUnavailable)?;
+        port::save_port(directory, port).map_err(port::PortSaveError::Save)
     }
 
     /// The saved theme, or `System` when none is stored.
@@ -103,6 +118,12 @@ impl Settings {
         let directory = self.directory().ok_or(SaveError::DirectoryUnavailable)?;
         body_store::save_limit_mib(directory, limit_mib).map_err(SaveError::Write)
     }
+}
+
+/// Where HTTPS inspection stores the local CA for this user.
+#[must_use]
+pub fn ca_directory() -> Option<PathBuf> {
+    paths::ca_directory(|name| std::env::var_os(name))
 }
 
 /// Where this session's body store keeps its files, when it can be resolved.
