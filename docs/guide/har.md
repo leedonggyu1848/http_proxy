@@ -61,7 +61,7 @@ Chrome DevTools는 상태가 `0`인 항목을 `(failed)`가 아니라 `Finished`
 - `startedDateTime`은 요청이 도착한 시각(UTC, 밀리초)이다.
 - `timings`는 관찰한 단계만 채운다. `connect`는 업스트림 연결 시간(복호화한 HTTPS는 TLS 핸드셰이크 포함)이고, `dns`와 `ssl`은 따로 측정하지 않아 `-1`이다. 응답의 `send`, `wait`, `receive`는 앱의 Timing 표시와 같은 구간이며, 어느 단계에도 속하지 않는 시간은 `blocked`에 넣는다. 응답이 아닌 결과는 결과가 정해질 때까지의 시간을 `wait`에 넣는다.
 - `time`은 `-1`이 아닌 `timings` 값의 합이다. 내보낼 때 진행 중인 요청은 내보낸 시점까지의 시간이다.
-- 요청의 HTTP 버전은 기록하지 않으므로 `request.httpVersion`은 프록시가 처리하는 `HTTP/1.1`로 쓴다. 헤더 크기도 기록하지 않아 `headersSize`는 `-1`이고, Chrome이 읽는 `response._transferSize`는 본문 바이트만 센다.
+- `request.httpVersion`은 기록된 클라이언트 요청 버전(`HTTP/1.0`, `HTTP/1.1`, `HTTP/2.0`)을, `response.httpVersion`은 업스트림 응답 버전을 쓴다. 헤더 크기는 기록하지 않아 `headersSize`는 `-1`이고, Chrome이 읽는 `response._transferSize`는 본문 바이트만 센다.
 - 쿼리 문자열은 퍼센트 인코딩을 풀지 않고 `queryString`에 그대로 나눠 넣는다.
 
 ## Chrome DevTools 호환 확인
