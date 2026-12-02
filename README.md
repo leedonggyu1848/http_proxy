@@ -16,7 +16,7 @@ HTTP Inspector는 로컬 HTTP 프록시를 거치는 요청과 응답을 기록�
 
 ### 배포 파일로 실행
 
-공개 버전이 있으면 [GitHub Releases](https://github.com/leedonggyu1848/http_proxy/releases)에서 대상에 맞는 `.tar.gz`와 대응하는 `.tar.gz.sha256` 파일을 받는다. 최신 `main`의 개발 빌드는 [nightly 릴리스](https://github.com/leedonggyu1848/http_proxy/releases/tag/nightly)에서 로그인 없이 받을 수 있다. nightly는 검증되지 않은 사전 배포이므로 안정 버전이 필요하면 정식 릴리스를 사용한다. PR의 Linux 빌드와 일정·수동 실행의 세 대상 빌드는 [CI 실행 목록](https://github.com/leedonggyu1848/http_proxy/actions/workflows/ci.yml)의 **Artifacts**에서 받는다(GitHub 로그인 필요, 보관 기간 14일). CI artifact ZIP을 먼저 풀면 배포 파일이 나온다.
+공개 버전이 있으면 [GitHub Releases](https://github.com/leedonggyu1848/http_proxy/releases)에서 대상에 맞는 `.tar.gz`와 대응하는 `.tar.gz.sha256` 파일을 받는다. 매일 검증에 성공하면 갱신되는 `main`의 개발 빌드는 [nightly 릴리스](https://github.com/leedonggyu1848/http_proxy/releases/tag/nightly)에서 로그인 없이 받을 수 있다. nightly는 검증되지 않은 사전 배포이므로 안정 버전이 필요하면 정식 릴리스를 사용한다. 일정·수동 실행의 세 대상 빌드는 [CI 실행 목록](https://github.com/leedonggyu1848/http_proxy/actions/workflows/ci.yml)의 **Artifacts**에서 받는다(GitHub 로그인 필요, 보관 기간 14일). CI artifact ZIP을 먼저 풀면 배포 파일이 나온다.
 
 | 대상 | 파일 이름의 대상 식별자 | 빌드·실행 검증 환경 |
 | --- | --- | --- |

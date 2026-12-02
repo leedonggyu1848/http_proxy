@@ -27,7 +27,7 @@ RUSTDOCFLAGS="-D warnings" cargo doc --workspace --all-features --no-deps &&
 cargo deny check
 ```
 
-두 번째 `cargo test`는 UI 크레이트를 뺀 명령줄 전용 빌드를 확인한다. PR CI는 Linux Release 빌드와 패키지·실행 검사를 수행한다. 릴리스 프로필이나 패키징을 바꾸면 위 검사 뒤에 `cargo build --release`를 실행해 로컬에서도 Release 빌드를 확인한다.
+두 번째 `cargo test`는 UI 크레이트를 뺀 명령줄 전용 빌드를 확인한다. PR CI는 Linux 기본 검사, macOS 교차 Clippy, 의존성 검사만 수행한다. Release 빌드와 패키지·실행 검사는 일정 실행에서 확인한다. 릴리스 프로필이나 패키징을 바꾸면 위 검사 뒤에 `cargo build --release`를 실행해 로컬에서도 Release 빌드를 확인한다.
 
 ```bash
 cargo build --release
