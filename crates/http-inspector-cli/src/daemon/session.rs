@@ -7,9 +7,9 @@ use std::time::Duration;
 
 use http_inspector_analysis::filter::RecordList;
 use http_inspector_app::capture::{CaptureService, CaptureStartError, StartError};
+use http_inspector_app::replay::{ReplayDraft, ReplayError, ReplayTask};
 pub(crate) use http_inspector_app::session::MAX_RECORDS;
 use http_inspector_app::settings::{self, Settings};
-use http_inspector_core::replay::{ReplayDraft, ReplayError, ReplayTask};
 use http_inspector_exchange::Exchange;
 use serde_json::{Value, json};
 
