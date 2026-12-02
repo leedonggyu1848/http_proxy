@@ -1,6 +1,6 @@
 # CI와 릴리스
 
-빌드 환경은 [소스에서 빌드](../README.md#소스에서-빌드)에서 설정한다. PR을 열기 전에 실행할 로컬 명령은 [검증 일괄 실행](code-quality.md#일괄-실행)에 있다.
+빌드 환경은 [소스에서 빌드](../README.md#소스에서-빌드)에서 설정한다. PR을 열기 전에 실행할 로컬 명령은 [검증 일괄 실행](code-quality.md#일괄-실행)에 있으며, 기본 모드(`python3 scripts/verify-pr.py`)는 Release 빌드를 생략한다. PR CI가 Linux Release 빌드와 패키지·실행 검사를 담당하고, 릴리스 프로필이나 패키징을 바꾸면 로컬에서도 `python3 scripts/verify-pr.py --release`로 확인한다.
 
 ## CI
 

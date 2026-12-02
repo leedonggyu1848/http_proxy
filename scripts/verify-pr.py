@@ -15,7 +15,8 @@ for steps it leaves out, such as UI clippy/tests when the app API is unchanged.
 
 Usage:
     python3 scripts/verify-pr.py            # full PR verification
-    python3 scripts/verify-pr.py --quick    # diff-check, boundaries, fmt, clippy, test
+    python3 scripts/verify-pr.py --release  # full verification plus a Release build
+    python3 scripts/verify-pr.py --quick    # diff-check, boundaries, script tests, fmt, clippy, test
     python3 scripts/verify-pr.py --quick --keep-going  # report every failing step
     python3 scripts/verify-pr.py --full-quick  # quick steps over the whole workspace
     python3 scripts/verify-pr.py --base origin/main
@@ -252,7 +253,6 @@ def steps(base: str) -> list[Step]:
             env={"RUSTDOCFLAGS": "-D warnings"},
         ),
         Step("deny", ["cargo", "deny", "check"], quick=False),
-        Step("build-release", ["cargo", "build", "--release"], quick=False),
     ]
 
 
@@ -296,9 +296,10 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     parser.add_argument(
         "--quick",
         action="store_true",
-        help="run only diff-check, check-boundaries, fmt, clippy and test",
+        help="run diff-check, check-boundaries, script-tests, fmt, clippy and test",
     )
     parser.add_argument("--full-quick", action="store_true", help="run the previous workspace-wide quick checks")
+    parser.add_argument("--release", action="store_true", help="add cargo build --release after the selected checks")
     parser.add_argument(
         "--keep-going",
         action="store_true",
@@ -326,6 +327,8 @@ def main(argv: list[str]) -> int:
             selected = quick_steps(base, changed_files(base), packages, reexports)
         except (OSError, subprocess.CalledProcessError, ValueError, KeyError, json.JSONDecodeError) as error:
             print(f"NOTE: affected-range disabled ({error})", flush=True)
+    if args.release:
+        selected.append(Step("build-release", ["cargo", "build", "--release"], quick=False))
     log_dir = Path(tempfile.mkdtemp(prefix="verify-pr-"))
     started = time.monotonic()
     failures: list[tuple[str, int]] = []

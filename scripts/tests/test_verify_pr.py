@@ -1,11 +1,14 @@
-"""Tests for the affected-range planning of scripts/verify-pr.py."""
+"""Tests for step selection in scripts/verify-pr.py."""
 
 import importlib.util
 import subprocess
 import sys
 import tempfile
 import unittest
+from contextlib import redirect_stdout
+from io import StringIO
 from pathlib import Path
+from unittest.mock import patch
 
 SCRIPT = Path(__file__).resolve().parent.parent / "verify-pr.py"
 spec = importlib.util.spec_from_file_location("verify_pr", SCRIPT)
@@ -32,6 +35,47 @@ def plan(*files):
 
 def quick(*files):
     return {s.name: s for s in verify_pr.quick_steps("HEAD", list(files), PACKAGES, REEXPORTS)}
+
+
+class ReleaseStepTest(unittest.TestCase):
+    def run_checks(self, *args, diff_check_exit=0):
+        def run_step(step, _log_path):
+            return diff_check_exit if step.name == "diff-check" else 0
+
+        with (
+            tempfile.TemporaryDirectory() as log_dir,
+            patch.object(verify_pr.tempfile, "mkdtemp", return_value=log_dir),
+            patch.object(verify_pr, "diff_base", return_value="base"),
+            patch.object(verify_pr, "load_packages", return_value=PACKAGES),
+            patch.object(verify_pr, "changed_files", return_value=["scripts/verify-pr.py"]),
+            patch.object(verify_pr, "report_failure"),
+            patch.object(verify_pr, "run_step", side_effect=run_step) as run,
+            redirect_stdout(StringIO()),
+        ):
+            code = verify_pr.main(list(args))
+        return code, [call.args[0] for call in run.call_args_list]
+
+    def test_release_is_opt_in_in_each_mode(self):
+        for mode in ((), ("--quick",), ("--full-quick",)):
+            with self.subTest(mode=mode):
+                code, selected = self.run_checks(*mode)
+                self.assertEqual(code, 0)
+                self.assertNotIn("build-release", [step.name for step in selected])
+
+                code, with_release = self.run_checks(*mode, "--release")
+                self.assertEqual(code, 0)
+                self.assertEqual(with_release[:-1], selected)
+                self.assertEqual(with_release[-1].name, "build-release")
+                self.assertEqual(with_release[-1].command, ["cargo", "build", "--release"])
+
+    def test_release_respects_keep_going(self):
+        code, selected = self.run_checks("--release", diff_check_exit=3)
+        self.assertEqual(code, 3)
+        self.assertEqual([step.name for step in selected], ["diff-check"])
+
+        code, selected = self.run_checks("--release", "--keep-going", diff_check_exit=3)
+        self.assertEqual(code, 3)
+        self.assertEqual(selected[-1].name, "build-release")
 
 
 class AffectedRangeTest(unittest.TestCase):
