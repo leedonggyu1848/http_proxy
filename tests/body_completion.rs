@@ -77,23 +77,43 @@ async fn records_size_and_every_phase_of_a_large_exchange() -> Result<(), TestEr
 
 #[tokio::test]
 async fn records_the_size_of_a_body_the_upstream_cut_short() -> Result<(), TestError> {
+    const DECLARED_LEN: usize = 2_000_000;
+    const SENT_LEN: usize = 300_000;
     let upstream = TcpListener::bind("127.0.0.1:0").await?;
     let upstream_addr = upstream.local_addr()?;
     let upstream_task = tokio::spawn(async move {
         let (mut stream, _) = upstream.accept().await?;
         let _request = read_headers(&mut stream).await?;
-        stream
-            .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2000000\r\n\r\n")
-            .await?;
-        stream.write_all(&vec![b'c'; 300_000]).await?;
+        let head = format!("HTTP/1.1 200 OK\r\nContent-Length: {DECLARED_LEN}\r\n\r\n");
+        stream.write_all(head.as_bytes()).await?;
+        stream.write_all(&vec![b'c'; SENT_LEN]).await?;
         Ok::<_, std::io::Error>(())
     });
 
     let mut proxy = ProxyHandle::start(ProxyConfig::loopback(0))?;
-    let exchange = exchange_through(&mut proxy, upstream_addr, "/cut").await?;
-    let body = wait_for_body_end(settled_response(&exchange).await?.body()).await?;
+    let mut client = TcpStream::connect(proxy.local_addr()).await?;
+    let request = format!(
+        "GET http://{upstream_addr}/cut HTTP/1.1\r\nHost: {upstream_addr}\r\nConnection: close\r\n\r\n"
+    );
+    client.write_all(request.as_bytes()).await?;
+    let headers = timeout(TEST_TIMEOUT, read_headers(&mut client)).await??;
+    assert!(headers.starts_with(b"HTTP/1.1 200 OK"));
+    let mut received = Vec::new();
+    // The proxy aborts the client connection, which may surface as a reset.
+    let _read = timeout(TEST_TIMEOUT, client.read_to_end(&mut received)).await?;
+    assert!(
+        received.len() < DECLARED_LEN,
+        "the client must not see a full body"
+    );
+
+    let exchange = next_record(&mut proxy).await?;
+    let response = settled_response(&exchange).await?;
+    assert_eq!(response.status(), 200);
+    let body = wait_for_body_end(response.body()).await?;
     assert_eq!(body.lifecycle(), BodyLifecycle::Interrupted);
-    assert_eq!(body.observed_bytes(), 300_000);
+    assert_eq!(body.observed_bytes(), SENT_LEN as u64);
+    assert_ne!(body.bytes(), b"");
+    assert!(body.bytes().iter().all(|&byte| byte == b'c'));
     assert!(exchange.timing().receive().is_some());
     assert!(exchange.timing().complete().is_some());
 

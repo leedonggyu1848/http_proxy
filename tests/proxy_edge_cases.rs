@@ -231,46 +231,6 @@ async fn streams_large_chunked_bodies_in_both_directions() -> Result<(), TestErr
 }
 
 #[tokio::test]
-async fn records_an_interrupted_body_when_upstream_closes_mid_response() -> Result<(), TestError> {
-    let upstream = TcpListener::bind("127.0.0.1:0").await?;
-    let upstream_addr = upstream.local_addr()?;
-    let upstream_task = tokio::spawn(async move {
-        let (mut stream, _) = upstream.accept().await?;
-        let _request = read_headers(&mut stream).await?;
-        stream
-            .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\npartial...")
-            .await?;
-        Ok::<_, std::io::Error>(())
-    });
-
-    let mut proxy = ProxyHandle::start(ProxyConfig::loopback(0))?;
-    let mut client = TcpStream::connect(proxy.local_addr()).await?;
-    let request = format!(
-        "GET http://{upstream_addr}/cut HTTP/1.1\r\nHost: {upstream_addr}\r\nConnection: close\r\n\r\n"
-    );
-    client.write_all(request.as_bytes()).await?;
-    let headers = timeout(TEST_TIMEOUT, read_headers(&mut client)).await??;
-    assert!(headers.starts_with(b"HTTP/1.1 200 OK"));
-    let mut received = Vec::new();
-    // The proxy aborts the client connection, which may surface as a reset.
-    let _read = timeout(TEST_TIMEOUT, client.read_to_end(&mut received)).await?;
-    assert!(received.len() < 100, "the client must not see a full body");
-
-    let record = next_record(&mut proxy).await?;
-    let Outcome::Response(response) = settled(&record).await? else {
-        return Err("expected a response record".into());
-    };
-    assert_eq!(response.status(), 200);
-    let body = wait_for_body_end(response.body()).await?;
-    assert_eq!(body.lifecycle(), BodyLifecycle::Interrupted);
-    assert_eq!(body.bytes(), b"partial...");
-
-    timeout(TEST_TIMEOUT, upstream_task).await???;
-    proxy.stop()?;
-    Ok(())
-}
-
-#[tokio::test]
 async fn forwards_many_concurrent_requests_independently() -> Result<(), TestError> {
     const CLIENTS: usize = 32;
     let (upstream_addr, upstream_task) = serve_upstream(|request: Request<Incoming>| async move {
