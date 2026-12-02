@@ -375,6 +375,10 @@ fn help_and_schema_need_no_daemon() -> TestResult {
     assert!(help.status.success());
     assert!(String::from_utf8(help.stdout)?.contains("records"));
     let schema = sandbox.json(&["schema"])?;
+    assert_eq!(
+        schema["outputs"]["records show"]["request"]["version"],
+        "string"
+    );
     assert!(schema["commands"].as_array().is_some_and(|commands| {
         commands
             .iter()
