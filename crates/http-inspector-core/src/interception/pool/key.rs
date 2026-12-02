@@ -5,7 +5,7 @@ use http::uri::Authority;
 
 use http_inspector_trust::{Destination, UpstreamTlsKey};
 
-/// Cache key partitioning pooled upstream HTTP/1 connections.
+/// Cache key partitioning pooled upstream HTTP/1 and HTTP/2 connections.
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
 pub(in crate::interception) enum PoolKey {
     /// Plain HTTP upstream connection keyed by normalized `(host, port)`.

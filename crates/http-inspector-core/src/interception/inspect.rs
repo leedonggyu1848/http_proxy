@@ -1,5 +1,5 @@
 use super::capture_context::{CaptureContext, TunnelCapture};
-use super::forward::{forward_pooled, handshake_http1};
+use super::forward::{UpstreamTarget, forward_pooled, handshake_http1, handshake_http2};
 use super::handle::{ConnectionPermit, Engine, server_builder};
 use super::pool::{PoolKey, PooledConnection};
 use super::upstream::{UpstreamFailure, connect_deadline, connect_within, resolve_within};
@@ -9,7 +9,10 @@ use http::uri::Authority;
 use http::{Method, Request, Response, StatusCode, Uri};
 use http_body_util::BodyExt;
 use http_inspector_exchange::{CaptureSource, FailureStage, Outcome};
-use http_inspector_trust::{Destination, PreparedInspection, TlsInspector, UpstreamTlsError};
+use http_inspector_trust::{
+    Destination, HttpProtocol, PreparedInspection, TlsInspector, UpstreamTlsError,
+    upstream_protocol,
+};
 use hyper::body::Incoming;
 use hyper::service::service_fn;
 use hyper_util::rt::TokioIo;
@@ -254,10 +257,32 @@ pub(super) async fn forward_https(
         .uri()
         .path_and_query()
         .map_or_else(|| Uri::from_static("/"), |value| value.clone().into());
+    let absolute = match destination
+        .absolute_target(&path.to_string())
+        .parse::<Uri>()
+    {
+        Ok(uri) => uri,
+        Err(error) => {
+            return failed_response(
+                capture,
+                FailureStage::Request,
+                StatusCode::BAD_REQUEST,
+                &error.to_string(),
+            );
+        }
+    };
     let key = PoolKey::https(destination, inspector.upstream_tls_key().clone());
-    forward_pooled(request, path, key, engine, capture, || {
-        dial_https(destination, inspector, engine)
-    })
+    forward_pooled(
+        request,
+        UpstreamTarget {
+            path,
+            absolute: Some(absolute),
+        },
+        key,
+        engine,
+        capture,
+        || dial_https(destination, inspector, engine),
+    )
     .await
 }
 
@@ -301,7 +326,10 @@ async fn dial_https(
         }
     };
     let connect_duration = connect_started.elapsed();
-    let connection = handshake_http1(stream).await?;
+    let connection = match upstream_protocol(&stream) {
+        HttpProtocol::Http1 => handshake_http1(stream).await?,
+        HttpProtocol::Http2 => handshake_http2(stream).await?,
+    };
     Ok((connection, connect_duration))
 }
 

@@ -117,7 +117,9 @@ wrappers = [
 	"http-proxy", # Integration tests and benchmarks
 	"hyper",
 	"hyper-util",
+	"h2",
 	"tokio-rustls",
+	"tokio-util",
 	"wasm-bindgen-futures",
 ]
 

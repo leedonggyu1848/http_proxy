@@ -1,10 +1,11 @@
-//! Upstream HTTP/1.1 connection pool shared by plain HTTP and inspected HTTPS
+//! Upstream HTTP/1.1 and HTTP/2 connection pool shared by plain HTTP and inspected HTTPS
 //! forwarding paths.
 //!
 //! Connections are partitioned by [`PoolKey`]: normalized `(host, port)` for
 //! plain HTTP, and `(host, port, UpstreamTlsKey)` for inspected HTTPS so
 //! distinct `CONNECT` destinations and TLS trust configurations never share
-//! sockets. Idle connections are bounded per key, evicted lazily on access and
+//! sockets. Idle HTTP/1 connections are bounded per key; HTTP/2 streams share
+//! one connection per key. Idle connections are evicted lazily on access and
 //! proactively by a background reaper, and closed deterministically on proxy
 //! shutdown.
 
