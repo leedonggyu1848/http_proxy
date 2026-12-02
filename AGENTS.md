@@ -33,7 +33,7 @@ cargo run --release
 - 문서만 변경하면 `git diff --check`를 실행한다.
 - Rust 코드를 바꾸면 `cargo fmt --all --check`를 실행한다. 작성 중에는 변경 크레이트와 그 역의존 크레이트에 `cargo clippy -p <크레이트> --all-targets --all-features -- -D warnings`와 `cargo test -p <크레이트> --all-features`를 실행한다.
 - 의존성이나 `deny.toml`을 바꾸면 `cargo deny check`도 실행한다. `cargo-deny`가 없다면 `cargo install --locked cargo-deny`로 설치한다.
-- PR을 열기 전에 다음 전체 검증을 한 번에 실행한다. PR CI는 Linux Release 빌드와 패키지·실행 검사를 수행하며, 플랫폼 관련 변경이 있을 때만 `macos-15`에서 검증한다. `main` 푸시는 Linux 기본 검사를 반복하지 않고 두 macOS 대상의 전체 검사와 세 대상의 패키지·실행 검사를 마친 뒤 nightly를 게시한다. 일정·수동·태그 실행은 세 대상에서 전체 검증을 실행한다([CI 실행 범위](docs/development.md#ci)).
+- PR을 열기 전에 다음 전체 검증을 한 번에 실행한다. PR CI는 Linux 기본 검사, macOS 교차 Clippy, 의존성 검사만 수행한다. `main` 푸시는 CI를 실행하지 않는다. 일정·수동·태그 실행은 세 대상의 전체 검증과 Release 빌드·패키지·실행 검사를 수행한다. 일정 실행과 `main` 수동 실행은 검사에 성공하면 nightly를 게시한다([CI 실행 범위](docs/development.md#ci)).
 
 ```bash
 git diff --check "$(git merge-base origin/main HEAD)" &&
@@ -45,7 +45,7 @@ RUSTDOCFLAGS="-D warnings" cargo doc --workspace --all-features --no-deps &&
 cargo deny check
 ```
 
-- 릴리스 프로필이나 패키징을 바꾸면 위 검증 뒤에 `cargo build --release`도 실행한다. 그 밖의 변경에서는 PR CI의 Linux Release 빌드와 패키지·실행 검사로 충분하다.
+- 릴리스 프로필이나 패키징을 바꾸면 위 검증 뒤에 `cargo build --release`도 실행한다. 그 밖의 변경은 일정 실행에서 Release 빌드와 패키지·실행 검사를 확인한다.
 
 ## 이슈 해결 지침
 
@@ -73,7 +73,7 @@ agent의 토큰은 대부분 매 턴 컨텍스트 전체를 다시 읽는 데 �
    - 화면 모양이 바뀌면 캡처를 직접 하지 않는다. 전체 검증과 커밋까지 마친 뒤 워크트리·바이너리 경로와 캡처할 상태 목록을 반환하고 멈춘다. 화면 모양이 바뀌지 않으면 캡처 없이 PR을 만든다.
 3. **캡처**(화면 모양 변경 시): 메인 agent가 캡처 agent를 새로 생성해 `.agents/skills/ui-capture/SKILL.md` 절차를 맡긴다. 캡처 agent가 돌려준 시트 경로와 점검 결과를 같은 작성 agent에게 메시지로 보내, 캡처를 넣어 PR을 만들게 한다. 점검에서 위반이 나오면 작성 agent가 먼저 고치고 캡처 agent를 새로 생성해 다시 찍는다.
 4. **리뷰**: PR이 생성되면 리뷰 agent를 새로 생성해 PR을 리뷰하게 한다. 리뷰 agent는 PR 본문의 합성 시트만 열고 개별 캡처는 열지 않는다.
-   - 문제가 없으면 `gh pr checks <N> --watch --fail-fast`로 PR CI가 끝날 때까지 기다리고, 통과하면 리뷰 agent가 머지한다. CI가 실패하거나 `main`과 충돌하면 코멘트를 남기고 머지하지 않는다.
+   - 문제가 없으면 `gh pr merge <N> --auto --squash`로 자동 머지를 걸고 종료한다. CI가 통과하면 GitHub가 머지하고 실패하면 머지하지 않는다. `main`과 충돌하거나 자동 머지 설정이 거부되면 코멘트를 남긴다.
    - 문제가 있으면 리뷰 agent가 PR에 코멘트를 남기고 머지하지 않는다.
 5. **수정**: 코멘트가 남으면 새 agent를 만들지 않고 2단계의 같은 작성 agent에게 메시지를 보내, 코멘트를 읽고 해결해 같은 PR에 push하게 한다. 화면 모양이 바뀌면 3단계처럼 새 캡처 agent로 다시 찍는다.
 6. **반복**: PR이 머지될 때까지 4~5단계를 반복한다. 리뷰는 매번 새 리뷰 agent가 맡는다. 재리뷰 agent는 이전 코멘트와 수정 커밋만 확인하고, 이전 리뷰가 통과시킨 항목은 다시 검사하지 않는다.
