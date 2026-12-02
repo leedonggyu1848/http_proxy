@@ -3,7 +3,7 @@
 use std::sync::OnceLock;
 use std::time::Duration;
 
-use http::{HeaderMap, Method};
+use http::{HeaderMap, Method, Version};
 
 use crate::capture::captured_request;
 use crate::exchange::{
@@ -16,6 +16,7 @@ use crate::exchange::{
 pub(super) struct RequestHead {
     source: CaptureSource,
     pub(super) method: Method,
+    pub(super) version: Version,
     pub(super) target: String,
     pub(super) headers: HeaderMap,
     pub(super) session: Option<SessionId>,
@@ -28,6 +29,7 @@ impl RequestHead {
         Self {
             source,
             method,
+            version: Version::HTTP_11,
             target,
             headers: HeaderMap::new(),
             session: None,
@@ -42,7 +44,7 @@ impl RequestHead {
             RecordId::next(),
             self.session.unwrap_or_else(fixture_session),
             self.source,
-            captured_request(&self.method, &self.target, &self.headers),
+            captured_request(&self.method, &self.target, &self.headers).with_version(self.version),
         );
         if let Some(original) = replay_of {
             writer.set_replay_of(original);

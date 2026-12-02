@@ -37,9 +37,11 @@ pub enum FixtureError {
     /// counting only after the upgrade.
     #[error("a tunnel whose upgrade failed relayed no bytes")]
     BytesBeforeUpgrade,
-    /// An upstream response version other than HTTP/1.0 or HTTP/1.1; the
-    /// proxy talks HTTP/1 to upstream servers.
-    #[error("the proxy talks HTTP/1 upstream, so a response cannot be {0:?}")]
+    /// A client request version unsupported on the selected route.
+    #[error("the proxy cannot capture a {0:?} request on this route")]
+    RequestVersion(Version),
+    /// An upstream response version unsupported on the selected route.
+    #[error("the proxy cannot capture a {0:?} response on this route")]
     Version(Version),
     /// A 1xx status other than `101`, which the HTTP client consumes before
     /// the final response.

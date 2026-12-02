@@ -22,6 +22,21 @@ fn start() -> ExchangeWriter {
 }
 
 #[test]
+fn request_version_defaults_to_http_11_and_can_be_set() {
+    let request = CapturedRequest::new(
+        Method::GET,
+        "https://example.invalid/".to_owned(),
+        HeaderPreview::default(),
+        Vec::new(),
+    );
+    assert_eq!(request.version(), Version::HTTP_11);
+    assert_eq!(
+        request.with_version(Version::HTTP_2).version(),
+        Version::HTTP_2
+    );
+}
+
+#[test]
 fn response_media_type_uses_first_retained_value_without_parameters() {
     let response = |headers| {
         CapturedResponse::new(

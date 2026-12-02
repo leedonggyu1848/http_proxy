@@ -7,11 +7,11 @@
 //! produce: sensitive header values are redacted, long text is bounded, and
 //! response bodies keep the same preview limits. Inputs that no proxy path
 //! could have recorded, such as a failure stage another path reports or an
-//! HTTP/2 upstream response, are refused with a [`FixtureError`].
+//! HTTP/2 on the plain HTTP route, are refused with a [`FixtureError`].
 
 use std::time::Duration;
 
-use http::{HeaderName, HeaderValue, Method};
+use http::{HeaderName, HeaderValue, Method, Version};
 
 use crate::capture::{
     BODY_PREVIEW_BYTES, ERROR_BYTES, bounded_text, captured_response_head, response_body_preview,
@@ -145,6 +145,13 @@ impl ExchangeBuilder {
         self
     }
 
+    /// Sets the HTTP version sent by the client. HTTP/2 is valid only for
+    /// inspected HTTPS; plain HTTP fixtures accept HTTP/1.x requests.
+    pub const fn request_version(mut self, version: Version) -> Self {
+        self.head.version = version;
+        self
+    }
+
     /// Sets how long connecting to the upstream server took. As in the
     /// proxy, it is recorded only once the request is forwarded over a fresh
     /// connection (a response, a `Response` or `ResponseTimeout` failure, or
@@ -203,7 +210,7 @@ impl ExchangeBuilder {
     /// Returns [`FixtureError`] for a target the proxy does not forward or a
     /// response it cannot receive (see [`ResponseFixture`]).
     pub fn respond(self, response: ResponseFixture) -> Result<Exchange, FixtureError> {
-        response.check(&self.head.method)?;
+        response.check(self.route, &self.head.method)?;
         let ResponseFixture {
             status,
             version,
@@ -236,6 +243,7 @@ impl ExchangeBuilder {
     /// HTTP), and [`FixtureError::Target`] for a stage past `Request` with a
     /// target the proxy does not forward.
     pub fn fail(self, stage: FailureStage, message: &str) -> Result<Exchange, FixtureError> {
+        self.check_request_version()?;
         if !self.route.reports(stage) {
             return Err(FixtureError::FailureStage {
                 stage,
@@ -283,6 +291,7 @@ impl ExchangeBuilder {
 
     /// Publishes the exchange and, when a request body was set, forwards it.
     fn start(self) -> Result<ExchangeWriter, FixtureError> {
+        self.check_request_version()?;
         if self.request_body.is_some() {
             self.forward()
         } else {
@@ -294,6 +303,7 @@ impl ExchangeBuilder {
     /// connect, then attach the request body and stream it. A request with
     /// no body set is forwarded with an empty one.
     fn forward(self) -> Result<ExchangeWriter, FixtureError> {
+        self.check_request_version()?;
         self.route.check_target(&self.head.target)?;
         let writer = self.head.start(self.replay_of);
         self.head.connected_http(&writer);
@@ -305,6 +315,14 @@ impl ExchangeBuilder {
         body.observe(&bytes);
         end_body(&body, end);
         Ok(writer)
+    }
+
+    const fn check_request_version(&self) -> Result<(), FixtureError> {
+        if self.route.allows_version(self.head.version) {
+            Ok(())
+        } else {
+            Err(FixtureError::RequestVersion(self.head.version))
+        }
     }
 }
 

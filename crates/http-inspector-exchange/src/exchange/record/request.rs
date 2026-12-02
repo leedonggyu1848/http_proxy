@@ -10,6 +10,7 @@ use crate::exchange::{AuthScheme, BodyPreview, HeaderPreview, MediaType};
 #[derive(Debug)]
 pub struct CapturedRequest {
     method: Method,
+    version: Version,
     target: String,
     headers: HeaderPreview,
     auth_schemes: Vec<AuthScheme>,
@@ -28,12 +29,26 @@ impl CapturedRequest {
     ) -> Self {
         Self {
             method,
+            version: Version::HTTP_11,
             target,
             media_type: content_media_type(&headers),
             headers,
             auth_schemes,
             body: OnceLock::new(),
         }
+    }
+
+    /// Sets the HTTP version the client sent the request with.
+    #[must_use]
+    pub const fn with_version(mut self, version: Version) -> Self {
+        self.version = version;
+        self
+    }
+
+    /// Returns the HTTP version the client sent the request with.
+    #[must_use]
+    pub const fn version(&self) -> Version {
+        self.version
     }
 
     #[must_use]
