@@ -1,6 +1,6 @@
 # 코드 품질 기준
 
-이 문서는 저장소가 자동으로 검사하는 코드 품질 기준을 정의한다. 모든 변경은 로컬 검사와 CI 검사를 통과해야 병합할 수 있다.
+이 문서는 저장소의 검증 명령과 코드 품질 기준을 정의한다. 모든 변경은 로컬 검사와 CI 검사를 통과해야 병합할 수 있다.
 
 ## Rust 툴체인
 
@@ -13,64 +13,29 @@
 
 ## 필수 검사
 
-모든 커밋은 해당 작업 단위에 필요한 검사를 통과해야 한다. PR을 열기 전에 다음 로컬 검사를 실행한다.
-
-```bash
-cargo fmt --all --check
-python3 scripts/check-boundaries.py
-cargo clippy --workspace --all-targets --all-features -- -D warnings
-cargo test --workspace --all-features
-RUSTDOCFLAGS="-D warnings" cargo doc --workspace --all-features --no-deps
-cargo deny check
-```
-
-`cargo fmt`가 파일을 바꾸면 포맷 검사에 실패한다. Clippy 경고와 rustdoc 경고도 빌드 실패로 처리한다.
+모든 커밋은 해당 작업 단위에 필요한 검사를 통과해야 한다. 개발 중에는 변경 크레이트와 그 역의존 크레이트를 확인한다. PR을 열기 전이나 여러 크레이트에 걸친 변경에서는 워크스페이스 전체에 아래 로컬 검사를 실행한다.
 
 ### 일괄 실행
 
-`scripts/verify-pr.py`는 아래 순서로 검사한다. 앞 단계가 실패하면 뒤 단계를 실행하지 않는다. `--keep-going`을 주면 실패해도 선택한 단계를 모두 실행하고 실패를 모두 보고한다.
-
-| 순서 | 단계 | 명령 | `--quick` |
-| --- | --- | --- | --- |
-| 1 | `diff-check` | `git diff --check <merge-base>` | 실행 |
-| 2 | `check-boundaries` | `python3 scripts/check-boundaries.py` | 실행 |
-| 3 | `script-tests` | `python3 -m unittest discover -s scripts/tests` | 실행 |
-| 4 | `fmt` | `cargo fmt --all --check` | 실행 |
-| 5 | `clippy` | `cargo clippy --workspace --all-targets --all-features -- -D warnings` | 영향 범위만 실행 |
-| 6 | `test` | `cargo test --workspace --all-features` | 영향 범위만 실행 |
-| 6a | `clippy-ui`, `test-ui`, `check-ui` | UI 크레이트 `-p http-inspector-ui` clippy·test·`cargo check --all-targets` | `--quick`에서만, 아래 규칙대로 |
-| 7 | `cli-only` | `cargo test --workspace --exclude http-inspector-ui --no-default-features` | 생략 |
-| 8 | `doc` | `RUSTDOCFLAGS="-D warnings" cargo doc --workspace --all-features --no-deps` | 생략 |
-| 9 | `deny` | `cargo deny check` | 생략 |
-
-PR CI는 Linux Release 빌드와 패키지·실행 검사를 수행한다. 릴리스 프로필이나 패키징을 바꾸면 `--release`를 붙여 로컬에서도 Release 빌드를 확인한다. `--release`는 선택한 검사 뒤에 `cargo build --release`를 추가한다. `--quick`이나 `--full-quick`과 함께 쓸 수 있다.
-
 ```bash
-python3 scripts/verify-pr.py --quick --keep-going   # 개발 중 반복 검사
-python3 scripts/verify-pr.py                        # PR 전 전체 검사
-python3 scripts/verify-pr.py --release              # 릴리스 프로필 또는 패키징 변경 시
+git diff --check "$(git merge-base origin/main HEAD)" &&
+cargo fmt --all --check &&
+cargo clippy --workspace --all-targets --all-features -- -D warnings &&
+cargo test --workspace --all-features &&
+cargo test --workspace --exclude http-inspector-ui --no-default-features &&
+RUSTDOCFLAGS="-D warnings" cargo doc --workspace --all-features --no-deps &&
+cargo deny check
 ```
 
-`diff-check`는 `origin/main`(없으면 `main`)과 `HEAD`의 merge base를 작업 트리와 비교해 브랜치의 커밋과 미커밋 변경의 공백 오류를 함께 검사한다. 다른 기준이 필요하면 `--base <rev>`를 준다. 추적하지 않는 새 파일은 검사하지 않으므로 먼저 스테이징한다.
+두 번째 `cargo test`는 UI 크레이트를 뺀 명령줄 전용 빌드를 확인한다. PR CI는 Linux Release 빌드와 패키지·실행 검사를 수행한다. 릴리스 프로필이나 패키징을 바꾸면 위 검사 뒤에 `cargo build --release`를 실행해 로컬에서도 Release 빌드를 확인한다.
 
-#### 영향 범위 모드
+```bash
+cargo build --release
+```
 
-`--quick`은 `git diff <merge-base>`와 추적하지 않는 새 파일을 `cargo metadata`의 워크스페이스 의존 그래프(dev 의존 포함)에 대응시켜 `clippy`·`test`를 `-p <크레이트>`로 제한한다. 크레이트 이름 목록은 스크립트에 두지 않으므로 `crates/*`에 새 크레이트를 추가해도 스크립트를 고칠 필요가 없다.
+포맷이 다르거나 Clippy와 rustdoc에 경고가 있으면 검사가 실패한다. 공백 검사는 추적 중인 파일을 비교하므로 새 파일은 먼저 스테이징한다.
 
-- 영향 크레이트는 변경 크레이트와 그 역의존 닫힘이다. 루트 `src/`, `tests/`, `benches/`는 루트 패키지가 소유한다.
-- `docs/`, `scripts/`, `.github/`, `.agents/`, `graphify-out/`, `*.md`만 바뀌면 Rust 단계를 `SKIP: clippy (no Rust-affecting changes)`처럼 생략한다.
-- `Cargo.lock`, 루트 `Cargo.toml`, `rust-toolchain.toml`, `deny.toml`, `.cargo/`, 알 수 없는 경로가 바뀌거나 merge base를 구할 수 없으면 워크스페이스 전체를 실행한다(`NOTE: affected-range disabled (...)`).
-- UI 크레이트가 앱을 거쳐서만 영향권에 들면 앱 공개 API가 바뀌지 않은 것으로 보고 `clippy-ui`, `test-ui`를 `SKIP: <step> (app API unchanged)`로 생략하고 `check-ui`로 컴파일만 확인한다. UI 크레이트 자체가 바뀌면 항상 실행한다.
-- "앱 API 변경 가능"은 `http-inspector-app`의 테스트 전용이 아닌 파일(`src`, `Cargo.toml`) 변경이거나, 앱이 `pub use`로 통째로 재노출하는 크레이트(`crates/http-inspector-app/src/lib.rs`에서 도출)의 변경이다. `cargo public-api`·`cargo-semver-checks`는 설치와 nightly가 필요해 `--quick`에 맞지 않아 쓰지 않고 이 보수적 휴리스틱을 쓴다.
-- 앱 파일이 그대로인 채 백엔드 동작 변화가 UI 테스트에만 드러나는 경우는 놓칠 수 있다. 전체 모드와 CI가 이를 잡는다.
-- `--full-quick`은 이전처럼 워크스페이스 전체 quick 검사를 실행한다. 기본(전체) 모드와 CI는 영향 범위 모드를 쓰지 않는다.
-
-로그 확인 기준은 다음과 같다.
-
-- 각 단계의 전체 출력은 `/tmp/verify-pr-*/NN-<step>.log`에 저장된다. 성공하면 단계마다 `PASS: <step> (<elapsed>s)` 한 줄과 마지막 `OK:` 요약만 출력한다.
-- 실패하면 `FAIL: <step>`, 핵심 오류 줄(최대 20줄), 로그 마지막 40줄, `Full log:` 경로를 출력하고 그 단계의 종료 코드로 끝난다.
-- `--keep-going`이면 실패한 단계마다 같은 보고를 출력하고 다음 단계로 넘어간다. 마지막에 `FAILED: <실패 수> of <전체 수> ... (<단계 이름>)` 요약을 출력하고 첫 실패 단계의 종료 코드로 끝난다. 개발 중에는 이 보고로 `fmt`·`clippy`·`test` 오류를 한 번에 고친다.
-- 출력만으로 원인을 알 수 없을 때만 `Full log:` 파일에서 필요한 오류 라인을 `grep`으로 찾아 읽는다. 로그 전체를 읽거나 성공한 단계의 로그를 열지 않는다.
+변경 범위만 확인할 때는 Clippy와 테스트에 `-p <크레이트>`를 지정한다. 문서만 바뀌면 `git diff --check`를 실행한다. 의존성이나 `deny.toml`이 바뀌면 `cargo deny check`를 실행한다.
 
 ## 컴파일러 규칙
 
@@ -121,26 +86,11 @@ poison 처리는 잠금이 보호하는 불변식에 따라 다음 두 방식 �
 
 검토 신호는 자동 면제 사유가 아니다. 먼저 타입이나 소유권을 다시 설계한다.
 
-### 파일 길이 상한
-
-`python3 scripts/check-boundaries.py`가 `git ls-files '*.rs'`로 추적되는 모든 `.rs` 파일의 줄 수를 검사한다. 줄 수는 파일 전체의 원시 줄 수(`wc -l`)이고, 파일 안의 짧은 인라인 테스트 모듈도 포함한다. `target/`과 `.worktrees/` 같은 미추적 디렉터리는 검사하지 않는다. 상한을 넘으면 `경로:1: N lines exceeds ...`를 출력하고 실패한다. 이 검사는 `verify-pr.py --quick`과 CI의 경계 검사 단계에 포함된다.
-
-| 구분 | 상한 | 대상 |
-| --- | --- | --- |
-| 동작 코드 | 600줄 | 아래 테스트 파일이 아닌 모든 `.rs` 파일(`benches/`, `build.rs` 포함) |
-| 테스트 파일 | 1000줄 | `tests/` 디렉터리 아래 파일, `tests.rs`, `*_tests.rs`, `#[cfg(test)] mod x;`로 불러오는 파일과 그 안에서 `mod y;`로 이어지는 모든 하위 파일 |
-
-상한을 넘는 파일은 책임별로 나눈다. 생성 코드나 데이터 표처럼 나누는 것이 맞지 않을 때만 `scripts/check-boundaries.py`의 `FILE_LENGTH_EXCEPTIONS`에 `"저장소 기준 경로": "사유"`를 추가한다. 사유는 필수이고, PR 본문에 예외를 추가한 이유와 제거 조건을 적는다. 이 사전이 비어 있는 상태가 기본이다. 검사 로직은 `scripts/tests/test_check_boundaries.py`로 검증한다.
-
 ### UI 크레이트 경계
 
-UI(`crates/http-inspector-ui`)는 화면만 맡고 백엔드는 `http-inspector-app` 서비스로만 접근한다. `python3 scripts/check-boundaries.py`가 다음을 검사하고, 위반하면 `경로:줄: 메시지`를 출력하며 실패한다.
+워크스페이스에서 UI 크레이트는 `http-inspector-app`에 의존한다. `cargo deny check`는 [의존성 설정](../deny.toml)의 허용 목록에 따라 크레이트 간 의존 방향을 확인한다. 앱 서비스는 캡처를 읽는 타입을 제공한다.
 
-- 의존: UI 크레이트의 workspace 의존은 `http-inspector-app` 하나뿐이다. `dev-dependencies`도 앱 크레이트(`test-support` 기능)만 더할 수 있다.
-- 금지 API: UI 동작 코드에서 `std::fs`, `std::thread`의 `spawn`·`Builder`·`scope`, `std::net`의 `TcpListener`·`TcpStream`·`UdpSocket`(글롭 import 포함), `tokio`를 쓰지 않는다. `SocketAddr`, `IpAddr` 같은 값 타입과 `thread::sleep`은 허용한다. `use std::{fs, ...}` 묶음과 `as` 별칭도 따라간다.
-- 테스트 코드(`#[cfg(test)]`, `tests/`, `tests.rs`, `*_tests.rs`, `#[cfg(test)] mod x;`로 불러온 파일과 하위 파일)에는 금지 API 검사를 적용하지 않는다.
-
-파일 접근, 스레드, 소켓이 필요하면 앱 서비스에 기능을 추가하고 UI는 그 결과 값만 받는다. 검사 로직은 `scripts/tests/test_check_boundaries.py`로 검증한다.
+Clippy는 [UI 설정](../crates/http-inspector-ui/clippy.toml)의 금지 함수와 타입을 확인한다. 파일 접근, 스레드 생성, 소켓, 비동기 런타임 작업은 앱 서비스에 추가하고 UI는 결과 값을 받는다.
 
 ## 주석과 문서
 
@@ -177,7 +127,11 @@ Markdown 문서와 CHANGELOG 본문에서는 숫자와 바이트 단위를 붙�
 
 각 버그 수정은 재현 가능한 회귀 테스트를 포함한다. 시간이나 네트워크 상태에 의존하는 테스트에는 명시적인 제한 시간을 둔다.
 
-테스트 모듈이 약 100줄을 넘으면 본문 파일에 인라인으로 두지 않고 `foo/tests.rs`(디렉터리 모듈이면 `tests.rs`)로 분리하며, 본문에는 `#[cfg(test)] mod tests;`만 남긴다. 그보다 짧은 모듈은 인라인으로 둘 수 있다. 테스트 파일에도 1000줄 상한이 있다. 자세한 기준과 예외 절차는 "함수와 모듈"의 "파일 길이 상한"을 따른다.
+테스트 모듈이 약 100줄을 넘으면 본문 파일에 인라인으로 두지 않고 `foo/tests.rs`(디렉터리 모듈이면 `tests.rs`)로 분리하며, 본문에는 `#[cfg(test)] mod tests;`만 남긴다. 그보다 짧은 모듈은 인라인으로 둘 수 있다.
+
+### UI 렌더 테스트
+
+분기, 상태, 값 형식은 뷰모델 단위 테스트로 확인한다. 위젯에 그려지는 문구와 값은 `egui_kittest` 렌더 테스트에서 확인한다. 전체 UI 테스트는 `cargo test -p http-inspector-ui --all-features`로 실행한다.
 
 ## 의존성 기준
 
@@ -188,15 +142,14 @@ Markdown 문서와 CHANGELOG 본문에서는 숫자와 바이트 단위를 붙�
 - 알려진 보안 취약점
 - 허용하지 않은 라이선스
 - 알 수 없는 Git 의존성
+- `deny.toml`에 정한 크레이트 간 의존 방향
 - 같은 크레이트의 중복 버전. 현재 정책은 경고를 표시한다.
 
 기본 기능은 필요한 경우에만 사용한다. 사용하지 않는 기능을 끄면 빌드 시간과 공격 가능한 코드가 줄어든다.
 
 ## CI와 병합 기준
 
-이벤트별로 실행되는 러너와 검사는 [CI 실행 범위](development.md#ci)에서 확인한다.
-
-CI는 경계 검사 단계에서 파일 길이 상한을 검사하고, 바로 다음 단계에서 `scripts/tests`의 스크립트 테스트(`python3 -m unittest discover -s scripts/tests`)를 실행한다. 로컬에서는 `verify-pr.py`의 `script-tests` 단계가 같은 일을 한다.
+이벤트별로 실행되는 러너와 검사는 [CI 실행 범위](development.md#ci)에서 확인한다. CI는 포맷, Clippy, 테스트, 문서 빌드와 의존성을 검사한다.
 
 CI가 실패한 PR은 병합하지 않는다. 검사 비활성화, 광범위한 `allow`, 테스트 삭제로 CI를 통과시키지 않는다.
 

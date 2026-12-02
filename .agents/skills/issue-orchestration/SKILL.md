@@ -40,10 +40,10 @@ AGENTS.md "이슈 해결 지침"의 단계를 실제로 수행하는 방법이�
 
 ## 검증은 단계별로 한 번씩
 
-- 작성 중에는 `python3 scripts/verify-pr.py --quick --keep-going`만 반복한다. `--quick`은 변경 크레이트와 역의존만 clippy·test하고, 앱 API가 바뀌지 않으면 UI 단계를 `SKIP: <step> (<reason>)`로 생략한다. `SKIP` 줄은 정상이며, 작성 agent는 백엔드 전용 변경에서 UI 테스트를 따로 돌리지 않는다.
+- 작성 중에는 변경 크레이트와 그 역의존 크레이트를 `-p <크레이트>`로 지정해 Clippy와 테스트를 실행한다. 백엔드 전용 변경이면 `cargo check -p http-inspector-ui --all-targets --all-features`로 UI 컴파일을 확인한다.
 - 탐색 브리프에는 변경 크레이트 이름 목록과 앱 API 변경 여부(`yes`/`no`)를 반드시 넣는다. UI 크레이트가 변경 목록에 없고 앱 API 변경이 `no`이면 UI 설계 문서·캡처 agent·UI 테스트를 생략한다.
-- PR을 열기 직전에 `python3 scripts/verify-pr.py`를 한 번 실행한다. PR CI는 Linux Release 빌드와 패키지·실행 검사를 수행한다. 릴리스 프로필이나 패키징을 바꾸면 로컬 검증에 `--release`를 붙인다.
-- 검증 뒤 `git status --short`가 비어 있어야 한다. 바이트코드(`__pycache__`, `*.pyc`), 로그 같은 생성물이 보이면 `.gitignore`에 추가하고 커밋하지 않는다.
+- PR 직전에 [전체 검증 명령](../../../AGENTS.md#개발-테스트)을 한 번 실행한다. PR CI는 Linux Release 빌드와 패키지·실행 검사를 수행한다. 릴리스 프로필이나 패키징을 바꿀 때만 로컬에서 `cargo build --release`를 추가로 실행한다.
+- 검증 뒤 `git status --short`로 생성물과 로그가 커밋에 들어가지 않는지 확인한다.
 
 ## 리뷰와 머지
 

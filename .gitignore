@@ -20,7 +20,5 @@ Thumbs.db
 
 /dist/
 /downloaded/
-__pycache__/
-*.pyc
 
 graphify-out/

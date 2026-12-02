@@ -1,6 +1,6 @@
 # CI와 릴리스
 
-빌드 환경은 [소스에서 빌드](../README.md#소스에서-빌드)에서 설정한다. PR을 열기 전에 실행할 로컬 명령은 [검증 일괄 실행](code-quality.md#일괄-실행)에 있으며, 기본 모드(`python3 scripts/verify-pr.py`)는 Release 빌드를 생략한다. PR CI가 Linux Release 빌드와 패키지·실행 검사를 담당하고, 릴리스 프로필이나 패키징을 바꾸면 로컬에서도 `python3 scripts/verify-pr.py --release`로 확인한다.
+빌드 환경은 [소스에서 빌드](../README.md#소스에서-빌드)에서 설정한다. PR을 열기 전에 실행할 로컬 명령은 [검증 일괄 실행](code-quality.md#일괄-실행)에 있으며, 이 목록은 Release 빌드를 생략한다. PR CI가 Linux Release 빌드와 패키지·실행 검사를 담당하고, 릴리스 프로필이나 패키징을 바꾸면 로컬에서도 `cargo build --release`로 확인한다.
 
 ## CI
 
@@ -12,20 +12,21 @@
 | `macos-15` · `aarch64-apple-darwin` | 플랫폼 관련 변경이 있을 때만 실행 | 생략 | 기본 검사와 패키지 검사 모두 실행 |
 | `macos-15-intel` · `x86_64-apple-darwin` | 생략 | 생략 | 기본 검사와 패키지 검사 모두 실행 |
 
-- `quality` 기본 검사는 포맷, 모듈 경계, 저장소 스크립트 테스트, 모든 기능을 활성화한 워크스페이스 Clippy·테스트·문서 빌드를 실행한다. Clippy와 rustdoc 경고는 오류로 처리한다.
+- `quality` 기본 검사는 포맷, 모든 기능을 활성화한 워크스페이스 Clippy·테스트·문서 빌드를 실행한다. Clippy와 rustdoc 경고는 오류로 처리한다.
 - 패키지 검사 대상에서 `quality`는 Release 바이너리로 `.tar.gz`와 SHA-256 체크섬을 만든다. Linux에서는 `cargo deb --no-build`로 같은 바이너리를 담은 `.deb`를 만들고 체크섬을 생성한다. `package-smoke`는 별도 러너에서 패키지를 내려받아 체크섬을 확인한 뒤 바이너리를 실행해 로컬 HTTP 요청 한 건을 전달한다. Linux에서는 Xvfb로 실행하며 `.deb` 설치, 메뉴 항목, 아이콘과 설치된 바이너리도 확인한다.
+- PR에서 `pr-platform`은 판정 스크립트의 단위 테스트를 실행하고 macOS 검증 여부를 정한다. 모듈 의존 방향은 `dependencies`의 `cargo deny check`가 `deny.toml` `[bans]`로 검사한다.
 - 모든 이벤트에서 `cli-only`는 `ubuntu-24.04`에서 기본 기능을 끈 명령줄 전용 빌드, Clippy, UI 크레이트를 제외한 워크스페이스 테스트를 실행하고 일반 의존성 트리에 GUI·오디오 라이브러리가 없는지 검사한다. `dependencies`는 `ubuntu-latest`에서 `cargo deny check`를 실행한다.
 
 ### 플랫폼 관련 변경 판정
 
-`scripts/pr-platform.py`는 PR 병합 커밋을 첫 부모와 비교한다. 아래 경로나 Rust 파일을 바꾸면 macOS 검증을 요청한다.
+[`scripts/pr-platform.rs`](../scripts/pr-platform.rs)는 PR 병합 커밋을 첫 부모와 비교한다. 아래 경로나 Rust 파일을 바꾸면 macOS 검증을 요청한다.
 
 - 변경 전후 어느 쪽에라도 플랫폼 조건이 있는 Rust 파일. `cfg`, `cfg_attr`, `cfg!`의 조건에서 `unix`, `windows`, `target_*`를 찾는다. 파일의 다른 줄을 고치거나 파일을 삭제해도 검증한다.
 - `tests/macos_integration.rs`, `.github/workflows/` 안의 파일
 - `Cargo.toml`, `Cargo.lock`, `build.rs`, `rust-toolchain.toml`, `.cargo/config`, `.cargo/config.toml`
-- `packaging/` 안의 파일, `scripts/package.py`, `scripts/smoke-package.py`, `scripts/release-notes.py`
+- `packaging/` 안의 파일, `scripts/package.sh`, `scripts/smoke-package.rs`
 
-CI는 Ubuntu에서 판정 스크립트를 실행하고 결과로 검증 대상을 정한다. macOS 작업은 필요할 때만 생성되므로 필수 체크를 설정할 때는 모든 PR에서 실행하는 Linux 작업을 사용한다.
+CI는 Ubuntu에서 판정 스크립트를 `rustc`로 빌드해 단위 테스트와 판정을 실행하고 결과로 검증 대상을 정한다. macOS 작업은 필요할 때만 생성되므로 필수 체크를 설정할 때는 모든 PR에서 실행하는 Linux 작업을 사용한다.
 
 ### macOS 대상 교차 Clippy
 

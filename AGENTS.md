@@ -31,35 +31,21 @@ cargo run --release
 ## 개발 테스트
 
 - 문서만 변경하면 `git diff --check`를 실행한다.
-- Rust 코드를 바꾸면 다음 검사를 실행한다.
+- Rust 코드를 바꾸면 `cargo fmt --all --check`를 실행한다. 작성 중에는 변경 크레이트와 그 역의존 크레이트에 `cargo clippy -p <크레이트> --all-targets --all-features -- -D warnings`와 `cargo test -p <크레이트> --all-features`를 실행한다.
+- 의존성이나 `deny.toml`을 바꾸면 `cargo deny check`도 실행한다. `cargo-deny`가 없다면 `cargo install --locked cargo-deny`로 설치한다.
+- PR을 열기 전에 다음 전체 검증을 한 번에 실행한다. PR CI는 Linux Release 빌드와 패키지·실행 검사를 수행하며, 플랫폼 관련 변경이 있을 때만 `macos-15`에서 검증한다. `main` 푸시, 일정 실행, 수동 실행은 Intel macOS와 macOS Release 빌드·패키지 검사를 포함해 세 대상에서 전체 검증을 실행한다([CI 실행 범위](docs/development.md#ci)).
 
 ```bash
-cargo fmt --all --check
-cargo clippy --workspace --all-targets --all-features -- -D warnings
-cargo test --workspace --all-features
-```
-
-- 의존성을 바꾸면 `cargo deny check`도 실행한다. `cargo-deny`가 없다면 `cargo install --locked cargo-deny`로 설치한다.
-- PR을 열기 전에 로컬에서 아래 검증을 실행한다. PR CI는 Linux Release 빌드와 패키지·실행 검사를 수행하며, 플랫폼 관련 변경이 있을 때만 `macos-15`에서 검증한다. `main` 푸시, 일정 실행, 수동 실행은 Intel macOS와 macOS Release 빌드·패키지 검사를 포함해 세 대상에서 전체 검증을 실행한다([CI 실행 범위](docs/development.md#ci)). 릴리스 프로필이나 패키징을 바꾸면 로컬 검증에 `--release`를 붙인다.
-
-```bash
-cargo fmt --all --check
-cargo clippy --workspace --all-targets --all-features -- -D warnings
-cargo test --workspace --all-features
-RUSTDOCFLAGS="-D warnings" cargo doc --workspace --all-features --no-deps
+git diff --check "$(git merge-base origin/main HEAD)" &&
+cargo fmt --all --check &&
+cargo clippy --workspace --all-targets --all-features -- -D warnings &&
+cargo test --workspace --all-features &&
+cargo test --workspace --exclude http-inspector-ui --no-default-features &&
+RUSTDOCFLAGS="-D warnings" cargo doc --workspace --all-features --no-deps &&
 cargo deny check
 ```
 
-- 검증은 `scripts/verify-pr.py`로 한 번에 실행한다. 기본 모드는 위 검증과 함께 공백 검사, 경계 검사, 스크립트 테스트, CLI 전용 테스트를 실행한다. 개발 중에는 `--quick`으로 공백 검사, 경계 검사, 스크립트 테스트, `fmt`, `clippy`, `test`를 실행한다. `--quick`의 `clippy`·`test`는 변경 크레이트와 그 역의존 크레이트를 검사한다. 앱 서비스(`http-inspector-app`) 공개 API가 바뀌지 않았으면 UI 크레이트의 clippy·test를 `SKIP: <step> (<reason>)`로 생략하고 `check-ui`로 컴파일을 확인한다. `--full-quick`은 워크스페이스 전체에 quick 검사를 실행한다. 단계별 명령은 [코드 품질 기준의 일괄 실행](docs/code-quality.md#일괄-실행)을 참고한다.
-
-```bash
-python3 scripts/verify-pr.py --quick --keep-going   # 개발 중
-python3 scripts/verify-pr.py                        # PR 전
-python3 scripts/verify-pr.py --release              # 릴리스 프로필 또는 패키징 변경 시
-```
-
-- 스크립트는 단계별 로그를 임시 디렉터리에 저장하고 성공한 단계마다 `PASS: <step> (<elapsed>s)` 한 줄만 출력한다. 실패하면 핵심 오류 줄, 로그 마지막 40줄, 전체 로그 경로를 출력하고 즉시 0이 아닌 코드로 끝난다. 출력만으로 원인을 알 수 없을 때만 로그 파일에서 오류 라인을 `grep`으로 발췌해 읽고, 성공한 단계의 로그는 열지 않는다.
-- 개발 중에는 `--keep-going`을 붙여 실패한 단계를 모두 한 번에 보고받는다. `cargo fmt --all`을 먼저 적용한 뒤 실행하고, 보고된 `clippy`·`doc`·`test` 오류를 한 번에 고친 다음 다시 실행한다. 오류 하나를 고칠 때마다 재실행하지 않는다.
+- 릴리스 프로필이나 패키징을 바꾸면 위 검증 뒤에 `cargo build --release`도 실행한다. 그 밖의 변경에서는 PR CI의 Linux Release 빌드와 패키지·실행 검사로 충분하다.
 
 ## 이슈 해결 지침
 
@@ -80,8 +66,8 @@ agent의 토큰은 대부분 매 턴 컨텍스트 전체를 다시 읽는 데 �
    - 변경 크레이트 이름 목록과 앱 서비스(`http-inspector-app`) 공개 API 변경 여부(`yes`/`no`). 변경 크레이트에 `http-inspector-ui`가 없고 앱 API 변경이 `no`인 백엔드 전용 변경이면 UI 변경은 `no`이며, UI 설계 문서 열람, 캡처 agent, UI 테스트·렌더 테스트 작성과 실행을 모두 생략한다.
    - UI 변경 여부(`yes`/`no`)와 화면 모양 변경 여부(`yes`/`no`). 화면 모양 변경은 새 위젯, 배치, 스타일 토큰, 화면 문구가 바뀌는 경우다. UI 변경이 `yes`면 해당 `S`·`D` 규칙 번호를, 화면 모양 변경이 `yes`면 캡처할 상태 목록을 넣는다.
 2. **작성**: 작성 agent 하나를 생성해 탐색 브리프 경로를 전달하고, 브랜치·워크트리 생성부터 구현, 검증, PR 생성까지 맡긴다.
-   - 백엔드 전용 변경이면 UI 테스트를 직접 실행하지 않는다. `--quick`이 UI 단계를 `SKIP`으로 처리하며 이는 정상이다. 앱 API가 바뀌면 UI 테스트와 UI 영향 확인이 필요하다.
-   - 작성 중에는 `verify-pr.py --quick`만 반복하고, 전체 검증은 PR 직전에 한 번만 실행한다. 검증 뒤 `git status --short`에 생성물(`__pycache__`, 로그 등)이 보이면 커밋하지 않고 `.gitignore`에 추가한다.
+   - 작성 중 백엔드 전용 변경은 `cargo check -p http-inspector-ui --all-targets --all-features`로 UI 컴파일을 확인한다. 앱 API가 바뀌면 UI 테스트를 실행하고 UI 영향도 확인한다.
+   - 작성 중에는 변경 범위의 검사를 반복하고, 전체 검증은 PR 직전에 한 번 실행한다. 검증 뒤 `git status --short`로 생성물과 로그가 커밋에 들어가지 않는지 확인한다.
    - 편집할 파일만 연다. 브리프에 발췌된 참고 파일은 다시 열지 않고, 브리프에 없는 심볼만 `rg -n`이나 줄 범위로 읽는다.
    - 화면에 보일 내용은 테스트로 확인한다. 무엇을 보여 줄지는 뷰모델 단위 테스트로, 위젯에 그려지는 글자·값은 `egui_kittest` 렌더 테스트로 확인한다.
    - 화면 모양이 바뀌면 캡처를 직접 하지 않는다. 전체 검증과 커밋까지 마친 뒤 워크트리·바이너리 경로와 캡처할 상태 목록을 반환하고 멈춘다. 화면 모양이 바뀌지 않으면 캡처 없이 PR을 만든다.
@@ -103,8 +89,8 @@ agent의 토큰은 대부분 매 턴 컨텍스트 전체를 다시 읽는 데 �
 - **턴 묶기**: 서로 의존하지 않는 조회·편집·명령은 한 턴에 함께 호출한다. 한 파일의 여러 수정은 한 번의 편집으로 끝내고, 편집한 파일을 확인용으로 다시 읽지 않는다.
 - **로그 부분 읽기**: 빌드·테스트·백그라운드 작업 로그는 파일 전체를 읽지 않는다. 성공 시 종료 코드와 요약만 확인하고, 실패 시 `tail -n 40` 또는 오류 라인만 발췌해 읽는다.
 - **기능은 테스트로, 화면은 시트로**: 무엇을 보여 줄지(분기, 상태 구분, 값 형식)는 뷰모델 단위 테스트로, 위젯에 실제로 그려지는 글자·값은 `egui_kittest` 렌더 테스트(`docs/code-quality.md`의 "UI 렌더 테스트")로 확인한다. 스크린샷으로 기능을 다시 확인하지 않는다.
-- **이미지 최소 열람**: 스크린샷은 색·배치·잘림처럼 육안 판정이 필요할 때만 찍는다. 개별 스크린샷을 하나씩 열지 않고 `scripts/ui-driver.py sheet`로 전/후 비교나 그리드 합성 시트를 만들어 최대 두 장만 연다.
-- **실행 중인 앱 확인**: 실제 앱에서 동작을 확인할 때는 사용자 화면과 마우스를 쓰지 않고 `.agents/skills/ui-driver/SKILL.md`의 `scripts/ui-driver.py`(Xvfb + AT-SPI)를 쓴다. 데이터는 명령줄 `--json`(`.agents/skills/http-inspector-cli/SKILL.md`)으로 먼저 확인하고, 화면 상태는 `tree` 출력으로 확인하며, 스크린샷은 육안 확인이 필요할 때만 찍는다.
+- **이미지 최소 열람**. 색, 배치, 잘림을 육안으로 확인할 때 [UI 캡처](.agents/skills/ui-capture/SKILL.md) 절차로 가상 디스플레이에서 캡처한다. 전후 비교나 상태별 합성 시트를 최대 두 장 연다.
+- **캡처 데이터 확인**. 프록시가 실제로 받은 데이터는 [CLI의 `--json` 출력](.agents/skills/http-inspector-cli/SKILL.md)으로 확인한다.
 - 함수·타입·모듈은 명확한 책임 하나를 가진다.
 - 외부 입력은 경계에서 검증하고 내부에는 도메인 타입을 전달한다.
 

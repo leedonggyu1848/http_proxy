@@ -40,7 +40,7 @@ HTTP Inspector에 처음 기여하는 개발자를 위한 가이드다. 로컬 H
 | [`http-inspector-analysis`](../../crates/http-inspector-analysis/) | 레코드 목록과 필터, 검색, URL 맵과 엔드포인트 집계 |
 | [`http-inspector-interop`](../../crates/http-inspector-interop/) | HAR, cURL 명령, URL 맵의 내보내기 형식 |
 
-UI 크레이트는 `http-inspector-app`에만 의존하고 `std::fs`·스레드 생성·소켓·`tokio`를 쓰지 못한다([UI 크레이트 경계](../code-quality.md#ui-크레이트-경계)). 크레이트별로 허용되는 워크스페이스 의존성은 [경계 검사 스크립트](../../scripts/check-boundaries.py)의 `ALLOWED_WORKSPACE_DEPS`에 있다. 캡처 쓰기 핸들의 소유자는 [레코드의 상태](capture-and-storage.md#레코드의-상태)에서 확인한다.
+UI 크레이트는 `http-inspector-app`에만 의존하고 `std::fs`·스레드 생성·소켓·`tokio`를 쓰지 못한다([UI 크레이트 경계](../code-quality.md#ui-크레이트-경계)). 크레이트별로 허용되는 직접 의존 방향은 [`deny.toml`](../../deny.toml)의 `[bans]` `wrappers` 목록에 있다. 캡처 쓰기 핸들의 소유자는 [레코드의 상태](capture-and-storage.md#레코드의-상태)에서 확인한다.
 
 ## 증상별로 처음 볼 곳
 
@@ -51,4 +51,4 @@ UI 크레이트는 `http-inspector-app`에만 의존하고 `std::fs`·스레드 
 | 화면에 보이는 본문의 뒷부분을 검색할 수 없다 | [검색 문서 생성과 본문 범위](../../crates/http-inspector-analysis/src/search/document.rs) |
 | 요청 행은 있지만 엔드포인트 구조가 아직 비어 있다 | [`AnalysisPipeline::update`](../../crates/http-inspector-analysis/src/pipeline.rs)와 [본문 분석 작업](../../crates/http-inspector-analysis/src/endpoint_analysis.rs) |
 | **Clear** 뒤에도 전체 로그에서 요청을 찾을 수 있다 | [`InspectorApp::clear_session`](../../crates/http-inspector-ui/src/app/mod.rs)과 [세션 저널](../../crates/http-inspector-store/src/journal.rs) |
-| UI 문구를 추가하거나 번역 경계 검사에 걸린다 | [UI 번역 카탈로그](ui-and-analysis.md#ui-번역-카탈로그-crateshttp-inspector-uisrci18n)와 [`crates/http-inspector-ui/src/i18n/`](../../crates/http-inspector-ui/src/i18n/mod.rs) |
+| UI 문구를 추가한다 | [UI 번역 카탈로그](ui-and-analysis.md#ui-번역-카탈로그-crateshttp-inspector-uisrci18n)와 [`crates/http-inspector-ui/src/i18n/`](../../crates/http-inspector-ui/src/i18n/mod.rs) |
