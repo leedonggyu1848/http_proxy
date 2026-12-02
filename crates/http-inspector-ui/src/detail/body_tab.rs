@@ -465,15 +465,17 @@ fn meta(ui: &mut egui::Ui, body: Option<&Body<'_>>, format: Option<BodyFormat>, 
 mod tests {
     use std::error::Error;
 
-    use http_inspector_app::exchange::{BodyPreviewWriter, BodySnapshot, ImageFormat};
+    use http_inspector_app::exchange::{
+        BodyLifecycle, BodySnapshot, ImageFormat, body_preview_fixture,
+    };
 
     use super::{Capture, Shown, empty_state};
     use crate::i18n::Language;
 
-    fn snapshot(write: impl FnOnce(&BodyPreviewWriter)) -> Result<BodySnapshot, Box<dyn Error>> {
-        let writer = BodyPreviewWriter::new(16);
-        write(&writer);
-        Ok(writer.preview().snapshot().ok_or("missing snapshot")?)
+    fn snapshot(bytes: &[u8], end: BodyLifecycle) -> Result<BodySnapshot, Box<dyn Error>> {
+        Ok(body_preview_fixture(bytes, Some(16), end)
+            .snapshot()
+            .ok_or("missing snapshot")?)
     }
 
     fn shown(snapshot: &BodySnapshot, binary: bool) -> Shown {
@@ -482,10 +484,7 @@ mod tests {
 
     #[test]
     fn routes_binary_bodies_to_hex_and_images_to_the_image_panel() -> Result<(), Box<dyn Error>> {
-        let mp3 = snapshot(|body| {
-            body.observe(b"ID3\x04\x00\x00");
-            body.complete();
-        })?;
+        let mp3 = snapshot(b"ID3\x04\x00\x00", BodyLifecycle::Complete)?;
         assert_eq!(shown(&mp3, true), Shown::Hex);
         assert_eq!(shown(&mp3, false), Shown::Text);
         assert_eq!(
@@ -499,19 +498,13 @@ mod tests {
 
     #[test]
     fn tells_empty_receiving_partial_and_unread_bodies_apart() -> Result<(), Box<dyn Error>> {
-        let empty = snapshot(BodyPreviewWriter::complete)?;
-        let receiving = snapshot(|_| {})?;
-        let ended = snapshot(BodyPreviewWriter::interrupt)?;
-        let partial = snapshot(|body| {
-            body.observe(&[0xab; 20]);
-            body.complete();
-        })?;
-        let unread = {
-            let writer = BodyPreviewWriter::new(16);
-            let preview = writer.preview();
-            preview.with_locked_prefix_for_test(|| writer.observe(b"\x00\x01"));
-            preview.snapshot().ok_or("missing snapshot")?
-        };
+        let empty = snapshot(&[], BodyLifecycle::Complete)?;
+        let receiving = snapshot(&[], BodyLifecycle::Streaming)?;
+        let ended = snapshot(&[], BodyLifecycle::Interrupted)?;
+        let partial = snapshot(&[0xab; 20], BodyLifecycle::Complete)?;
+        let unread = body_preview_fixture(b"\x00\x01", None, BodyLifecycle::Streaming)
+            .snapshot()
+            .ok_or("missing snapshot")?;
         // A sniff would answer binary, so `Empty` shows it was not asked.
         let never = |_: &BodySnapshot| true;
 

@@ -17,8 +17,8 @@ use crate::capture::{
     BODY_PREVIEW_BYTES, ERROR_BYTES, bounded_text, captured_response_head, response_body_preview,
 };
 use crate::exchange::{
-    BodyLifecycle, BodyPreviewWriter, CaptureSource, ConnectionId, Exchange, ExchangeWriter,
-    FailureStage, Outcome, RecordId, SessionId, UpstreamConnection,
+    BodyLifecycle, BodyPreview, BodyPreviewWriter, CaptureSource, ConnectionId, Exchange,
+    ExchangeWriter, FailureStage, Outcome, RecordId, SessionId, UpstreamConnection,
 };
 
 mod connect;
@@ -33,6 +33,20 @@ pub use response::ResponseFixture;
 
 use head::{RequestHead, end_body};
 use route::HttpRoute;
+
+/// Records `bytes` and returns the read handle for a test fixture.
+/// An absent preview limit simulates a busy preview that omits retained bytes.
+#[must_use]
+pub fn body_preview_fixture(bytes: &[u8], limit: Option<usize>, end: BodyLifecycle) -> BodyPreview {
+    let writer = BodyPreviewWriter::new(limit.unwrap_or_default());
+    let preview = writer.preview();
+    match limit {
+        Some(_) => writer.observe(bytes),
+        None => preview.with_locked_prefix_for_test(|| writer.observe(bytes)),
+    }
+    end_body(&writer, end);
+    preview
+}
 
 /// Builds an HTTP exchange, from a plain proxy request or one decrypted
 /// inside an inspected `CONNECT` session, in any state the proxy records.
