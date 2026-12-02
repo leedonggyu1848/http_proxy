@@ -86,6 +86,7 @@ async fn shares_one_http2_upstream_across_http1_client_connections() -> Result<(
             Outcome::InspectionEstablished
         ));
         let record = next_record(&mut proxy).await?;
+        assert_eq!(record.request().version(), Version::HTTP_11);
         let Outcome::Response(response) = settled(&record).await? else {
             return Err("upstream request failed".into());
         };

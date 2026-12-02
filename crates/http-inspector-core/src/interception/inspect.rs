@@ -6,16 +6,17 @@ use super::upstream::{UpstreamFailure, connect_deadline, connect_within, resolve
 use super::{ProxyBody, empty_response, failed_response, tunnel};
 use http::header::{HOST, UPGRADE};
 use http::uri::Authority;
-use http::{Method, Request, Response, StatusCode, Uri};
+use http::{Method, Request, Response, StatusCode, Uri, Version};
 use http_body_util::BodyExt;
 use http_inspector_exchange::{CaptureSource, FailureStage, Outcome};
 use http_inspector_trust::{
     Destination, HttpProtocol, PreparedInspection, TlsInspector, UpstreamTlsError,
-    upstream_protocol,
+    downstream_protocol, upstream_protocol,
 };
 use hyper::body::Incoming;
+use hyper::server::conn::http2 as server_http2;
 use hyper::service::service_fn;
-use hyper_util::rt::TokioIo;
+use hyper_util::rt::{TokioExecutor, TokioIo, TokioTimer};
 use std::convert::Infallible;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -151,6 +152,7 @@ async fn run_inspected_connection(
         }
     };
 
+    let protocol = downstream_protocol(&tls);
     capture.settle(Outcome::InspectionEstablished);
     let attribution = capture.writer.exchange().connection().cloned();
     let service = service_fn(move |mut request: Request<Incoming>| {
@@ -164,10 +166,20 @@ async fn run_inspected_connection(
             Arc::clone(&destination),
         )
     });
-    let connection = server_builder()
-        .serve_connection(TokioIo::new(tls), service)
-        .with_upgrades();
-    if let Err(error) = connection.await {
+    let result = match protocol {
+        HttpProtocol::Http1 => {
+            server_builder()
+                .serve_connection(TokioIo::new(tls), service)
+                .with_upgrades()
+                .await
+        }
+        HttpProtocol::Http2 => {
+            let mut builder = server_http2::Builder::new(TokioExecutor::new());
+            builder.timer(TokioTimer::new());
+            builder.serve_connection(TokioIo::new(tls), service).await
+        }
+    };
+    if let Err(error) = result {
         tracing::debug!(%error, "inspected HTTPS connection ended");
     }
 }
@@ -213,11 +225,13 @@ enum InnerRequestError {
     NestedConnect,
     #[error("HTTPS requests inside CONNECT must use origin-form targets")]
     NonOriginTarget,
+    #[error("HTTP/2 requests inside CONNECT must use the https scheme")]
+    SchemeMismatch,
     #[error("protocol upgrades inside inspected HTTPS are not supported")]
     ProtocolUpgrade,
-    #[error("the inspected request has no valid Host header")]
+    #[error("the inspected request has no valid Host or :authority")]
     InvalidHost,
-    #[error("the inspected Host header does not match the CONNECT authority")]
+    #[error("the inspected Host or :authority does not match the CONNECT authority")]
     HostMismatch,
 }
 
@@ -228,20 +242,50 @@ fn validate_inner_request<B>(
     if request.method() == Method::CONNECT {
         return Err(InnerRequestError::NestedConnect);
     }
-    if request.uri().scheme().is_some() || request.uri().authority().is_some() {
+    if request.version() != Version::HTTP_2
+        && (request.uri().scheme().is_some() || request.uri().authority().is_some())
+    {
         return Err(InnerRequestError::NonOriginTarget);
     }
     if request.headers().contains_key(UPGRADE) {
         return Err(InnerRequestError::ProtocolUpgrade);
     }
-    let authority = request
+    let host = request
         .headers()
         .get(HOST)
-        .and_then(|value| value.to_str().ok())
-        .and_then(|value| value.parse::<Authority>().ok())
-        .ok_or(InnerRequestError::InvalidHost)?;
-    if !destination.matches_authority(&authority) {
-        return Err(InnerRequestError::HostMismatch);
+        .map(|value| {
+            value
+                .to_str()
+                .map_err(|_| InnerRequestError::InvalidHost)?
+                .parse::<Authority>()
+                .map_err(|_| InnerRequestError::InvalidHost)
+        })
+        .transpose()?;
+    if request.version() == Version::HTTP_2 {
+        if request
+            .uri()
+            .scheme()
+            .is_some_and(|scheme| *scheme != http::uri::Scheme::HTTPS)
+        {
+            return Err(InnerRequestError::SchemeMismatch);
+        }
+        let authority = request
+            .uri()
+            .authority()
+            .or(host.as_ref())
+            .ok_or(InnerRequestError::InvalidHost)?;
+        if !destination.matches_authority(authority)
+            || host
+                .as_ref()
+                .is_some_and(|host| !destination.matches_authority(host))
+        {
+            return Err(InnerRequestError::HostMismatch);
+        }
+    } else {
+        let authority = host.ok_or(InnerRequestError::InvalidHost)?;
+        if !destination.matches_authority(&authority) {
+            return Err(InnerRequestError::HostMismatch);
+        }
     }
     Ok(())
 }
