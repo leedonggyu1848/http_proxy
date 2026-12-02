@@ -1,6 +1,6 @@
 //! Shared outcome presentation for the request list, details, and search.
 
-use http_inspector_app::exchange::{Outcome, TunnelState};
+use http_inspector_app::exchange::{Exchange, Outcome, TunnelState};
 
 use crate::i18n::{Language, requests};
 use crate::tone::Tone;
@@ -79,13 +79,13 @@ pub fn outcome_summary(outcome: &Outcome, lang: Language) -> String {
 /// exceptional outcome.
 ///
 /// A response shows the reason phrase as the server sent it and the HTTP
-/// version it answered with; other outcomes show the same text as the
-/// request list.
+/// version it answered with. When versions differ, it also shows the client
+/// version; other outcomes show the same text as the request list.
 #[must_use]
-pub fn detail_status(outcome: &Outcome, lang: Language) -> (String, Option<Tone>) {
+pub fn detail_status(record: &Exchange, lang: Language) -> (String, Option<Tone>) {
     (
-        requests::outcome_detail_text(lang, outcome),
-        outcome_tone(outcome),
+        requests::record_detail_text(lang, record),
+        outcome_tone(record.outcome()),
     )
 }
 

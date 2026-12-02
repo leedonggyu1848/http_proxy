@@ -1,9 +1,10 @@
 //! Request list, filter bar, outcome labels, and waterfall timing UI text catalog.
 
+use std::fmt::Write as _;
 use std::net::SocketAddr;
 
 use http_inspector_app::analysis::outcome;
-use http_inspector_app::exchange::{Outcome, TunnelPreview, TunnelState};
+use http_inspector_app::exchange::{Exchange, Outcome, TunnelPreview, TunnelState};
 
 use super::{Language, domain};
 
@@ -225,18 +226,23 @@ pub const fn outcome_status_class(lang: Language, code: u16) -> &'static str {
 
 /// Detailed status text shown in the request inspector header.
 #[must_use]
-pub fn outcome_detail_text(lang: Language, outcome: &Outcome) -> String {
-    match lang {
+pub fn record_detail_text(lang: Language, record: &Exchange) -> String {
+    let outcome = record.outcome();
+    let mut text = match lang {
         Language::English => outcome::detail_text(outcome),
         Language::Korean => match outcome {
-            Outcome::Response(response) => outcome::response_line(
-                response.status().as_u16(),
-                response.reason(),
-                &format!("{:?}", response.version()),
-            ),
+            Outcome::Response(_) => outcome::detail_text(outcome),
             _ => outcome_short_text(lang, outcome),
         },
+    };
+    if let Some(version) = outcome::client_version_differs(record) {
+        let label = match lang {
+            Language::English => "Client",
+            Language::Korean => "클라이언트",
+        };
+        let _ = write!(text, " · {label} {version}");
     }
+    text
 }
 
 /// Label for the elapsed time in the detail panel and timing views.

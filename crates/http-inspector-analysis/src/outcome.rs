@@ -1,7 +1,7 @@
 //! Words for an exchange's outcome, shared by the request list, the
 //! inspector, and the command line, so every view names a result the same way.
 
-use http_inspector_exchange::{Outcome, TunnelPreview, TunnelState};
+use http_inspector_exchange::{Exchange, Outcome, TunnelPreview, TunnelState};
 
 /// Short status text for one outcome, such as `404 Not Found`, `Pending`,
 /// or `Connect: connection refused`.
@@ -75,6 +75,16 @@ pub fn detail_text(outcome: &Outcome) -> String {
     }
 }
 
+/// Client HTTP version when it differs from the upstream response version.
+#[must_use]
+pub fn client_version_differs(record: &Exchange) -> Option<String> {
+    let Outcome::Response(response) = record.outcome() else {
+        return None;
+    };
+    (record.request().version() != response.version())
+        .then(|| format!("{:?}", record.request().version()))
+}
+
 /// Name of the phase that ends when the outcome is known.
 #[must_use]
 pub const fn timing_label(outcome: &Outcome) -> &'static str {
@@ -89,6 +99,8 @@ pub const fn timing_label(outcome: &Outcome) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use http::{Method, StatusCode, Version};
+    use http_inspector_exchange::{ExchangeBuilder, ResponseFixture};
 
     #[test]
     fn names_every_status_class() {
@@ -110,5 +122,27 @@ mod tests {
             "502 Bad Gateway · HTTP/1.1"
         );
         assert_eq!(response_line(200, "", "HTTP/2.0"), "200 · HTTP/2.0");
+    }
+
+    #[test]
+    fn distinguishes_client_version_only_when_response_differs()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let inspected = || ExchangeBuilder::inspected_https(Method::GET, "https://example.test/");
+        let same = inspected()?
+            .request_version(Version::HTTP_2)
+            .respond(ResponseFixture::new(StatusCode::OK).version(Version::HTTP_2))?;
+        assert_eq!(client_version_differs(&same), None);
+
+        let different = inspected()?
+            .request_version(Version::HTTP_2)
+            .respond(ResponseFixture::new(StatusCode::OK))?;
+        assert_eq!(
+            client_version_differs(&different).as_deref(),
+            Some("HTTP/2.0")
+        );
+
+        let failed = inspected()?.request_version(Version::HTTP_2).cancel()?;
+        assert_eq!(client_version_differs(&failed), None);
+        Ok(())
     }
 }

@@ -58,25 +58,27 @@ fn summary_keeps_non_response_text() {
 }
 
 #[test]
-fn failure_stage_is_shared_by_list_details_and_search() {
-    let outcome = Outcome::Failed {
-        stage: FailureStage::UpstreamTls,
-        message: "certificate rejected".to_owned(),
-    };
+fn failure_stage_is_shared_by_list_details_and_search() -> Result<(), Box<dyn std::error::Error>> {
+    use http::Method;
+    use http_inspector_app::exchange::ExchangeBuilder;
+
+    let record = ExchangeBuilder::inspected_https(Method::GET, "https://example.test/")?
+        .fail(FailureStage::UpstreamTls, "certificate rejected")?;
+    let outcome = record.outcome();
     assert_eq!(
-        outcome_text(&outcome, Language::English),
+        outcome_text(outcome, Language::English),
         (
             "Upstream TLS handshake: certificate rejected".to_owned(),
             Some(Tone::Danger)
         )
     );
     assert_eq!(
-        outcome_text(&outcome, Language::English),
-        detail_status(&outcome, Language::English)
+        outcome_text(outcome, Language::English),
+        detail_status(&record, Language::English)
     );
     assert_eq!(
-        outcome_text(&outcome, Language::Korean),
-        detail_status(&outcome, Language::Korean)
+        outcome_text(outcome, Language::Korean),
+        detail_status(&record, Language::Korean)
     );
     let matches = |query: &str| {
         http_inspector_app::analysis::search::Matcher::new(
@@ -84,12 +86,13 @@ fn failure_stage_is_shared_by_list_details_and_search() {
             http_inspector_app::analysis::search::MatchOptions::default(),
         )
         .is_ok_and(|matcher| {
-            http_inspector_app::analysis::search::outcome_matches(&outcome, &matcher)
+            http_inspector_app::analysis::search::outcome_matches(outcome, &matcher)
         })
     };
     assert!(matches("upstream tls handshake"));
     assert!(matches("certificate rejected"));
     assert!(!matches("response timeout"));
+    Ok(())
 }
 
 #[test]
@@ -104,7 +107,7 @@ fn inspector_shows_the_reason_and_version_the_server_sent() -> Result<(), Box<dy
     let gateway =
         answered(ResponseFixture::new(StatusCode::BAD_GATEWAY).reason("Upstream Took Too Long"))?;
     assert_eq!(
-        detail_status(gateway.outcome(), Language::English),
+        detail_status(&gateway, Language::English),
         (
             "502 Upstream Took Too Long · HTTP/1.1".to_owned(),
             Some(Tone::Danger)
@@ -113,23 +116,58 @@ fn inspector_shows_the_reason_and_version_the_server_sent() -> Result<(), Box<dy
     );
     let custom = answered(ResponseFixture::new(StatusCode::from_u16(599)?).reason("Net Timeout"))?;
     assert_eq!(
-        detail_status(custom.outcome(), Language::English).0,
+        detail_status(&custom, Language::English).0,
         "599 Net Timeout · HTTP/1.1",
         "a nonstandard code keeps its phrase instead of `Unknown status`"
     );
-    let old = answered(ResponseFixture::new(StatusCode::OK).version(Version::HTTP_10))?;
+    let old = ExchangeBuilder::http(Method::GET, "http://localhost:8080/api")?
+        .request_version(Version::HTTP_10)
+        .respond(ResponseFixture::new(StatusCode::OK).version(Version::HTTP_10))?;
     assert_eq!(
-        detail_status(old.outcome(), Language::English),
+        detail_status(&old, Language::English),
         ("200 OK · HTTP/1.0".to_owned(), None)
     );
     // Other outcomes keep the request list's text.
+    let cancelled = ExchangeBuilder::http(Method::GET, "http://localhost:8080/api")?.cancel()?;
     assert_eq!(
-        detail_status(&Outcome::Cancelled, Language::English),
+        detail_status(&cancelled, Language::English),
         outcome_text(&Outcome::Cancelled, Language::English)
     );
     assert_eq!(
-        detail_status(&Outcome::Cancelled, Language::Korean),
+        detail_status(&cancelled, Language::Korean),
         outcome_text(&Outcome::Cancelled, Language::Korean)
+    );
+    Ok(())
+}
+
+#[test]
+fn inspector_shows_client_version_only_when_it_differs() -> Result<(), Box<dyn std::error::Error>> {
+    use http::{Method, StatusCode, Version};
+    use http_inspector_app::exchange::{ExchangeBuilder, ResponseFixture};
+
+    let inspected = || ExchangeBuilder::inspected_https(Method::GET, "https://example.test/");
+    let same = inspected()?
+        .request_version(Version::HTTP_2)
+        .respond(ResponseFixture::new(StatusCode::OK).version(Version::HTTP_2))?;
+    assert_eq!(
+        detail_status(&same, Language::English).0,
+        "200 OK · HTTP/2.0"
+    );
+    assert_eq!(
+        detail_status(&same, Language::Korean).0,
+        "200 OK · HTTP/2.0"
+    );
+
+    let different = inspected()?
+        .request_version(Version::HTTP_2)
+        .respond(ResponseFixture::new(StatusCode::OK))?;
+    assert_eq!(
+        detail_status(&different, Language::English).0,
+        "200 OK · HTTP/1.1 · Client HTTP/2.0"
+    );
+    assert_eq!(
+        detail_status(&different, Language::Korean).0,
+        "200 OK · HTTP/1.1 · 클라이언트 HTTP/2.0"
     );
     Ok(())
 }
