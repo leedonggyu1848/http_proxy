@@ -231,6 +231,10 @@ pub(super) fn start_proxy_with_store(
 }
 
 /// Sends one HTTP/1.1 GET through `proxy_addr` to `origin_addr` and drains the response.
+#[allow(
+    clippy::disallowed_types,
+    reason = "synchronous loopback test client outside any async runtime"
+)]
 pub(super) fn fetch_via_proxy(
     proxy_addr: std::net::SocketAddr,
     origin_addr: std::net::SocketAddr,
@@ -256,6 +260,10 @@ pub(super) fn fetch_via_proxy(
 }
 
 /// Serves one HTTP/1.1 200 response with the given content type, optional encoding, and body.
+#[allow(
+    clippy::disallowed_types,
+    reason = "synchronous loopback test origin outside any async runtime"
+)]
 pub(super) fn serve_response(
     conn: &mut std::net::TcpStream,
     content_type: &str,
