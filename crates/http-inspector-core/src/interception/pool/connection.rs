@@ -6,20 +6,60 @@ use std::sync::Arc;
 use std::task::{Context, Poll};
 
 use bytes::Bytes;
+use http::Request;
 use http_body::{Body, Frame, SizeHint};
 use http_inspector_exchange::{BodyLifecycle, BodyPreview, ConnectionId, UpstreamConnection};
-use hyper::client::conn::http1 as client_http1;
+use http_inspector_trust::HttpProtocol;
+use hyper::body::Incoming;
+use hyper::client::conn::{http1 as client_http1, http2 as client_http2};
 use tokio::task::AbortHandle;
 
 use super::super::ProxyBody;
 use super::key::PoolKey;
 use super::store::UpstreamPool;
 
-/// One checked-out or freshly established upstream HTTP/1 connection.
+use super::store::{SharedH2, SharedLease};
+
+pub(in crate::interception) enum UpstreamSender {
+    Http1(client_http1::SendRequest<ProxyBody>),
+    Http2(client_http2::SendRequest<ProxyBody>),
+}
+
+impl UpstreamSender {
+    pub(super) const fn protocol(&self) -> HttpProtocol {
+        match self {
+            Self::Http1(_) => HttpProtocol::Http1,
+            Self::Http2(_) => HttpProtocol::Http2,
+        }
+    }
+
+    pub(super) fn is_closed(&self) -> bool {
+        match self {
+            Self::Http1(sender) => sender.is_closed(),
+            Self::Http2(sender) => sender.is_closed(),
+        }
+    }
+
+    pub(in crate::interception) async fn send_request(
+        &mut self,
+        request: Request<ProxyBody>,
+    ) -> Result<http::Response<Incoming>, hyper::Error> {
+        match self {
+            Self::Http1(sender) => sender.send_request(request).await,
+            Self::Http2(sender) => {
+                sender.ready().await?;
+                sender.send_request(request).await
+            }
+        }
+    }
+}
+
+/// One checked-out or freshly established upstream connection.
 pub(in crate::interception) struct PooledConnection {
     pub(super) id: ConnectionId,
-    pub(super) sender: client_http1::SendRequest<ProxyBody>,
-    pub(super) driver: AbortHandle,
+    pub(super) sender: UpstreamSender,
+    pub(super) driver: Option<AbortHandle>,
+    pub(super) shared: Option<SharedLease>,
     pub(super) reused: bool,
 }
 
@@ -31,9 +71,40 @@ impl PooledConnection {
     ) -> Self {
         Self {
             id,
-            sender,
-            driver,
+            sender: UpstreamSender::Http1(sender),
+            driver: Some(driver),
+            shared: None,
             reused: false,
+        }
+    }
+
+    pub(in crate::interception) fn fresh_http2(
+        id: ConnectionId,
+        sender: client_http2::SendRequest<ProxyBody>,
+        driver: AbortHandle,
+    ) -> Self {
+        let shared = Arc::new(SharedH2::new(id, sender.clone(), driver));
+        Self {
+            id,
+            sender: UpstreamSender::Http2(sender),
+            driver: None,
+            shared: Some(SharedLease::new(shared)),
+            reused: false,
+        }
+    }
+
+    pub(in crate::interception) const fn protocol(&self) -> HttpProtocol {
+        self.sender.protocol()
+    }
+
+    pub(in crate::interception) const fn id(&self) -> ConnectionId {
+        self.id
+    }
+
+    pub(super) const fn shared(&self) -> Option<&Arc<SharedH2>> {
+        match self.shared.as_ref() {
+            Some(lease) => Some(lease.shared()),
+            None => None,
         }
     }
 
@@ -49,17 +120,15 @@ impl PooledConnection {
         }
     }
 
-    pub(in crate::interception) const fn sender_mut(
-        &mut self,
-    ) -> &mut client_http1::SendRequest<ProxyBody> {
+    pub(in crate::interception) const fn sender_mut(&mut self) -> &mut UpstreamSender {
         &mut self.sender
     }
 
-    /// Aborts the background HTTP/1 driver and drops the sender, closing the
-    /// underlying socket immediately.
+    /// Closes HTTP/1 immediately. For HTTP/2, releases only this stream's sender.
     pub(in crate::interception) fn close(self) {
-        self.driver.abort();
-        drop(self.sender);
+        if let Some(driver) = self.driver {
+            driver.abort();
+        }
     }
 
     pub(in crate::interception) fn into_return(
@@ -75,6 +144,7 @@ impl PooledConnection {
             id: self.id,
             sender: self.sender,
             driver: self.driver,
+            shared: self.shared,
             keep_alive,
             request_body,
         }
@@ -90,19 +160,25 @@ pub(in crate::interception) struct PoolReturn {
     pool: Arc<UpstreamPool>,
     key: PoolKey,
     id: ConnectionId,
-    sender: client_http1::SendRequest<ProxyBody>,
-    driver: AbortHandle,
+    sender: UpstreamSender,
+    driver: Option<AbortHandle>,
+    shared: Option<SharedLease>,
     keep_alive: bool,
     request_body: BodyPreview,
 }
 
 impl PoolReturn {
     fn finish(self) {
+        if self.shared.is_some() {
+            return;
+        }
         if self.keep_alive
             && self.request_body.lifecycle() == BodyLifecycle::Complete
             && !self.sender.is_closed()
         {
-            self.pool.put(self.key, self.id, self.sender, self.driver);
+            if let (UpstreamSender::Http1(sender), Some(driver)) = (self.sender, self.driver) {
+                self.pool.put(self.key, self.id, sender, driver);
+            }
         } else {
             // Response body reached EOF cleanly without keep-alive; drop the
             // sender so the driver finishes cleanly without cutting off anything.
@@ -111,8 +187,9 @@ impl PoolReturn {
     }
 
     fn discard(self) {
-        self.driver.abort();
-        drop(self.sender);
+        if let Some(driver) = self.driver {
+            driver.abort();
+        }
     }
 }
 

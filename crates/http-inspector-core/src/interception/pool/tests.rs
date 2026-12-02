@@ -1,4 +1,6 @@
+use super::connection::UpstreamSender;
 use super::*;
+mod cancellation;
 use std::collections::VecDeque;
 use std::io;
 use std::pin::Pin;
@@ -38,6 +40,17 @@ async fn open_pair() -> io::Result<(PooledConnection, TcpStream)> {
         PooledConnection::fresh(ConnectionId::next(), sender, driver),
         server,
     ))
+}
+
+fn put_http1(pool: &UpstreamPool, key: PoolKey, conn: PooledConnection) -> io::Result<()> {
+    let UpstreamSender::Http1(sender) = conn.sender else {
+        return Err(io::Error::other("expected HTTP/1 sender"));
+    };
+    let driver = conn
+        .driver
+        .ok_or_else(|| io::Error::other("missing HTTP/1 driver"))?;
+    pool.put(key, conn.id, sender, driver);
+    Ok(())
 }
 
 #[test]
@@ -151,12 +164,12 @@ async fn enforces_max_idle_per_host_and_closes_oldest_socket() -> io::Result<()>
     let id2 = c2.id;
     let id3 = c3.id;
 
-    pool.put(key.clone(), c1.id, c1.sender, c1.driver);
-    pool.put(key.clone(), c2.id, c2.sender, c2.driver);
+    put_http1(&pool, key.clone(), c1)?;
+    put_http1(&pool, key.clone(), c2)?;
     assert_eq!(pool.idle_count(&key), 2);
 
     // Adding a third idle connection evicts and closes the oldest (c1).
-    pool.put(key.clone(), c3.id, c3.sender, c3.driver);
+    put_http1(&pool, key.clone(), c3)?;
     assert_eq!(pool.idle_count(&key), 2);
     let mut buf = [0_u8; 1];
     let n = tokio::time::timeout(Duration::from_secs(2), s1.read(&mut buf))
@@ -192,7 +205,7 @@ async fn evicts_expired_idle_connections_and_closes_all_on_shutdown() -> io::Res
         port: 80,
     };
     let (c1, mut s1) = open_pair().await?;
-    pool.put(key.clone(), c1.id, c1.sender, c1.driver);
+    put_http1(&pool, key.clone(), c1)?;
     assert_eq!(pool.total_idle(), 1);
 
     tokio::time::sleep(Duration::from_millis(60)).await;
@@ -205,7 +218,7 @@ async fn evicts_expired_idle_connections_and_closes_all_on_shutdown() -> io::Res
     assert_eq!(n, 0);
 
     let (c2, mut s2) = open_pair().await?;
-    pool.put(key.clone(), c2.id, c2.sender, c2.driver);
+    put_http1(&pool, key.clone(), c2)?;
     assert_eq!(pool.total_idle(), 1);
     pool.close_all();
     assert_eq!(pool.total_idle(), 0);
@@ -216,7 +229,7 @@ async fn evicts_expired_idle_connections_and_closes_all_on_shutdown() -> io::Res
 
     // Once closed, new returns are immediately discarded.
     let (c3, mut s3) = open_pair().await?;
-    pool.put(key, c3.id, c3.sender, c3.driver);
+    put_http1(&pool, key, c3)?;
     assert_eq!(pool.total_idle(), 0);
     let n = tokio::time::timeout(Duration::from_secs(2), s3.read(&mut buf))
         .await
@@ -234,7 +247,7 @@ async fn does_not_share_connections_across_different_tls_keys() -> io::Result<()
     let key_b = PoolKey::https(&dest, UpstreamTlsKey::SystemPlusAdditionalRoots([0xBB; 32]));
 
     let (c1, _s1) = open_pair().await?;
-    pool.put(key_a.clone(), c1.id, c1.sender, c1.driver);
+    put_http1(&pool, key_a.clone(), c1)?;
     assert!(pool.checkout(&key_b).await.is_none());
     assert_eq!(pool.idle_count(&key_a), 1);
 
@@ -254,7 +267,7 @@ async fn checkout_skips_connections_closed_by_peer() -> io::Result<()> {
         port: 80,
     };
     let (c1, mut s1) = open_pair().await?;
-    pool.put(key.clone(), c1.id, c1.sender, c1.driver);
+    put_http1(&pool, key.clone(), c1)?;
     s1.shutdown().await?;
     drop(s1);
 
@@ -375,5 +388,113 @@ async fn replayed_body_preserves_size_hint_across_buffered_and_remaining_frames(
     assert_eq!(hint.lower(), 5);
     assert_eq!(hint.upper(), None);
     assert_eq!(&replayed.collect().await?.to_bytes()[..], b"xy123");
+    Ok(())
+}
+
+async fn open_http2_pair()
+-> Result<(PooledConnection, tokio::task::JoinHandle<()>), Box<dyn std::error::Error>> {
+    use http_body_util::Full;
+    use hyper::client::conn::http2 as client_http2;
+    use hyper::server::conn::http2 as server_http2;
+    use hyper::service::service_fn;
+    use hyper_util::rt::TokioExecutor;
+
+    struct ResetBody;
+    impl Body for ResetBody {
+        type Data = Bytes;
+        type Error = io::Error;
+        fn poll_frame(
+            self: Pin<&mut Self>,
+            _: &mut Context<'_>,
+        ) -> Poll<Option<Result<Frame<Bytes>, io::Error>>> {
+            Poll::Ready(Some(Err(io::Error::other("reset stream"))))
+        }
+    }
+
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let addr = listener.local_addr()?;
+    let (client, server) = tokio::try_join!(TcpStream::connect(addr), async {
+        let (stream, _) = listener.accept().await?;
+        Ok::<_, io::Error>(stream)
+    })?;
+    let server_task = tokio::spawn(async move {
+        let service = service_fn(|request: Request<hyper::body::Incoming>| async move {
+            let body = if request.uri().path() == "/reset" {
+                ResetBody.boxed()
+            } else {
+                Full::new(Bytes::from_static(b"alive"))
+                    .map_err(|never| match never {})
+                    .boxed()
+            };
+            Ok::<_, std::convert::Infallible>(http::Response::new(body))
+        });
+        let _ = server_http2::Builder::new(TokioExecutor::new())
+            .serve_connection(TokioIo::new(server), service)
+            .await;
+    });
+    let (sender, connection) =
+        client_http2::handshake(TokioExecutor::new(), TokioIo::new(client)).await?;
+    let driver = tokio::spawn(async move {
+        let _ = connection.await;
+    })
+    .abort_handle();
+    let fresh = PooledConnection::fresh_http2(ConnectionId::next(), sender, driver);
+    Ok((fresh, server_task))
+}
+
+#[tokio::test]
+async fn http2_checkout_shares_driver_and_one_stream_close_preserves_other()
+-> Result<(), Box<dyn std::error::Error>> {
+    let (fresh, server_task) = open_http2_pair().await?;
+    let key = PoolKey::plain(&Authority::from_static("localhost"), 80);
+    let pool = UpstreamPool::new(1, Duration::from_millis(20));
+    pool.register_shared(key.clone(), &fresh);
+    let first = pool.checkout(&key).await.ok_or("first checkout")?;
+    let mut second = pool.checkout(&key).await.ok_or("second checkout")?;
+    assert_eq!(fresh.id(), first.id());
+    assert_eq!(first.id(), second.id());
+    assert!(first.is_reused() && second.is_reused());
+    first.close();
+    let reset_body = http_body_util::Empty::<Bytes>::new()
+        .map_err(|never| match never {})
+        .boxed();
+    let reset_request = Request::builder()
+        .uri("http://localhost/reset")
+        .body(reset_body)?;
+    assert!(
+        second
+            .sender_mut()
+            .send_request(reset_request)
+            .await
+            .is_err()
+    );
+    let mut third = pool.checkout(&key).await.ok_or("third checkout")?;
+    assert_eq!(second.id(), third.id());
+    let body = http_body_util::Empty::<Bytes>::new()
+        .map_err(|never| match never {})
+        .boxed();
+    let request = Request::builder().uri("http://localhost/").body(body)?;
+    let other_body = http_body_util::Empty::<Bytes>::new()
+        .map_err(|never| match never {})
+        .boxed();
+    let other_request = Request::builder()
+        .uri("http://localhost/other")
+        .body(other_body)?;
+    let (response, other_response) = tokio::join!(
+        second.sender_mut().send_request(request),
+        third.sender_mut().send_request(other_request),
+    );
+    assert_eq!(response?.into_body().collect().await?.to_bytes(), "alive");
+    assert_eq!(
+        other_response?.into_body().collect().await?.to_bytes(),
+        "alive"
+    );
+    second.close();
+    third.close();
+    fresh.close();
+    tokio::time::sleep(Duration::from_millis(25)).await;
+    pool.evict_expired();
+    assert!(pool.checkout(&key).await.is_none());
+    server_task.abort();
     Ok(())
 }

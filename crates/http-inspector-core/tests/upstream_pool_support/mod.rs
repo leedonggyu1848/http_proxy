@@ -75,6 +75,13 @@ pub async fn read_optional_request_with_body<S: AsyncRead + Unpin>(
 }
 
 pub fn test_tls_server(sans: Vec<String>) -> Result<(TlsAcceptor, String), TestError> {
+    test_tls_server_with_alpn(sans, &[b"http/1.1"])
+}
+
+pub fn test_tls_server_with_alpn(
+    sans: Vec<String>,
+    alpn: &[&[u8]],
+) -> Result<(TlsAcceptor, String), TestError> {
     let root_key = KeyPair::generate()?;
     let mut root_params = CertificateParams::default();
     let now = time::OffsetDateTime::now_utc();
@@ -100,7 +107,7 @@ pub fn test_tls_server(sans: Vec<String>) -> Result<(TlsAcceptor, String), TestE
     let mut config = ServerConfig::builder()
         .with_no_client_auth()
         .with_single_cert(vec![server_certificate.der().clone()], private_key)?;
-    config.alpn_protocols = vec![b"http/1.1".to_vec()];
+    config.alpn_protocols = alpn.iter().map(|protocol| protocol.to_vec()).collect();
     Ok((TlsAcceptor::from(Arc::new(config)), root_pem))
 }
 

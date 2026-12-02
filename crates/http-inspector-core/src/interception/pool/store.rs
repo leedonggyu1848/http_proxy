@@ -2,15 +2,17 @@
 //! and shutdown. Entries are collected under the lock and closed outside it.
 
 use std::collections::{HashMap, VecDeque};
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use http_inspector_exchange::ConnectionId;
 use hyper::client::conn::http1 as client_http1;
+use hyper::client::conn::http2 as client_http2;
 use tokio::task::AbortHandle;
 
 use super::super::ProxyBody;
-use super::connection::PooledConnection;
+use super::connection::{PooledConnection, UpstreamSender};
 use super::key::PoolKey;
 
 const MIN_REAPER_INTERVAL: Duration = Duration::from_millis(10);
@@ -36,10 +38,79 @@ impl IdleEntry {
 
 struct PoolState {
     idle: HashMap<PoolKey, VecDeque<IdleEntry>>,
+    shared: HashMap<PoolKey, Arc<SharedH2>>,
     closed: bool,
 }
 
-/// Bounded HTTP/1 upstream connection pool shared by one proxy run.
+pub(super) struct SharedH2 {
+    pub(super) id: ConnectionId,
+    pub(super) sender: client_http2::SendRequest<ProxyBody>,
+    driver: AbortHandle,
+    active: AtomicUsize,
+    last_used: Mutex<Instant>,
+}
+
+impl SharedH2 {
+    pub(super) fn new(
+        id: ConnectionId,
+        sender: client_http2::SendRequest<ProxyBody>,
+        driver: AbortHandle,
+    ) -> Self {
+        Self {
+            id,
+            sender,
+            driver,
+            active: AtomicUsize::new(0),
+            last_used: Mutex::new(Instant::now()),
+        }
+    }
+
+    pub(super) fn acquire(&self) {
+        self.active.fetch_add(1, Ordering::Relaxed);
+    }
+
+    pub(super) fn release(&self) {
+        *lock_recovering(&self.last_used) = Instant::now();
+        self.active.fetch_sub(1, Ordering::Relaxed);
+    }
+
+    fn abort(&self) {
+        self.driver.abort();
+    }
+
+    fn expired(&self, now: Instant, idle_timeout: Duration) -> bool {
+        self.sender.is_closed()
+            || (self.active.load(Ordering::Relaxed) == 0
+                && now.saturating_duration_since(*lock_recovering(&self.last_used)) >= idle_timeout)
+    }
+}
+
+pub(super) struct SharedLease(Arc<SharedH2>);
+
+impl SharedLease {
+    pub(super) fn new(shared: Arc<SharedH2>) -> Self {
+        shared.acquire();
+        Self(shared)
+    }
+
+    pub(super) const fn shared(&self) -> &Arc<SharedH2> {
+        &self.0
+    }
+}
+
+impl Drop for SharedLease {
+    fn drop(&mut self) {
+        self.0.release();
+    }
+}
+
+impl Drop for SharedH2 {
+    fn drop(&mut self) {
+        self.driver.abort();
+    }
+}
+
+/// HTTP/1 idle pool and shared HTTP/2 connections for one proxy run.
 pub(in crate::interception) struct UpstreamPool {
     max_idle_per_host: usize,
     idle_timeout: Duration,
@@ -57,6 +128,7 @@ impl UpstreamPool {
             idle_timeout,
             state: Mutex::new(PoolState {
                 idle: HashMap::new(),
+                shared: HashMap::new(),
                 closed: false,
             }),
         }
@@ -73,17 +145,67 @@ impl UpstreamPool {
         &self,
         key: &PoolKey,
     ) -> Option<PooledConnection> {
+        if let Some(shared) = self.checkout_shared(key) {
+            return Some(shared);
+        }
         loop {
             let mut entry = self.pop_live(key)?;
             if entry.sender.ready().await.is_ok() {
                 return Some(PooledConnection {
                     id: entry.id,
-                    sender: entry.sender,
-                    driver: entry.driver,
+                    sender: UpstreamSender::Http1(entry.sender),
+                    driver: Some(entry.driver),
+                    shared: None,
                     reused: true,
                 });
             }
             entry.close();
+        }
+    }
+
+    fn checkout_shared(&self, key: &PoolKey) -> Option<PooledConnection> {
+        let mut state = lock_recovering(&self.state);
+        if state.closed {
+            return None;
+        }
+        let shared = state.shared.get(key)?.clone();
+        if shared.expired(Instant::now(), self.idle_timeout) {
+            state.shared.remove(key);
+            return None;
+        }
+        let lease = SharedLease::new(shared.clone());
+        drop(state);
+        Some(PooledConnection {
+            id: shared.id,
+            sender: UpstreamSender::Http2(shared.sender.clone()),
+            driver: None,
+            shared: Some(lease),
+            reused: true,
+        })
+    }
+
+    pub(in crate::interception) fn register_shared(&self, key: PoolKey, conn: &PooledConnection) {
+        let Some(shared) = conn.shared() else {
+            return;
+        };
+        if self.max_idle_per_host == 0 || self.idle_timeout.is_zero() {
+            return;
+        }
+        let mut state = lock_recovering(&self.state);
+        if !state.closed
+            && state
+                .shared
+                .get(&key)
+                .is_none_or(|old| old.sender.is_closed())
+        {
+            state.shared.insert(key, Arc::clone(shared));
+        }
+    }
+
+    pub(in crate::interception) fn invalidate_shared(&self, key: &PoolKey, id: ConnectionId) {
+        let mut state = lock_recovering(&self.state);
+        if state.shared.get(key).is_some_and(|shared| shared.id == id) {
+            state.shared.remove(key);
         }
     }
 
@@ -173,6 +295,9 @@ impl UpstreamPool {
                 drain_stale(queue, now, self.idle_timeout, &mut evicted);
             }
             state.idle.retain(|_, queue| !queue.is_empty());
+            state
+                .shared
+                .retain(|_, shared| !shared.expired(now, self.idle_timeout));
         }
         for entry in evicted {
             entry.close();
@@ -188,6 +313,10 @@ impl UpstreamPool {
             for (_, queue) in state.idle.drain() {
                 evicted.extend(queue);
             }
+            for shared in state.shared.values() {
+                shared.abort();
+            }
+            state.shared.clear();
         }
         for entry in evicted {
             entry.close();

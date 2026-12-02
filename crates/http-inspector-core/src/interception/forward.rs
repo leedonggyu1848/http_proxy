@@ -2,16 +2,19 @@ use std::future::Future;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use http::request::Parts;
+use http::header::{HOST, TE};
+use http::uri::Authority;
 use http::{HeaderMap, Method, Request, Response, StatusCode, Uri, Version};
 use http_body_util::BodyExt;
 use http_inspector_exchange::http_semantics::remove_hop_by_hop_headers;
 use http_inspector_exchange::{
     BodyPreview, BodyPreviewWriter, BodySide, ConnectionId, FailureStage, Outcome,
 };
+use http_inspector_trust::HttpProtocol;
 use hyper::body::Incoming;
 use hyper::client::conn::http1 as client_http1;
-use hyper_util::rt::TokioIo;
+use hyper::client::conn::http2 as client_http2;
+use hyper_util::rt::{TokioExecutor, TokioIo};
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::time::timeout;
 
@@ -35,12 +38,12 @@ struct RequestHead {
 }
 
 impl RequestHead {
-    fn from_parts(parts: &Parts) -> Self {
+    fn from_request<B>(request: &Request<B>) -> Self {
         Self {
-            method: parts.method.clone(),
-            uri: parts.uri.clone(),
-            version: parts.version,
-            headers: parts.headers.clone(),
+            method: request.method().clone(),
+            uri: request.uri().clone(),
+            version: request.version(),
+            headers: request.headers().clone(),
         }
     }
 
@@ -56,11 +59,18 @@ impl RequestHead {
 
 struct ForwardContext<'a> {
     key: PoolKey,
+    path: Uri,
+    absolute: Option<Uri>,
     request_method: Method,
     request_version: Version,
     engine: &'a Engine,
     capture: &'a CaptureContext,
     request_body_preview: BodyPreview,
+}
+
+pub(super) struct UpstreamTarget {
+    pub(super) path: Uri,
+    pub(super) absolute: Option<Uri>,
 }
 
 enum SendOutcome {
@@ -88,9 +98,17 @@ pub(super) async fn forward_http(
 
     let authority = target_parts.authority;
     let key = PoolKey::plain(&authority, 80);
-    forward_pooled(request, target_parts.path, key, engine, capture, || {
-        dial_plain(&authority, engine)
-    })
+    forward_pooled(
+        request,
+        UpstreamTarget {
+            path: target_parts.path,
+            absolute: None,
+        },
+        key,
+        engine,
+        capture,
+        || dial_plain(&authority, engine),
+    )
     .await
 }
 
@@ -133,13 +151,88 @@ where
     ))
 }
 
+pub(super) async fn handshake_http2<IO>(stream: IO) -> Result<PooledConnection, UpstreamFailure>
+where
+    IO: AsyncRead + AsyncWrite + Unpin + Send + 'static,
+{
+    let (sender, connection) = client_http2::handshake(TokioExecutor::new(), TokioIo::new(stream))
+        .await
+        .map_err(|error| {
+            UpstreamFailure::new(
+                FailureStage::Connect,
+                StatusCode::BAD_GATEWAY,
+                error.to_string(),
+            )
+        })?;
+    let driver = tokio::spawn(async move {
+        if let Err(error) = connection.await {
+            tracing::debug!(%error, "upstream HTTP/2 connection ended");
+        }
+    })
+    .abort_handle();
+    Ok(PooledConnection::fresh_http2(
+        ConnectionId::next(),
+        sender,
+        driver,
+    ))
+}
+
+fn prepare_upstream_head(
+    request: &mut Request<ProxyBody>,
+    path: &Uri,
+    absolute: Option<&Uri>,
+    protocol: HttpProtocol,
+) {
+    let host_authority = request
+        .headers()
+        .get(HOST)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.parse::<Authority>().ok());
+    let trailers = request
+        .headers()
+        .get(TE)
+        .filter(|value| value.as_bytes().eq_ignore_ascii_case(b"trailers"))
+        .cloned();
+    remove_hop_by_hop_headers(request.headers_mut());
+    match protocol {
+        HttpProtocol::Http1 => {
+            *request.uri_mut() = path.clone();
+            if request.version() != Version::HTTP_10 {
+                *request.version_mut() = Version::HTTP_11;
+            }
+            if !request.headers().contains_key(HOST)
+                && let Some(authority) = absolute.and_then(Uri::authority)
+                && let Ok(value) = authority.as_str().parse()
+            {
+                request.headers_mut().insert(HOST, value);
+            }
+        }
+        HttpProtocol::Http2 => {
+            if let Some(absolute) = absolute {
+                let mut parts = absolute.clone().into_parts();
+                if let Some(authority) = host_authority {
+                    parts.authority = Some(authority);
+                }
+                if let Ok(uri) = Uri::from_parts(parts) {
+                    *request.uri_mut() = uri;
+                }
+            }
+            *request.version_mut() = Version::HTTP_2;
+            request.headers_mut().remove(HOST);
+            if let Some(trailers) = trailers {
+                request.headers_mut().insert(TE, trailers);
+            }
+        }
+    }
+}
+
 /// Forwards `request` using an idle pooled connection for `key` when available,
 /// or dials a new one via `dial`. When a reused idle connection was closed by
 /// the upstream server before answering, only idempotent requests are retried
 /// once on a fresh connection.
 pub(super) async fn forward_pooled<F, Fut>(
     mut request: Request<ProxyBody>,
-    path: Uri,
+    target: UpstreamTarget,
     key: PoolKey,
     engine: &Engine,
     capture: &CaptureContext,
@@ -154,6 +247,7 @@ where
         None => match dial().await {
             Ok((fresh, connect_duration)) => {
                 capture.writer.record_connect(connect_duration);
+                engine.upstream_pool.register_shared(key.clone(), &fresh);
                 fresh
             }
             Err(failure) => return failure.respond(capture),
@@ -161,8 +255,16 @@ where
     };
     capture.writer.record_upstream_connection(conn.metadata());
 
-    *request.uri_mut() = path;
-    remove_hop_by_hop_headers(request.headers_mut());
+    let request_version = request.version();
+    let retry_head = (conn.is_reused() && is_idempotent_method(request.method()))
+        .then(|| RequestHead::from_request(&request));
+    let can_retry = retry_head.is_some();
+    prepare_upstream_head(
+        &mut request,
+        &target.path,
+        target.absolute.as_ref(),
+        conn.protocol(),
+    );
 
     let request_body_writer = BodyPreviewWriter::new(BODY_PREVIEW_BYTES);
     let request_body_preview = request_body_writer.preview();
@@ -172,15 +274,12 @@ where
 
     let (parts, body) = request.into_parts();
     let request_method = parts.method.clone();
-    let request_version = parts.version;
     let observed_body = ObservedBody::new(
         body,
         request_body_writer,
         capture.body_sinks(BodySide::Request),
     );
-    let can_retry = conn.is_reused() && is_idempotent_method(&parts.method);
-    let (first_request, retry_state) = if can_retry {
-        let head = RequestHead::from_parts(&parts);
+    let (first_request, retry_state) = if let Some(head) = retry_head {
         let (attempt_body, retry_handle) = replayable_body(observed_body, MAX_RETRY_BODY_BYTES);
         (
             Request::from_parts(parts, attempt_body.boxed()),
@@ -192,6 +291,8 @@ where
 
     let context = ForwardContext {
         key,
+        path: target.path,
+        absolute: target.absolute,
         request_method,
         request_version,
         engine,
@@ -206,6 +307,9 @@ where
             response
         }
         SendOutcome::Stale(error) => {
+            engine
+                .upstream_pool
+                .invalidate_shared(&context.key, conn.id());
             conn.close();
             retry_on_fresh_connection(retry_state, error, context, dial).await
         }
@@ -252,10 +356,20 @@ where
         .capture
         .writer
         .record_upstream_connection(fresh.metadata());
+    context
+        .engine
+        .upstream_pool
+        .register_shared(context.key.clone(), &fresh);
 
     let send_complete = context.capture.writer.restart_send();
     let retry_body = retry_body.with_on_end(send_complete);
-    let retry_request = head.into_request(retry_body.boxed());
+    let mut retry_request = head.into_request(retry_body.boxed());
+    prepare_upstream_head(
+        &mut retry_request,
+        &context.path,
+        context.absolute.as_ref(),
+        fresh.protocol(),
+    );
     match send_once(
         &mut fresh,
         retry_request,
@@ -349,6 +463,9 @@ fn finalize_response(
         &response,
         response_body.preview(),
     )));
+    if let Some(version) = downstream_version_override(conn.protocol(), context.request_version) {
+        *response.version_mut() = version;
+    }
     remove_hop_by_hop_headers(response.headers_mut());
     let (parts, body) = response.into_parts();
     let observed = ObservedBody::new(
@@ -367,3 +484,10 @@ fn finalize_response(
     );
     Response::from_parts(parts, pooled.boxed())
 }
+
+fn downstream_version_override(protocol: HttpProtocol, client_version: Version) -> Option<Version> {
+    (protocol == HttpProtocol::Http2 && client_version != Version::HTTP_2).then_some(client_version)
+}
+
+#[cfg(test)]
+mod tests;

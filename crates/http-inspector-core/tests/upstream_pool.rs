@@ -137,7 +137,8 @@ async fn reuses_upstream_connection_for_inspected_https_requests() -> Result<(),
     });
 
     let inspection = HttpsInspection::new(temporary.path().join("proxy-ca"))
-        .with_additional_upstream_root(upstream_root_path);
+        .with_additional_upstream_root(upstream_root_path)
+        .with_http2(true);
     let mut proxy = ProxyHandle::start(ProxyConfig::loopback(0).with_https_inspection(inspection))?;
 
     let mut tls = connect_inspected(&proxy, "localhost", upstream_addr.port()).await?;
