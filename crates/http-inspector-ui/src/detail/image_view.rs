@@ -388,7 +388,7 @@ fn checkerboard(ui: &egui::Ui, rect: egui::Rect) {
 mod tests {
     use std::error::Error;
 
-    use http_inspector_app::exchange::ImageFormat;
+    use http_inspector_app::exchange::{BodyLifecycle, ImageFormat, body_preview_fixture};
 
     use super::Language;
     use crate::i18n::detail::{image_mismatch, image_unavailable_reason};
@@ -406,10 +406,9 @@ mod tests {
             None
         );
 
-        let body = http_inspector_app::exchange::BodyPreviewWriter::new(32);
-        body.observe(b"image prefix");
-        body.interrupt();
-        let snapshot = body.preview().snapshot().ok_or("missing snapshot")?;
+        let snapshot = body_preview_fixture(b"image prefix", Some(32), BodyLifecycle::Interrupted)
+            .snapshot()
+            .ok_or("missing snapshot")?;
         assert_eq!(
             image_unavailable_reason(Language::English, &snapshot).as_deref(),
             Some("The image body ended early. Use Hex to inspect the kept bytes.")

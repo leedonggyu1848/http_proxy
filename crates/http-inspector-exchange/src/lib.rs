@@ -26,7 +26,7 @@ pub use exchange::{
 };
 #[cfg(feature = "test-support")]
 pub use exchange_builder::{
-    ConnectExchangeBuilder, ExchangeBuilder, FixtureError, ResponseFixture,
+    ConnectExchangeBuilder, ExchangeBuilder, FixtureError, ResponseFixture, body_preview_fixture,
 };
 
 /// Application display name shared by exports, logs, and the desktop UI.
