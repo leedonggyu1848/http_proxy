@@ -1,0 +1,94 @@
+# Clippy reads the nearest configuration. Keep the workspace limits and bans in sync.
+# Keep each function small enough to review as one unit.
+too-many-lines-threshold = 80
+cognitive-complexity-threshold = 20
+too-many-arguments-threshold = 6
+
+# Preserve cleanup and avoid blocking Tokio's worker threads.
+disallowed-methods = [
+    { path = "std::process::abort", reason = "Return an error so proxy shutdown and destructors can run." },
+    { path = "tokio::sync::mpsc::unbounded_channel", reason = "Use a bounded channel to limit queued capture memory." },
+    { path = "eframe::egui::Color32::from_rgb", reason = "Define colors in the ui/style/tokens/ module and use semantic colors on screens." },
+    { path = "eframe::egui::Color32::from_rgb_additive", reason = "Define colors in the ui/style/tokens/ module and use semantic colors on screens." },
+    { path = "eframe::egui::Color32::from_rgba_premultiplied", reason = "Define colors in the ui/style/tokens/ module and use semantic colors on screens." },
+    { path = "eframe::egui::Color32::from_rgba_unmultiplied", reason = "Define colors in the ui/style/tokens/ module and use semantic colors on screens." },
+    { path = "eframe::egui::Color32::from_rgba_unmultiplied_const", reason = "Define colors in the ui/style/tokens/ module and use semantic colors on screens." },
+    { path = "eframe::egui::Color32::from_gray", reason = "Define colors in the ui/style/tokens/ module and use semantic colors on screens." },
+    { path = "eframe::egui::Color32::from_black_alpha", reason = "Define colors in the ui/style/tokens/ module and use semantic colors on screens." },
+    { path = "eframe::egui::Color32::from_white_alpha", reason = "Define colors in the ui/style/tokens/ module and use semantic colors on screens." },
+    { path = "eframe::egui::Color32::from_additive_luminance", reason = "Define colors in the ui/style/tokens/ module and use semantic colors on screens." },
+    { path = "eframe::egui::FontId::new", reason = "Use theme text styles or font helpers from ui/style." },
+    { path = "eframe::egui::FontId::monospace", reason = "Use theme text styles or font helpers from ui/style." },
+    { path = "eframe::egui::FontId::proportional", reason = "Use theme text styles or font helpers from ui/style." },
+
+    # Filesystem I/O belongs in the app service.
+    { path = "std::fs::canonicalize", reason = "Use the app service for filesystem access." },
+    { path = "std::fs::copy", reason = "Use the app service for filesystem access." },
+    { path = "std::fs::create_dir", reason = "Use the app service for filesystem access." },
+    { path = "std::fs::create_dir_all", reason = "Use the app service for filesystem access." },
+    { path = "std::fs::exists", reason = "Use the app service for filesystem access." },
+    { path = "std::fs::hard_link", reason = "Use the app service for filesystem access." },
+    { path = "std::fs::metadata", reason = "Use the app service for filesystem access." },
+    { path = "std::fs::read", reason = "Use the app service for filesystem access." },
+    { path = "std::fs::read_dir", reason = "Use the app service for filesystem access." },
+    { path = "std::fs::read_link", reason = "Use the app service for filesystem access." },
+    { path = "std::fs::read_to_string", reason = "Use the app service for filesystem access." },
+    { path = "std::fs::remove_dir", reason = "Use the app service for filesystem access." },
+    { path = "std::fs::remove_dir_all", reason = "Use the app service for filesystem access." },
+    { path = "std::fs::remove_file", reason = "Use the app service for filesystem access." },
+    { path = "std::fs::rename", reason = "Use the app service for filesystem access." },
+    { path = "std::fs::set_permissions", reason = "Use the app service for filesystem access." },
+    { path = "std::fs::set_times", reason = "Use the app service for filesystem access." },
+    { path = "std::fs::set_times_nofollow", reason = "Use the app service for filesystem access." },
+    { path = "std::fs::soft_link", reason = "Use the app service for filesystem access." },
+    { path = "std::fs::symlink_metadata", reason = "Use the app service for filesystem access." },
+    { path = "std::fs::write", reason = "Use the app service for filesystem access." },
+
+    # Background work belongs in the app service.
+    { path = "std::thread::scope", reason = "Use the app service for background work." },
+    { path = "std::thread::sleep", reason = "Keep the UI responsive by delegating background work to the app service." },
+    { path = "std::thread::spawn", reason = "Use the app service for background work." },
+    { path = "tokio::spawn", reason = "Use the app service for background work." },
+    { path = "tokio::task::block_in_place", reason = "Use the app service for background work." },
+    { path = "tokio::task::spawn_blocking", reason = "Use the app service for background work." },
+    { path = "tokio::task::spawn_local", reason = "Use the app service for background work." },
+    { path = "tokio::time::interval", reason = "Use the app service for background work." },
+    { path = "tokio::time::interval_at", reason = "Use the app service for background work." },
+    { path = "tokio::time::sleep", reason = "Use the app service for background work." },
+    { path = "tokio::time::sleep_until", reason = "Use the app service for background work." },
+    { path = "tokio::time::timeout", reason = "Use the app service for background work." },
+    { path = "tokio::time::timeout_at", reason = "Use the app service for background work." },
+    { path = "tokio::net::lookup_host", reason = "Use the app service for network I/O." },
+]
+
+# Runtime channels must have explicit capacity and overflow handling.
+disallowed-types = [
+    { path = "tokio::sync::mpsc::UnboundedSender", reason = "Use a bounded channel to limit queued capture memory." },
+    { path = "tokio::sync::mpsc::UnboundedReceiver", reason = "Use a bounded channel to limit queued capture memory." },
+
+    { path = "std::fs::DirBuilder", reason = "Use the app service for filesystem access." },
+    { path = "std::fs::DirEntry", reason = "Use the app service for filesystem access." },
+    { path = "std::fs::File", reason = "Use the app service for filesystem access." },
+    { path = "std::fs::FileTimes", reason = "Use the app service for filesystem access." },
+    { path = "std::fs::FileType", reason = "Use the app service for filesystem access." },
+    { path = "std::fs::Metadata", reason = "Use the app service for filesystem access." },
+    { path = "std::fs::OpenOptions", reason = "Use the app service for filesystem access." },
+    { path = "std::fs::Permissions", reason = "Use the app service for filesystem access." },
+    { path = "std::fs::ReadDir", reason = "Use the app service for filesystem access." },
+    { path = "std::fs::TryLockError", reason = "Use the app service for filesystem access." },
+
+    { path = "std::thread::Builder", reason = "Use the app service for background work." },
+    { path = "tokio::runtime::Builder", reason = "Use the app service for background work." },
+    { path = "tokio::runtime::Handle", reason = "Use the app service for background work." },
+    { path = "tokio::runtime::Runtime", reason = "Use the app service for background work." },
+    { path = "tokio::task::JoinSet", reason = "Use the app service for background work." },
+    { path = "tokio::task::LocalSet", reason = "Use the app service for background work." },
+
+    { path = "std::net::TcpListener", reason = "Use the app service for network I/O." },
+    { path = "std::net::TcpStream", reason = "Use the app service for network I/O." },
+    { path = "std::net::UdpSocket", reason = "Use the app service for network I/O." },
+    { path = "tokio::net::TcpListener", reason = "Use the app service for network I/O." },
+    { path = "tokio::net::TcpSocket", reason = "Use the app service for network I/O." },
+    { path = "tokio::net::TcpStream", reason = "Use the app service for network I/O." },
+    { path = "tokio::net::UdpSocket", reason = "Use the app service for network I/O." },
+]
