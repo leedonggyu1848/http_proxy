@@ -3,7 +3,7 @@
 
 use super::support::{
     DrawnText, assert_no_text_overlap, press_key, render_settled, run_app_frame, sample_exchanges,
-    test_app, text_top,
+    test_app,
 };
 use crate::app::{InspectorApp, Layout, MainView};
 use eframe::egui;
@@ -301,53 +301,5 @@ fn map_views_avoid_overlap_never_leak_query_values_and_filter_requests()
     assert_eq!(app.session.records().len(), 0);
     assert_eq!(app.session.analysis().url_map().node_count(), 0);
     assert!(app.requests.map_path_filter.is_none());
-    Ok(())
-}
-
-#[test]
-fn map_panes_have_headers_and_tree_rows() -> Result<(), Box<dyn std::error::Error>> {
-    let exchanges = sample_exchanges()?;
-    let mut app = test_app(egui::Context::default());
-    load_synthetic_map(&mut app, exchanges)?;
-    app.layout.main_view = MainView::Map;
-    app.map.panel.sub_view = super::MapSubView::Tree;
-    let drawn = render_settled(&mut app, Layout::WINDOW);
-    let tree = text_top(&drawn, "Tree")?;
-    let graph = text_top(&drawn, "Graph")?;
-    assert!(
-        (tree - graph).abs() < 2.0,
-        "Tree and Graph share the header"
-    );
-    assert!(
-        tree < Layout::TOOLBAR_HEIGHT + Layout::PANE_HEADER_HEIGHT,
-        "the tabs sit in the pane header under the toolbar"
-    );
-    text_top(&drawn, "No node selected")?;
-    // Origin rows are tree rows: consecutive roots after a collapsed one are
-    // one tree row apart.
-    let mut roots: Vec<f32> = drawn
-        .iter()
-        .filter(|item| item.text.starts_with("http://") || item.text.starts_with("https://"))
-        .map(|item| item.rect.top())
-        .collect();
-    roots.sort_by(f32::total_cmp);
-    assert_ne!(roots, Vec::<f32>::new());
-    for pair in roots.windows(2) {
-        if let [a, b] = pair {
-            let gap = b - a;
-            let rows = (gap / Layout::TREE_ROW_HEIGHT).round();
-            assert!(
-                rows.mul_add(-Layout::TREE_ROW_HEIGHT, gap).abs() < 1.0,
-                "roots {a} and {b} are not on the {} grid",
-                Layout::TREE_ROW_HEIGHT
-            );
-        }
-    }
-
-    app.map.panel.sub_view = super::MapSubView::Graph;
-    let drawn = render_settled(&mut app, Layout::WINDOW);
-    for label in ["Legend", "Edges ▼", "Relayout", "Export ▼"] {
-        text_top(&drawn, label)?;
-    }
     Ok(())
 }

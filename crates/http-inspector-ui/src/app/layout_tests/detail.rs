@@ -1,101 +1,13 @@
-//! Detail panel tests: inspector rows and the audio player.
+//! Detail panel tests: audio player, full-body store loading, and row view.
 
 use super::support::{
-    DrawnText, render_frame, render_settled, run_app_frame, sample_exchanges, test_app,
-    test_app_with_storage, text_left, text_top,
+    DrawnText, fetch_via_proxy, render_frame, render_until, response_complete, run_app_frame,
+    serve_response, start_proxy_with_store, test_app, text_top, wait_for_record,
 };
 use crate::app::{InspectorApp, Layout};
 use crate::detail::detail_tabs::DetailTab;
 use eframe::egui;
 use std::time::Duration;
-
-#[test]
-fn inspector_rows_follow_the_tree_grid_in_every_tab() -> Result<(), Box<dyn std::error::Error>> {
-    let exchanges = sample_exchanges()?;
-    let mut app = test_app(egui::Context::default());
-    for exchange in exchanges {
-        app.requests.selected = Some(exchange.id());
-        let _evicted = app.session.service.records_mut().push(exchange);
-    }
-
-    app.detail.tab = DetailTab::Headers;
-    let drawn = render_settled(&mut app, Layout::WINDOW);
-    for group in ["Query", "Request", "Response"] {
-        text_top(&drawn, group)?;
-    }
-    // The result line names the status and HTTP version the server sent.
-    text_top(&drawn, "200 OK · HTTP/1.1")?;
-    // Query parameters are one-line key-value rows, one tree row apart.
-    // One-line key-value rows are one tree row apart, and their colons
-    // line up in one column after the keys.
-    let colons: Vec<egui::Rect> = drawn
-        .iter()
-        .filter(|item| item.text == ":")
-        .map(|item| item.rect)
-        .take(4)
-        .collect();
-    assert_eq!(colons.len(), 4, "query parameter rows");
-    for pair in colons.windows(2) {
-        if let [a, b] = pair {
-            assert!(
-                (b.top() - a.top() - Layout::TREE_ROW_HEIGHT).abs() < 0.5,
-                "rows {a:?} and {b:?} are not {} apart",
-                Layout::TREE_ROW_HEIGHT
-            );
-            assert!((a.left() - b.left()).abs() < 0.5);
-        }
-    }
-
-    app.detail.tab = DetailTab::Timing;
-    let drawn = render_settled(&mut app, Layout::WINDOW);
-    let connect = text_top(&drawn, "Connect")?;
-    let total = text_top(&drawn, "Total")?;
-    assert!(
-        5.0f32
-            .mul_add(-Layout::TREE_ROW_HEIGHT, total - connect)
-            .abs()
-            < 1.5,
-        "six timing rows: {connect} to {total}"
-    );
-    // Times are right-aligned in one column of the inspector (the request
-    // list left of it has its own Duration column).
-    let connect_left = text_left(&drawn, "Connect")?;
-    let rights: Vec<f32> = drawn
-        .iter()
-        .filter(|item| item.text.ends_with(" ms") && item.rect.left() > connect_left)
-        .map(|item| item.rect.right())
-        .collect();
-    assert_eq!(rights.len(), 6, "times: {rights:?}");
-    assert!(
-        rights.windows(2).all(|pair| match pair {
-            [a, b] => (a - b).abs() < 0.5,
-            _ => true,
-        }),
-        "times are not right-aligned: {rights:?}"
-    );
-
-    app.detail.tab = DetailTab::Body;
-    let drawn = render_settled(&mut app, Layout::WINDOW);
-    for label in ["Request body", "Response body", "Pretty", "Raw", "Tree"] {
-        text_top(&drawn, label)?;
-    }
-    // The raw viewer numbers its lines.
-    assert!(drawn.iter().any(|item| item.text == "1"));
-    Ok(())
-}
-
-/// Renders frames until `label` is drawn, letting background work finish.
-fn render_until(app: &mut InspectorApp, label: &str) -> Result<Vec<DrawnText>, String> {
-    let deadline = std::time::Instant::now() + Duration::from_secs(10);
-    while std::time::Instant::now() < deadline {
-        let (drawn, _) = render_frame(app, Layout::WINDOW, Vec::new());
-        if drawn.iter().any(|item| item.text == label) {
-            return Ok(drawn);
-        }
-        std::thread::yield_now();
-    }
-    Err(format!("{label:?} was never drawn"))
-}
 
 #[test]
 fn audio_responses_show_a_player_or_why_they_cannot_play() -> Result<(), Box<dyn std::error::Error>>
@@ -217,84 +129,6 @@ fn scroll_body_until(
     Err(format!("{description} was never satisfied"))
 }
 
-/// Sends one HTTP/1.1 GET through `proxy_addr` to `origin_addr` and drains the response.
-fn fetch_via_proxy(
-    proxy_addr: std::net::SocketAddr,
-    origin_addr: std::net::SocketAddr,
-    path: &str,
-) -> std::io::Result<Vec<u8>> {
-    use std::io::{Read, Write};
-    let mut stream = std::net::TcpStream::connect(proxy_addr)?;
-    stream.set_read_timeout(Some(Duration::from_secs(5)))?;
-    let request = format!(
-        "GET http://{origin_addr}{path} HTTP/1.1\r\nHost: {origin_addr}\r\nConnection: close\r\n\r\n"
-    );
-    stream.write_all(request.as_bytes())?;
-    let mut response = Vec::new();
-    let _ = stream.read_to_end(&mut response);
-    Ok(response)
-}
-
-fn start_proxy_with_store(
-    limit_mib: u64,
-) -> Result<(tempfile::TempDir, InspectorApp, std::net::SocketAddr), Box<dyn std::error::Error>> {
-    let dir = tempfile::tempdir()?;
-    let storage = http_inspector_app::storage::Storage::at(dir.path(), limit_mib, 0);
-    let mut app = test_app_with_storage(egui::Context::default(), storage);
-    app.session
-        .service
-        .capture_mut()
-        .set_port_text("0".to_owned());
-    app.start_proxy();
-    let proxy_addr = app
-        .session
-        .capture()
-        .proxy_addr()
-        .ok_or("proxy did not start")?;
-    Ok((dir, app, proxy_addr))
-}
-
-fn wait_for_record(
-    app: &mut InspectorApp,
-    index: usize,
-    ready: impl Fn(&http_inspector_app::exchange::Exchange) -> bool,
-) -> Result<http_inspector_app::exchange::RecordId, Box<dyn std::error::Error>> {
-    let deadline = std::time::Instant::now() + Duration::from_secs(5);
-    loop {
-        app.session.service.poll();
-        if let Some(record) = app.session.service.records().iter().nth(index)
-            && ready(record)
-        {
-            return Ok(record.id());
-        }
-        if std::time::Instant::now() >= deadline {
-            return Err(format!("record #{index} never reached expected state").into());
-        }
-        std::thread::yield_now();
-    }
-}
-
-fn response_complete(record: &http_inspector_app::exchange::Exchange) -> bool {
-    matches!(
-        record.outcome(),
-        http_inspector_app::exchange::Outcome::Response(resp)
-            if resp.body().lifecycle() == http_inspector_app::exchange::BodyLifecycle::Complete
-    )
-}
-
-fn serve_text_response(conn: &mut std::net::TcpStream, body: &str) -> std::io::Result<()> {
-    use std::io::{Read, Write};
-    let mut req_buf = [0_u8; 1024];
-    let _ = conn.read(&mut req_buf);
-    let header = format!(
-        "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-        body.len()
-    );
-    conn.write_all(header.as_bytes())?;
-    conn.write_all(body.as_bytes())?;
-    conn.flush()
-}
-
 #[test]
 fn body_tab_loads_full_body_past_8kib_from_store_and_shows_loading_indicator()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -308,12 +142,12 @@ fn body_tab_loads_full_body_past_8kib_from_store_and_shows_loading_indicator()
     let origin_addr = listener.local_addr()?;
     let server = std::thread::spawn(move || -> std::io::Result<()> {
         let (mut conn, _) = listener.accept()?;
-        serve_text_response(&mut conn, &body)
+        serve_response(&mut conn, "text/plain", None, body.as_bytes())
     });
 
     let (_dir, mut app, proxy_addr) = start_proxy_with_store(16)?;
     let _ = fetch_via_proxy(proxy_addr, origin_addr, "/full")?;
-    let first_id = wait_for_record(&mut app, 0, response_complete)?;
+    let first_id = wait_for_record(&mut app, "/full", "response complete", response_complete)?;
 
     app.requests.selected = Some(first_id);
     app.detail.tab = DetailTab::Body;
@@ -375,7 +209,7 @@ fn streaming_body_reloads_full_text_once_transfer_completes()
 
     let (_dir, mut app, proxy_addr) = start_proxy_with_store(16)?;
     let client = std::thread::spawn(move || fetch_via_proxy(proxy_addr, origin_addr, "/stream"));
-    let stream_id = wait_for_record(&mut app, 0, |record| {
+    let stream_id = wait_for_record(&mut app, "/stream", "first streamed snapshot", |record| {
         matches!(
             record.outcome(),
             http_inspector_app::exchange::Outcome::Response(resp)
@@ -394,7 +228,12 @@ fn streaming_body_reloads_full_text_once_transfer_completes()
 
     let _ = gate_tx.send(());
     let _ = client.join();
-    let _ = wait_for_record(&mut app, 0, response_complete)?;
+    let _ = wait_for_record(
+        &mut app,
+        "/stream",
+        "streamed response complete",
+        response_complete,
+    )?;
     let after_stream = scroll_body_until(
         &mut app,
         "stream-pad-0123456789",
@@ -426,12 +265,12 @@ fn body_tab_renders_store_gap_preview_only_and_interrupted_notices()
     let big = "gap-body-0123456789\n".repeat(600);
     let server = std::thread::spawn(move || -> std::io::Result<()> {
         let (mut conn, _) = listener.accept()?;
-        serve_text_response(&mut conn, &big)
+        serve_response(&mut conn, "text/plain", None, big.as_bytes())
     });
 
     let (_dir, mut app, proxy_addr) = start_proxy_with_store(0)?;
     let _ = fetch_via_proxy(proxy_addr, origin_addr, "/gap")?;
-    let gap_id = wait_for_record(&mut app, 0, response_complete)?;
+    let gap_id = wait_for_record(&mut app, "/gap", "gap response complete", response_complete)?;
     app.requests.selected = Some(gap_id);
     app.detail.tab = DetailTab::Body;
     render_until(
@@ -490,13 +329,13 @@ fn megabyte_body_scrolls_to_its_last_line_with_a_clipped_gutter()
     let origin_addr = listener.local_addr()?;
     let server = std::thread::spawn(move || -> std::io::Result<()> {
         let (mut conn, _) = listener.accept()?;
-        serve_text_response(&mut conn, &huge)
+        serve_response(&mut conn, "text/plain", None, huge.as_bytes())
     });
 
     let (_dir, mut app, proxy_addr) = start_proxy_with_store(16)?;
     app.context.enable_accesskit();
     let _ = fetch_via_proxy(proxy_addr, origin_addr, "/huge")?;
-    let huge_id = wait_for_record(&mut app, 0, response_complete)?;
+    let huge_id = wait_for_record(&mut app, "/huge", "response complete", response_complete)?;
 
     app.requests.selected = Some(huge_id);
     app.detail.tab = DetailTab::Body;

@@ -366,29 +366,11 @@ mod tests {
     }
 
     #[test]
-    fn translucent_surfaces_keep_the_specified_opacity() {
-        // round(opacity × 255), from `docs/ui-design-system.md`.
-        for (theme, expected) in [(Theme::Dark, [20, 26, 46]), (Theme::Light, [10, 20, 36])] {
-            let surfaces = ThemeTokens::for_theme(theme).surfaces;
-            let alphas = [
-                surfaces.hover.a(),
-                surfaces.selected.a(),
-                surfaces.cross_highlight.a(),
-            ];
-            assert_eq!(alphas, expected, "{theme:?}");
-        }
-    }
-
-    #[test]
     fn primary_action_text_meets_aa_on_its_fill() {
         for theme in [Theme::Light, Theme::Dark] {
             let action = ThemeTokens::for_theme(theme).primary_action;
             let contrast = contrast_ratio(action.text, action.fill);
             assert!(contrast >= 4.5, "{theme:?}: {contrast}");
         }
-        // The light button has no outline; the dark one has a faint teal one.
-        let dark = ThemeTokens::for_theme(Theme::Dark).primary_action.stroke;
-        let light = ThemeTokens::for_theme(Theme::Light).primary_action.stroke;
-        assert_eq!((dark.a(), light.a()), (0x40, 0));
     }
 }

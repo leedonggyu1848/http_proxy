@@ -1,7 +1,7 @@
 //! Rendered-layout and performance tests for the virtualized full-body Hex view.
 
 use std::io::{Read, Write};
-use std::net::{SocketAddr, TcpListener, TcpStream};
+use std::net::TcpListener;
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
@@ -10,153 +10,16 @@ use flate2::{Compression, write::GzEncoder};
 use http::header::CONTENT_TYPE;
 use http::{HeaderValue, Method, StatusCode};
 use http_inspector_app::content::view::VIEW_BODY_LIMIT_BYTES;
-use http_inspector_app::exchange::{BodyLifecycle, Exchange, ExchangeBuilder, ResponseFixture};
+use http_inspector_app::exchange::{BodyLifecycle, ExchangeBuilder, ResponseFixture};
 
 use super::support::{
-    DrawnText, render_frame, run_app_frame, test_app, test_app_with_storage, text_top,
+    DrawnText, fetch_via_proxy, render_frame, render_until, render_until_matching,
+    response_complete, run_app_frame, serve_response, start_proxy_with_store, test_app, text_top,
+    wait_for_record,
 };
-use crate::app::{InspectorApp, Layout};
+use crate::app::Layout;
 use crate::detail::detail_tabs::DetailTab;
 use crate::i18n::{Language, LanguageSettings};
-
-fn start_proxy_with_store(
-    limit_mib: u64,
-) -> Result<(tempfile::TempDir, InspectorApp, SocketAddr), Box<dyn std::error::Error>> {
-    let dir = tempfile::tempdir()?;
-    let storage = http_inspector_app::storage::Storage::at(dir.path(), limit_mib, 0);
-    let mut app = test_app_with_storage(egui::Context::default(), storage);
-    app.session
-        .service
-        .capture_mut()
-        .set_port_text("0".to_owned());
-    app.start_proxy();
-    let proxy_addr = app
-        .session
-        .capture()
-        .proxy_addr()
-        .ok_or("proxy did not start")?;
-    Ok((dir, app, proxy_addr))
-}
-
-fn fetch_via_proxy(
-    proxy_addr: SocketAddr,
-    origin_addr: SocketAddr,
-    path: &str,
-) -> std::io::Result<usize> {
-    let mut stream = TcpStream::connect(proxy_addr)?;
-    stream.set_read_timeout(Some(Duration::from_secs(30)))?;
-    let request = format!(
-        "GET http://{origin_addr}{path} HTTP/1.1\r\nHost: {origin_addr}\r\nConnection: close\r\n\r\n"
-    );
-    stream.write_all(request.as_bytes())?;
-    let mut total = 0_usize;
-    let mut buf = vec![0_u8; 64 * 1024];
-    loop {
-        match stream.read(&mut buf) {
-            Ok(0) => break,
-            Ok(n) => total += n,
-            Err(err) => return Err(err),
-        }
-    }
-    Ok(total)
-}
-
-/// Short sleep between polls so waiting tests do not spin a core under load.
-#[allow(
-    clippy::disallowed_methods,
-    reason = "synchronous test polling outside any async runtime"
-)]
-fn poll_pause() {
-    std::thread::sleep(Duration::from_millis(5));
-}
-
-/// Waits for the record whose request target ends with `path` to satisfy
-/// `ready`. `stage` names the step in the failure message, which also carries
-/// the last body lifecycle seen.
-fn wait_for_record(
-    app: &mut InspectorApp,
-    path: &str,
-    stage: &str,
-    ready: impl Fn(&Exchange) -> bool,
-) -> Result<http_inspector_app::exchange::RecordId, Box<dyn std::error::Error>> {
-    let deadline = Instant::now() + Duration::from_secs(60);
-    let mut last = "record not seen".to_owned();
-    loop {
-        app.session.service.poll();
-        if let Some(record) = app
-            .session
-            .service
-            .records()
-            .iter()
-            .find(|record| record.request().target().ends_with(path))
-        {
-            if ready(record) {
-                return Ok(record.id());
-            }
-            last = match record.outcome() {
-                http_inspector_app::exchange::Outcome::Response(resp) => {
-                    format!("response body lifecycle {:?}", resp.body().lifecycle())
-                }
-                _ => "no response yet".to_owned(),
-            };
-        }
-        if Instant::now() >= deadline {
-            return Err(format!("{path}: stuck at stage {stage:?}; last state: {last}").into());
-        }
-        poll_pause();
-    }
-}
-
-fn response_complete(record: &Exchange) -> bool {
-    matches!(
-        record.outcome(),
-        http_inspector_app::exchange::Outcome::Response(resp)
-            if resp.body().lifecycle() == BodyLifecycle::Complete
-    )
-}
-
-fn render_until(app: &mut InspectorApp, label: &str) -> Result<Vec<DrawnText>, String> {
-    render_until_matching(
-        app,
-        |drawn| drawn.iter().any(|item| item.text == label),
-        label,
-    )
-}
-
-fn render_until_matching(
-    app: &mut InspectorApp,
-    predicate: impl Fn(&[DrawnText]) -> bool,
-    description: &str,
-) -> Result<Vec<DrawnText>, String> {
-    let deadline = Instant::now() + Duration::from_secs(60);
-    while Instant::now() < deadline {
-        let (drawn, _) = render_frame(app, Layout::WINDOW, Vec::new());
-        if predicate(&drawn) {
-            return Ok(drawn);
-        }
-        poll_pause();
-    }
-    Err(format!("{description} was never satisfied"))
-}
-
-fn serve_binary_response(
-    conn: &mut TcpStream,
-    content_type: &str,
-    content_encoding: Option<&str>,
-    body: &[u8],
-) -> std::io::Result<()> {
-    let mut req_buf = [0_u8; 1024];
-    let _ = conn.read(&mut req_buf);
-    let encoding_line =
-        content_encoding.map_or_else(String::new, |enc| format!("Content-Encoding: {enc}\r\n"));
-    let header = format!(
-        "HTTP/1.1 200 OK\r\nContent-Type: {content_type}\r\n{encoding_line}Content-Length: {}\r\nConnection: close\r\n\r\n",
-        body.len()
-    );
-    conn.write_all(header.as_bytes())?;
-    conn.write_all(body)?;
-    conn.flush()
-}
 
 fn hex_viewport_point(drawn: &[DrawnText]) -> Result<egui::Pos2, String> {
     drawn
@@ -181,7 +44,7 @@ fn hex_body_loads_past_8kib_and_scrolls_to_last_row_offset()
     let origin_addr = listener.local_addr()?;
     let server = std::thread::spawn(move || -> std::io::Result<()> {
         let (mut conn, _) = listener.accept()?;
-        serve_binary_response(&mut conn, "application/octet-stream", None, &payload)
+        serve_response(&mut conn, "application/octet-stream", None, &payload)
     });
 
     let (_dir, mut app, proxy_addr) = start_proxy_with_store(16)?;
@@ -260,7 +123,7 @@ fn hex_body_shows_as_received_gzip_bytes_without_decompressing()
     let origin_addr = listener.local_addr()?;
     let server = std::thread::spawn(move || -> std::io::Result<()> {
         let (mut conn, _) = listener.accept()?;
-        serve_binary_response(
+        serve_response(
             &mut conn,
             "application/octet-stream",
             Some("gzip"),
@@ -384,7 +247,7 @@ fn hex_body_distinguishes_streaming_store_gap_preview_only_and_interrupted()
     let gap_body = vec![0xfe_u8; 16 * 1024];
     let server = std::thread::spawn(move || -> std::io::Result<()> {
         let (mut conn, _) = listener.accept()?;
-        serve_binary_response(&mut conn, "application/octet-stream", None, &gap_body)
+        serve_response(&mut conn, "application/octet-stream", None, &gap_body)
     });
     let (_dir, mut gap_app, proxy_addr) = start_proxy_with_store(0)?;
     let _ = fetch_via_proxy(proxy_addr, origin_addr, "/gap.bin")?;
