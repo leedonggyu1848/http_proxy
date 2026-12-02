@@ -51,6 +51,7 @@ http-inspector-settings = { path = "crates/http-inspector-settings" }
 http-inspector-store = { path = "crates/http-inspector-store" }
 http-inspector-trust = { path = "crates/http-inspector-trust" }
 http-inspector-ui = { path = "crates/http-inspector-ui" }
+http-inspector-ui-model = { path = "crates/http-inspector-ui-model" }
 hyper = { version = "1", features = ["client", "http1", "server"] }
 hyper-util = { version = "0.1", features = ["tokio"] }
 image = { version = "0.25", default-features = false, features = ["bmp", "ico"] }

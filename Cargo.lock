@@ -2109,6 +2109,7 @@ dependencies = [
  "flate2",
  "http",
  "http-inspector-app",
+ "http-inspector-ui-model",
  "rodio",
  "serde_json",
  "skrifa",
@@ -2118,6 +2119,13 @@ dependencies = [
  "tokio",
  "tracing",
  "tracing-subscriber",
+]
+
+[[package]]
+name = "http-inspector-ui-model"
+version = "0.1.0"
+dependencies = [
+ "http-inspector-app",
 ]
 
 [[package]]

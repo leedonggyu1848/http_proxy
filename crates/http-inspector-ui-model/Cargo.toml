@@ -1,0 +1,18 @@
+[package]
+name = "http-inspector-ui-model"
+description = "UI-framework-agnostic translation catalogs and view models for HTTP Inspector"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+http-inspector-app.workspace = true
+
+[dev-dependencies]
+http-inspector-app = { workspace = true, features = ["test-support"] }
+
+[lints]
+workspace = true

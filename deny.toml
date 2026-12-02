@@ -127,7 +127,7 @@ wrappers = ["http-inspector-app", "http-inspector-cli", "http-inspector-interop"
 
 [[bans.deny]]
 name = "http-inspector-app"
-wrappers = ["http-inspector-ui", "http-proxy"]
+wrappers = ["http-inspector-ui", "http-inspector-ui-model", "http-proxy"]
 
 [[bans.deny]]
 name = "http-inspector-cli"
@@ -216,6 +216,10 @@ wrappers = [
 [[bans.deny]]
 name = "http-inspector-ui"
 wrappers = ["http-proxy"]
+
+[[bans.deny]]
+name = "http-inspector-ui-model"
+wrappers = ["http-inspector-ui"]
 
 [sources]
 unknown-registry = "deny"
