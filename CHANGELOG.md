@@ -6,6 +6,7 @@
 
 ### 추가
 
+- HTTPS 복호화가 HTTP/2를 지원한다. 클라이언트와 업스트림 서버 각각 ALPN으로 `h2` 또는 `http/1.1`을 협상하고 두 쪽 버전이 달라도 전달하므로, gRPC처럼 HTTP/2가 필수인 클라이언트도 동작한다. HTTP/2 스트림마다 기록을 남기며 같은 업스트림 HTTP/2 연결을 여러 요청이 함께 쓴다. 상세 패널 결과 줄은 두 쪽 버전이 다르면 클라이언트 버전도 보이고(`200 OK · HTTP/1.1 · Client HTTP/2.0`), HAR 요청의 `httpVersion`과 `records show --json`의 `request.version`은 기록된 버전을 쓴다. 평문 HTTP/2(h2c)는 지원하지 않는다. [HTTPS 복호화](docs/guide/https.md)
 - `records show --json`의 `request.version`에서 프록시가 받은 클라이언트 요청의 HTTP 버전을 확인할 수 있다.
 - 매일 검증에 성공하면 갱신되는 `main`의 Linux·macOS 개발 빌드를 [nightly 사전 배포](README.md#배포-파일로-실행)에서 받을 수 있다. 세 대상의 `.tar.gz`, Linux `.deb`와 각 파일의 `.sha256`을 제공한다. 이 빌드는 검증되지 않았다.
 - 툴바의 **Start**(**시작**)와 **Stop**(**중지**)을 맨 오른쪽의 같은 자리·같은 폭의 버튼 하나로 합치고, **Open Browser**(**브라우저 열기**)는 프록시가 중지되면 비활성인 별도 버튼으로 둔다. 프록시 주소 메뉴의 **Stop** 항목은 없앤다. 프록시 주소 메뉴와 **Settings** 메뉴는 글자 위뿐 아니라 행 전체에서 마우스 오버와 클릭이 인식된다.
