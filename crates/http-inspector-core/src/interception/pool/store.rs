@@ -85,13 +85,32 @@ impl SharedH2 {
     }
 }
 
+pub(super) struct SharedLease(Arc<SharedH2>);
+
+impl SharedLease {
+    pub(super) fn new(shared: Arc<SharedH2>) -> Self {
+        shared.acquire();
+        Self(shared)
+    }
+
+    pub(super) const fn shared(&self) -> &Arc<SharedH2> {
+        &self.0
+    }
+}
+
+impl Drop for SharedLease {
+    fn drop(&mut self) {
+        self.0.release();
+    }
+}
+
 impl Drop for SharedH2 {
     fn drop(&mut self) {
         self.driver.abort();
     }
 }
 
-/// Bounded HTTP/1 upstream connection pool shared by one proxy run.
+/// HTTP/1 idle pool and shared HTTP/2 connections for one proxy run.
 pub(in crate::interception) struct UpstreamPool {
     max_idle_per_host: usize,
     idle_timeout: Duration,
@@ -154,13 +173,13 @@ impl UpstreamPool {
             state.shared.remove(key);
             return None;
         }
-        shared.acquire();
+        let lease = SharedLease::new(shared.clone());
         drop(state);
         Some(PooledConnection {
             id: shared.id,
             sender: UpstreamSender::Http2(shared.sender.clone()),
             driver: None,
-            shared: Some(shared),
+            shared: Some(lease),
             reused: true,
         })
     }

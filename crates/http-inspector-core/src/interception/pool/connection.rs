@@ -18,7 +18,7 @@ use super::super::ProxyBody;
 use super::key::PoolKey;
 use super::store::UpstreamPool;
 
-use super::store::SharedH2;
+use super::store::{SharedH2, SharedLease};
 
 pub(in crate::interception) enum UpstreamSender {
     Http1(client_http1::SendRequest<ProxyBody>),
@@ -59,7 +59,7 @@ pub(in crate::interception) struct PooledConnection {
     pub(super) id: ConnectionId,
     pub(super) sender: UpstreamSender,
     pub(super) driver: Option<AbortHandle>,
-    pub(super) shared: Option<Arc<SharedH2>>,
+    pub(super) shared: Option<SharedLease>,
     pub(super) reused: bool,
 }
 
@@ -84,12 +84,11 @@ impl PooledConnection {
         driver: AbortHandle,
     ) -> Self {
         let shared = Arc::new(SharedH2::new(id, sender.clone(), driver));
-        shared.acquire();
         Self {
             id,
             sender: UpstreamSender::Http2(sender),
             driver: None,
-            shared: Some(shared),
+            shared: Some(SharedLease::new(shared)),
             reused: false,
         }
     }
@@ -103,7 +102,10 @@ impl PooledConnection {
     }
 
     pub(super) const fn shared(&self) -> Option<&Arc<SharedH2>> {
-        self.shared.as_ref()
+        match self.shared.as_ref() {
+            Some(lease) => Some(lease.shared()),
+            None => None,
+        }
     }
 
     pub(in crate::interception) const fn is_reused(&self) -> bool {
@@ -122,14 +124,10 @@ impl PooledConnection {
         &mut self.sender
     }
 
-    /// Aborts the background HTTP/1 driver and drops the sender, closing the
-    /// underlying socket immediately.
+    /// Closes HTTP/1 immediately. For HTTP/2, releases only this stream's sender.
     pub(in crate::interception) fn close(self) {
         if let Some(driver) = self.driver {
             driver.abort();
-        }
-        if let Some(shared) = self.shared {
-            shared.release();
         }
     }
 
@@ -164,15 +162,14 @@ pub(in crate::interception) struct PoolReturn {
     id: ConnectionId,
     sender: UpstreamSender,
     driver: Option<AbortHandle>,
-    shared: Option<Arc<SharedH2>>,
+    shared: Option<SharedLease>,
     keep_alive: bool,
     request_body: BodyPreview,
 }
 
 impl PoolReturn {
     fn finish(self) {
-        if let Some(shared) = self.shared {
-            shared.release();
+        if self.shared.is_some() {
             return;
         }
         if self.keep_alive
@@ -192,9 +189,6 @@ impl PoolReturn {
     fn discard(self) {
         if let Some(driver) = self.driver {
             driver.abort();
-        }
-        if let Some(shared) = self.shared {
-            shared.release();
         }
     }
 }

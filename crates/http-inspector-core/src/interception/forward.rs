@@ -3,7 +3,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use http::header::{HOST, TE};
-use http::request::Parts;
+use http::uri::Authority;
 use http::{HeaderMap, Method, Request, Response, StatusCode, Uri, Version};
 use http_body_util::BodyExt;
 use http_inspector_exchange::http_semantics::remove_hop_by_hop_headers;
@@ -38,12 +38,12 @@ struct RequestHead {
 }
 
 impl RequestHead {
-    fn from_parts(parts: &Parts) -> Self {
+    fn from_request<B>(request: &Request<B>) -> Self {
         Self {
-            method: parts.method.clone(),
-            uri: parts.uri.clone(),
-            version: parts.version,
-            headers: parts.headers.clone(),
+            method: request.method().clone(),
+            uri: request.uri().clone(),
+            version: request.version(),
+            headers: request.headers().clone(),
         }
     }
 
@@ -183,6 +183,11 @@ fn prepare_upstream_head(
     absolute: Option<&Uri>,
     protocol: HttpProtocol,
 ) {
+    let host_authority = request
+        .headers()
+        .get(HOST)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.parse::<Authority>().ok());
     let trailers = request
         .headers()
         .get(TE)
@@ -204,7 +209,13 @@ fn prepare_upstream_head(
         }
         HttpProtocol::Http2 => {
             if let Some(absolute) = absolute {
-                *request.uri_mut() = absolute.clone();
+                let mut parts = absolute.clone().into_parts();
+                if let Some(authority) = host_authority {
+                    parts.authority = Some(authority);
+                }
+                if let Ok(uri) = Uri::from_parts(parts) {
+                    *request.uri_mut() = uri;
+                }
             }
             *request.version_mut() = Version::HTTP_2;
             request.headers_mut().remove(HOST);
@@ -245,6 +256,9 @@ where
     capture.writer.record_upstream_connection(conn.metadata());
 
     let request_version = request.version();
+    let retry_head = (conn.is_reused() && is_idempotent_method(request.method()))
+        .then(|| RequestHead::from_request(&request));
+    let can_retry = retry_head.is_some();
     prepare_upstream_head(
         &mut request,
         &target.path,
@@ -265,9 +279,7 @@ where
         request_body_writer,
         capture.body_sinks(BodySide::Request),
     );
-    let can_retry = conn.is_reused() && is_idempotent_method(&parts.method);
-    let (first_request, retry_state) = if can_retry {
-        let head = RequestHead::from_parts(&parts);
+    let (first_request, retry_state) = if let Some(head) = retry_head {
         let (attempt_body, retry_handle) = replayable_body(observed_body, MAX_RETRY_BODY_BYTES);
         (
             Request::from_parts(parts, attempt_body.boxed()),
@@ -451,7 +463,9 @@ fn finalize_response(
         &response,
         response_body.preview(),
     )));
-    *response.version_mut() = context.request_version;
+    if let Some(version) = downstream_version_override(conn.protocol(), context.request_version) {
+        *response.version_mut() = version;
+    }
     remove_hop_by_hop_headers(response.headers_mut());
     let (parts, body) = response.into_parts();
     let observed = ObservedBody::new(
@@ -470,3 +484,10 @@ fn finalize_response(
     );
     Response::from_parts(parts, pooled.boxed())
 }
+
+fn downstream_version_override(protocol: HttpProtocol, client_version: Version) -> Option<Version> {
+    (protocol == HttpProtocol::Http2 && client_version != Version::HTTP_2).then_some(client_version)
+}
+
+#[cfg(test)]
+mod tests;

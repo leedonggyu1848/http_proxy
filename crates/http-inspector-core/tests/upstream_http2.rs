@@ -48,7 +48,9 @@ async fn shares_one_http2_upstream_across_http1_client_connections() -> Result<(
                 counter.fetch_add(1, Ordering::SeqCst);
                 let service = service_fn(|request: Request<Incoming>| async move {
                     let valid = request.version() == Version::HTTP_2
-                        && request.uri().authority().is_some()
+                        && request.uri().authority().is_some_and(|authority| {
+                            authority.as_str() == format!("LOCALHOST:{upstream_port}")
+                        })
                         && !request.headers().contains_key(http::header::HOST);
                     let body = if valid { "h2-ok" } else { "bad-head" };
                     Ok::<_, std::convert::Infallible>(Response::new(Full::new(Bytes::from(body))))
@@ -68,7 +70,7 @@ async fn shares_one_http2_upstream_across_http1_client_connections() -> Result<(
     for path in ["/one", "/two", "/three"] {
         let mut client = connect_inspected(&proxy, "localhost", upstream_port).await?;
         let request = format!(
-            "GET {path} HTTP/1.1\r\nHost: localhost:{upstream_port}\r\nConnection: close\r\n\r\n"
+            "GET {path} HTTP/1.1\r\nHost: LOCALHOST:{upstream_port}\r\nConnection: close\r\n\r\n"
         );
         client.write_all(request.as_bytes()).await?;
         let (headers, body) = timeout(TEST_TIMEOUT, read_one_http_response(&mut client)).await??;
