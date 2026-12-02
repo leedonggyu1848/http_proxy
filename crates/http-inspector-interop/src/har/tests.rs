@@ -14,7 +14,7 @@ use http::header::{
     AUTHORIZATION, CONNECTION, CONTENT_ENCODING, CONTENT_LENGTH, CONTENT_TYPE, COOKIE, HOST,
     PROXY_AUTHORIZATION, SET_COOKIE,
 };
-use http::{HeaderName, HeaderValue, Method, StatusCode};
+use http::{HeaderName, HeaderValue, Method, StatusCode, Version};
 use serde_json::Value;
 
 use super::{HarOptions, document, write};
@@ -90,6 +90,37 @@ fn entries(document: &Value) -> &[Value] {
     document["log"]["entries"]
         .as_array()
         .map_or(&[], Vec::as_slice)
+}
+
+#[test]
+fn exports_recorded_client_and_upstream_http_versions() -> TestResult {
+    let http2 = ExchangeBuilder::inspected_https(Method::GET, "https://example.test/a")?
+        .request_version(Version::HTTP_2)
+        .respond(ResponseFixture::new(StatusCode::OK).version(Version::HTTP_2))?;
+    let mixed = ExchangeBuilder::inspected_https(Method::GET, "https://example.test/b")?
+        .request_version(Version::HTTP_2)
+        .respond(ResponseFixture::new(StatusCode::OK).version(Version::HTTP_11))?;
+    let default = ExchangeBuilder::http(Method::GET, format!("http://{TEST_HOST}/default"))?
+        .respond(ResponseFixture::new(StatusCode::OK))?;
+    let http10 = ExchangeBuilder::http(Method::GET, format!("http://{TEST_HOST}/legacy"))?
+        .request_version(Version::HTTP_10)
+        .respond(ResponseFixture::new(StatusCode::OK).version(Version::HTTP_11))?;
+
+    let har = document(
+        &[http2, mixed, default, http10],
+        HarOptions::default(),
+        SystemTime::now(),
+    );
+    let [http2, mixed, default, http10] = entries(&har) else {
+        return Err("expected four entries".into());
+    };
+    assert_eq!(http2["request"]["httpVersion"], "HTTP/2.0");
+    assert_eq!(http2["response"]["httpVersion"], "HTTP/2.0");
+    assert_eq!(mixed["request"]["httpVersion"], "HTTP/2.0");
+    assert_eq!(mixed["response"]["httpVersion"], "HTTP/1.1");
+    assert_eq!(default["request"]["httpVersion"], "HTTP/1.1");
+    assert_eq!(http10["request"]["httpVersion"], "HTTP/1.0");
+    Ok(())
 }
 
 fn header_names(headers: &Value) -> Vec<String> {
