@@ -132,7 +132,7 @@ async fn private_launch_owns_process_and_profile_until_closed() -> LaunchResult<
 
 #[tokio::test]
 async fn startup_failure_is_reported_instead_of_opened() -> LaunchResult<()> {
-    let browser = firefox(PathBuf::from("/bin/false"));
+    let browser = firefox(PathBuf::from("false"));
     let proxy = "127.0.0.1:18765".parse()?;
     let (registered, registrations) = mpsc::channel();
     let drops = Arc::new(AtomicUsize::new(0));
@@ -147,7 +147,7 @@ async fn startup_failure_is_reported_instead_of_opened() -> LaunchResult<()> {
     )?;
     assert!(matches!(
         next_event(&mut session).await?,
-        BrowserEvent::Finished(Err(_))
+        BrowserEvent::Finished(Err(BrowserLaunchError::ExitedBeforeOpen { .. }))
     ));
     assert!(registrations.try_recv()?.0.is_some());
     assert_eq!(drops.load(Ordering::SeqCst), 1);
