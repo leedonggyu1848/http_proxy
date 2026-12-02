@@ -57,7 +57,6 @@ pub mod exchange {
         };
     }
 }
-pub mod fonts;
 pub mod hls;
 pub mod host;
 pub mod replay;
@@ -65,7 +64,6 @@ pub mod search;
 pub mod session;
 pub mod settings;
 pub mod storage;
-pub mod task;
 #[cfg(feature = "test-support")]
 pub mod test_support;
 pub mod trust;

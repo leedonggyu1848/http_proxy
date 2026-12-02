@@ -25,7 +25,6 @@ http-inspector-interop.workspace = true
 http-inspector-settings.workspace = true
 http-inspector-trust.workspace = true
 serde_json.workspace = true
-skrifa.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
 tracing.workspace = true

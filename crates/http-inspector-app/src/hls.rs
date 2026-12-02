@@ -11,25 +11,12 @@ use http_inspector_hls::{
 
 use crate::Wake;
 use crate::storage::Storage;
-use crate::task::BackgroundTask;
 
 pub use http_inspector_hls::{
     HlsBlockedReason, HlsDownloadError, HlsDownloadOutcome, HlsDownloadPhase, HlsDownloadProgress,
     HlsDownloadSummary, HlsInspectError, HlsSessionPlan, HlsVariantEntry, MediaDownloadPlan,
     SegmentPlan, SegmentStatus, UnsupportedHlsFeature, VariantMediaState, is_hls_playlist_record,
 };
-
-/// Inspects the captured playlist on a worker and wakes the caller when ready.
-pub fn inspect(
-    playlist: Exchange,
-    records: Vec<Exchange>,
-    storage: Storage,
-    wake: &Wake,
-) -> BackgroundTask<Result<HlsSessionPlan, HlsInspectError>> {
-    BackgroundTask::start("hls-inspect", wake, move || {
-        Ok(inspect_captured(&playlist, &records, &storage))
-    })
-}
 
 /// Inspects an already captured playlist without starting a worker.
 pub fn inspect_captured(

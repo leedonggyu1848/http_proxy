@@ -145,7 +145,7 @@ wrappers = [
 
 [[bans.deny]]
 name = "http-inspector-core"
-wrappers = ["http-inspector-app", "http-inspector-cli", "http-proxy"]
+wrappers = ["http-inspector-app", "http-proxy"]
 
 [[bans.deny]]
 name = "http-inspector-encoding"
@@ -172,21 +172,20 @@ wrappers = ["http-inspector-app", "http-inspector-interop", "http-inspector-sett
 
 [[bans.deny]]
 name = "http-inspector-hls"
-wrappers = ["http-inspector-app", "http-inspector-cli", "http-proxy"]
+wrappers = ["http-inspector-app", "http-proxy"]
 
 [[bans.deny]]
 name = "http-inspector-host"
-wrappers = ["http-inspector-app", "http-inspector-cli", "http-proxy"]
+wrappers = ["http-inspector-app", "http-proxy"]
 
 [[bans.deny]]
 name = "http-inspector-interop"
-wrappers = ["http-inspector-app", "http-inspector-cli", "http-proxy"]
+wrappers = ["http-inspector-app", "http-proxy"]
 
 [[bans.deny]]
 name = "http-inspector-settings"
 wrappers = [
 	"http-inspector-app",
-	"http-inspector-cli",
 	"http-inspector-core",
 	"http-inspector-host",
 	"http-inspector-trust",
@@ -196,7 +195,6 @@ wrappers = [
 name = "http-inspector-store"
 wrappers = [
 	"http-inspector-app",
-	"http-inspector-cli",
 	"http-inspector-core",
 	"http-inspector-hls",
 	"http-proxy",
@@ -206,7 +204,6 @@ wrappers = [
 name = "http-inspector-trust"
 wrappers = [
 	"http-inspector-app",
-	"http-inspector-cli",
 	"http-inspector-core",
 	"http-inspector-hls",
 	"http-inspector-host",
