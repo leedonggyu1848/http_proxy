@@ -16,6 +16,7 @@ http-inspector-app.workspace = true
 http-inspector-ui-model.workspace = true
 rodio.workspace = true
 serde_json.workspace = true
+skrifa.workspace = true
 thiserror.workspace = true
 time.workspace = true
 tracing.workspace = true
@@ -26,7 +27,6 @@ eframe = { workspace = true, features = ["x11"] }
 
 [dev-dependencies]
 flate2.workspace = true
-skrifa.workspace = true
 tempfile.workspace = true
 tokio.workspace = true
 http-inspector-app = { workspace = true, features = ["test-support"] }

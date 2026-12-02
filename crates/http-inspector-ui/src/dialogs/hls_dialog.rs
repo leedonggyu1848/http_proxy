@@ -13,11 +13,10 @@ use http_inspector_app::hls::{
 };
 use http_inspector_app::storage::Storage;
 
-use super::background_task::TaskPoll;
+use super::background_task::{BackgroundTask, TaskPoll};
 use crate::i18n::{Language, domain};
 use crate::style::theme::Palette;
 use crate::style::tokens::{Layout, Space, TypeScale};
-use http_inspector_app::task::BackgroundTask;
 
 const POLL_INTERVAL: Duration = Duration::from_millis(100);
 
@@ -112,8 +111,9 @@ impl HlsDialog {
         } else if !self.is_downloading() {
             self.last_result = None;
         }
-        let wake = super::background_task::wake(context);
-        let task = hls::inspect(playlist_record, records, storage, &wake);
+        let task = BackgroundTask::start("hls-inspect", context, move || {
+            Ok(hls::inspect_captured(&playlist_record, &records, &storage))
+        });
         self.inspecting = Some(task);
         if let Some(index) = previous_variant {
             self.selected_variant = index;
