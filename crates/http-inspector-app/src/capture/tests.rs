@@ -48,7 +48,7 @@ fn remember_reports_typed_errors_and_skips_non_user_ports() -> Result<(), Box<dy
     let mut choice = PortChoice {
         text: port.to_string(),
         origin: PortOrigin::User,
-        settings_directory: None,
+        settings: Settings::unavailable(),
         launch_warning: None,
     };
     assert!(matches!(
@@ -56,7 +56,7 @@ fn remember_reports_typed_errors_and_skips_non_user_ports() -> Result<(), Box<dy
         Err(PortSaveError::SettingsDirectoryUnavailable)
     ));
     let file = tempfile::NamedTempFile::new()?;
-    choice.settings_directory = Some(file.path().to_path_buf());
+    choice.settings = Settings::at(file.path());
     assert!(matches!(choice.remember(port), Err(PortSaveError::Save(_))));
     choice.origin = PortOrigin::Environment;
     assert!(choice.remember(port).is_ok());

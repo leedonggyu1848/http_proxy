@@ -4,11 +4,11 @@ use std::io;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 
+use crate::settings::{self, Settings};
 use crate::storage::Storage;
 use http_inspector_core::interception::{EngineState, ProxyConfig, ProxyHandle};
 use http_inspector_core::replay::{ReplayDraft, ReplayError, ReplayTask};
 use http_inspector_exchange::Exchange;
-use http_inspector_settings as settings;
 use http_inspector_store::FullLog;
 use http_inspector_trust::HttpsInspection;
 
@@ -19,25 +19,18 @@ pub use http_inspector_settings::port::{PortError, PortOrigin, PortSaveError, Pr
 struct PortChoice {
     text: String,
     origin: PortOrigin,
-    settings_directory: Option<PathBuf>,
+    settings: Settings,
     launch_warning: Option<String>,
 }
 
 impl PortChoice {
     fn from_launch() -> Self {
-        let settings_directory = settings::paths::settings_directory(|name| std::env::var_os(name));
-        let saved = settings_directory
-            .as_deref()
-            .and_then(settings::port::load_port);
-        let launch = settings::port::launch_port(
-            std::env::args_os(),
-            std::env::var_os(settings::port::PORT_ENV),
-            saved,
-        );
+        let settings = Settings::from_environment();
+        let launch = settings.launch_port(std::env::args_os());
         Self {
             text: launch.port.to_string(),
             origin: launch.origin,
-            settings_directory,
+            settings,
             launch_warning: launch.warning,
         }
     }
@@ -47,10 +40,7 @@ impl PortChoice {
         if self.origin != PortOrigin::User {
             return Ok(());
         }
-        let Some(directory) = self.settings_directory.as_deref() else {
-            return Err(PortSaveError::SettingsDirectoryUnavailable);
-        };
-        settings::port::save_port(directory, port).map_err(PortSaveError::Save)
+        self.settings.save_port(port)
     }
 }
 
@@ -94,7 +84,7 @@ impl Capture {
             full_log,
             log_init_error,
             https_inspection: false,
-            ca_directory: settings::paths::ca_directory(|name| std::env::var_os(name)),
+            ca_directory: settings::ca_directory(),
             port: PortChoice::from_launch(),
             notice: None,
         }
@@ -292,7 +282,7 @@ impl Capture {
             port: PortChoice {
                 text: "0".to_owned(),
                 origin: PortOrigin::Default,
-                settings_directory: None,
+                settings: Settings::unavailable(),
                 launch_warning: None,
             },
             notice: None,
