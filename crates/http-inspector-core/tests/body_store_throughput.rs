@@ -1,7 +1,7 @@
 //! Manual measurement of forwarding throughput with and without the body store.
 //!
 //! Run in release mode:
-//! `cargo test --release --test body_store_throughput -- --ignored --nocapture`.
+//! `cargo test -p http-inspector-core --release --test body_store_throughput -- --ignored --nocapture`.
 //! `BODY_STORE_BENCH_MIB` changes the response size (default 1024 MiB) and
 //! `BODY_STORE_BENCH_RATE_MIBPS` paces the upstream server (default unpaced).
 
