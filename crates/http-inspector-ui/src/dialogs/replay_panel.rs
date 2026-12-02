@@ -21,7 +21,7 @@ use pairs::{PairSyntax, PairTable, edit_query};
 use summary::summary;
 
 /// Bodies above this size are summarized instead of laid out in the text editor.
-const EDITABLE_BODY_BYTES: usize = 256 * 1024;
+use http_inspector_ui_model::replay::EDITABLE_BODY_BYTES;
 
 #[derive(Clone, Copy)]
 pub(crate) enum ReplayAction {
