@@ -8,17 +8,17 @@
 
 use std::collections::BTreeMap;
 
-use http_inspector_analysis::endpoint_schema::{
+use http_inspector_app::analysis::endpoint_schema::{
     BodySchema, EndpointKey, EndpointSchema, EndpointSchemas, FieldShape, NO_CONTENT_TYPE,
     StringFormat, TypeCounts, ValueKind, observe_exchange,
 };
-use http_inspector_analysis::search::is_settled;
-use http_inspector_analysis::url::{IdKind, PathSegmentPattern};
-use http_inspector_analysis::url_map::{
+use http_inspector_app::analysis::search::is_settled;
+use http_inspector_app::analysis::url::{IdKind, PathSegmentPattern};
+use http_inspector_app::analysis::url_map::{
     SortDirection, TreeFilter, TreeSortField, UrlMap, ViewNode, ViewNodeKey, build_view_roots,
 };
-use http_inspector_exchange::{CaptureSource, Exchange};
-use http_inspector_store::PreviewBodies;
+use http_inspector_app::exchange::{CaptureSource, Exchange};
+use http_inspector_app::storage::Storage;
 use serde_json::{Map, Value, json};
 
 use crate::error::{CliError, ErrorCode};
@@ -42,6 +42,7 @@ pub(crate) struct Collected {
 pub(crate) fn collect<'a>(records: impl Iterator<Item = &'a Exchange>) -> Collected {
     let mut map = UrlMap::new();
     let mut schemas = EndpointSchemas::new();
+    let body_source = Storage::unavailable().body_source();
     let mut used = 0;
     let mut in_flight = 0;
     for record in records.filter(|record| record.source() != CaptureSource::Connect) {
@@ -54,7 +55,7 @@ pub(crate) fn collect<'a>(records: impl Iterator<Item = &'a Exchange>) -> Collec
                 node,
                 method: record.request().method().clone(),
             };
-            schemas.record(&key, &observe_exchange(record, &PreviewBodies));
+            schemas.record(&key, &observe_exchange(record, body_source.as_ref()));
             used += 1;
         }
     }

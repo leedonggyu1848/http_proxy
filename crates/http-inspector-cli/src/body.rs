@@ -1,12 +1,14 @@
 //! The `records body` document: a body prepared by the same code as the
 //! desktop Body tab, cut to the requested size.
 
-use http_inspector_analysis::search::is_binary_media_type;
-use http_inspector_content::format::json_child_path;
-use http_inspector_content::format::{BodyFormat, Notice, NoticeLevel, ViewMode, tree::TreeModel};
-use http_inspector_content::hex::{self, HEX_VIEW_BYTES};
-use http_inspector_content::view::{self, BodyCapture, BodyInput, BodyView as Prepared};
-use http_inspector_exchange::{
+use http_inspector_app::analysis::search::is_binary_media_type;
+use http_inspector_app::content::format::json_child_path;
+use http_inspector_app::content::format::{
+    BodyFormat, Notice, NoticeLevel, ViewMode, tree::TreeModel,
+};
+use http_inspector_app::content::hex::{self, HEX_VIEW_BYTES};
+use http_inspector_app::content::view::{self, BodyCapture, BodyInput, BodyView as Prepared};
+use http_inspector_app::exchange::{
     BodyPreview, BodyRetention, BodySide, BodySnapshot, Exchange, HeaderPreview, MediaType, Outcome,
 };
 use serde_json::{Map, Value, json};

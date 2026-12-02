@@ -2,20 +2,22 @@
 //! app's HAR export, Map endpoint structure, and HLS download.
 
 use std::fs;
+use std::net::SocketAddr;
 use std::os::unix::fs::OpenOptionsExt as _;
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::sync::mpsc;
-use std::time::{Duration, SystemTime};
+use std::time::Duration;
 
-use http_inspector_exchange::Exchange;
-use http_inspector_hls::{
-    HlsBlockedReason, HlsDownloadConfig, HlsDownloadError, HlsDownloadHandle, HlsDownloadOutcome,
-    HlsDownloadPhase, HlsDownloadProgress, HlsDownloadSummary, HlsSessionPlan, HlsVariantEntry,
-    VariantMediaState, inspect_hls_session, start_hls_download,
+use http_inspector_app::exchange::{Exchange, RecordId};
+use http_inspector_app::hls::{
+    HlsBlockedReason, HlsDownload, HlsDownloadError, HlsDownloadOutcome, HlsDownloadPhase,
+    HlsDownloadProgress, HlsDownloadSummary, HlsSessionPlan, HlsVariantEntry, MediaDownloadPlan,
+    VariantMediaState, inspect_captured, is_hls_playlist_record, start_download,
 };
-use http_inspector_interop::har::{self, HarOptions};
+use http_inspector_app::storage::{HarOptions, Storage, har_document, write_har};
 use serde_json::{Value, json};
 
 use super::select::Selection;
@@ -47,14 +49,14 @@ pub(super) fn export(shared: &Shared, request: &ExportRequest) -> Result<Value, 
         include_bodies: request.include_bodies,
         include_sensitive_headers: request.include_redacted_headers,
     };
-    let document = har::document(&records, options, SystemTime::now());
+    let document = har_document(&records, options);
     let Some(path) = &request.output else {
         return Ok(json!({ "entries": records.len(), "har": document }));
     };
     if fs::symlink_metadata(path).is_ok() {
         return Err(file_exists(path));
     }
-    let written = har::write(path, &document).map_err(|error| match error.kind() {
+    let written = write_har(path, &document).map_err(|error| match error.kind() {
         std::io::ErrorKind::AlreadyExists => file_exists(path),
         _ => CliError::io(&format!("Could not write {}", path.display()), &error),
     })?;
@@ -95,13 +97,14 @@ fn plan(shared: &Shared, request: &HlsRequest) -> Result<HlsSessionPlan, CliErro
     let record = session.find(request.id)?.clone();
     let records: Vec<Exchange> = session.records().iter().cloned().collect();
     drop(session);
-    if !http_inspector_hls::is_hls_playlist_record(&record) {
+    if !is_hls_playlist_record(&record) {
         return Err(
             hls_error("The record is not a captured 200 OK HLS playlist")
                 .with_hint("pick a `.m3u8` record from `http-proxy records list --filter m3u8`"),
         );
     }
-    inspect_hls_session(&record, &records, None).map_err(|error| hls_error(error.to_string()))
+    inspect_captured(&record, &records, &Storage::unavailable())
+        .map_err(|error| hls_error(error.to_string()))
 }
 
 fn variant_json(index: usize, variant: &HlsVariantEntry) -> Value {
@@ -125,7 +128,7 @@ fn variant_json(index: usize, variant: &HlsVariantEntry) -> Value {
         "resolution": variant.resolution,
         "codecs": variant.codecs,
         "playlist_url": variant.playlist_url.to_string(),
-        "playlist_record": variant.playlist_record_id.map(http_inspector_exchange::RecordId::value),
+        "playlist_record": variant.playlist_record_id.map(RecordId::value),
         "state": state,
         "segments": segments,
         "can_download": variant.can_download(),
@@ -158,14 +161,21 @@ pub(super) fn download(
     output: &Path,
     writer: &mut UnixStream,
 ) -> std::io::Result<()> {
-    let config = match download_config(shared, request, output) {
-        Ok(config) => config,
+    let target = match download_target(shared, request, output) {
+        Ok(target) => target,
         Err(error) => return write_line(writer, &error_line(&error)),
     };
     let (notify, progressed) = mpsc::sync_channel(1);
-    let handle = match start_hls_download(config, move || {
+    let wake = Arc::new(move || {
         let _already_pending = notify.try_send(());
-    }) {
+    });
+    let handle = match start_download(
+        target.media,
+        target.directory,
+        target.proxy,
+        &Storage::unavailable(),
+        wake,
+    ) {
         Ok(handle) => handle,
         Err(error) => return write_line(writer, &error_line(&download_error(&error))),
     };
@@ -204,18 +214,24 @@ pub(super) fn download(
 
 /// Cancels a download nobody will receive and removes its staging file,
 /// including one the downloader finished just before the cancellation.
-fn abandon(handle: HlsDownloadHandle) {
+fn abandon(handle: HlsDownload) {
     handle.cancel();
     if let HlsDownloadOutcome::Completed(summary) = handle.wait() {
         let _already_gone = fs::remove_file(&summary.path).is_err();
     }
 }
 
-fn download_config(
+struct DownloadTarget {
+    media: MediaDownloadPlan,
+    directory: PathBuf,
+    proxy: Option<SocketAddr>,
+}
+
+fn download_target(
     shared: &Shared,
     request: &HlsRequest,
     output: &Path,
-) -> Result<HlsDownloadConfig, CliError> {
+) -> Result<DownloadTarget, CliError> {
     // `symlink_metadata` does not follow links, so a dangling symlink at the
     // destination counts as an existing file.
     if fs::symlink_metadata(output).is_ok() {
@@ -256,7 +272,11 @@ fn download_config(
     // hidden staging name; `publish_exact` then moves the file to `output`.
     media.suggested_file_name = format!(".{}.partial", name.to_string_lossy());
     let proxy = shared.current().running_address();
-    Ok(HlsDownloadConfig::new(media, PathBuf::from(directory), None).with_proxy_addr(proxy))
+    Ok(DownloadTarget {
+        media,
+        directory: PathBuf::from(directory),
+        proxy,
+    })
 }
 
 fn blocked(reason: Option<HlsBlockedReason>) -> CliError {
