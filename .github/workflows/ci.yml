@@ -16,10 +16,9 @@ permissions:
   contents: read
 
 concurrency:
-  # PR은 같은 브랜치의 이전 실행을 취소한다.
-  # main 푸시, 태그 푸시, 일정·수동 실행은 실행마다 별도 그룹이라 취소되거나 대체되지 않는다.
-  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  # 같은 PR과 연속 main 푸시는 이전 실행을 취소한다. 태그·일정·수동 실행은 취소하지 않는다.
+  group: ci-${{ github.event_name == 'pull_request' && github.ref || (github.event_name == 'push' && github.ref == 'refs/heads/main') && 'main-push' || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main') }}
 
 env:
   # 백트레이스의 파일·줄 번호는 유지하고 test 빌드 시간과 캐시 크기를 줄인다.
@@ -59,7 +58,7 @@ jobs:
 
   cli-only:
     needs: pr-platform
-    if: needs.pr-platform.outputs.code == 'true'
+    if: needs.pr-platform.outputs.code == 'true' && (github.event_name != 'push' || github.ref != 'refs/heads/main')
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -69,6 +68,7 @@ jobs:
         uses: Swatinem/rust-cache@v2
         with:
           shared-key: cli-only
+          # main 푸시는 이 작업을 건너뛴다. 일정·수동 실행에서 main 캐시를 저장한다.
           save-if: ${{ github.ref == 'refs/heads/main' && github.event_name != 'pull_request' }}
       - name: Build CLI-only binary
         run: cargo build --release --locked --no-default-features
@@ -91,7 +91,7 @@ jobs:
       matrix:
         # PR: Linux는 항상, macos-15는 플랫폼 관련 변경이 있을 때 실행한다.
         # PR의 Release 빌드·패키지·실행 검사(package)는 Linux에서만 한다.
-        # 그 밖의 이벤트(main·태그 푸시, 일정·수동 실행): 세 대상 모두 전체 단계를 실행한다.
+        # 그 밖의 이벤트는 세 대상을 패키징한다. main 푸시의 Linux 기본 검사만 아래에서 생략한다.
         # 태그 푸시의 release 작업은 세 대상의 압축이 모두 필요하다.
         # 같은 들여쓰기의 줄은 YAML 접힘(>-)으로 공백 하나씩 이어져 한 줄 식이 된다.
         include: >-
@@ -136,12 +136,15 @@ jobs:
         uses: Swatinem/rust-cache@v2
         with:
           # 캐시 키는 운영체제, rustc 버전, Cargo.lock으로 정해진다.
-          # main 브랜치의 푸시·일정·수동 실행만 저장하고, PR과 태그 푸시는 main 캐시를 읽기만 한다.
+          # Linux main 푸시는 Release만 빌드하므로 dev 산출물이 없는 캐시를 저장하지 않는다.
+          # Linux 일정·수동 실행과 macOS main·일정·수동 실행에서 저장한다.
           # PR 캐시가 10GB 저장소 한도를 채워 main 캐시를 밀어내지 않게 한다.
-          save-if: ${{ github.ref == 'refs/heads/main' && github.event_name != 'pull_request' }}
+          save-if: ${{ github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && (github.event_name != 'push' || runner.os != 'Linux') }}
       - name: Check formatting
+        if: github.event_name != 'push' || github.ref != 'refs/heads/main' || runner.os == 'macOS'
         run: cargo fmt --all --check
       - name: Run Clippy
+        if: github.event_name != 'push' || github.ref != 'refs/heads/main' || runner.os == 'macOS'
         run: cargo clippy --workspace --all-targets --all-features -- -D warnings
       - name: Cross-check macOS targets with Clippy
         if: github.event_name == 'pull_request' && runner.os == 'Linux'
@@ -151,8 +154,10 @@ jobs:
             -p http-inspector-settings -p http-inspector-exchange -p http-inspector-file \
             --all-targets --all-features -- -D warnings
       - name: Run tests
+        if: github.event_name != 'push' || github.ref != 'refs/heads/main' || runner.os == 'macOS'
         run: cargo test --workspace --all-features
       - name: Build documentation
+        if: github.event_name != 'push' || github.ref != 'refs/heads/main' || runner.os == 'macOS'
         env:
           RUSTDOCFLAGS: -D warnings
         run: cargo doc --workspace --all-features --no-deps
@@ -246,7 +251,7 @@ jobs:
 
   dependencies:
     needs: pr-platform
-    if: needs.pr-platform.outputs.code == 'true'
+    if: needs.pr-platform.outputs.code == 'true' && (github.event_name != 'push' || github.ref != 'refs/heads/main')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -256,6 +261,39 @@ jobs:
           tool: cargo-deny
       - name: Check dependencies
         run: cargo deny check
+
+  nightly:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: package-smoke
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: http-proxy-*
+          merge-multiple: true
+          path: dist
+      - name: Publish nightly archives
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          test "$(find dist -name '*.tar.gz' | wc -l)" -eq 3
+          test "$(find dist -name '*.deb' | wc -l)" -eq 1
+          test "$(find dist -name '*.sha256' | wc -l)" -eq 4
+          (cd dist && sha256sum --check ./*.sha256)
+          printf '커밋: %s\n빌드 시각(UTC): %s\n\n검증되지 않은 개발 빌드입니다. 안정 버전은 정식 릴리스를 사용하세요.\n' \
+            "$GITHUB_SHA" "$(date -u +%FT%TZ)" > nightly-notes.md
+          if gh release view nightly >/dev/null 2>&1; then
+            gh release delete nightly --cleanup-tag --yes
+          fi
+          # 이전 게시가 릴리스 삭제 직후 중단됐다면 남은 태그도 지운다.
+          if gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/nightly" >/dev/null 2>&1; then
+            gh api -X DELETE "repos/$GITHUB_REPOSITORY/git/refs/tags/nightly"
+          fi
+          gh release create nightly dist/* --target "$GITHUB_SHA" --prerelease --latest=false \
+            --title Nightly --notes-file nightly-notes.md
 
   release:
     # 태그 실행은 항상 code=true라 needs의 job이 건너뛰어지지 않는다.
