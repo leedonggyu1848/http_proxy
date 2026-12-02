@@ -1,8 +1,8 @@
 //! Which proxy path records a fixture, and the failures and targets each
 //! path accepts.
 
-use http::Uri;
 use http::uri::Authority;
+use http::{Uri, Version};
 
 use super::FixtureError;
 use crate::exchange::{CaptureSource, FailureStage};
@@ -15,6 +15,16 @@ pub(super) enum HttpRoute {
 }
 
 impl HttpRoute {
+    pub(super) const fn allows_version(self, version: Version) -> bool {
+        match self {
+            Self::Plain => matches!(version, Version::HTTP_10 | Version::HTTP_11),
+            Self::Inspected => matches!(
+                version,
+                Version::HTTP_10 | Version::HTTP_11 | Version::HTTP_2
+            ),
+        }
+    }
+
     pub(super) const fn source(self) -> CaptureSource {
         match self {
             Self::Plain => CaptureSource::HttpProxy,

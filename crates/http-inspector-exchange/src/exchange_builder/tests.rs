@@ -298,6 +298,65 @@ fn refuses_responses_the_proxy_cannot_receive() -> TestResult {
 }
 
 #[test]
+fn records_client_and_upstream_versions_on_inspected_https() -> TestResult {
+    let inspected = || ExchangeBuilder::inspected_https(Method::GET, "https://example.test/");
+    let h2 = inspected()?
+        .request_version(Version::HTTP_2)
+        .respond(ResponseFixture::new(StatusCode::OK).version(Version::HTTP_2))?;
+    assert_eq!(h2.request().version(), Version::HTTP_2);
+    assert_eq!(
+        response_of(&h2).map(CapturedResponse::version),
+        Some(Version::HTTP_2)
+    );
+
+    let mixed = inspected()?
+        .request_version(Version::HTTP_2)
+        .respond(ResponseFixture::new(StatusCode::OK))?;
+    assert_eq!(mixed.request().version(), Version::HTTP_2);
+    assert_eq!(
+        response_of(&mixed).map(CapturedResponse::version),
+        Some(Version::HTTP_11)
+    );
+    assert_eq!(get()?.in_flight()?.request().version(), Version::HTTP_11);
+    Ok(())
+}
+
+#[test]
+fn refuses_request_versions_unsupported_by_the_route() -> TestResult {
+    let plain_h2 = || get().map(|builder| builder.request_version(Version::HTTP_2));
+    assert_eq!(
+        plain_h2()?.in_flight().err(),
+        Some(FixtureError::RequestVersion(Version::HTTP_2))
+    );
+    assert_eq!(
+        plain_h2()?
+            .respond(ResponseFixture::new(StatusCode::OK))
+            .err(),
+        Some(FixtureError::RequestVersion(Version::HTTP_2))
+    );
+    assert_eq!(
+        plain_h2()?.fail(FailureStage::Request, "invalid").err(),
+        Some(FixtureError::RequestVersion(Version::HTTP_2))
+    );
+    assert_eq!(
+        plain_h2()?.cancel().err(),
+        Some(FixtureError::RequestVersion(Version::HTTP_2))
+    );
+    assert_eq!(
+        plain_h2()?.stop().err(),
+        Some(FixtureError::RequestVersion(Version::HTTP_2))
+    );
+    assert_eq!(
+        ExchangeBuilder::inspected_https(Method::GET, "https://example.test/")?
+            .request_version(Version::HTTP_3)
+            .in_flight()
+            .err(),
+        Some(FixtureError::RequestVersion(Version::HTTP_3))
+    );
+    Ok(())
+}
+
+#[test]
 fn records_replays_cancellations_and_stops() -> TestResult {
     let original = get()?.cancel()?;
     assert!(matches!(original.outcome(), Outcome::Cancelled));

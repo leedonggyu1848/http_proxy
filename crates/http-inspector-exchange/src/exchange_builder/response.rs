@@ -4,13 +4,14 @@ use http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode, Version};
 
 #[cfg(doc)]
 use super::ExchangeBuilder;
-use super::FixtureError;
+use super::{FixtureError, route::HttpRoute};
 use crate::exchange::BodyLifecycle;
 
 /// Response head and body that an upstream server sends to a fixture.
 ///
 /// [`ExchangeBuilder::respond`] refuses a response the proxy cannot receive:
-/// a version other than HTTP/1.0 or HTTP/1.1, a 1xx status other than `101`,
+/// a version other than HTTP/1.x for plain HTTP or HTTP/1.x and HTTP/2 for
+/// inspected HTTPS, a 1xx status other than `101`,
 /// or a body on a response to `HEAD` or with status `101`, `204`, or `304`.
 #[derive(Clone, Debug)]
 #[must_use]
@@ -64,8 +65,8 @@ impl ResponseFixture {
     }
 
     /// Checks that the proxy can receive this response to `method`.
-    pub(super) fn check(&self, method: &Method) -> Result<(), FixtureError> {
-        if !matches!(self.version, Version::HTTP_10 | Version::HTTP_11) {
+    pub(super) fn check(&self, route: HttpRoute, method: &Method) -> Result<(), FixtureError> {
+        if !route.allows_version(self.version) {
             return Err(FixtureError::Version(self.version));
         }
         if self.status.is_informational() && self.status != StatusCode::SWITCHING_PROTOCOLS {
