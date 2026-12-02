@@ -159,12 +159,9 @@ http-inspector-ui = { workspace = true, optional = true }
 
 [dev-dependencies]
 aho-corasick.workspace = true
-bytes.workspace = true
 criterion.workspace = true
 flate2.workspace = true
 http.workspace = true
-http-body.workspace = true
-http-body-util.workspace = true
 http-inspector-analysis.workspace = true
 http-inspector-content.workspace = true
 http-inspector-core.workspace = true
@@ -175,8 +172,6 @@ http-inspector-app = { workspace = true, features = ["test-support"] }
 http-inspector-exchange = { workspace = true, features = ["test-support"] }
 http-inspector-interop.workspace = true
 http-inspector-store.workspace = true
-hyper.workspace = true
-hyper-util.workspace = true
 rcgen.workspace = true
 rustls.workspace = true
 serde_json.workspace = true

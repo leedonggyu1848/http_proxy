@@ -2127,12 +2127,9 @@ name = "http-proxy"
 version = "0.1.0"
 dependencies = [
  "aho-corasick",
- "bytes",
  "criterion",
  "flate2",
  "http",
- "http-body",
- "http-body-util",
  "http-inspector-analysis",
  "http-inspector-app",
  "http-inspector-cli",
@@ -2145,8 +2142,6 @@ dependencies = [
  "http-inspector-store",
  "http-inspector-trust",
  "http-inspector-ui",
- "hyper",
- "hyper-util",
  "rcgen",
  "rustls",
  "serde_json",
