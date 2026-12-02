@@ -33,7 +33,7 @@ cargo run --release
 - 문서만 변경하면 `git diff --check`를 실행한다.
 - Rust 코드를 바꾸면 `cargo fmt --all --check`를 실행한다. 작성 중에는 변경 크레이트와 그 역의존 크레이트에 `cargo clippy -p <크레이트> --all-targets --all-features -- -D warnings`와 `cargo test -p <크레이트> --all-features`를 실행한다.
 - 의존성이나 `deny.toml`을 바꾸면 `cargo deny check`도 실행한다. `cargo-deny`가 없다면 `cargo install --locked cargo-deny`로 설치한다.
-- PR을 열기 전에 다음 전체 검증을 한 번에 실행한다. PR CI는 Linux Release 빌드와 패키지·실행 검사를 수행하며, 플랫폼 관련 변경이 있을 때만 `macos-15`에서 검증한다. `main` 푸시, 일정 실행, 수동 실행은 Intel macOS와 macOS Release 빌드·패키지 검사를 포함해 세 대상에서 전체 검증을 실행한다([CI 실행 범위](docs/development.md#ci)).
+- PR을 열기 전에 다음 전체 검증을 한 번에 실행한다. PR CI는 Linux Release 빌드와 패키지·실행 검사를 수행하며, 플랫폼 관련 변경이 있을 때만 `macos-15`에서 검증한다. `main` 푸시는 Linux 기본 검사를 반복하지 않고 두 macOS 대상의 전체 검사와 세 대상의 패키지·실행 검사를 마친 뒤 nightly를 게시한다. 일정·수동·태그 실행은 세 대상에서 전체 검증을 실행한다([CI 실행 범위](docs/development.md#ci)).
 
 ```bash
 git diff --check "$(git merge-base origin/main HEAD)" &&
