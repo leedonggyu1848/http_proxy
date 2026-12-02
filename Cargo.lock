@@ -2028,7 +2028,6 @@ dependencies = [
 name = "http-inspector-host"
 version = "0.1.0"
 dependencies = [
- "http-inspector-core",
  "http-inspector-settings",
  "http-inspector-trust",
  "portable-pty",

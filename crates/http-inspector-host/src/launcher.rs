@@ -66,6 +66,13 @@ pub struct BrowserSession {
     worker: Option<JoinHandle<()>>,
 }
 
+/// A registration kept alive until the browser worker exits.
+pub type BrowserRegistration = Box<dyn Send>;
+
+/// Called immediately after spawning the browser with its PID and proxy address.
+pub type RegisterBrowser =
+    Box<dyn FnOnce(Option<u32>, SocketAddr) -> Option<BrowserRegistration> + Send>;
+
 impl Browser {
     /// Finds Firefox and Chrome/Chromium on PATH and in macOS application bundles.
     #[must_use]
@@ -91,8 +98,9 @@ impl Browser {
         &self,
         proxy: SocketAddr,
         ca_directory: Option<PathBuf>,
+        register: RegisterBrowser,
     ) -> Result<BrowserSession, std::io::Error> {
-        launch::open(self.clone(), proxy, ca_directory)
+        launch::open(self.clone(), proxy, ca_directory, register)
     }
 }
 

@@ -1,9 +1,19 @@
 use std::os::unix::fs::PermissionsExt;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use super::*;
 use http_inspector_trust::CaTrustStatus;
 
 type LaunchResult<T> = Result<T, Box<dyn std::error::Error + Send + Sync>>;
+
+struct DropCounter(Arc<AtomicUsize>);
+
+impl Drop for DropCounter {
+    fn drop(&mut self) {
+        self.0.fetch_add(1, Ordering::SeqCst);
+    }
+}
 
 fn firefox(executable: PathBuf) -> Browser {
     Browser {
@@ -62,7 +72,18 @@ async fn private_launch_owns_process_and_profile_until_closed() -> LaunchResult<
     )?;
     fs::set_permissions(&executable, fs::Permissions::from_mode(0o700))?;
     let browser = firefox(executable.clone());
-    let mut session = browser.open("127.0.0.1:18765".parse()?, None)?;
+    let proxy = "127.0.0.1:18765".parse()?;
+    let (registered, registrations) = mpsc::channel();
+    let drops = Arc::new(AtomicUsize::new(0));
+    let guard_drops = Arc::clone(&drops);
+    let mut session = browser.open(
+        proxy,
+        None,
+        Box::new(move |pid, address| {
+            let _received = registered.send((pid, address)).is_ok();
+            Some(Box::new(DropCounter(guard_drops)))
+        }),
+    )?;
     assert!(matches!(
         next_event(&mut session).await?,
         BrowserEvent::Opened
@@ -94,7 +115,11 @@ async fn private_launch_owns_process_and_profile_until_closed() -> LaunchResult<
             .status()?
             .success()
     );
+    assert_eq!(registrations.try_recv()?, (Some(pid.parse()?), proxy));
+    assert!(registrations.try_recv().is_err());
+    assert_eq!(drops.load(Ordering::SeqCst), 0);
     drop(session);
+    assert_eq!(drops.load(Ordering::SeqCst), 1);
     assert!(
         !std::process::Command::new("kill")
             .args(["-0", &pid])
@@ -108,11 +133,40 @@ async fn private_launch_owns_process_and_profile_until_closed() -> LaunchResult<
 #[tokio::test]
 async fn startup_failure_is_reported_instead_of_opened() -> LaunchResult<()> {
     let browser = firefox(PathBuf::from("/bin/false"));
-    let mut session = browser.open("127.0.0.1:18765".parse()?, None)?;
+    let proxy = "127.0.0.1:18765".parse()?;
+    let (registered, registrations) = mpsc::channel();
+    let drops = Arc::new(AtomicUsize::new(0));
+    let guard_drops = Arc::clone(&drops);
+    let mut session = browser.open(
+        proxy,
+        None,
+        Box::new(move |pid, address| {
+            let _received = registered.send((pid, address)).is_ok();
+            Some(Box::new(DropCounter(guard_drops)))
+        }),
+    )?;
     assert!(matches!(
         next_event(&mut session).await?,
         BrowserEvent::Finished(Err(_))
     ));
+    assert!(registrations.try_recv()?.0.is_some());
+    assert_eq!(drops.load(Ordering::SeqCst), 1);
+    drop(session);
+    let called = Arc::new(AtomicUsize::new(0));
+    let hook_called = Arc::clone(&called);
+    let mut session = browser.open(
+        "192.0.2.1:8080".parse()?,
+        None,
+        Box::new(move |_, _| {
+            hook_called.fetch_add(1, Ordering::SeqCst);
+            None
+        }),
+    )?;
+    assert!(matches!(
+        next_event(&mut session).await?,
+        BrowserEvent::Finished(Err(BrowserLaunchError::InvalidProxyAddress))
+    ));
+    assert_eq!(called.load(Ordering::SeqCst), 0);
     assert!(
         prepare(&browser, "192.0.2.1:8080".parse()?, None)
             .await

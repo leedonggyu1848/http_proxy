@@ -9,7 +9,6 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
-http-inspector-core.workspace = true
 http-inspector-settings.workspace = true
 http-inspector-trust.workspace = true
 portable-pty.workspace = true

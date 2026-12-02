@@ -96,7 +96,14 @@ impl BrowserLauncher {
         ca_directory: Option<&Path>,
     ) -> Result<BrowserRun, io::Error> {
         Ok(BrowserRun {
-            session: browser.open(proxy, ca_directory.map(Path::to_path_buf))?,
+            session: browser.open(
+                proxy,
+                ca_directory.map(Path::to_path_buf),
+                Box::new(|pid, proxy| {
+                    http_inspector_core::process::register_browser(pid, proxy)
+                        .map(|registration| Box::new(registration) as Box<dyn Send>)
+                }),
+            )?,
         })
     }
 }
