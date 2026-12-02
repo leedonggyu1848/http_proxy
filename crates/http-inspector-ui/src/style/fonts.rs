@@ -204,6 +204,10 @@ mod tests {
     }
 
     #[test]
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "write invalid font fixtures into a temporary directory"
+    )]
     fn unusable_system_candidates_leave_only_the_embedded_font() -> Result<(), Box<dyn Error>> {
         let directory = tempfile::tempdir()?;
         // epaint panics on the first two if they reach `set_fonts`.
@@ -232,6 +236,10 @@ mod tests {
     }
 
     #[test]
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "write font fixtures into a temporary directory"
+    )]
     fn usable_system_candidate_follows_the_embedded_font() -> Result<(), Box<dyn Error>> {
         let directory = tempfile::tempdir()?;
         let corrupt = directory.path().join("corrupt.ttf");

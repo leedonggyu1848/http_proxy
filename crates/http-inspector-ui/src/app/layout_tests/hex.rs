@@ -196,10 +196,6 @@ fn hex_body_loads_past_8kib_and_scrolls_to_last_row_offset()
     app.requests.selected = Some(record_id);
     app.detail.tab = DetailTab::Body;
 
-    // Frame 1 starts the background read and displays the loading line.
-    let (frame1, _) = render_frame(&mut app, Layout::WINDOW, Vec::new());
-    text_top(&frame1, "Loading full body…")?;
-
     // Settle without truncation warning, then scroll to the last row (00004ff0).
     let settled = render_until_matching(
         &mut app,

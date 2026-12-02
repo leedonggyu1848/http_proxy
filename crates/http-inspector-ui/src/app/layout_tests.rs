@@ -5,11 +5,26 @@
 // those paths valid one module level down.
 use super::{MapAction, MapSubView, RequestTable, request_shortcuts_allowed};
 
+#[expect(
+    clippy::disallowed_methods,
+    clippy::disallowed_types,
+    reason = "render tests serve requests from a loopback HTTP fixture"
+)]
 mod detail;
 mod filter;
 mod graph_legend;
+#[expect(
+    clippy::disallowed_methods,
+    clippy::disallowed_types,
+    reason = "render and performance tests use loopback HTTP and read process memory usage"
+)]
 mod hex;
 mod layout;
+#[expect(
+    clippy::disallowed_methods,
+    clippy::disallowed_types,
+    reason = "the test uses a Tokio runtime to wait for the analysis pipeline with a timeout"
+)]
 mod map;
 mod perf;
 mod shell;
