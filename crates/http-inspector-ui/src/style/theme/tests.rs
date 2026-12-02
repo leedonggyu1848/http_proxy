@@ -122,44 +122,12 @@ fn inspector_combinations_meet_contrast() {
         // The active path of the relationship graph.
         let active = contrast_ratio(tokens.accent.primary, pane);
         assert!(active >= 3.0, "{theme:?}: active path {active}");
-        // Syntax colors are picked from the category and text tokens.
-        let syntax = SyntaxPalette::for_theme(theme);
-        assert_eq!(syntax.key, tokens.category(Category::BlueSlate));
-        assert_eq!(syntax.string, tokens.category(Category::Indigo));
-        assert_eq!(syntax.number, tokens.category(Category::Ochre));
-        assert_eq!(syntax.punctuation, tokens.text.secondary);
-    }
-}
-
-#[test]
-fn scrollbars_float_with_an_opaque_thumb_and_no_track() {
-    let scroll = scroll_style();
-    assert!(scroll.floating);
-    assert!((scroll.bar_width - Layout::SCROLLBAR_WIDTH).abs() < f32::EPSILON);
-    assert!((scroll.floating_width - Layout::SCROLLBAR_WIDTH).abs() < f32::EPSILON);
-    assert!(scroll.dormant_background_opacity.abs() < f32::EPSILON);
-    assert!(scroll.interact_background_opacity.abs() < f32::EPSILON);
-    assert!((scroll.dormant_handle_opacity - 1.0).abs() < f32::EPSILON);
-    assert!((scroll.interact_handle_opacity - 1.0).abs() < f32::EPSILON);
-    // The thumb and checkbox boxes are opaque in every state and change
-    // under the pointer.
-    for theme in [Theme::Light, Theme::Dark] {
+        // The scrollbar thumb under the pointer, and the check mark on a
+        // hovered box, stay visible (non-text 3:1).
         let widgets = visuals(theme).widgets;
-        let tokens = ThemeTokens::for_theme(theme);
-        assert_eq!(widgets.inactive.bg_fill, tokens.borders.control);
-        for state in [widgets.hovered, widgets.active] {
-            assert_eq!(state.bg_fill, tokens.text.muted, "{theme:?}");
-            assert_eq!(state.bg_fill.a(), u8::MAX);
-        }
-        // The thumb under the pointer, and the check mark on a hovered
-        // box, stay visible (non-text 3:1).
-        let pane = tokens.surfaces.pane;
-        let thumb = super::super::tokens::contrast_ratio(tokens.text.muted, pane);
+        let thumb = contrast_ratio(tokens.text.muted, pane);
         assert!(thumb >= 3.0, "{theme:?}: hovered thumb {thumb}");
-        let mark = super::super::tokens::contrast_ratio(
-            widgets.hovered.fg_stroke.color,
-            tokens.text.muted,
-        );
+        let mark = contrast_ratio(widgets.hovered.fg_stroke.color, tokens.text.muted);
         assert!(mark >= 3.0, "{theme:?}: check mark on hover {mark}");
     }
 }

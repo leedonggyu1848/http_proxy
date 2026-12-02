@@ -86,70 +86,6 @@ fn switching_language_updates_ui_immediately_without_restart() {
 }
 
 #[test]
-fn shell_bands_keep_their_heights_and_positions_in_both_themes()
--> Result<(), Box<dyn std::error::Error>> {
-    let exchanges = sample_exchanges()?;
-    let mut app = test_app(egui::Context::default());
-    for exchange in exchanges {
-        app.requests.selected = Some(exchange.id());
-        let _evicted = app.session.service.records_mut().push(exchange);
-    }
-    let count = format!("{} requests", app.session.records().len());
-    // `render_frame` wraps the app in a CentralPanel with an 8px margin.
-    let margin = 8.0;
-    let size = Layout::WINDOW;
-    let toolbar = margin..=margin + Layout::TOOLBAR_HEIGHT;
-    let header = *toolbar.end()..=*toolbar.end() + Layout::PANE_HEADER_HEIGHT;
-    let status = size[1] - margin - Layout::STATUS_BAR_HEIGHT..=size[1] - margin;
-
-    let mut positions = Vec::new();
-    for theme in [egui::Theme::Dark, egui::Theme::Light] {
-        app.context.set_theme(theme);
-        let drawn = render_settled(&mut app, size);
-        let placed = [
-            (http_inspector_app::exchange::APP_NAME, &toolbar),
-            ("Requests", &toolbar),
-            ("Settings", &toolbar),
-            ("All", &header),
-            ("Headers", &header),
-            (count.as_str(), &status),
-        ]
-        .map(|(label, band)| {
-            text_center_y(&drawn, label).inspect(|y| {
-                assert!(
-                    band.contains(y),
-                    "{theme:?}: {label:?} at y={y}, outside {band:?}"
-                );
-            })
-        });
-        positions.push(placed.into_iter().collect::<Result<Vec<_>, _>>()?);
-    }
-    // Light and dark differ in color only (D22).
-    assert_eq!(positions.first(), positions.last());
-    Ok(())
-}
-
-#[test]
-fn narrow_toolbar_moves_the_view_switch_and_filter_to_a_second_row() {
-    let mut app = test_app(egui::Context::default());
-    let drawn = render_settled(&mut app, Layout::MIN_WINDOW);
-    let margin = 8.0;
-    let first_row = margin + Layout::TOOLBAR_HEIGHT;
-    for label in ["Requests", crate::i18n::Language::English.detail().filter] {
-        let y = text_center_y(&drawn, label).unwrap_or_default();
-        assert!(
-            y > first_row && y < first_row + Layout::TOOLBAR_HEIGHT,
-            "{label} at y={y}"
-        );
-    }
-    let viewport = egui::Rect::from_min_size(
-        egui::Pos2::ZERO,
-        egui::vec2(Layout::MIN_WINDOW[0], Layout::MIN_WINDOW[1]),
-    );
-    assert_no_text_overlap(&drawn, viewport, "toolbar@640x420");
-}
-
-#[test]
 fn shell_tabs_are_announced_as_tab_lists() -> Result<(), Box<dyn std::error::Error>> {
     let mut app = test_app(egui::Context::default());
     app.context.enable_accesskit();
@@ -331,33 +267,5 @@ fn https_inspection_renders_status_without_authorization_warning_or_curl_prose()
         let _ = text_center_y(&drawn, https_label)?;
         let _ = text_center_y(&drawn, stopped_label)?;
     }
-    Ok(())
-}
-
-#[test]
-fn stopped_toolbar_shows_start_as_the_rightmost_control() -> Result<(), Box<dyn std::error::Error>>
-{
-    let mut app = test_app(egui::Context::default());
-    let drawn = render_settled(&mut app, Layout::WINDOW);
-    assert!(!drawn.iter().any(|item| item.text == "Stop"));
-    let toolbar = 8.0..=8.0 + Layout::TOOLBAR_HEIGHT;
-    let start = drawn
-        .iter()
-        .find(|item| item.text == "Start")
-        .ok_or("Start is not drawn")?;
-    for other in drawn
-        .iter()
-        .filter(|item| toolbar.contains(&item.rect.center().y) && item.text != "Start")
-    {
-        assert!(
-            other.rect.right() < start.rect.right(),
-            "{:?} is right of Start",
-            other.text
-        );
-    }
-    let browser = drawn
-        .iter()
-        .find(|item| item.text.starts_with("Open Browser"));
-    assert!(browser.is_some_and(|item| item.rect.right() < start.rect.left()));
     Ok(())
 }

@@ -200,3 +200,146 @@ pub(super) fn text_top(drawn: &[DrawnText], label: &str) -> Result<f32, String> 
         .map(|item| item.rect.top())
         .ok_or_else(|| format!("missing {label:?}"))
 }
+
+/// Short sleep between polls so waiting tests do not spin a core under load.
+#[allow(
+    clippy::disallowed_methods,
+    reason = "synchronous test polling outside any async runtime"
+)]
+fn poll_pause() {
+    std::thread::sleep(Duration::from_millis(5));
+}
+
+/// Starts a loopback proxy backed by a temporary `BodyStore` with `limit_mib`.
+pub(super) fn start_proxy_with_store(
+    limit_mib: u64,
+) -> Result<(tempfile::TempDir, InspectorApp, std::net::SocketAddr), Box<dyn std::error::Error>> {
+    let dir = tempfile::tempdir()?;
+    let storage = http_inspector_app::storage::Storage::at(dir.path(), limit_mib, 0);
+    let mut app = test_app_with_storage(egui::Context::default(), storage);
+    app.session
+        .service
+        .capture_mut()
+        .set_port_text("0".to_owned());
+    app.start_proxy();
+    let proxy_addr = app
+        .session
+        .capture()
+        .proxy_addr()
+        .ok_or("proxy did not start")?;
+    Ok((dir, app, proxy_addr))
+}
+
+/// Sends one HTTP/1.1 GET through `proxy_addr` to `origin_addr` and drains the response.
+pub(super) fn fetch_via_proxy(
+    proxy_addr: std::net::SocketAddr,
+    origin_addr: std::net::SocketAddr,
+    path: &str,
+) -> std::io::Result<usize> {
+    use std::io::{Read, Write};
+    let mut stream = std::net::TcpStream::connect(proxy_addr)?;
+    stream.set_read_timeout(Some(Duration::from_secs(30)))?;
+    let request = format!(
+        "GET http://{origin_addr}{path} HTTP/1.1\r\nHost: {origin_addr}\r\nConnection: close\r\n\r\n"
+    );
+    stream.write_all(request.as_bytes())?;
+    let mut total = 0_usize;
+    let mut buf = vec![0_u8; 64 * 1024];
+    loop {
+        match stream.read(&mut buf) {
+            Ok(0) => break,
+            Ok(n) => total += n,
+            Err(err) => return Err(err),
+        }
+    }
+    Ok(total)
+}
+
+/// Serves one HTTP/1.1 200 response with the given content type, optional encoding, and body.
+pub(super) fn serve_response(
+    conn: &mut std::net::TcpStream,
+    content_type: &str,
+    content_encoding: Option<&str>,
+    body: &[u8],
+) -> std::io::Result<()> {
+    use std::io::{Read, Write};
+    let mut req_buf = [0_u8; 1024];
+    let _ = conn.read(&mut req_buf);
+    let encoding_line =
+        content_encoding.map_or_else(String::new, |enc| format!("Content-Encoding: {enc}\r\n"));
+    let header = format!(
+        "HTTP/1.1 200 OK\r\nContent-Type: {content_type}\r\n{encoding_line}Content-Length: {}\r\nConnection: close\r\n\r\n",
+        body.len()
+    );
+    conn.write_all(header.as_bytes())?;
+    conn.write_all(body)?;
+    conn.flush()
+}
+
+/// Waits for the record whose request target ends with `path` to satisfy `ready`.
+pub(super) fn wait_for_record(
+    app: &mut InspectorApp,
+    path: &str,
+    stage: &str,
+    ready: impl Fn(&http_inspector_app::exchange::Exchange) -> bool,
+) -> Result<http_inspector_app::exchange::RecordId, Box<dyn std::error::Error>> {
+    let deadline = std::time::Instant::now() + Duration::from_secs(60);
+    let mut last = "record not seen".to_owned();
+    loop {
+        app.session.service.poll();
+        if let Some(record) = app
+            .session
+            .service
+            .records()
+            .iter()
+            .find(|record| record.request().target().ends_with(path))
+        {
+            if ready(record) {
+                return Ok(record.id());
+            }
+            last = match record.outcome() {
+                http_inspector_app::exchange::Outcome::Response(resp) => {
+                    format!("response body lifecycle {:?}", resp.body().lifecycle())
+                }
+                _ => "no response yet".to_owned(),
+            };
+        }
+        if std::time::Instant::now() >= deadline {
+            return Err(format!("{path}: stuck at stage {stage:?}; last state: {last}").into());
+        }
+        poll_pause();
+    }
+}
+
+pub(super) fn response_complete(record: &http_inspector_app::exchange::Exchange) -> bool {
+    matches!(
+        record.outcome(),
+        http_inspector_app::exchange::Outcome::Response(resp)
+            if resp.body().lifecycle() == http_inspector_app::exchange::BodyLifecycle::Complete
+    )
+}
+
+/// Renders frames until `label` is drawn, letting background work finish.
+pub(super) fn render_until(app: &mut InspectorApp, label: &str) -> Result<Vec<DrawnText>, String> {
+    render_until_matching(
+        app,
+        |drawn| drawn.iter().any(|item| item.text == label),
+        label,
+    )
+}
+
+pub(super) fn render_until_matching(
+    app: &mut InspectorApp,
+    predicate: impl Fn(&[DrawnText]) -> bool,
+    description: &str,
+) -> Result<Vec<DrawnText>, String> {
+    let deadline = std::time::Instant::now() + Duration::from_secs(60);
+    while std::time::Instant::now() < deadline {
+        let (drawn, _) = render_frame(app, crate::app::Layout::WINDOW, Vec::new());
+        if predicate(&drawn) {
+            return Ok(drawn);
+        }
+        poll_pause();
+    }
+    Err(format!("{description} was never satisfied"))
+}
