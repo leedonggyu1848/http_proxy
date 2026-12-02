@@ -1,9 +1,10 @@
 use super::capture_context::{CaptureContext, TunnelCapture};
 use super::forward::{UpstreamTarget, forward_pooled, handshake_http1, handshake_http2};
-use super::handle::{ConnectionPermit, Engine, server_builder};
+use super::handle::{ConnectionPermit, Engine, HEADER_READ_TIMEOUT, server_builder};
 use super::pool::{PoolKey, PooledConnection};
 use super::upstream::{UpstreamFailure, connect_deadline, connect_within, resolve_within};
 use super::{ProxyBody, empty_response, failed_response, tunnel};
+use h2_idle::StreamTracker;
 use http::header::{HOST, UPGRADE};
 use http::uri::Authority;
 use http::{Method, Request, Response, StatusCode, Uri, Version};
@@ -24,6 +25,10 @@ use tokio::net::TcpStream;
 use tokio::time::timeout;
 
 const TLS_TIMEOUT: Duration = Duration::from_secs(10);
+const H2_PING_INTERVAL: Duration = Duration::from_secs(20);
+const H2_PING_TIMEOUT: Duration = Duration::from_secs(20);
+
+mod h2_idle;
 
 pub(super) async fn connect_tunnel(
     request: &mut Request<Incoming>,
@@ -155,16 +160,23 @@ async fn run_inspected_connection(
     let protocol = downstream_protocol(&tls);
     capture.settle(Outcome::InspectionEstablished);
     let attribution = capture.writer.exchange().connection().cloned();
+    let streams = StreamTracker::new();
+    let service_streams = streams.clone();
     let service = service_fn(move |mut request: Request<Incoming>| {
+        let guard = service_streams.enter();
         if let Some(attribution) = attribution.as_ref() {
             request.extensions_mut().insert(attribution.clone());
         }
-        proxy_https_request(
+        let response = proxy_https_request(
             request,
             Arc::clone(&engine),
             Arc::clone(&inspector),
             Arc::clone(&destination),
-        )
+        );
+        async move {
+            let Ok(response) = response.await;
+            Ok::<_, Infallible>(guard.hold_until_body_ends(response))
+        }
     });
     let result = match protocol {
         HttpProtocol::Http1 => {
@@ -176,7 +188,17 @@ async fn run_inspected_connection(
         HttpProtocol::Http2 => {
             let mut builder = server_http2::Builder::new(TokioExecutor::new());
             builder.timer(TokioTimer::new());
-            builder.serve_connection(TokioIo::new(tls), service).await
+            builder.keep_alive_interval(Some(H2_PING_INTERVAL));
+            builder.keep_alive_timeout(H2_PING_TIMEOUT);
+            let connection = builder.serve_connection(TokioIo::new(tls), service);
+            tokio::pin!(connection);
+            tokio::select! {
+                result = connection.as_mut() => result,
+                () = streams.idle_for(HEADER_READ_TIMEOUT) => {
+                    connection.as_mut().graceful_shutdown();
+                    connection.await
+                }
+            }
         }
     };
     if let Err(error) = result {

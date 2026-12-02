@@ -27,7 +27,7 @@ use tokio::runtime::Builder as RuntimeBuilder;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore, mpsc, watch};
 
 const ACCEPT_RETRY_DELAY: Duration = Duration::from_millis(50);
-const HEADER_READ_TIMEOUT: Duration = Duration::from_secs(30);
+pub(super) const HEADER_READ_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// Keeps one client connection, and any tunnel it upgrades into, counted
 /// against the connection limit.
