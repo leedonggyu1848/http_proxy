@@ -81,7 +81,7 @@ impl CaptureContext {
             record,
             engine.session,
             source,
-            captured_request(method, target, headers),
+            captured_request(method, target, headers).with_version(request.version()),
         );
         if let Some(connection) = connection {
             writer.attach_connection(connection.clone());

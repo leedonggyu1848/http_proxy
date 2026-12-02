@@ -5,7 +5,7 @@ use super::super::pool::UpstreamPool;
 use super::{Destination, InnerRequestError, forward_https, validate_inner_request};
 use bytes::Bytes;
 use http::{
-    Method, Request,
+    Method, Request, Version,
     header::{HOST, UPGRADE},
     uri::Authority,
 };
@@ -69,6 +69,81 @@ fn rejects_invalid_tunnel_requests_by_kind() -> Result<(), Box<dyn std::error::E
         (Method::GET, "/", Some("example.com"), false, None),
     ] {
         let mut builder = Request::builder().method(method).uri(uri);
+        if let Some(host) = host {
+            builder = builder.header(HOST, host);
+        }
+        if upgrade {
+            builder = builder.header(UPGRADE, "websocket");
+        }
+        assert_eq!(
+            validate_inner_request(&builder.body(())?, &destination),
+            expected.map_or(Ok(()), Err)
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn validates_http2_authority_scheme_and_host() -> Result<(), Box<dyn std::error::Error>> {
+    let destination = Destination::from_authority(&Authority::from_static("example.com:443"))?;
+    for (method, uri, host, upgrade, expected) in [
+        (Method::GET, "https://example.com/", None, false, None),
+        (Method::GET, "https://Example.COM:443/", None, false, None),
+        (
+            Method::GET,
+            "https://other.example/",
+            None,
+            false,
+            Some(InnerRequestError::HostMismatch),
+        ),
+        (
+            Method::GET,
+            "http://example.com/",
+            None,
+            false,
+            Some(InnerRequestError::SchemeMismatch),
+        ),
+        (Method::GET, "/", Some("example.com"), false, None),
+        (
+            Method::GET,
+            "/",
+            None,
+            false,
+            Some(InnerRequestError::InvalidHost),
+        ),
+        (
+            Method::GET,
+            "https://example.com/",
+            Some("other.example"),
+            false,
+            Some(InnerRequestError::HostMismatch),
+        ),
+        (
+            Method::GET,
+            "https://example.com/",
+            Some("EXAMPLE.COM:443"),
+            false,
+            None,
+        ),
+        (
+            Method::CONNECT,
+            "https://example.com/",
+            None,
+            false,
+            Some(InnerRequestError::NestedConnect),
+        ),
+        (
+            Method::GET,
+            "https://example.com/",
+            None,
+            true,
+            Some(InnerRequestError::ProtocolUpgrade),
+        ),
+    ] {
+        let mut builder = Request::builder()
+            .version(Version::HTTP_2)
+            .method(method)
+            .uri(uri);
         if let Some(host) = host {
             builder = builder.header(HOST, host);
         }

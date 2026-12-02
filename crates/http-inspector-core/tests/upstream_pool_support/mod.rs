@@ -116,6 +116,15 @@ pub async fn connect_inspected(
     host: &str,
     upstream_port: u16,
 ) -> Result<tokio_rustls::client::TlsStream<TcpStream>, TestError> {
+    connect_inspected_with_alpn(proxy, host, upstream_port, &[b"http/1.1"]).await
+}
+
+pub async fn connect_inspected_with_alpn(
+    proxy: &ProxyHandle,
+    host: &str,
+    upstream_port: u16,
+    alpn: &[&[u8]],
+) -> Result<tokio_rustls::client::TlsStream<TcpStream>, TestError> {
     let ca_path = proxy
         .ca_info()
         .ok_or("inspection CA metadata missing")?
@@ -128,7 +137,7 @@ pub async fn connect_inspected(
     let mut client_config = ClientConfig::builder()
         .with_root_certificates(roots)
         .with_no_client_auth();
-    client_config.alpn_protocols = vec![b"http/1.1".to_vec()];
+    client_config.alpn_protocols = alpn.iter().map(|protocol| protocol.to_vec()).collect();
     let connector = TlsConnector::from(Arc::new(client_config));
 
     let mut client = TcpStream::connect(proxy.local_addr()).await?;
