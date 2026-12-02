@@ -17,4 +17,4 @@
 | [HAR로 내보내기](har.md) | **Export HAR…**, 기본 제외 항목, 잘린 본문·`CONNECT` 터널·실패 기록 표현, Chrome DevTools 호환 |
 | [URL 맵과 관계 그래프](url-map.md) | 호스트·경로 트리, 동적 ID 접기, 엔드포인트별 요청·응답 구조, 서드파티·호출 관계 그래프, 내보내기, 값 비보관 |
 
-개발 환경, 검증 명령과 코드 구조는 [개발 문서](../development.md)에 있다.
+기여에 필요한 환경 설정과 코드 구조는 [개발자 가이드](../developer-guide/README.md)에서 확인한다.

@@ -40,7 +40,7 @@ cargo test --workspace --all-features
 ```
 
 - 의존성을 바꾸면 `cargo deny check`도 실행한다. `cargo-deny`가 없다면 `cargo install --locked cargo-deny`로 설치한다.
-- PR 전에는 CI와 별도로 로컬에서 아래 전체 검증을 실행한다. PR CI가 생략한 러너·단계(`macos-15-intel`, macOS Release 빌드·패키지 검사)는 `main` 푸시·일정 실행에서 검증한다. CI 실행 범위는 `docs/development.md`의 "CI"에 있다.
+- PR 전에는 CI와 별도로 로컬에서 아래 전체 검증을 실행한다. PR CI가 생략한 러너·단계(`macos-15-intel`, macOS Release 빌드·패키지 검사)는 `main` 푸시·일정 실행에서 검증한다. [CI 실행 범위](docs/development.md#ci)에서 이벤트별 러너와 단계를 확인한다.
 
 ```bash
 cargo fmt --all --check
@@ -128,7 +128,7 @@ agent의 토큰은 대부분 매 턴 컨텍스트 전체를 다시 읽는 데 �
 
 ## PR 지침
 
-- 사용자가 체감하는 동작을 바꾸면 `CHANGELOG.md`의 `## [Unreleased]`에 항목을 추가한다. 작성 규칙과 릴리스 절차는 `docs/development.md`의 "릴리스와 버전"에 있다.
+- 사용자가 체감하는 동작을 바꾸면 `CHANGELOG.md`의 `## [Unreleased]`에 항목을 추가한다. [릴리스와 버전](docs/development.md#릴리스와-버전)에서 작성 규칙과 릴리스 절차를 확인한다.
 - PR 제목과 본문은 한국어로 쓴다. 변경한 사용자 동작, 변경 이유, 실행한 검증, 보안·호환성 영향을 설명한다.
 - 리뷰어가 변경을 이해할 수 있도록 차트·도식 또는 실제 캡처를 본문에 함께 넣는다. 화면 모양이 바뀌면 실제 화면 캡처의 합성 시트(최대 두 장)를, 전달 흐름이나 상태 변경은 Mermaid 도식을 우선한다. 로직이나 뷰모델만 바뀌면 캡처 대신 테스트 이름과 결과를 적는다. 각 자료에는 무엇을 보여 주는지 짧게 설명한다.
 - 성능 차트에는 실제 측정값과 조건을 쓴다. 확인하지 않은 화면이나 수치를 만들지 않는다. 캡처에는 테스트용 트래픽을 사용하고 민감정보가 보이지 않는지 확인한다.

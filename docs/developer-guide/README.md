@@ -1,6 +1,8 @@
 # HTTP Inspector 코드베이스 가이드
 
-HTTP Inspector에 처음 기여하는 개발자를 위한 가이드다. 로컬 HTTP 요청 한 건을 따라가면서 네트워크 전달, 캡처, 화면 표시가 어디서 이어지는지 살펴본다. 환경 설정과 전체 검증 명령은 [개발 문서](../development.md)에 있다.
+HTTP Inspector에 처음 기여하는 개발자를 위한 가이드다. 로컬 HTTP 요청 한 건을 따라가면서 네트워크 전달, 캡처, 화면 표시가 어디서 이어지는지 살펴본다.
+
+[소스 빌드 환경](../../README.md#소스에서-빌드)을 설정한다. PR을 준비할 때는 [로컬 검증 일괄 실행](../code-quality.md#일괄-실행)과 [CI와 릴리스](../development.md)를 참고한다.
 
 ## 처음 읽을 순서
 
@@ -38,7 +40,7 @@ HTTP Inspector에 처음 기여하는 개발자를 위한 가이드다. 로컬 H
 | [`http-inspector-analysis`](../../crates/http-inspector-analysis/) | 레코드 목록과 필터, 검색, URL 맵과 엔드포인트 집계 |
 | [`http-inspector-interop`](../../crates/http-inspector-interop/) | HAR, cURL 명령, URL 맵의 내보내기 형식 |
 
-UI 크레이트는 `http-inspector-app`에만 의존하고 `std::fs`·스레드 생성·소켓·`tokio`를 쓰지 못한다([UI 크레이트 경계](../code-quality.md#ui-크레이트-경계)). 허용되는 크레이트 의존 방향과 캡처 쓰기 핸들의 소유권은 [워크스페이스 구조와 의존 규칙](../development.md#워크스페이스-구조와-의존-규칙)에 정리되어 있다.
+UI 크레이트는 `http-inspector-app`에만 의존하고 `std::fs`·스레드 생성·소켓·`tokio`를 쓰지 못한다([UI 크레이트 경계](../code-quality.md#ui-크레이트-경계)). 크레이트별로 허용되는 워크스페이스 의존성은 [경계 검사 스크립트](../../scripts/check-boundaries.py)의 `ALLOWED_WORKSPACE_DEPS`에 있다. 캡처 쓰기 핸들의 소유자는 [레코드의 상태](capture-and-storage.md#레코드의-상태)에서 확인한다.
 
 ## 증상별로 처음 볼 곳
 

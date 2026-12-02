@@ -236,7 +236,7 @@ CA 상태 표시의 의미, OS별 CA 저장 위치, 직접 실행한 Chrome 설�
 
 ## 문서
 
-화면 조작과 기능별 사용 절차는 [사용자 가이드](docs/guide/README.md)에, 명령줄 사용법은 [명령줄 인터페이스](docs/cli.md)에 있다. 개발 환경, 검증 명령, CI와 코드 구조는 [개발 문서](docs/development.md)에서 확인할 수 있다.
+화면 조작과 기능별 사용 절차는 [사용자 가이드](docs/guide/README.md)에, 명령줄 사용법은 [명령줄 인터페이스](docs/cli.md)에 있다. 기여에 필요한 환경은 [소스에서 빌드](#소스에서-빌드)에서 설정한다. 검증과 배포 절차는 [CI와 릴리스](docs/development.md)에서, 코드 구조는 [개발자 가이드](docs/developer-guide/README.md)에서 확인한다.
 
 배포 파일에서 이 README를 열었다면 [GitHub의 문서](https://github.com/leedonggyu1848/http_proxy/tree/main/docs)를 참고한다.
 

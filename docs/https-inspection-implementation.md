@@ -61,4 +61,4 @@ TLS 핸드셰이크와 연결 작업은 프록시 런타임에서 실행한다. 
 - 클라이언트 TLS 실패 시 평문 HTTP 응답을 추가로 보내지 않고 연결을 닫는다.
 - TLS handshake 중 프록시를 중지해도 종료가 멈추지 않는다.
 
-검증 명령과 macOS 실환경 신뢰 등록 테스트는 [개발 문서](development.md#검증)를 참고한다.
+로그인 키체인에서 CA 신뢰 등록을 확인하려면 [macOS 통합 테스트](developer-guide/testing.md#macos-키체인과-chrome-검사-창-확인)를 실행한다.

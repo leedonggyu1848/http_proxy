@@ -1,6 +1,6 @@
 # Rust 개발 도구 및 의존성 기준
 
-개발 환경 설치와 로컬 검사 명령은 [개발 문서](development.md)에 있다.
+개발 환경은 [소스에서 빌드](../README.md#소스에서-빌드)에서 설정한다. 로컬 명령은 [필수 검사](code-quality.md#필수-검사)에 있다.
 
 ## 설정 파일
 
@@ -25,4 +25,4 @@
 | 내보내기 | `serde_json`으로 HAR, URL 맵과 일괄 본문 저장의 JSON 출력을 작성한다. |
 | 진단과 성능 | `tracing`과 `tracing-subscriber`로 진단 로그를 남긴다. `criterion`으로 검색과 URL 맵을 측정한다. |
 
-각 의존성이 속하는 크레이트와 허용된 참조 방향은 [워크스페이스 구조와 의존 규칙](development.md#워크스페이스-구조와-의존-규칙)을 참고한다.
+크레이트별 역할은 [코드의 책임](developer-guide/README.md#코드의-책임)에서 확인한다. 허용되는 워크스페이스 의존성은 [경계 검사 스크립트](../scripts/check-boundaries.py)의 `ALLOWED_WORKSPACE_DEPS`에 있다.

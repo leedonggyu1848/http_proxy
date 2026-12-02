@@ -1,0 +1,41 @@
+# CI와 릴리스
+
+빌드 환경은 [소스에서 빌드](../README.md#소스에서-빌드)에서 설정한다. PR을 열기 전에 실행할 로컬 명령은 [검증 일괄 실행](code-quality.md#일괄-실행)에 있다.
+
+## CI
+
+[CI 워크플로](../.github/workflows/ci.yml)는 PR, `main` 푸시, `v`와 숫자로 시작하는 태그 푸시, 매일 03:00 한국 표준시 일정, 수동 실행으로 시작한다. 같은 PR의 새 실행은 진행 중인 이전 실행을 취소한다.
+
+| 러너와 대상 | PR의 `quality` 기본 검사 | PR의 Release 빌드·패키지·실행 검사 | `main`·태그 푸시, 일정·수동 실행 |
+| --- | --- | --- | --- |
+| `ubuntu-24.04` · `x86_64-unknown-linux-gnu` | 실행 | 실행 | 기본 검사와 패키지 검사 모두 실행 |
+| `macos-15` · `aarch64-apple-darwin` | 실행 | 생략 | 기본 검사와 패키지 검사 모두 실행 |
+| `macos-15-intel` · `x86_64-apple-darwin` | 생략 | 생략 | 기본 검사와 패키지 검사 모두 실행 |
+
+- `quality` 기본 검사는 포맷, 모듈 경계, 저장소 스크립트 테스트, 모든 기능을 활성화한 워크스페이스 Clippy·테스트·문서 빌드를 실행한다. Clippy와 rustdoc 경고는 오류로 처리한다.
+- 패키지 검사 대상에서 `quality`는 Release 바이너리로 `.tar.gz`와 SHA-256 체크섬을 만든다. Linux에서는 `cargo deb --no-build`로 같은 바이너리를 담은 `.deb`를 만들고 체크섬을 생성한다. `package-smoke`는 별도 러너에서 패키지를 내려받아 체크섬을 확인한 뒤 바이너리를 실행해 로컬 HTTP 요청 한 건을 전달한다. Linux에서는 Xvfb로 실행하며 `.deb` 설치, 메뉴 항목, 아이콘과 설치된 바이너리도 확인한다.
+- 모든 이벤트에서 `cli-only`는 `ubuntu-24.04`에서 기본 기능을 끈 명령줄 전용 빌드, Clippy, UI 크레이트를 제외한 워크스페이스 테스트를 실행하고 일반 의존성 트리에 GUI·오디오 라이브러리가 없는지 검사한다. `dependencies`는 `ubuntu-latest`에서 `cargo deny check`를 실행한다.
+
+## 릴리스와 버전
+
+### 버전 정책
+
+앱은 [SemVer 2.0.0](https://semver.org/lang/ko/)을 따르며 모든 크레이트가 루트 [`Cargo.toml`](../Cargo.toml)의 `[workspace.package] version`을 공유한다. 버전은 앱 단위로 매긴다.
+
+호환성은 사용자가 쓰는 명령줄 옵션, 설정·CA의 저장 위치와 형식, HAR·URL 맵 같은 내보내기 형식, 기능 제공 여부를 기준으로 판단한다. `1.0.0` 전에는 기존 사용법과 호환되지 않는 변경에 MINOR를 올리고, 호환되는 기능 추가와 수정에 PATCH를 올린다. `1.0.0`부터는 SemVer의 MAJOR·MINOR·PATCH 규칙을 따른다.
+
+### CHANGELOG 작성
+
+[CHANGELOG.md](../CHANGELOG.md)는 [Keep a Changelog 1.1.0](https://keepachangelog.com/ko/1.1.0/) 형식을 따른다.
+
+- 사용자 동작이 바뀌면 `## [Unreleased]` 아래의 `### 추가`, `### 변경`, `### 사용 중단`, `### 제거`, `### 수정`, `### 보안` 중 해당하는 절에 적는다. 사용자가 새로 할 수 있는 일이나 달라진 동작을 쓴다.
+- 리팩터링, 테스트, CI 등 사용자 동작에 영향이 없는 변경은 생략한다. 배포 형식이나 지원 환경이 바뀌면 기록한다.
+- 본문의 크기 단위는 `8KiB`, `64MiB`처럼 적는다. [주석과 문서](code-quality.md#주석과-문서)
+
+### 릴리스 절차
+
+1. 릴리스 PR에서 루트 `Cargo.toml`의 `[workspace.package] version`을 올린 뒤 `cargo update --workspace`로 `Cargo.lock`을 갱신한다.
+2. 같은 PR에서 `## [Unreleased]`의 내용을 `## [<버전>] - YYYY-MM-DD` 절로 옮긴다. 날짜는 태그를 만들 날로 적고 파일 위쪽에 빈 `## [Unreleased]` 절을 남긴다.
+3. PR이 병합되면 최신 `main`에서 `git tag v<버전>`으로 태그를 만든다. `git push origin v<버전>`으로 태그를 푸시한다.
+4. 태그에서 시작한 CI의 `quality`는 빌드 전에 [패키지 스크립트](../scripts/package.py)로 태그가 `v<버전>` 형식이고 Cargo 버전과 일치하는지 확인한다. [릴리스 노트 스크립트](../scripts/release-notes.py)는 해당 버전의 날짜가 있는 제목이 정확히 하나 있고 본문이 비어 있지 않은지 확인한다.
+5. `quality`, `package-smoke`, `dependencies`, `cli-only`가 모두 성공하면 태그의 `release` 작업이 압축 파일 세 개, Debian 패키지 한 개, 각각의 체크섬을 확인한다. 해당 버전의 CHANGELOG 내용과 GitHub가 생성한 PR 목록을 릴리스 노트로 써서 패키지를 공개한다. `v1.2.0-rc.1` 같은 태그는 사전 릴리스로 표시한다.
