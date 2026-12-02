@@ -163,7 +163,7 @@ http-proxy proxy stop
 | `pretty`(기본) | 정리한 텍스트(`text`). 형식이 정리를 지원하지 않으면 원문과 안내 |
 | `raw` | 압축만 푼 텍스트 |
 | `tree` | JSON·XML 트리 행(`nodes`: `depth`, `label`, `path`) |
-| `hex` | 받은 그대로의 바이트(압축 해제 전) 16진수 덤프. 기본 8 KiB, `--max-bytes`로 조정. 앱 Hex 보기의 64MiB 전체 보기와는 별개 |
+| `hex` | 받은 그대로의 바이트(압축 해제 전) 16진수 덤프. 기본 8KiB, `--max-bytes`로 조정. 앱 Hex 보기의 64MiB 전체 보기와는 별개 |
 
 - `--json-path '$.data.items[3].id'`, `--xpath '/rss/channel/item[2]/title'`은 Tree 보기의 경로와 같은 형식으로 행 하나를 골라 그 값의 원문을 `text`로 출력한다. JSON 문자열은 따옴표가 붙은 JSON 원문(`"\"pro\""`)이다. 경로는 `--view tree`로 확인한다. 식별자가 아닌 키는 Tree 보기처럼 `$.echo["x-client"]`로 쓰며, `$.echo.x-client`처럼 점으로 써도 같은 행을 고른다.
 - `notices`는 앱이 본문 위에 보여 주는 안내(압축 방식, 잘림, 수신 중, 정리 실패)다.
@@ -199,7 +199,7 @@ http-proxy proxy stop
 | `--method`, `--url` | 메서드와 절대 `http://`·`https://` URL을 바꾼다 |
 | `--header 'Name: value'` | 같은 이름의 캡처 헤더를 모두 끄고 이 값을 보낸다. 여러 번 쓸 수 있다 |
 | `--remove-header Name` | 같은 이름의 캡처 헤더를 모두 뺀다 |
-| `--body-file PATH` | 파일 전체를 본문으로 보낸다(최대 16 MiB). 상대 경로는 명령을 실행한 디렉터리 기준 |
+| `--body-file PATH` | 파일 전체를 본문으로 보낸다(최대 16MiB). 상대 경로는 명령을 실행한 디렉터리 기준 |
 | `--yes` | 서버 상태를 바꿀 수 있는 요청을 보낸다는 확인 |
 | `--dry-run` | 보내지 않고 보낼 요청(메서드, URL, 헤더, 본문)을 출력한다 |
 | `--timeout` | 새 기록이 끝나기를 기다리는 시간(기본 `60s`). 시간 안에 새 기록이 나타났으면 끝나지 않았어도 그 기록을 출력하고(`settled: false`), 나타나지 않았으면 `timeout`(종료 코드 6)으로 실패한다 |
@@ -213,7 +213,7 @@ http-proxy proxy stop
 
 요청은 앱과 같이 `Host`와 `Content-Length`를 다시 계산해 보낸다. 본문 없는 `GET`에도 `content-length: 0`이 붙고, hop-by-hop 헤더와 `Expect`는 빠진다.
 
-출력: `replay_of`, `dry_run`, `needs_confirmation`, `request`(보낸 또는 보낼 요청: `method`, `url`, `headers`, `body_bytes`, `body`(UTF-8이 아니면 `null`, 64 KiB까지), `body_truncated`), `record`(보낸 경우 새 기록). `request.headers`의 자격 증명 헤더 값은 직접 입력한 값이라도 `[REDACTED]`로 출력한다.
+출력: `replay_of`, `dry_run`, `needs_confirmation`, `request`(보낸 또는 보낼 요청: `method`, `url`, `headers`, `body_bytes`, `body`(UTF-8이 아니면 `null`, 64KiB까지), `body_truncated`), `record`(보낸 경우 새 기록). `request.headers`의 자격 증명 헤더 값은 직접 입력한 값이라도 `[REDACTED]`로 출력한다.
 
 ### `http-proxy records curl`
 

@@ -142,6 +142,8 @@ UI(`crates/http-inspector-ui`)는 화면만 맡고 백엔드는 `http-inspector-
 
 ## 주석과 문서
 
+Markdown 문서와 CHANGELOG 본문에서는 숫자와 바이트 단위를 붙여 쓴다. 예를 들어 `512B`, `8KiB`, `64MiB`로 적는다. 화면 문구나 명령 출력의 원문을 인용할 때는 원래 공백을 유지한다.
+
 코드가 이름과 타입만으로 설명할 수 없는 제약이 있을 때만 주석을 작성한다. 주석은 코드가 무엇을 하는지 반복하지 않는다.
 
 다음 내용을 주석으로 남길 수 있다.
@@ -189,6 +191,8 @@ UI(`crates/http-inspector-ui`)는 화면만 맡고 백엔드는 `http-inspector-
 기본 기능은 필요한 경우에만 사용한다. 사용하지 않는 기능을 끄면 빌드 시간과 공격 가능한 코드가 줄어든다.
 
 ## CI와 병합 기준
+
+이벤트별로 실행되는 러너와 검사는 [CI 실행 범위](development.md#ci)에서 확인한다.
 
 CI는 경계 검사 단계에서 파일 길이 상한을 검사하고, 바로 다음 단계에서 `scripts/tests`의 스크립트 테스트(`python3 -m unittest discover -s scripts/tests`)를 실행한다. 로컬에서는 `verify-pr.py`의 `script-tests` 단계가 같은 일을 한다.
 

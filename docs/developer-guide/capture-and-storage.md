@@ -12,7 +12,7 @@
 | `BodyLifecycle` | 이 방향의 본문이 수신 중인가, 완료됐는가, 도중에 끊겼거나 취소됐는가? | [본문 수명과 미리보기](../../crates/http-inspector-exchange/src/exchange.rs) |
 | `BodyRetention` | 미리보기에서 바이트를 얼마나 보관했는가? | [미리보기 보존 상태](../../crates/http-inspector-exchange/src/exchange.rs) |
 
-프록시의 `CaptureContext`가 공유 레코드의 쓰기 핸들을 소유한다. UI와 분석 코드는 `Exchange`와 본문 스냅샷을 읽는다. 수신을 마친 본문과 미리보기에서 전체를 읽을 수 있는 본문을 구분하려면 수명과 보존 상태를 함께 확인한다. [쓰기 핸들 소유권](../development.md#경계-검사)
+프록시의 `CaptureContext`가 공유 레코드의 쓰기 핸들을 소유한다. UI와 분석 코드는 `Exchange`와 본문 스냅샷을 읽는다. 수신을 마친 본문과 미리보기에서 전체를 읽을 수 있는 본문을 구분하려면 수명과 보존 상태를 함께 확인한다. [공유 레코드 구현 해설](source/exchange-record.md)
 
 ## 바이트가 저장되는 세 곳
 

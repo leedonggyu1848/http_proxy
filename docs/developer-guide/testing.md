@@ -31,4 +31,15 @@ cargo test --test exchange_lifecycle publishes_an_exchange_before_its_response_a
 
 - 정책이나 변환을 확인하는 데 캡처 데이터만 필요하면 `test-support`의 `ExchangeBuilder`로 레코드를 만든다. 엔드포인트 본문 해석을 테스트할 때는 `MemoryBodySource`에 디코딩된 바이트를 제공한다. [레코드 빌더](../../crates/http-inspector-exchange/src/exchange_builder.rs) · [메모리 본문 소스](../../crates/http-inspector-exchange/src/exchange/body_source.rs)
 - 프록시가 실제로 어떤 바이트를 보내고 상태를 캡처하는지 확인할 때는 임의의 루프백 포트와 테스트 업스트림을 사용한다. [통합 테스트 공통 코드](../../tests/common/mod.rs)
-- macOS 키체인과 설치된 Chrome 검사 창은 macOS 실환경 테스트에서 확인한다. 실행 조건과 전체 로컬 검사 명령은 [개발 문서](../development.md#검증)에 있다.
+
+## macOS 키체인과 Chrome 검사 창 확인
+
+설치된 Google Chrome을 실행할 수 있는 macOS 그래픽 세션에서 다음 명령을 실행한다. 로그인 키체인의 CA 신뢰 상태를 변경하는 테스트는 macOS에서 사용자 인증을 요구할 수 있다.
+
+```bash
+cargo test --test macos_integration -- --ignored
+```
+
+테스트는 임시 CA를 로그인 키체인에 등록해 신뢰 상태를 확인하고 제거한다. Chrome 검사 창을 열었다가 닫는 동작도 확인한다. [macOS 통합 테스트 코드](../../tests/macos_integration.rs)
+
+PR 전에 실행할 로컬 검사 목록은 [필수 검사](../code-quality.md#필수-검사)에 있다.
