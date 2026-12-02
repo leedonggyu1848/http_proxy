@@ -30,6 +30,8 @@ jobs:
     runs-on: ubuntu-24.04
     outputs:
       macos: ${{ steps.platform.outputs.macos }}
+      # true면 무거운 job을 실행한다. 허용 목록(scripts/ci-scope.rs) 밖 파일이 하나라도 바뀌면 true다.
+      code: ${{ steps.platform.outputs.code }}
     steps:
       - uses: actions/checkout@v4
         if: github.event_name == 'pull_request'
@@ -40,16 +42,24 @@ jobs:
         id: platform
         run: |
           macos=true
+          code=true
           if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
             rustc --edition=2024 -D warnings --test scripts/pr-platform.rs -o "$RUNNER_TEMP/pr-platform-tests"
             "$RUNNER_TEMP/pr-platform-tests"
             rustc --edition=2024 -D warnings scripts/pr-platform.rs -o "$RUNNER_TEMP/pr-platform"
             # PR 병합 커밋의 첫 부모는 CI가 비교할 base 커밋이다.
             macos=$("$RUNNER_TEMP/pr-platform" HEAD^1 HEAD)
+            rustc --edition=2024 -D warnings --test scripts/ci-scope.rs -o "$RUNNER_TEMP/ci-scope-tests"
+            "$RUNNER_TEMP/ci-scope-tests"
+            rustc --edition=2024 -D warnings scripts/ci-scope.rs -o "$RUNNER_TEMP/ci-scope"
+            code=$("$RUNNER_TEMP/ci-scope" HEAD^1 HEAD)
           fi
           echo "macos=$macos" >> "$GITHUB_OUTPUT"
+          echo "code=$code" >> "$GITHUB_OUTPUT"
 
   cli-only:
+    needs: pr-platform
+    if: needs.pr-platform.outputs.code == 'true'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -75,6 +85,7 @@ jobs:
     # package 값을 넣어도 작업 이름이 바뀌지 않도록 기존 이름을 명시한다.
     name: quality (${{ matrix.os }}, ${{ matrix.target }})
     needs: pr-platform
+    if: needs.pr-platform.outputs.code == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -179,7 +190,8 @@ jobs:
     # 업로드한 작업이 끝난 뒤 다른 러너에서 artifact를 받아 실행한다.
     # 같은 작업에서 업로드 직후 이름으로 받으면 artifact 목록 반영이 늦어 실패할 수 있다.
     name: package-smoke (${{ matrix.os }}, ${{ matrix.target }})
-    needs: quality
+    needs: [pr-platform, quality]
+    if: needs.pr-platform.outputs.code == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -233,6 +245,8 @@ jobs:
         run: bash scripts/package.sh --smoke downloaded
 
   dependencies:
+    needs: pr-platform
+    if: needs.pr-platform.outputs.code == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -244,6 +258,7 @@ jobs:
         run: cargo deny check
 
   release:
+    # 태그 실행은 항상 code=true라 needs의 job이 건너뛰어지지 않는다.
     if: startsWith(github.ref, 'refs/tags/v')
     needs: [quality, package-smoke, dependencies, cli-only]
     runs-on: ubuntu-24.04

@@ -14,7 +14,7 @@
 
 - `quality` 기본 검사는 포맷, 모든 기능을 활성화한 워크스페이스 Clippy·테스트·문서 빌드를 실행한다. Clippy와 rustdoc 경고는 오류로 처리한다.
 - 패키지 검사 대상에서 `quality`는 Release 바이너리로 `.tar.gz`와 SHA-256 체크섬을 만든다. Linux에서는 `cargo deb --no-build`로 같은 바이너리를 담은 `.deb`를 만들고 체크섬을 생성한다. `package-smoke`는 별도 러너에서 패키지를 내려받아 체크섬을 확인한 뒤 바이너리를 실행해 로컬 HTTP 요청 한 건을 전달한다. Linux에서는 Xvfb로 실행하며 `.deb` 설치, 메뉴 항목, 아이콘과 설치된 바이너리도 확인한다.
-- PR에서 `pr-platform`은 판정 스크립트의 단위 테스트를 실행하고 macOS 검증 여부를 정한다. 모듈 의존 방향은 `dependencies`의 `cargo deny check`가 `deny.toml` `[bans]`로 검사한다.
+- PR에서 `pr-platform`은 판정 스크립트의 단위 테스트를 실행하고 macOS 검증 여부와 무거운 job 실행 여부(`code`)를 정한다. [`scripts/ci-scope.rs`](../scripts/ci-scope.rs)는 변경 파일이 모두 `.agents/`, `AGENTS.md`, `docs/`, `graphify-out/` 안이면 `cli-only`, `quality`, `package-smoke`, `dependencies`를 건너뛴다. 단 `docs/cli.md`는 CLI 코드가 `include_str!`로 읽으므로 실행한다. 목록 밖 파일이 하나라도 있거나 변경이 없으면 모두 실행하며, `main` 푸시·태그·일정·수동 실행은 항상 모두 실행한다. `README.md`, `CHANGELOG.md`, `LICENSE`는 패키지 검사가 읽으므로 목록에 없다. 모듈 의존 방향은 `dependencies`의 `cargo deny check`가 `deny.toml` `[bans]`로 검사한다.
 - 모든 이벤트에서 `cli-only`는 `ubuntu-24.04`에서 기본 기능을 끈 명령줄 전용 빌드, Clippy, UI 크레이트를 제외한 워크스페이스 테스트를 실행하고 일반 의존성 트리에 GUI·오디오 라이브러리가 없는지 검사한다. `dependencies`는 `ubuntu-latest`에서 `cargo deny check`를 실행한다.
 
 ### 플랫폼 관련 변경 판정
