@@ -3,7 +3,7 @@
 
 use eframe::egui;
 
-use super::tokens::{Layout, Space, Tone};
+use super::tokens::{Layout, Space, Tone, tone_color};
 
 /// A dot in `tone` followed by `text` in the default text color. Use it for
 /// states shown on chrome surfaces (toolbar, notices, status bar), where
@@ -31,7 +31,7 @@ pub(crate) fn dot(ui: &mut egui::Ui, tone: Tone) {
         ui.painter().circle_filled(
             rect.center(),
             Layout::DOT_SIZE / 2.0,
-            tone.color(ui.ctx().theme()),
+            tone_color(tone, ui.ctx().theme()),
         );
     }
 }
@@ -48,6 +48,6 @@ pub(crate) fn tick(ui: &mut egui::Ui, tone: Option<Tone>) {
         && ui.is_rect_visible(rect)
     {
         ui.painter()
-            .rect_filled(rect, 0.0, tone.color(ui.ctx().theme()));
+            .rect_filled(rect, 0.0, tone_color(tone, ui.ctx().theme()));
     }
 }

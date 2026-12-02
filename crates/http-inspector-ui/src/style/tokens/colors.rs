@@ -303,27 +303,14 @@ pub(crate) enum Category {
     Plum,
 }
 
-/// Meaning of an exception or state change. Normal states have no tone and
-/// use the default text color. Text always states the same meaning, so the
-/// tone only reinforces it.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum Tone {
-    /// Connected or running: dots only.
-    Success,
-    /// Needs attention: 4xx, cancelled, incomplete.
-    Warning,
-    /// Failure: 5xx, failed connections and tunnels, a stopped proxy.
-    Danger,
-}
+pub(crate) use http_inspector_ui_model::tone::Tone;
 
-impl Tone {
-    pub(crate) const fn color(self, theme: Theme) -> Color32 {
-        let status = ThemeTokens::for_theme(theme).status;
-        match self {
-            Self::Success => status.ok,
-            Self::Warning => status.warn,
-            Self::Danger => status.error,
-        }
+pub(crate) const fn tone_color(tone: Tone, theme: Theme) -> Color32 {
+    let status = ThemeTokens::for_theme(theme).status;
+    match tone {
+        Tone::Success => status.ok,
+        Tone::Warning => status.warn,
+        Tone::Danger => status.error,
     }
 }
 

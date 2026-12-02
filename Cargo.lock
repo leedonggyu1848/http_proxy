@@ -2125,7 +2125,9 @@ dependencies = [
 name = "http-inspector-ui-model"
 version = "0.1.0"
 dependencies = [
+ "http",
  "http-inspector-app",
+ "serde_json",
 ]
 
 [[package]]
