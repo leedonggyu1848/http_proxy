@@ -6,10 +6,12 @@
 //! Hangul and ASCII render without any installed font and a system font only
 //! adds Hanja and kana.
 
+mod system;
+
 use std::path::Path;
 
 use eframe::egui::{self, FontData, FontDefinitions, FontFamily};
-use http_inspector_app::fonts::{SYSTEM_CJK_CANDIDATES, load_system_cjk};
+use system::{SYSTEM_CJK_CANDIDATES, load_system_cjk};
 
 /// Noto Sans KR 2.004 Regular subset to ASCII, Hangul and common punctuation.
 /// See `assets/fonts/README.md` for its source and how to regenerate it.
