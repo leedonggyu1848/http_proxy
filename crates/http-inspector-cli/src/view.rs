@@ -175,6 +175,7 @@ fn request_detail(record: &Exchange) -> Value {
     json!({
         "method": request.method().as_str(),
         "target": request.target(),
+        "version": format!("{:?}", request.version()),
         "headers": headers(request.headers()),
         "headers_omitted": request.headers().omitted(),
         "auth_schemes": request
@@ -284,7 +285,7 @@ mod tests {
     use std::error::Error;
 
     use http::header::{AUTHORIZATION, CONTENT_TYPE, SET_COOKIE};
-    use http::{HeaderValue, Method, StatusCode};
+    use http::{HeaderValue, Method, StatusCode, Version};
     use http_inspector_exchange::{ExchangeBuilder, ResponseFixture};
 
     use super::*;
@@ -322,6 +323,18 @@ mod tests {
         assert_eq!(reused_doc["connection"]["id"], 77);
         assert_eq!(reused_doc["connection"]["reused"], true);
         assert_eq!(reused_doc["timing"]["connect_ms"], Value::Null);
+        Ok(())
+    }
+
+    #[test]
+    fn details_show_client_request_version() -> Result<(), Box<dyn Error>> {
+        let record = ExchangeBuilder::inspected_https(Method::GET, "https://example.test/")?
+            .request_version(Version::HTTP_2)
+            .respond(ResponseFixture::new(StatusCode::OK).version(Version::HTTP_2))?;
+
+        let document = detail(&record, Part::All);
+        assert_eq!(document["request"]["version"], "HTTP/2.0");
+        assert_eq!(document["response"]["version"], "HTTP/2.0");
         Ok(())
     }
 }

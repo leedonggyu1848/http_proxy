@@ -224,6 +224,7 @@ fn read_record(sandbox: &Sandbox, id: &str) -> TestResult {
 
     let shown = sandbox.json(&["records", "show", id, "--json"])?;
     assert_eq!(shown["request"]["query"][0]["value"], "2");
+    assert_eq!(shown["request"]["version"], "HTTP/1.1");
     assert_eq!(shown["response"]["line"], "200 OK · HTTP/1.1");
     assert_no_secret("records show", &shown.to_string());
 
