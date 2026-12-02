@@ -3,14 +3,15 @@
 
 use std::time::{Duration, Instant};
 
-use http_inspector_core::replay::{
-    ReplayBodyFileError, ReplayDraft, ReplayError, ReplayField, ReplayHeaderError,
-};
-use http_inspector_exchange::http_semantics::{
+use http_inspector_app::analysis::search::is_settled;
+use http_inspector_app::exchange::http_semantics::{
     REDACTED_VALUE, is_sensitive_header, is_sensitive_request_header,
 };
-use http_inspector_exchange::{Exchange, RecordId};
-use http_inspector_interop::curl::{RedactedHeaders, curl_command};
+use http_inspector_app::exchange::{Exchange, RecordId};
+use http_inspector_app::interop::curl::{RedactedHeaders, curl_command};
+use http_inspector_app::replay::{
+    ReplayBodyFileError, ReplayDraft, ReplayError, ReplayField, ReplayHeaderError,
+};
 use serde_json::{Value, json};
 
 use super::session::Session;
@@ -156,9 +157,7 @@ fn wait_for_replay(
             .find(|record| record.id().value() > baseline && record.replay_of() == Some(original));
         let now = Instant::now();
         match found {
-            Some(record)
-                if http_inspector_analysis::search::is_settled(record) || now >= deadline =>
-            {
+            Some(record) if is_settled(record) || now >= deadline => {
                 return Ok(view::summary(record));
             }
             None if now >= deadline => {
