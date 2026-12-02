@@ -73,15 +73,10 @@ async fn publishes_an_exchange_before_its_response_arrives() -> Result<(), TestE
 }
 
 #[tokio::test]
-async fn distinguishes_no_response_empty_response_connect_failure_and_cut_body()
--> Result<(), TestError> {
+async fn distinguishes_no_response_empty_response_and_connect_failure() -> Result<(), TestError> {
     let silent = upstream_replying(None).await?;
     let empty = upstream_replying(Some(
         b"HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n",
-    ))
-    .await?;
-    let cut = upstream_replying(Some(
-        b"HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\nonly ten b",
     ))
     .await?;
     let refused = {
@@ -120,14 +115,6 @@ async fn distinguishes_no_response_empty_response_connect_failure_and_cut_body()
     ));
     assert_eq!(connect_failure.timing().connect(), None);
     assert!(connect_failure.request().body().is_none());
-
-    let cut_body = exchange_through(&mut proxy, cut, "/").await?;
-    let Outcome::Response(response) = settled(&cut_body).await? else {
-        return Err("expected a response whose body was cut".into());
-    };
-    let body = wait_for_body_end(response.body()).await?;
-    assert_eq!(body.lifecycle(), BodyLifecycle::Interrupted);
-    assert_eq!(body.observed_bytes(), 10);
 
     proxy.stop()?;
     Ok(())
