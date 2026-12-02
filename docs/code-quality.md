@@ -13,7 +13,7 @@
 
 ## 필수 검사
 
-모든 커밋은 해당 작업 단위에 필요한 검사를 통과해야 한다. PR은 다음 전체 검사를 통과해야 한다.
+모든 커밋은 해당 작업 단위에 필요한 검사를 통과해야 한다. PR을 열기 전에 다음 로컬 검사를 실행한다.
 
 ```bash
 cargo fmt --all --check
@@ -22,14 +22,13 @@ cargo clippy --workspace --all-targets --all-features -- -D warnings
 cargo test --workspace --all-features
 RUSTDOCFLAGS="-D warnings" cargo doc --workspace --all-features --no-deps
 cargo deny check
-cargo build --release
 ```
 
 `cargo fmt`가 파일을 바꾸면 포맷 검사에 실패한다. Clippy 경고와 rustdoc 경고도 빌드 실패로 처리한다.
 
 ### 일괄 실행
 
-`scripts/verify-pr.py`는 위 검사를 다음 순서로 실행한다. 앞 단계가 실패하면 뒤 단계를 실행하지 않는다. `--keep-going`을 주면 실패해도 선택한 단계를 모두 실행하고 실패를 모두 보고한다.
+`scripts/verify-pr.py`는 아래 순서로 검사한다. 앞 단계가 실패하면 뒤 단계를 실행하지 않는다. `--keep-going`을 주면 실패해도 선택한 단계를 모두 실행하고 실패를 모두 보고한다.
 
 | 순서 | 단계 | 명령 | `--quick` |
 | --- | --- | --- | --- |
@@ -40,13 +39,16 @@ cargo build --release
 | 5 | `clippy` | `cargo clippy --workspace --all-targets --all-features -- -D warnings` | 영향 범위만 실행 |
 | 6 | `test` | `cargo test --workspace --all-features` | 영향 범위만 실행 |
 | 6a | `clippy-ui`, `test-ui`, `check-ui` | UI 크레이트 `-p http-inspector-ui` clippy·test·`cargo check --all-targets` | `--quick`에서만, 아래 규칙대로 |
-| 7 | `doc` | `RUSTDOCFLAGS="-D warnings" cargo doc --workspace --all-features --no-deps` | 생략 |
-| 8 | `deny` | `cargo deny check` | 생략 |
-| 9 | `build-release` | `cargo build --release` | 생략 |
+| 7 | `cli-only` | `cargo test --workspace --exclude http-inspector-ui --no-default-features` | 생략 |
+| 8 | `doc` | `RUSTDOCFLAGS="-D warnings" cargo doc --workspace --all-features --no-deps` | 생략 |
+| 9 | `deny` | `cargo deny check` | 생략 |
+
+PR CI는 Linux Release 빌드와 패키지·실행 검사를 수행한다. 릴리스 프로필이나 패키징을 바꾸면 `--release`를 붙여 로컬에서도 Release 빌드를 확인한다. `--release`는 선택한 검사 뒤에 `cargo build --release`를 추가한다. `--quick`이나 `--full-quick`과 함께 쓸 수 있다.
 
 ```bash
 python3 scripts/verify-pr.py --quick --keep-going   # 개발 중 반복 검사
 python3 scripts/verify-pr.py                        # PR 전 전체 검사
+python3 scripts/verify-pr.py --release              # 릴리스 프로필 또는 패키징 변경 시
 ```
 
 `diff-check`는 `origin/main`(없으면 `main`)과 `HEAD`의 merge base를 작업 트리와 비교해 브랜치의 커밋과 미커밋 변경의 공백 오류를 함께 검사한다. 다른 기준이 필요하면 `--base <rev>`를 준다. 추적하지 않는 새 파일은 검사하지 않으므로 먼저 스테이징한다.

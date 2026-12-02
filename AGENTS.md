@@ -40,7 +40,7 @@ cargo test --workspace --all-features
 ```
 
 - 의존성을 바꾸면 `cargo deny check`도 실행한다. `cargo-deny`가 없다면 `cargo install --locked cargo-deny`로 설치한다.
-- PR 전에는 CI와 별도로 로컬에서 아래 전체 검증을 실행한다. PR CI는 플랫폼 관련 변경이 있을 때만 `macos-15`에서 검증한다. `main` 푸시, 일정 실행, 수동 실행은 Intel macOS와 macOS Release 빌드·패키지 검사를 포함해 세 대상에서 전체 검증을 실행한다. [CI 실행 범위](docs/development.md#ci)에서 이벤트별 러너와 단계를 확인한다.
+- PR을 열기 전에 로컬에서 아래 검증을 실행한다. PR CI는 Linux Release 빌드와 패키지·실행 검사를 수행하며, 플랫폼 관련 변경이 있을 때만 `macos-15`에서 검증한다. `main` 푸시, 일정 실행, 수동 실행은 Intel macOS와 macOS Release 빌드·패키지 검사를 포함해 세 대상에서 전체 검증을 실행한다([CI 실행 범위](docs/development.md#ci)). 릴리스 프로필이나 패키징을 바꾸면 로컬 검증에 `--release`를 붙인다.
 
 ```bash
 cargo fmt --all --check
@@ -48,14 +48,14 @@ cargo clippy --workspace --all-targets --all-features -- -D warnings
 cargo test --workspace --all-features
 RUSTDOCFLAGS="-D warnings" cargo doc --workspace --all-features --no-deps
 cargo deny check
-cargo build --release
 ```
 
-- 검증은 `scripts/verify-pr.py`로 한 번에 실행한다. 기본 모드는 위 전체 검증과 `git diff --check`, `python3 scripts/check-boundaries.py`를 순서대로 실행하고, `--quick`은 개발 중 반복용으로 `git diff --check`, 경계 검사, 스크립트 테스트(`script-tests`), `fmt`, `clippy`, `test`만 실행한다. `--quick`의 `clippy`·`test`는 변경 크레이트와 그 역의존 크레이트만 대상으로 하고, 앱 서비스(`http-inspector-app`) 공개 API가 바뀌지 않았으면 UI 크레이트의 clippy·test를 `SKIP: <step> (<reason>)`로 생략하며 `check-ui`(컴파일 확인)만 실행한다. 기본 모드와 CI는 항상 전체를 실행하고, `--full-quick`은 이전처럼 워크스페이스 전체 quick 검사를 실행한다.
+- 검증은 `scripts/verify-pr.py`로 한 번에 실행한다. 기본 모드는 위 검증과 함께 공백 검사, 경계 검사, 스크립트 테스트, CLI 전용 테스트를 실행한다. 개발 중에는 `--quick`으로 공백 검사, 경계 검사, 스크립트 테스트, `fmt`, `clippy`, `test`를 실행한다. `--quick`의 `clippy`·`test`는 변경 크레이트와 그 역의존 크레이트를 검사한다. 앱 서비스(`http-inspector-app`) 공개 API가 바뀌지 않았으면 UI 크레이트의 clippy·test를 `SKIP: <step> (<reason>)`로 생략하고 `check-ui`로 컴파일을 확인한다. `--full-quick`은 워크스페이스 전체에 quick 검사를 실행한다. 단계별 명령은 [코드 품질 기준의 일괄 실행](docs/code-quality.md#일괄-실행)을 참고한다.
 
 ```bash
 python3 scripts/verify-pr.py --quick --keep-going   # 개발 중
 python3 scripts/verify-pr.py                        # PR 전
+python3 scripts/verify-pr.py --release              # 릴리스 프로필 또는 패키징 변경 시
 ```
 
 - 스크립트는 단계별 로그를 임시 디렉터리에 저장하고 성공한 단계마다 `PASS: <step> (<elapsed>s)` 한 줄만 출력한다. 실패하면 핵심 오류 줄, 로그 마지막 40줄, 전체 로그 경로를 출력하고 즉시 0이 아닌 코드로 끝난다. 출력만으로 원인을 알 수 없을 때만 로그 파일에서 오류 라인을 `grep`으로 발췌해 읽고, 성공한 단계의 로그는 열지 않는다.
