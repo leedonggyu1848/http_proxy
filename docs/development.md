@@ -37,5 +37,5 @@
 1. 릴리스 PR에서 루트 `Cargo.toml`의 `[workspace.package] version`을 올린 뒤 `cargo update --workspace`로 `Cargo.lock`을 갱신한다.
 2. 같은 PR에서 `## [Unreleased]`의 내용을 `## [<버전>] - YYYY-MM-DD` 절로 옮긴다. 날짜는 태그를 만들 날로 적고 파일 위쪽에 빈 `## [Unreleased]` 절을 남긴다.
 3. PR이 병합되면 최신 `main`에서 `git tag v<버전>`으로 태그를 만든다. `git push origin v<버전>`으로 태그를 푸시한다.
-4. 태그에서 시작한 CI의 `quality`는 빌드 전에 [패키지 스크립트](../scripts/package.py)로 태그가 `v<버전>` 형식이고 Cargo 버전과 일치하는지 확인한다. [릴리스 노트 스크립트](../scripts/release-notes.py)는 해당 버전의 날짜가 있는 제목이 정확히 하나 있고 본문이 비어 있지 않은지 확인한다.
+4. 태그에서 시작한 CI의 `quality`는 빌드 전에 [패키지 스크립트](../scripts/package.sh)의 `--validate`로 태그가 `v<버전>` 형식이고 Cargo 버전과 일치하는지 확인한다. 같은 검사는 해당 버전의 날짜가 있는 제목이 정확히 하나 있고 본문이 비어 있지 않은지 확인한다.
 5. `quality`, `package-smoke`, `dependencies`, `cli-only`가 모두 성공하면 태그의 `release` 작업이 압축 파일 세 개, Debian 패키지 한 개, 각각의 체크섬을 확인한다. 해당 버전의 CHANGELOG 내용과 GitHub가 생성한 PR 목록을 릴리스 노트로 써서 패키지를 공개한다. `v1.2.0-rc.1` 같은 태그는 사전 릴리스로 표시한다.
