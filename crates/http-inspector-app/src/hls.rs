@@ -27,12 +27,11 @@ pub fn inspect(
     wake: &Wake,
 ) -> BackgroundTask<Result<HlsSessionPlan, HlsInspectError>> {
     BackgroundTask::start("hls-inspect", wake, move || {
-        Ok(inspect_hls_session(&playlist, &records, storage.store()))
+        Ok(inspect_captured(&playlist, &records, &storage))
     })
 }
 
 /// Inspects an already captured playlist without starting a worker.
-#[cfg(any(test, feature = "test-support"))]
 pub fn inspect_captured(
     playlist: &Exchange,
     records: &[Exchange],
@@ -67,6 +66,12 @@ impl HlsDownload {
 
     pub fn cancel(&self) {
         self.handle.cancel();
+    }
+
+    /// Waits for the worker to finish and returns its final outcome.
+    #[must_use]
+    pub fn wait(self) -> HlsDownloadOutcome {
+        self.handle.wait()
     }
 
     #[must_use]

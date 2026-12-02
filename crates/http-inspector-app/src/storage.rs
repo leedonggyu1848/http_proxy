@@ -5,7 +5,9 @@ mod export;
 
 use bulk::bodies_to_save;
 pub use bulk::{BulkBodyFormat, BulkLayout, BulkRun, BulkSides, BulkSummary};
-pub use export::{MapExportFormat, export_har, map_export_text};
+pub use export::{
+    HarOptions, MapExportFormat, export_har, har_document, map_export_text, write_har,
+};
 
 use std::io;
 use std::path::{Path, PathBuf};

@@ -6,7 +6,8 @@ use std::time::SystemTime;
 
 use http_inspector_analysis::url_map::UrlMap;
 use http_inspector_exchange::Exchange;
-use http_inspector_interop::har::{self, HarOptions};
+use http_inspector_interop::har;
+pub use http_inspector_interop::har::{HarOptions, write as write_har};
 use http_inspector_interop::map_export::{
     export_graph_dot, export_graph_mermaid, export_tree_json, export_tree_text,
 };
@@ -56,11 +57,17 @@ pub fn map_export_text(
     }
 }
 
+/// Builds a HAR document from a snapshot of the selected records.
+#[must_use]
+pub fn har_document(records: &[Exchange], options: HarOptions) -> serde_json::Value {
+    har::document(records, options, SystemTime::now())
+}
+
 /// Writes the selected records as HAR without changing its content options.
 pub fn export_har(records: Vec<Exchange>, options: HarOptions, path: &Path) -> io::Result<PathBuf> {
-    let document = har::document(&records, options, SystemTime::now());
+    let document = har_document(&records, options);
     drop(records);
-    har::write(path, &document)
+    write_har(path, &document)
 }
 
 #[cfg(test)]
