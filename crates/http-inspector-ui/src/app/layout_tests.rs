@@ -22,7 +22,8 @@ mod hex;
 mod layout;
 #[expect(
     clippy::disallowed_methods,
-    reason = "the test waits for the analysis pipeline with a timeout"
+    clippy::disallowed_types,
+    reason = "the test uses a Tokio runtime to wait for the analysis pipeline with a timeout"
 )]
 mod map;
 mod perf;
