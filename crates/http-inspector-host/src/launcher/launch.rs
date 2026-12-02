@@ -10,7 +10,7 @@ use tempfile::TempDir;
 use tokio::process::Command;
 use tokio::sync::oneshot;
 
-use super::{Browser, BrowserEvent, BrowserLaunchError, BrowserSession, Kind};
+use super::{Browser, BrowserEvent, BrowserLaunchError, BrowserSession, Kind, RegisterBrowser};
 use http_inspector_settings::paths;
 use http_inspector_trust::{CaInfo, CaTrustStore};
 
@@ -18,6 +18,7 @@ pub(super) fn open(
     browser: Browser,
     proxy: SocketAddr,
     ca_directory: Option<PathBuf>,
+    register: RegisterBrowser,
 ) -> Result<BrowserSession, std::io::Error> {
     let (sender, events) = mpsc::sync_channel(2);
     let (stop, receiver) = oneshot::channel();
@@ -33,6 +34,7 @@ pub(super) fn open(
                         &browser,
                         proxy,
                         ca_directory.as_deref(),
+                        register,
                         receiver,
                         &sender,
                     ))
@@ -50,6 +52,7 @@ async fn run(
     browser: &Browser,
     proxy: SocketAddr,
     ca_directory: Option<&Path>,
+    register: RegisterBrowser,
     mut stop: oneshot::Receiver<()>,
     events: &SyncSender<BrowserEvent>,
 ) -> Result<(), BrowserLaunchError> {
@@ -58,7 +61,7 @@ async fn run(
         _ = &mut stop => return Ok(()),
     };
     let mut child = command(browser, proxy, profile.path()).spawn()?;
-    let _registration = http_inspector_core::process::register_browser(child.id(), proxy);
+    let _registration = register(child.id(), proxy);
     // A missing package or sandbox failure should appear as an error, not "open".
     tokio::select! {
         status = child.wait() => {

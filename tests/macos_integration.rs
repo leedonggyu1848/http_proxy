@@ -48,7 +48,7 @@ async fn installed_chrome_launches_and_closes() -> Result<(), TestError> {
         .find(|browser| browser.name() == "Google Chrome")
         .ok_or("Google Chrome is not installed")?;
     let proxy = ProxyHandle::start(ProxyConfig::loopback(0))?;
-    let mut session = browser.open(proxy.local_addr(), None)?;
+    let mut session = browser.open(proxy.local_addr(), None, Box::new(|_, _| None))?;
     let deadline = Instant::now() + Duration::from_secs(20);
     loop {
         match session.try_receive() {
