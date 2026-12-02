@@ -77,7 +77,8 @@ impl CaptureService {
         let mut config = ProxyConfig::loopback(port);
         if https_inspection {
             let directory = ca_directory.ok_or(CaptureStartError::MissingCaDirectory)?;
-            config = config.with_https_inspection(HttpsInspection::new(directory.to_owned()));
+            config = config
+                .with_https_inspection(HttpsInspection::new(directory.to_owned()).with_http2(true));
         }
         if let Some(store) = body_store {
             config = config.with_body_store(store.clone());

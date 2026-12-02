@@ -7,7 +7,7 @@ HTTP Inspector는 로컬 HTTP 프록시를 거치는 요청과 응답을 기록�
 ## 주요 기능
 
 - **요청 검사.** HTTP/1.1 요청을 스트리밍으로 전달하면서 URL, 헤더, 본문과 응답 시간을 기록한다. 바이너리 본문은 Hex로 받은 원본을 64MiB까지 끝까지 볼 수 있다. 목록 검색은 압축을 푼 텍스트 본문의 앞 8KiB까지 찾는다. [요청 검색](docs/guide/search.md) · [본문 보기](docs/guide/body-view.md)
-- **HTTPS 복호화.** 기본값은 `CONNECT` 터널이다. 복호화를 켜면 Firefox, Chrome 또는 Chromium 검사 창이나 로컬 CA를 신뢰하는 다른 클라이언트의 HTTP/1.1 요청을 읽는다. 앱은 업스트림 서버 인증서와 호스트 이름을 검증한다. [HTTPS 복호화와 검사 브라우저](docs/guide/https.md)
+- **HTTPS 복호화.** 기본값은 `CONNECT` 터널이다. 복호화를 켜면 Firefox, Chrome 또는 Chromium 검사 창이나 로컬 CA를 신뢰하는 다른 클라이언트의 HTTP/1.1·HTTP/2 요청을 읽는다. 클라이언트와 업스트림 서버 각각 ALPN으로 `h2` 또는 `http/1.1`을 협상하며, 두 쪽 버전이 달라도 전달한다. 앱은 업스트림 서버 인증서와 호스트 이름을 검증한다. [HTTPS 복호화와 검사 브라우저](docs/guide/https.md)
 - **요청 재현.** 기록한 요청을 수정해 다시 보내고 원본과 비교하거나, 셸에서 실행할 `curl` 명령으로 복사한다. [요청 재전송](docs/guide/resend.md) · [cURL 명령으로 복사](docs/guide/copy-as-curl.md)
 - **URL 맵.** **Map**에서 호스트와 경로별로 요청을 묶는다. 메서드별 요청·응답 구조와 도메인 간 호출 관계를 확인하고 텍스트, JSON, Mermaid 또는 Graphviz DOT로 저장한다. [URL 맵과 관계 그래프](docs/guide/url-map.md)
 - **저장.** 앱 창은 PNG로, 세션 전체 로그는 텍스트로, 목록 기록은 HAR 1.2로 저장한다. 본문은 개별 또는 일괄 저장할 수 있고, 같은 파일의 `206 Partial Content` 응답은 위치 순서로 합칠 수 있다. [로그와 본문 저장](docs/guide/logs.md) · [HAR 내보내기](docs/guide/har.md)
@@ -229,7 +229,7 @@ CA 상태 표시의 의미, OS별 CA 저장 위치, 직접 실행한 Chrome 설�
 
 - 시스템 전체 CA 등록과 기존 Firefox 개인 프로필의 인증서 저장소 변경
 - Windows 지원, Wayland 지원
-- HTTP/2와 HTTP/3, WebSocket 프레임 분석
+- 평문 HTTP/2(h2c)와 HTTP/3, WebSocket 프레임 분석
 - 시스템 프록시 자동 변경
 - 종료한 앱의 세션 복원과 SQLite 저장소
 - macOS 앱 서명, 공증과 `.dmg` 배포
