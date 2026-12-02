@@ -252,7 +252,7 @@ fn summary_row(
     actions: &mut Vec<AppAction>,
 ) {
     ui.horizontal_wrapped(|ui| {
-        let (status, tone) = outcome_view::detail_status(record.outcome(), lang);
+        let (status, tone) = outcome_view::detail_status(record, lang);
         ui.label(
             egui::RichText::new(status)
                 .font(fonts::data())

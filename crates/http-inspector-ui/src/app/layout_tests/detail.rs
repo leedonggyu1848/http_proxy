@@ -10,6 +10,40 @@ use eframe::egui;
 use std::time::Duration;
 
 #[test]
+fn detail_renders_client_version_only_when_it_differs() -> Result<(), Box<dyn std::error::Error>> {
+    use http::{Method, StatusCode, Version};
+    use http_inspector_app::exchange::{ExchangeBuilder, ResponseFixture};
+
+    let inspected = || ExchangeBuilder::inspected_https(Method::GET, "https://fixture.test/h2");
+    let same = inspected()?
+        .request_version(Version::HTTP_2)
+        .respond(ResponseFixture::new(StatusCode::OK).version(Version::HTTP_2))?;
+    let different = inspected()?
+        .request_version(Version::HTTP_2)
+        .respond(ResponseFixture::new(StatusCode::OK))?;
+    let mut app = test_app(egui::Context::default());
+    app.requests.selected = Some(same.id());
+    let _evicted = app.session.service.records_mut().push(same);
+    let _evicted = app.session.service.records_mut().push(different.clone());
+    let drawn = render_until(&mut app, "200 OK · HTTP/2.0")?;
+    assert!(text_top(&drawn, "200 OK · HTTP/2.0").is_ok());
+    assert!(
+        drawn
+            .iter()
+            .all(|item| !item.text.contains("Client HTTP/2.0"))
+    );
+
+    app.requests.selected = Some(different.id());
+    let drawn = render_until(&mut app, "200 OK · HTTP/1.1 · Client HTTP/2.0")?;
+    assert!(text_top(&drawn, "200 OK · HTTP/1.1 · Client HTTP/2.0").is_ok());
+
+    app.layout.language = crate::i18n::LanguageSettings::fixed(crate::i18n::Language::Korean);
+    let drawn = render_until(&mut app, "200 OK · HTTP/1.1 · 클라이언트 HTTP/2.0")?;
+    assert!(text_top(&drawn, "200 OK · HTTP/1.1 · 클라이언트 HTTP/2.0").is_ok());
+    Ok(())
+}
+
+#[test]
 fn audio_responses_show_a_player_or_why_they_cannot_play() -> Result<(), Box<dyn std::error::Error>>
 {
     use http::header::CONTENT_TYPE;
