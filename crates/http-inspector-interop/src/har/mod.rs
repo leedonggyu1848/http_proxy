@@ -161,22 +161,30 @@ fn request(record: &Exchange, options: HarOptions) -> Value {
 
 fn response(outcome: &Outcome, options: HarOptions) -> Value {
     match outcome {
-        Outcome::Response(response) => json!({
+        Outcome::Response(response) => {
+            let mut content = content::response_content(
+                response.body(),
+                response.headers(),
+                options.include_bodies,
+            );
+            if let Some(upgrade) = response.upgrade()
+                && let Value::Object(fields) = &mut content
+            {
+                content::append_comment(fields, &upgrade_note(&upgrade.snapshot()));
+            }
+            json!({
             "status": response.status().as_u16(),
             "statusText": response.reason(),
             "httpVersion": http_version(response.version()),
             "cookies": [],
             "headers": headers(response.headers(), options),
-            "content": content::response_content(
-                response.body(),
-                response.headers(),
-                options.include_bodies,
-            ),
+            "content": content,
             "redirectURL": response.headers().get("location").next().unwrap_or_default(),
             "headersSize": -1,
             "bodySize": response.body().observed_bytes(),
             "_transferSize": response.body().observed_bytes(),
-        }),
+            })
+        }
         Outcome::Tunnel(tunnel) => {
             let received = tunnel.snapshot().upstream_to_client();
             connect_response(received, "Encrypted tunnel bytes were not inspected.")
@@ -270,7 +278,10 @@ fn entry_notes(record: &Exchange) -> Vec<String> {
 
 fn outcome_note(record: &Exchange) -> Option<String> {
     Some(match record.outcome() {
-        Outcome::Response(_) => return None,
+        Outcome::Response(response) => {
+            let upgrade = response.upgrade()?;
+            upgrade_note(&upgrade.snapshot())
+        }
         Outcome::InFlight => "Still waiting for a response when exported.".to_owned(),
         Outcome::Tunnel(tunnel) => {
             let snapshot = tunnel.snapshot();
@@ -294,6 +305,16 @@ fn outcome_note(record: &Exchange) -> Option<String> {
     })
 }
 
+fn upgrade_note(snapshot: &http_inspector_exchange::TunnelSnapshot) -> String {
+    format!(
+        "WebSocket connection: {} bytes client to server, {} bytes server to client, duration {} ms, state {}.",
+        snapshot.client_to_upstream(),
+        snapshot.upstream_to_client(),
+        millis(snapshot.duration()),
+        snapshot.state(),
+    )
+}
+
 /// Returns the failure for `response._error`, where Chrome writes the
 /// error of a failed request.
 fn error_text(outcome: &Outcome) -> Option<String> {
@@ -307,7 +328,17 @@ fn error_text(outcome: &Outcome) -> Option<String> {
             }
             TunnelState::Open | TunnelState::Closed => None,
         },
-        Outcome::InFlight | Outcome::Response(_) | Outcome::InspectionEstablished => None,
+        Outcome::Response(response) => {
+            response
+                .upgrade()
+                .and_then(|upgrade| match upgrade.snapshot().state() {
+                    state @ (TunnelState::Failed { .. } | TunnelState::Incomplete) => {
+                        Some(state.to_string())
+                    }
+                    TunnelState::Open | TunnelState::Closed => None,
+                })
+        }
+        Outcome::InFlight | Outcome::InspectionEstablished => None,
     }
 }
 

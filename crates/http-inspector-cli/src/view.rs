@@ -11,7 +11,7 @@ use http_inspector_content::view::BodyCapture;
 use http_inspector_exchange::http_semantics::{REDACTED_VALUE, is_sensitive_header, urlencoded};
 use http_inspector_exchange::{
     BodyLifecycle, BodyPreview, CaptureSource, Exchange, HeaderPreview, MediaType, Outcome,
-    TunnelState,
+    TunnelSnapshot, TunnelState,
 };
 use serde_json::{Value, json};
 
@@ -203,6 +203,26 @@ fn response_detail(record: &Exchange) -> Value {
         "headers": headers(response.headers()),
         "headers_omitted": response.headers().omitted(),
         "body": body_summary(response.body(), response.headers(), response.media_type()),
+        "upgrade": response.upgrade().map(|upgrade| tunnel_json(&upgrade.snapshot())),
+    })
+}
+
+fn tunnel_json(snapshot: &TunnelSnapshot) -> Value {
+    let (state, failure) = match snapshot.state() {
+        TunnelState::Open => ("open", Value::Null),
+        TunnelState::Closed => ("closed", Value::Null),
+        TunnelState::Failed { stage, message } => (
+            "failed",
+            json!({ "stage": stage.to_string(), "message": message }),
+        ),
+        TunnelState::Incomplete => ("incomplete", Value::Null),
+    };
+    json!({
+        "state": state,
+        "failure": failure,
+        "client_to_upstream_bytes": snapshot.client_to_upstream(),
+        "upstream_to_client_bytes": snapshot.upstream_to_client(),
+        "duration_ms": millis(snapshot.duration()),
     })
 }
 
@@ -212,25 +232,7 @@ fn outcome_detail(record: &Exchange) -> Value {
             "failure": { "stage": stage.to_string(), "message": message },
         }),
         Outcome::Tunnel(tunnel) => {
-            let snapshot = tunnel.snapshot();
-            let (state, failure) = match snapshot.state() {
-                TunnelState::Open => ("open", Value::Null),
-                TunnelState::Closed => ("closed", Value::Null),
-                TunnelState::Failed { stage, message } => (
-                    "failed",
-                    json!({ "stage": stage.to_string(), "message": message }),
-                ),
-                TunnelState::Incomplete => ("incomplete", Value::Null),
-            };
-            json!({
-                "tunnel": {
-                    "state": state,
-                    "failure": failure,
-                    "client_to_upstream_bytes": snapshot.client_to_upstream(),
-                    "upstream_to_client_bytes": snapshot.upstream_to_client(),
-                    "duration_ms": millis(snapshot.duration()),
-                },
-            })
+            json!({ "tunnel": tunnel_json(&tunnel.snapshot()) })
         }
         _ => json!({}),
     }
@@ -286,7 +288,10 @@ mod tests {
 
     use http::header::{AUTHORIZATION, CONTENT_TYPE, SET_COOKIE};
     use http::{HeaderValue, Method, StatusCode, Version};
-    use http_inspector_exchange::{ExchangeBuilder, ResponseFixture};
+    use http_inspector_exchange::{
+        BodyPreviewWriter, CaptureSource, CapturedRequest, CapturedResponse, ExchangeBuilder,
+        ExchangeWriter, FailureStage, RecordId, ResponseFixture, SessionId, TunnelWriter,
+    };
 
     use super::*;
 
@@ -336,5 +341,54 @@ mod tests {
         assert_eq!(document["request"]["version"], "HTTP/2.0");
         assert_eq!(document["response"]["version"], "HTTP/2.0");
         Ok(())
+    }
+
+    #[test]
+    fn upgraded_response_reports_live_bytes_and_failure() {
+        let tunnel = TunnelWriter::new();
+        tunnel.add_client_to_upstream(12);
+        tunnel.add_upstream_to_client(7);
+        let writer = ExchangeWriter::start(
+            RecordId::new(1),
+            SessionId::next(),
+            CaptureSource::HttpProxy,
+            CapturedRequest::new(
+                Method::GET,
+                "http://example.test/socket".into(),
+                HeaderPreview::default(),
+                Vec::new(),
+            ),
+        );
+        let record = writer.exchange();
+        let body = BodyPreviewWriter::new(8);
+        assert!(
+            writer.settle(Outcome::Response(
+                CapturedResponse::new(
+                    StatusCode::SWITCHING_PROTOCOLS,
+                    Version::HTTP_11,
+                    "Switching Protocols".into(),
+                    HeaderPreview::default(),
+                    body.preview(),
+                )
+                .with_upgrade(tunnel.preview()),
+            ))
+        );
+        body.complete();
+
+        let open = detail(record, Part::All);
+        assert_eq!(open["outcome"], "response");
+        assert_eq!(open["response"]["upgrade"]["state"], "open");
+        assert_eq!(open["response"]["upgrade"]["client_to_upstream_bytes"], 12);
+        assert_eq!(open["response"]["upgrade"]["upstream_to_client_bytes"], 7);
+        assert!(open["response"]["upgrade"]["duration_ms"].is_number());
+
+        tunnel.fail(FailureStage::Tunnel, "connection reset".into());
+        let failed = detail(record, Part::All);
+        assert_eq!(failed["response"]["upgrade"]["state"], "failed");
+        assert_eq!(
+            failed["response"]["upgrade"]["failure"]["message"],
+            "connection reset"
+        );
+        assert_eq!(detail(record, Part::Request).get("response"), None);
     }
 }
