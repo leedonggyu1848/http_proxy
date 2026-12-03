@@ -77,6 +77,31 @@ async fn inspection_negotiates_http2_only_when_enabled() -> Result<(), Box<dyn E
     Ok(())
 }
 
+#[tokio::test]
+async fn http1_connector_declines_http2_when_enabled() -> Result<(), Box<dyn Error>> {
+    let root = tempfile::tempdir()?;
+    let ca_dir = root.path().join("ca");
+    let ca = CaInfo::load_or_create(&ca_dir)?;
+    let destination = Destination::from_authority(&Authority::from_static("example.com"))?;
+    let settings = HttpsInspection::new(ca_dir)
+        .with_additional_upstream_root(ca.certificate_path().to_owned())
+        .with_http2(true);
+    let (inspector, _) = TlsInspector::open(&settings)?;
+    let upstream_server = inspector.prepare(&destination)?;
+    let (client_io, server_io) = duplex(4096);
+    let (server, client) = tokio::join!(
+        upstream_server.accept(server_io),
+        inspector
+            .http1_connector
+            .connect(destination.server_name.clone(), client_io)
+    );
+    let server = server?;
+    let client = client?;
+    assert_eq!(server.get_ref().1.alpn_protocol(), Some(ALPN_HTTP_1_1));
+    assert_eq!(client.get_ref().1.alpn_protocol(), Some(ALPN_HTTP_1_1));
+    Ok(())
+}
+
 #[test]
 fn destination_parses_and_formats_dns_and_ip_authorities() -> Result<(), Box<dyn Error>> {
     let dns = Destination::from_authority(&Authority::from_static("Example.COM"))?;
