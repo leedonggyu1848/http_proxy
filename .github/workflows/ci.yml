@@ -244,6 +244,23 @@ jobs:
       - name: Check dependencies
         run: cargo deny check
 
+  pr-gate:
+    # main ruleset의 유일한 필수 체크다. 문서만 바뀌어 quality·dependencies를 건너뛴 PR도 통과한다.
+    needs: [pr-platform, quality, dependencies]
+    if: always() && github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Require upstream jobs to succeed or skip
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          for result in $RESULTS; do
+            case "$result" in
+              success | skipped) ;;
+              *) echo "::error::upstream job result: $result"; exit 1 ;;
+            esac
+          done
+
   nightly:
     if: github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
     needs: package-smoke
