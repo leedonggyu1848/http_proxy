@@ -14,3 +14,4 @@ mod process_tab;
 pub(super) mod search;
 mod timing_tab;
 pub(super) mod tree_view;
+mod websocket_tab;
