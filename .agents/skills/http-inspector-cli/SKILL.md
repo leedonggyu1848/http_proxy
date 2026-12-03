@@ -39,7 +39,7 @@ http-proxy log save ./session.log --json    # 필요하면 끝내기 전에 전�
 http-proxy proxy stop --json                # 데몬 종료. 보관한 기록은 사라진다
 ```
 
-HTTPS 본문까지 봐야 하면 `proxy start --https-inspection`(이미 떠 있으면 `proxy set --https-inspection on`)을 쓴다. `exec`는 시스템 루트와 로컬 CA를 합친 임시 CA 묶음을 `SSL_CERT_FILE` 등에 지정하므로 `--cacert` 없이 curl·Python·git·Node가 로컬 CA를 믿고, 명령이 끝나면 묶음을 지운다. `exec`는 대화형 셸이 필요한 `http-proxy shell`과 달리 입력을 기다리지 않는다.
+HTTPS 본문까지 봐야 하면 `proxy start --https-inspection`(이미 떠 있으면 `proxy set --https-inspection on`)을 쓴다. `exec`로 실행한 curl·Python·git·Node는 `--cacert` 없이 로컬 CA를 믿는다. `http-proxy shell`은 대화형 셸이므로 `exec`를 쓴다.
 
 ## 흐름 1: 요청을 보내고 응답 확인
 

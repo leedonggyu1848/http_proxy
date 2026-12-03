@@ -1,6 +1,6 @@
 ---
 name: unslop
-description: 한국어 글에서 AI 특유의 문체를 덜어낸다.
+description: "한국어 글에서 AI 특유의 어휘, 군더더기, 유보 표현, 형식을 찾아 고친다. /unslop을 호출하거나 다른 스킬이 unslop 적용을 요구할 때 사용한다."
 disable-model-invocation: true
 ---
 
