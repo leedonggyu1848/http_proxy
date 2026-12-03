@@ -1,5 +1,5 @@
-//! Headers, Body, Timing, and Process tabs of the detail panel: keyboard switching and an
-//! accessible tab list.
+//! Headers, Body, Timing, Process, and (for upgraded exchanges) WebSocket tabs
+//! of the detail panel: keyboard switching and an accessible tab list.
 
 use eframe::egui::{self, Key, Modifiers};
 
@@ -13,6 +13,7 @@ pub(crate) enum DetailTab {
     Body,
     Timing,
     Process,
+    WebSocket,
 }
 
 /// Direction of a keyboard tab switch.
@@ -23,7 +24,22 @@ enum TabStep {
 }
 
 impl DetailTab {
-    const ALL: [Self; 4] = [Self::Headers, Self::Body, Self::Timing, Self::Process];
+    const BASE: [Self; 4] = [Self::Headers, Self::Body, Self::Timing, Self::Process];
+    const WITH_WEBSOCKET: [Self; 5] = [
+        Self::Headers,
+        Self::Body,
+        Self::Timing,
+        Self::Process,
+        Self::WebSocket,
+    ];
+
+    const fn available(has_websocket: bool) -> &'static [Self] {
+        if has_websocket {
+            &Self::WITH_WEBSOCKET
+        } else {
+            &Self::BASE
+        }
+    }
 
     const fn title(self, lang: Language) -> &'static str {
         let text = lang.detail();
@@ -32,18 +48,20 @@ impl DetailTab {
             Self::Body => text.body,
             Self::Timing => text.timing,
             Self::Process => lang.process().tab,
+            Self::WebSocket => lang.websocket().websocket,
         }
     }
 
     /// Moves to the neighbouring tab, wrapping around at either end.
-    fn stepped(self, step: TabStep) -> Self {
-        let count = Self::ALL.len();
-        let index = Self::ALL.iter().position(|&tab| tab == self).unwrap_or(0);
+    fn stepped(self, step: TabStep, has_websocket: bool) -> Self {
+        let tabs = Self::available(has_websocket);
+        let count = tabs.len();
+        let index = tabs.iter().position(|&tab| tab == self).unwrap_or(0);
         let next = match step {
             TabStep::Next => (index + 1) % count,
             TabStep::Previous => (index + count - 1) % count,
         };
-        Self::ALL.get(next).copied().unwrap_or(self)
+        tabs.get(next).copied().unwrap_or(self)
     }
 }
 
@@ -62,7 +80,7 @@ fn tab_step(key: Key, modifiers: Modifiers) -> Option<TabStep> {
 }
 
 /// Applies and consumes the tab shortcuts pressed this frame.
-pub(super) fn apply_shortcuts(ui: &egui::Ui, tab: &mut DetailTab) {
+pub(super) fn apply_shortcuts(ui: &egui::Ui, tab: &mut DetailTab, has_websocket: bool) {
     ui.input_mut(|input| {
         input.events.retain(|event| {
             if let egui::Event::Key {
@@ -73,7 +91,7 @@ pub(super) fn apply_shortcuts(ui: &egui::Ui, tab: &mut DetailTab) {
             } = *event
                 && let Some(step) = tab_step(key, modifiers)
             {
-                *tab = tab.stepped(step);
+                *tab = tab.stepped(step, has_websocket);
                 return false;
             }
             true
@@ -84,10 +102,15 @@ pub(super) fn apply_shortcuts(ui: &egui::Ui, tab: &mut DetailTab) {
 /// Shows the tabs as text tabs in an accessibility tab list whose items
 /// report selection instead of a toggle-button state, and returns the area
 /// they occupy. Call it inside a pane header, whose height the tabs fill.
-pub(super) fn show(ui: &mut egui::Ui, current: &mut DetailTab, lang: Language) -> egui::Rect {
+pub(super) fn show(
+    ui: &mut egui::Ui,
+    current: &mut DetailTab,
+    lang: Language,
+    has_websocket: bool,
+) -> egui::Rect {
     controls::tab_list(ui, lang.detail().request_details, |ui| {
         let mut area = egui::Rect::NOTHING;
-        for tab in DetailTab::ALL {
+        for &tab in DetailTab::available(has_websocket) {
             let selected = *current == tab;
             let response = controls::text_tab(ui, selected, tab.title(lang));
             if response.clicked() {

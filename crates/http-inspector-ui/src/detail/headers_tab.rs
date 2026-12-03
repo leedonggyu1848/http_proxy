@@ -64,8 +64,11 @@ pub(super) fn show(
                 lang.shared().response,
                 response.headers(),
             );
+            if let Some(upgrade) = response.upgrade() {
+                tunnel_group(ui, &rows, upgrade, false);
+            }
         }
-        Outcome::Tunnel(tunnel) => tunnel_group(ui, &rows, tunnel),
+        Outcome::Tunnel(tunnel) => tunnel_group(ui, &rows, tunnel, true),
         _ => {}
     }
     rows.filter.take()
@@ -158,8 +161,9 @@ impl Rows<'_> {
     }
 }
 
-/// What a CONNECT tunnel recorded: its state, bytes each way, and duration.
-fn tunnel_group(ui: &mut egui::Ui, rows: &Rows<'_>, tunnel: &TunnelPreview) {
+/// What a CONNECT tunnel or upgraded connection recorded: its state, bytes
+/// each way, and duration.
+fn tunnel_group(ui: &mut egui::Ui, rows: &Rows<'_>, tunnel: &TunnelPreview, connect_hint: bool) {
     let lang = rows.lang;
     let detail = lang.detail();
     let snapshot = tunnel.snapshot();
@@ -184,7 +188,9 @@ fn tunnel_group(ui: &mut egui::Ui, rows: &Rows<'_>, tunnel: &TunnelPreview) {
             let _ = rows.pair(ui, key, value, false);
         }
     });
-    header.on_hover_text(lang.shared().tooltips.tunnel_hint);
+    if connect_hint {
+        header.on_hover_text(lang.shared().tooltips.tunnel_hint);
+    }
 }
 
 #[cfg(test)]
@@ -220,6 +226,33 @@ mod tests {
                     node.role() == egui::Role::TreeItem && node.label() == Some(name)
                 }),
                 "missing tree item {name}"
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn upgraded_response_shows_tunnel_summary_group() -> Result<(), Box<dyn std::error::Error>> {
+        use http_inspector_app::exchange::websocket_exchange_fixture;
+
+        let record = websocket_exchange_fixture("http://example.test/ws", [], None, true);
+        let ctx = egui::Context::default();
+        ctx.enable_accesskit();
+        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            let _ = show(ui, &record, None, true, Language::English);
+        });
+        output.textures_delta.clear();
+        let tree = output
+            .platform_output
+            .accesskit_update
+            .ok_or("missing accessibility tree")?;
+        for prefix in ["State: Closed", "Sent: ", "Received: ", "Duration: "] {
+            assert!(
+                tree.nodes.iter().any(|(_, node)| {
+                    node.role() == egui::Role::TreeItem
+                        && node.label().is_some_and(|label| label.starts_with(prefix))
+                }),
+                "missing tunnel item starting with {prefix}"
             );
         }
         Ok(())

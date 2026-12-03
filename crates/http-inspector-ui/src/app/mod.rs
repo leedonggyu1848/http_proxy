@@ -8,6 +8,7 @@ pub(super) use controller::AppAction;
 use self::state::{
     DetailState, Dialogs, LayoutState, MainView, MapState, RequestsState, SessionState,
 };
+use crate::detail::detail_tabs::DetailTab;
 use crate::detail::detail_view::DetailView;
 use crate::i18n::Language;
 use crate::map::{MapAction, MapPanel, MapSubView};
@@ -202,12 +203,14 @@ impl InspectorApp {
             lang,
             |left_ui, right_ui| {
                 requests.header(left_ui, &mut self.request_table, actions);
+                let websocket_focused = self.detail.tab == DetailTab::WebSocket
+                    && self.detail.widgets.websocket_has_focus(left_ui.ctx());
                 let selected = requests
                     .table(
                         left_ui,
                         &mut self.request_table,
                         rows,
-                        shortcuts_allowed,
+                        shortcuts_allowed && !websocket_focused,
                         actions,
                     )
                     .or(self.requests.selected);

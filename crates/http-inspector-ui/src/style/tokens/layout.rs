@@ -57,6 +57,15 @@ pub(crate) struct HlsSegmentColumns {
     pub(crate) name_min: f32,
 }
 
+/// Fixed and minimum widths of the WebSocket frame table columns in points.
+pub(crate) struct WebSocketColumns {
+    pub(crate) time: f32,
+    pub(crate) direction: f32,
+    pub(crate) kind: f32,
+    pub(crate) size: f32,
+    pub(crate) data_min: f32,
+}
+
 /// Fixed sizes of the workbench layout in points.
 pub(crate) struct Layout;
 
@@ -234,6 +243,13 @@ impl Layout {
         duration: 80.0,
         status: 112.0,
         name_min: 160.0,
+    };
+    pub(crate) const WEBSOCKET_COLUMNS: WebSocketColumns = WebSocketColumns {
+        time: 78.0,
+        direction: 68.0,
+        kind: 60.0,
+        size: 68.0,
+        data_min: 120.0,
     };
     pub(crate) const REPLAY_WIDTH: SizeLimit = SizeLimit::new(24.0, 280.0, f32::INFINITY);
     pub(crate) const REPLAY_HEIGHT: SizeLimit = SizeLimit::new(48.0, 220.0, f32::INFINITY);

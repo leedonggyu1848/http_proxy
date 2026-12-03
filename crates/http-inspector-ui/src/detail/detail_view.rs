@@ -5,7 +5,9 @@ use crate::detail::body_render::BodyViewCache;
 use crate::detail::body_tab::{self, BodyPanel};
 use crate::detail::detail_tabs::{self, DetailTab};
 use crate::detail::search::{Query, highlight};
-use crate::detail::{audio_view, headers_tab, hex_view, image_view, process_tab, timing_tab};
+use crate::detail::{
+    audio_view, headers_tab, hex_view, image_view, process_tab, timing_tab, websocket_tab,
+};
 use crate::dialogs::{body_saving::BodySaving, copy_curl};
 use crate::i18n::{self, Language};
 use crate::requests::outcome_view;
@@ -25,9 +27,15 @@ pub(crate) struct DetailWidgets {
     binary: hex_view::BinaryBodies,
     hex: hex_view::HexPanel,
     process: process_tab::ProcessPanel,
+    websocket: websocket_tab::WebSocketPanel,
 }
 
 impl DetailWidgets {
+    /// Whether the WebSocket frames table currently holds keyboard focus.
+    pub(crate) fn websocket_has_focus(&self, ctx: &egui::Context) -> bool {
+        self.websocket.has_focus(ctx)
+    }
+
     /// Ends a frame: stops audio and drops loaded Hex buffers when not shown.
     pub(crate) fn finish_frame(&mut self) {
         self.audio.finish_frame();
@@ -69,8 +77,11 @@ impl DetailView<'_> {
         let lang = self.lang;
         let mut tab = self.tab;
         let Some(record) = self.record else {
+            if tab == DetailTab::WebSocket {
+                tab = DetailTab::Headers;
+            }
             chrome::pane_header(ui, "details-header", |ui| {
-                detail_tabs::show(ui, &mut tab, lang)
+                detail_tabs::show(ui, &mut tab, lang, false)
             });
             ui.centered_and_justified(|ui| {
                 ui.add(
@@ -83,16 +94,37 @@ impl DetailView<'_> {
             }
             return;
         };
-        if shortcuts_allowed {
-            detail_tabs::apply_shortcuts(ui, &mut tab);
+        let has_websocket = websocket_tab::has_websocket(record);
+        if !has_websocket && tab == DetailTab::WebSocket {
+            tab = DetailTab::Headers;
         }
-        let search = self.search;
-        header(ui, record, search, &mut tab, lang, actions);
+        if shortcuts_allowed {
+            detail_tabs::apply_shortcuts(ui, &mut tab, has_websocket);
+        }
+        self.header(ui, record, &mut tab, has_websocket, actions);
         if tab != self.tab {
             actions.push(AppAction::DetailTab(tab));
         }
-        let mut body_mode = self.body_mode;
 
+        if tab == DetailTab::WebSocket {
+            let copied = widgets.websocket.show(ui, record, shortcuts_allowed, lang);
+            actions.extend(copied.map(AppAction::CopyText));
+            return;
+        }
+        self.show_scrolled_tab(ui, record, tab, widgets, actions);
+    }
+
+    fn show_scrolled_tab(
+        &self,
+        ui: &mut egui::Ui,
+        record: &Exchange,
+        tab: DetailTab,
+        widgets: &mut DetailWidgets,
+        actions: &mut Vec<AppAction>,
+    ) {
+        let lang = self.lang;
+        let search = self.search;
+        let mut body_mode = self.body_mode;
         let (copied, filter) = egui::ScrollArea::vertical()
             .id_salt(("details-scroll", tab))
             .auto_shrink([false, false])
@@ -137,6 +169,7 @@ impl DetailView<'_> {
                             .show(ui, record, self.process_filter_active, lang, actions);
                         (None, None)
                     }
+                    DetailTab::WebSocket => unreachable!("handled above outside details-scroll"),
                 }
             })
             .inner;
@@ -146,41 +179,42 @@ impl DetailView<'_> {
             actions.push(AppAction::BodyMode(body_mode));
         }
     }
-}
 
-/// The pane header with the tabs and, when they fit, the record actions,
-/// then the request line and outcome of `record` under it.
-fn header(
-    ui: &mut egui::Ui,
-    record: &Exchange,
-    search: Option<&Query>,
-    tab: &mut DetailTab,
-    lang: Language,
-    actions: &mut Vec<AppAction>,
-) {
-    let actions_in_header = chrome::pane_header(ui, "details-header", |ui| {
-        detail_tabs::show(ui, tab, lang);
-        let fits = ui.available_width() >= header_actions_width(ui, record, lang) + Space::LG;
-        if fits {
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                header_actions(ui, record, lang, actions);
-            });
-        }
-        fits
-    });
-    let title = egui::Frame::new()
-        .inner_margin(Layout::REQUEST_LINE_MARGIN)
-        .show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            ui.spacing_mut().item_spacing.y = Space::XS;
-            request_line(ui, record, search);
-            summary_row(ui, record, actions_in_header, lang, actions);
+    /// The pane header with the tabs and, when they fit, the record actions,
+    /// then the request line and outcome of `record` under it.
+    fn header(
+        &self,
+        ui: &mut egui::Ui,
+        record: &Exchange,
+        tab: &mut DetailTab,
+        has_websocket: bool,
+        actions: &mut Vec<AppAction>,
+    ) {
+        let lang = self.lang;
+        let actions_in_header = chrome::pane_header(ui, "details-header", |ui| {
+            detail_tabs::show(ui, tab, lang, has_websocket);
+            let fits = ui.available_width() >= header_actions_width(ui, record, lang) + Space::LG;
+            if fits {
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    header_actions(ui, record, lang, actions);
+                });
+            }
+            fits
         });
-    ui.painter().hline(
-        ui.max_rect().x_range(),
-        title.response.rect.bottom() - StrokeWidth::STRUCTURAL / 2.0,
-        egui::Stroke::new(StrokeWidth::STRUCTURAL, Palette::of(ui).borders.subtle),
-    );
+        let title = egui::Frame::new()
+            .inner_margin(Layout::REQUEST_LINE_MARGIN)
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.spacing_mut().item_spacing.y = Space::XS;
+                request_line(ui, record, self.search);
+                summary_row(ui, record, actions_in_header, lang, actions);
+            });
+        ui.painter().hline(
+            ui.max_rect().x_range(),
+            title.response.rect.bottom() - StrokeWidth::STRUCTURAL / 2.0,
+            egui::Stroke::new(StrokeWidth::STRUCTURAL, Palette::of(ui).borders.subtle),
+        );
+    }
 }
 
 /// Edit and Resend, Copy as cURL, and (for HLS playlists) HLS media, laid out

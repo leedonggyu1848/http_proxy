@@ -229,7 +229,7 @@ CA 상태 표시의 의미, OS별 CA 저장 위치, 직접 실행한 Chrome 설�
 
 - 시스템 전체 CA 등록과 기존 Firefox 개인 프로필의 인증서 저장소 변경
 - Windows 지원, Wayland 지원
-- 평문 HTTP/2(h2c)와 HTTP/3, WebSocket 프레임 분석
+- 평문 HTTP/2(h2c)와 HTTP/3
 - 시스템 프록시 자동 변경
 - 종료한 앱의 세션 복원과 SQLite 저장소
 - macOS 앱 서명, 공증과 `.dmg` 배포
