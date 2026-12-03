@@ -18,20 +18,12 @@
 ### 일괄 실행
 
 ```bash
-git diff --check "$(git merge-base origin/main HEAD)" &&
-cargo fmt --all --check &&
-cargo clippy --workspace --all-targets --all-features -- -D warnings &&
-cargo test --workspace --all-features &&
-cargo test --workspace --exclude http-inspector-ui --no-default-features &&
-RUSTDOCFLAGS="-D warnings" cargo doc --workspace --all-features --no-deps &&
-cargo deny check
+scripts/verify.sh --full
 ```
 
-두 번째 `cargo test`는 UI 크레이트를 뺀 명령줄 전용 빌드를 확인한다. PR CI는 Linux 기본 검사, macOS 교차 Clippy, 의존성 검사만 수행한다. Release 빌드와 패키지·실행 검사는 일정 실행에서 확인한다. 릴리스 프로필이나 패키징을 바꾸면 위 검사 뒤에 `cargo build --release`를 실행해 로컬에서도 Release 빌드를 확인한다.
+[`scripts/verify.sh`](../scripts/verify.sh)는 브랜치 diff의 공백 검사, `cargo fmt --all --check`, 워크스페이스 Clippy(`-D warnings`)와 테스트, 기본 기능을 끈 테스트, rustdoc 경고 검사, `cargo deny check`를 순서대로 실행한다. 단계마다 한 줄만 출력하고, 실패하면 그 단계 로그의 마지막 40줄을 보여 준다. 개발 중에는 `scripts/verify.sh -p <크레이트>`로 변경 크레이트만 검사한다.
 
-```bash
-cargo build --release
-```
+기본 기능을 끈 테스트는 UI 크레이트를 뺀 명령줄 전용 빌드를 확인한다. PR CI는 Linux 기본 검사, macOS 교차 Clippy, 의존성 검사만 수행한다. Release 빌드와 패키지·실행 검사는 일정 실행에서 확인한다. 릴리스 프로필이나 패키징을 바꾸면 `scripts/verify.sh --full --release`로 로컬에서도 Release 빌드를 확인한다.
 
 포맷이 다르거나 Clippy와 rustdoc에 경고가 있으면 검사가 실패한다. 공백 검사는 추적 중인 파일을 비교하므로 새 파일은 먼저 스테이징한다.
 

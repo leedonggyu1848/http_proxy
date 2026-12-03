@@ -46,6 +46,13 @@ jobs:
             code=$("$RUNNER_TEMP/ci-scope" HEAD^1 HEAD)
           fi
           echo "code=$code" >> "$GITHUB_OUTPUT"
+      - name: Check CHANGELOG structure
+        if: github.event_name == 'pull_request'
+        run: |
+          rustc --edition=2024 -D warnings --test scripts/check-changelog.rs -o "$RUNNER_TEMP/check-changelog-tests"
+          "$RUNNER_TEMP/check-changelog-tests"
+          rustc --edition=2024 -D warnings scripts/check-changelog.rs -o "$RUNNER_TEMP/check-changelog"
+          "$RUNNER_TEMP/check-changelog" CHANGELOG.md
 
   cli-only:
     needs: pr-platform
