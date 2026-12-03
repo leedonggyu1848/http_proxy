@@ -40,7 +40,13 @@ impl Outcome {
                 tunnel.snapshot().state(),
                 TunnelState::Failed { .. } | TunnelState::Incomplete
             ),
-            Self::InFlight | Self::Response(_) | Self::InspectionEstablished => false,
+            Self::Response(response) => response.upgrade().is_some_and(|upgrade| {
+                matches!(
+                    upgrade.snapshot().state(),
+                    TunnelState::Failed { .. } | TunnelState::Incomplete
+                )
+            }),
+            Self::InFlight | Self::InspectionEstablished => false,
         }
     }
 
