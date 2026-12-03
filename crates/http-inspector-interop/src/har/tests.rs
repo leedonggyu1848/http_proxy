@@ -19,7 +19,11 @@ use serde_json::Value;
 
 use super::{HarOptions, document, write};
 use http_inspector_exchange::capture::BODY_PREVIEW_BYTES;
-use http_inspector_exchange::{BodyLifecycle, Exchange, FailureStage, TunnelState};
+use http_inspector_exchange::{
+    BodyLifecycle, BodyPreviewWriter, CaptureSource, CapturedRequest, CapturedResponse, Exchange,
+    ExchangeWriter, FailureStage, HeaderPreview, Outcome, RecordId, SessionId, TunnelState,
+    TunnelWriter,
+};
 use http_inspector_exchange::{ExchangeBuilder, ResponseFixture};
 
 type TestResult = Result<(), Box<dyn Error>>;
@@ -90,6 +94,82 @@ fn entries(document: &Value) -> &[Value] {
     document["log"]["entries"]
         .as_array()
         .map_or(&[], Vec::as_slice)
+}
+
+fn upgraded_record(tunnel: &TunnelWriter) -> Exchange {
+    let writer = ExchangeWriter::start(
+        RecordId::new(1),
+        SessionId::next(),
+        CaptureSource::HttpProxy,
+        CapturedRequest::new(
+            Method::GET,
+            format!("http://{TEST_HOST}/socket"),
+            HeaderPreview::default(),
+            Vec::new(),
+        ),
+    );
+    let record = writer.exchange().clone();
+    let body = BodyPreviewWriter::new(8);
+    assert!(
+        writer.settle(Outcome::Response(
+            CapturedResponse::new(
+                StatusCode::SWITCHING_PROTOCOLS,
+                Version::HTTP_11,
+                "Switching Protocols".into(),
+                HeaderPreview::default(),
+                body.preview(),
+            )
+            .with_upgrade(tunnel.preview()),
+        ))
+    );
+    body.complete();
+    record
+}
+
+#[test]
+fn upgraded_response_exports_connection_note_and_failure() -> TestResult {
+    let tunnel = TunnelWriter::new();
+    tunnel.add_client_to_upstream(12);
+    tunnel.add_upstream_to_client(7);
+    let record = upgraded_record(&tunnel);
+    tunnel.close();
+    let har = document(
+        std::slice::from_ref(&record),
+        HarOptions::default(),
+        SystemTime::now(),
+    );
+    let entry = entries(&har).first().ok_or("missing entry")?;
+    assert_eq!(entry["response"]["status"], 101);
+    assert_eq!(entry["response"]["bodySize"], 0);
+    assert_eq!(entry["request"]["bodySize"], -1);
+    let note = "WebSocket connection: 12 bytes client to server, 7 bytes server to client";
+    assert!(
+        entry["comment"]
+            .as_str()
+            .is_some_and(|text| text.contains(note))
+    );
+    assert!(
+        entry["response"]["content"]["comment"]
+            .as_str()
+            .is_some_and(|text| text.contains(note))
+    );
+    assert!(entry["response"].get("_error").is_none());
+
+    let failed_tunnel = TunnelWriter::new();
+    failed_tunnel.fail(FailureStage::Tunnel, "connection reset".into());
+    let failed_record = upgraded_record(&failed_tunnel);
+    let failed_har = document(
+        std::slice::from_ref(&failed_record),
+        HarOptions::default(),
+        SystemTime::now(),
+    );
+    let failed = entries(&failed_har).first().ok_or("missing failed entry")?;
+    assert!(
+        failed["response"]["_error"]
+            .as_str()
+            .is_some_and(|text| text.contains("connection reset"))
+    );
+    Ok(())
 }
 
 #[test]

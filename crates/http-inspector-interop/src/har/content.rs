@@ -221,7 +221,7 @@ fn partial_note(snapshot: &BodySnapshot) -> Option<String> {
     (!parts.is_empty()).then(|| format!("{}.", parts.join(". ")))
 }
 
-fn append_comment(object: &mut Map<String, Value>, note: &str) {
+pub(super) fn append_comment(object: &mut Map<String, Value>, note: &str) {
     let comment = object
         .get("comment")
         .and_then(Value::as_str)

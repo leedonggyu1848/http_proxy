@@ -150,7 +150,7 @@ http-proxy proxy stop
 
 ### `http-proxy records show`
 
-`records show ID [--part all|request|response]`. 목록 필드에 더해 요청 줄, 클라이언트 요청 버전(`request.version`), 헤더(`name`, `value`, `redacted`), 쿼리 매개변수, 인증 방식, 응답 줄(`line`, 예: `200 OK · HTTP/1.1`), 실패(`failure.stage`, `failure.message`), 터널(`tunnel.state`, 양방향 바이트, 시간), 단계별 시간(`timing`), 본문 요약(`observed_bytes`, `retained_bytes`, `lifecycle`, `capture`, `media_type`, `content_encoding`)을 출력한다.
+`records show ID [--part all|request|response]`. 목록 필드에 더해 요청 줄, 클라이언트 요청 버전(`request.version`), 헤더(`name`, `value`, `redacted`), 쿼리 매개변수, 인증 방식, 응답 줄(`line`, 예: `200 OK · HTTP/1.1`), 실패(`failure.stage`, `failure.message`), 터널(`tunnel.state`, 양방향 바이트, 시간), 101 응답의 업그레이드 연결(`response.upgrade.state`, 양방향 바이트, 시간), 단계별 시간(`timing`), 본문 요약(`observed_bytes`, `retained_bytes`, `lifecycle`, `capture`, `media_type`, `content_encoding`)을 출력한다. 업그레이드 연결이 없으면 `response.upgrade`는 `null`이다.
 
 `capture`는 보관한 바이트가 본문의 어디까지인지 나타낸다: `whole`(전체), `truncated`(미리보기 한도에서 잘림), `streaming`(아직 받는 중), `ended`(중간에 끊김).
 

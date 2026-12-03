@@ -505,6 +505,16 @@ fn show(data: &Value) -> String {
             millis(&tunnel["duration_ms"]),
         );
     }
+    if let Some(upgrade) = response.get("upgrade").filter(|value| value.is_object()) {
+        let _ = writeln!(
+            out,
+            "\nWebSocket connection\n  {} · {} bytes up · {} bytes down · {}",
+            text(&upgrade["state"]),
+            text(&upgrade["client_to_upstream_bytes"]),
+            text(&upgrade["upstream_to_client_bytes"]),
+            millis(&upgrade["duration_ms"]),
+        );
+    }
     if let Some(connection) = data.get("connection").filter(|value| value.is_object()) {
         let state = if connection["reused"].as_bool() == Some(true) {
             "reused"
