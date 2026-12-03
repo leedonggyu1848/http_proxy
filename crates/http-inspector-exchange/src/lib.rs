@@ -19,10 +19,11 @@ pub use exchange::{
     AuthScheme, BodyLifecycle, BodyPreview, BodyPreviewWriter, BodyRetention, BodySide,
     BodySnapshot, BodySource, ByteSize, CaptureSource, CapturedHeader, CapturedRequest,
     CapturedResponse, ClientConnection, ConnectionId, ExactByteSize, Exchange, ExchangeWriter,
-    FailureStage, HeaderPreview, ImageFormat, MediaType, Outcome, PhaseSpan, ProcessAncestor,
+    FailureStage, FrameDirection, FrameKind, FrameSnapshot, HeaderPreview, ImageFormat,
+    MAX_FRAME_PAYLOAD_BYTES, MAX_FRAMES, MediaType, Outcome, PhaseSpan, ProcessAncestor,
     ProcessIdentity, ProcessInfo, ProcessLookupWriter, ProcessUnavailable, ReadBodyOutcome,
     RecordId, SendCompleteHandle, SessionId, Timing, TunnelPreview, TunnelSnapshot, TunnelState,
-    TunnelWriter, UpstreamConnection,
+    TunnelWriter, UpstreamConnection, WebSocketFrame,
 };
 #[cfg(feature = "test-support")]
 pub use exchange_builder::{

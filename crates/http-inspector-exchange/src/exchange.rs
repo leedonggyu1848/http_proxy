@@ -13,6 +13,7 @@ mod memory_body_source;
 mod record;
 mod tunnel;
 mod wakers;
+mod websocket;
 
 /// Acquires `mutex`, recovering the inner value if a previous holder panicked.
 ///
@@ -38,6 +39,9 @@ pub use record::{
     Outcome, PhaseSpan, SendCompleteHandle, SessionId, Timing, UpstreamConnection,
 };
 pub use tunnel::{TunnelPreview, TunnelSnapshot, TunnelState, TunnelWriter};
+pub use websocket::{
+    FrameDirection, FrameKind, FrameSnapshot, MAX_FRAME_PAYLOAD_BYTES, MAX_FRAMES, WebSocketFrame,
+};
 
 static NEXT_RECORD_ID: AtomicU64 = AtomicU64::new(1);
 
