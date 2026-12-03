@@ -106,6 +106,7 @@ pub enum UpstreamTlsKey {
 pub struct TlsInspector {
     issuer: Issuer<'static, KeyPair>,
     connector: TlsConnector,
+    http1_connector: TlsConnector,
     upstream_tls_key: UpstreamTlsKey,
     http2: bool,
 }
@@ -151,12 +152,15 @@ impl TlsInspector {
         let (issuer, info) =
             CertificateAuthority::load_or_create(&settings.ca_directory)?.into_parts();
         let alpn = alpn_protocols(settings.http2);
-        let (connector, upstream_tls_key) =
+        let (config, upstream_tls_key) =
             build_upstream_connector_with_key(settings.additional_upstream_root.as_deref(), &alpn)?;
+        let mut http1_config = (*config).clone();
+        http1_config.alpn_protocols = alpn_protocols(false);
         Ok((
             Arc::new(Self {
                 issuer,
-                connector,
+                connector: TlsConnector::from(config),
+                http1_connector: TlsConnector::from(Arc::new(http1_config)),
                 upstream_tls_key,
                 http2: settings.http2,
             }),
@@ -203,6 +207,18 @@ impl TlsInspector {
         stream: TcpStream,
     ) -> Result<ClientTlsStream<TcpStream>, UpstreamTlsError> {
         self.connector
+            .connect(destination.server_name.clone(), stream)
+            .await
+            .map_err(UpstreamTlsError::Handshake)
+    }
+
+    /// Opens upstream TLS offering only HTTP/1.1 for requests that cannot use HTTP/2.
+    pub async fn handshake_http1(
+        &self,
+        destination: &Destination,
+        stream: TcpStream,
+    ) -> Result<ClientTlsStream<TcpStream>, UpstreamTlsError> {
+        self.http1_connector
             .connect(destination.server_name.clone(), stream)
             .await
             .map_err(UpstreamTlsError::Handshake)
@@ -274,7 +290,7 @@ pub fn build_upstream_connector(
     additional_root: Option<&Path>,
 ) -> Result<TlsConnector, HttpsSetupError> {
     build_upstream_connector_with_key(additional_root, &alpn_protocols(false))
-        .map(|(connector, _)| connector)
+        .map(|(config, _)| TlsConnector::from(config))
 }
 
 fn alpn_protocols(http2: bool) -> Vec<Vec<u8>> {
@@ -288,7 +304,7 @@ fn alpn_protocols(http2: bool) -> Vec<Vec<u8>> {
 fn build_upstream_connector_with_key(
     additional_root: Option<&Path>,
     alpn: &[Vec<u8>],
-) -> Result<(TlsConnector, UpstreamTlsKey), HttpsSetupError> {
+) -> Result<(Arc<ClientConfig>, UpstreamTlsKey), HttpsSetupError> {
     let native = rustls_native_certs::load_native_certs();
     let mut roots = RootCertStore::empty();
     let (valid, _) = roots.add_parsable_certificates(native.certs);
@@ -327,7 +343,7 @@ fn build_upstream_connector_with_key(
         .with_root_certificates(roots)
         .with_no_client_auth();
     config.alpn_protocols = alpn.to_vec();
-    Ok((TlsConnector::from(Arc::new(config)), upstream_tls_key))
+    Ok((Arc::new(config), upstream_tls_key))
 }
 
 #[cfg(test)]
