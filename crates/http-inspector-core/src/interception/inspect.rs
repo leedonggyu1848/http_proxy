@@ -217,7 +217,12 @@ async fn proxy_https_request(
         .path_and_query()
         .map_or("/", http::uri::PathAndQuery::as_str);
     let target = destination.absolute_target(path);
-    let capture = CaptureContext::start(&request, CaptureSource::InspectedHttps, &target, &engine);
+    let capture = Arc::new(CaptureContext::start(
+        &request,
+        CaptureSource::InspectedHttps,
+        &target,
+        &engine,
+    ));
 
     let response = match validate_inner_request(&request, &destination) {
         Ok(()) => {
@@ -315,7 +320,7 @@ fn validate_inner_request<B>(
 pub(super) async fn forward_https(
     request: Request<ProxyBody>,
     engine: &Engine,
-    capture: &CaptureContext,
+    capture: &Arc<CaptureContext>,
     inspector: &TlsInspector,
     destination: &Destination,
 ) -> Response<ProxyBody> {

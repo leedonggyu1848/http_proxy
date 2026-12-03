@@ -6,8 +6,8 @@ use http::Request;
 use http::{HeaderMap, Method};
 use http_inspector_exchange::BodySide;
 use http_inspector_exchange::{
-    CaptureSource, ClientConnection, Exchange, ExchangeWriter, FailureStage, Outcome, RecordId,
-    TunnelSnapshot, TunnelWriter,
+    CaptureSource, CapturedResponse, ClientConnection, Exchange, ExchangeWriter, FailureStage,
+    Outcome, RecordId, TunnelSnapshot, TunnelWriter,
 };
 use http_inspector_store::body_store::{BodyRecorder, BodyStore};
 use http_inspector_store::journal::FullLog;
@@ -192,15 +192,22 @@ impl Drop for CaptureContext {
 /// journal once.
 pub(super) struct TunnelCapture {
     tunnel: TunnelWriter,
-    capture: CaptureContext,
+    capture: Arc<CaptureContext>,
 }
 
 impl TunnelCapture {
     /// Creates a tunnel writer, settles the exchange as `Outcome::Tunnel`, and
     /// returns the guard that owns both until the tunnel ends.
-    pub(super) fn start(capture: CaptureContext) -> Self {
+    pub(super) fn start(capture: impl Into<Arc<CaptureContext>>) -> Self {
+        let capture = capture.into();
         let tunnel = TunnelWriter::new();
         capture.settle(Outcome::Tunnel(tunnel.preview()));
+        Self { tunnel, capture }
+    }
+
+    pub(super) fn start_upgrade(capture: Arc<CaptureContext>, response: CapturedResponse) -> Self {
+        let tunnel = TunnelWriter::new();
+        capture.settle(Outcome::Response(response.with_upgrade(tunnel.preview())));
         Self { tunnel, capture }
     }
 

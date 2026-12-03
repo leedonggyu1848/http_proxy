@@ -61,7 +61,7 @@ pub(crate) fn execute_replay(
         } else {
             CaptureSource::HttpProxy
         };
-        let capture = CaptureContext::start(&request, source, &target, &engine);
+        let capture = Arc::new(CaptureContext::start(&request, source, &target, &engine));
         let request = request.map(|body| body.map_err(infallible_to_hyper).boxed());
         // Resolve before HTTPS as well, preserving the loop guard.
         let response = if source == CaptureSource::InspectedHttps {

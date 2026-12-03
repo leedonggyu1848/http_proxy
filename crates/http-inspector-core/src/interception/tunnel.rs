@@ -1,6 +1,7 @@
-//! Relaying an upgraded CONNECT stream while counting bytes in each direction.
+//! Relaying upgraded CONNECT and WebSocket streams while counting bytes.
 
 use std::fmt::Display;
+use std::future::Future;
 use std::io;
 use std::pin::Pin;
 use std::task::{Context, Poll};
@@ -44,6 +45,33 @@ where
         Ok(_) => writer.close(),
         Err(error) => writer.fail(FailureStage::Tunnel, failure_text(&error)),
     }
+}
+
+/// Waits for both HTTP upgrades before relaying the WebSocket byte stream.
+pub(super) async fn relay_upgrade<CF, C, CE, UF, U, UE>(
+    client: CF,
+    upstream: UF,
+    tunnel: TunnelCapture,
+) where
+    CF: Future<Output = Result<C, CE>>,
+    UF: Future<Output = Result<U, UE>>,
+    C: AsyncRead + AsyncWrite + Unpin,
+    U: AsyncRead + AsyncWrite + Unpin,
+    CE: Display,
+    UE: Display,
+{
+    let upstream = match upstream.await {
+        Ok(upstream) => upstream,
+        Err(error) => {
+            if !tunnel.is_stopped() {
+                tunnel
+                    .writer()
+                    .fail(FailureStage::Upgrade, failure_text(&error));
+            }
+            return;
+        }
+    };
+    relay(client, upstream, tunnel).await;
 }
 
 fn failure_text(error: &impl Display) -> String {
