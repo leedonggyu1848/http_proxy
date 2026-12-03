@@ -193,6 +193,7 @@ impl Drop for CaptureContext {
 pub(super) struct TunnelCapture {
     tunnel: TunnelWriter,
     capture: Arc<CaptureContext>,
+    websocket_compression: Option<bool>,
 }
 
 impl TunnelCapture {
@@ -202,13 +203,29 @@ impl TunnelCapture {
         let capture = capture.into();
         let tunnel = TunnelWriter::new();
         capture.settle(Outcome::Tunnel(tunnel.preview()));
-        Self { tunnel, capture }
+        Self {
+            tunnel,
+            capture,
+            websocket_compression: None,
+        }
     }
 
-    pub(super) fn start_upgrade(capture: Arc<CaptureContext>, response: CapturedResponse) -> Self {
+    pub(super) fn start_upgrade(
+        capture: Arc<CaptureContext>,
+        response: CapturedResponse,
+        compression: bool,
+    ) -> Self {
         let tunnel = TunnelWriter::new();
         capture.settle(Outcome::Response(response.with_upgrade(tunnel.preview())));
-        Self { tunnel, capture }
+        Self {
+            tunnel,
+            capture,
+            websocket_compression: Some(compression),
+        }
+    }
+
+    pub(super) const fn websocket_compression(&self) -> Option<bool> {
+        self.websocket_compression
     }
 
     pub(super) const fn writer(&self) -> &TunnelWriter {

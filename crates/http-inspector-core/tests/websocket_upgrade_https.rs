@@ -3,7 +3,9 @@
 use std::fs;
 
 use http_inspector_core::interception::{ProxyConfig, ProxyHandle};
-use http_inspector_exchange::{CaptureSource, FailureStage, Outcome, TunnelState};
+use http_inspector_exchange::{
+    CaptureSource, FailureStage, FrameDirection, FrameKind, Outcome, TunnelState, WebSocketFrame,
+};
 use http_inspector_trust::HttpsInspection;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
@@ -60,6 +62,7 @@ async fn relays_wss_bytes_with_http1_upstream_and_records_upgrade() -> TestResul
         let mut frame = [0; FRAME.len()];
         tls.read_exact(&mut frame).await?;
         tls.write_all(&frame).await?;
+        tls.shutdown().await?;
         Ok::<_, common::TestError>(())
     });
     let (mut proxy, _temporary) = inspected_proxy(root)?;
@@ -81,10 +84,40 @@ async fn relays_wss_bytes_with_http1_upstream_and_records_upgrade() -> TestResul
     let mut echoed = [0; FRAME.len()];
     timeout(TEST_TIMEOUT, client.read_exact(&mut echoed)).await??;
     assert_eq!(&echoed, FRAME);
+    client.shutdown().await?;
     timeout(TEST_TIMEOUT, server).await???;
     drop(client);
-    assert_eq!(upgrade.snapshot().client_to_upstream(), FRAME.len() as u64);
-    assert_eq!(upgrade.snapshot().upstream_to_client(), FRAME.len() as u64);
+    let snapshot = timeout(TEST_TIMEOUT, async {
+        loop {
+            let snapshot = upgrade.snapshot();
+            if snapshot.state() == &TunnelState::Closed {
+                return snapshot;
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await?;
+    assert_eq!(snapshot.client_to_upstream(), FRAME.len() as u64);
+    assert_eq!(snapshot.upstream_to_client(), FRAME.len() as u64);
+    let frames = upgrade.frames();
+    assert_eq!(frames.frames().len(), 2);
+    assert_eq!(
+        frames.frames().first().map(WebSocketFrame::direction),
+        Some(FrameDirection::ClientToUpstream)
+    );
+    assert_eq!(
+        frames.frames().first().map(WebSocketFrame::kind),
+        Some(FrameKind::Text)
+    );
+    assert_eq!(
+        frames.frames().first().map(WebSocketFrame::payload),
+        Some(b"hello".as_slice())
+    );
+    assert_eq!(
+        frames.frames().get(1).map(WebSocketFrame::direction),
+        Some(FrameDirection::UpstreamToClient)
+    );
+    assert_eq!(frames.parse_error(), None);
     proxy.stop()?;
     Ok(())
 }

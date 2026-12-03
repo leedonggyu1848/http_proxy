@@ -3,7 +3,9 @@
 use std::time::Duration;
 
 use http_inspector_core::interception::{ProxyConfig, ProxyHandle};
-use http_inspector_exchange::{Outcome, TunnelState};
+use http_inspector_exchange::{
+    FrameDirection, FrameKind, FrameSnapshot, Outcome, TunnelState, WebSocketFrame,
+};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::time::timeout;
@@ -14,6 +16,8 @@ use common::{TEST_TIMEOUT, TestResult, next_record, read_headers, settled};
 
 const SWITCHING: &[u8] = b"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: test\r\n\r\n";
 const FRAME: &[u8] = &[0x81, 0x85, 1, 2, 3, 4, 0x69, 0x67, 0x6f, 0x68, 0x6e];
+const BINARY_FRAME: &[u8] = &[0x82, 0x83, 1, 2, 3, 4, 0, 0, 0];
+const CLOSE_FRAME: &[u8] = &[0x88, 0x82, 1, 2, 3, 4, 2, 0xea];
 
 async fn send_upgrade(
     proxy: &ProxyHandle,
@@ -33,6 +37,42 @@ async fn echo_upgraded(mut stream: TcpStream) -> TestResult<String> {
     let (mut read, mut write) = stream.into_split();
     tokio::io::copy(&mut read, &mut write).await?;
     Ok(request)
+}
+
+fn assert_recorded_frames(frames: &FrameSnapshot) {
+    assert_eq!(frames.frames().len(), 8);
+    assert_eq!(
+        frames.frames().first().map(WebSocketFrame::direction),
+        Some(FrameDirection::ClientToUpstream)
+    );
+    assert_eq!(
+        frames.frames().first().map(WebSocketFrame::kind),
+        Some(FrameKind::Text)
+    );
+    assert_eq!(
+        frames.frames().first().map(WebSocketFrame::payload),
+        Some(b"hello".as_slice())
+    );
+    assert_eq!(frames.frames().first().map(WebSocketFrame::length), Some(5));
+    assert_eq!(
+        frames.frames().get(4).map(WebSocketFrame::kind),
+        Some(FrameKind::Binary)
+    );
+    assert_eq!(
+        frames.frames().get(6).map(WebSocketFrame::kind),
+        Some(FrameKind::Close)
+    );
+    assert_eq!(
+        frames.frames().get(6).and_then(WebSocketFrame::close_code),
+        Some(1000)
+    );
+    assert!(
+        frames
+            .frames()
+            .iter()
+            .any(|frame| frame.direction() == FrameDirection::UpstreamToClient)
+    );
+    assert_eq!(frames.parse_error(), None);
 }
 
 #[tokio::test]
@@ -56,10 +96,14 @@ async fn relays_websocket_bytes_and_records_the_connection() -> TestResult {
     };
     assert_eq!(response.status().as_u16(), 101);
     let upgrade = response.upgrade().ok_or("missing upgrade preview")?.clone();
-    client.write_all(FRAME).await?;
-    let mut echoed = [0_u8; FRAME.len()];
-    timeout(TEST_TIMEOUT, client.read_exact(&mut echoed)).await??;
-    assert_eq!(&echoed, FRAME);
+    for frame in [FRAME, FRAME, BINARY_FRAME, CLOSE_FRAME] {
+        for chunk in frame.chunks(3) {
+            client.write_all(chunk).await?;
+        }
+        let mut echoed = vec![0_u8; frame.len()];
+        timeout(TEST_TIMEOUT, client.read_exact(&mut echoed)).await??;
+        assert_eq!(echoed, frame);
+    }
     client.shutdown().await?;
     let request = timeout(TEST_TIMEOUT, server).await???;
     let request = request.to_ascii_lowercase();
@@ -76,8 +120,10 @@ async fn relays_websocket_bytes_and_records_the_connection() -> TestResult {
         }
     })
     .await?;
-    assert_eq!(snapshot.client_to_upstream(), FRAME.len() as u64);
-    assert_eq!(snapshot.upstream_to_client(), FRAME.len() as u64);
+    let total = (FRAME.len() * 2 + BINARY_FRAME.len() + CLOSE_FRAME.len()) as u64;
+    assert_eq!(snapshot.client_to_upstream(), total);
+    assert_eq!(snapshot.upstream_to_client(), total);
+    assert_recorded_frames(&upgrade.frames());
     assert!(snapshot.duration() > Duration::ZERO);
     proxy.stop()?;
     Ok(())
