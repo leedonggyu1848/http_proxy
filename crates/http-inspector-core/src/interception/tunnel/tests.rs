@@ -150,6 +150,7 @@ async fn counts_both_directions_until_close() -> io::Result<()> {
     assert_eq!(snapshot.state(), &TunnelState::Closed);
     assert_eq!(snapshot.client_to_upstream(), 5);
     assert_eq!(snapshot.upstream_to_client(), 4);
+    assert_eq!(view.frames().frames(), []);
     let journal = export_log(&log)?;
     let ended_lines: Vec<_> = journal
         .lines()

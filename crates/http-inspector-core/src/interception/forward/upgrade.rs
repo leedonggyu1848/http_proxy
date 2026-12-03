@@ -25,7 +25,8 @@ pub(super) fn finalize_upgrade(
     let body = response_body_preview(response.headers());
     body.complete();
     let captured = captured_response(&response, body.preview());
-    let tunnel = TunnelCapture::start_upgrade(context.capture.clone(), captured);
+    let compression = tunnel::websocket::negotiated_permessage_deflate(response.headers());
+    let tunnel = TunnelCapture::start_upgrade(context.capture.clone(), captured, compression);
     remove_hop_by_hop_headers_keeping_websocket_upgrade(response.headers_mut());
     let (parts, _body) = response.into_parts();
     // The HTTP/1 driver hands its stream to OnUpgrade; aborting it would

@@ -12,6 +12,8 @@ use super::capture::{ERROR_BYTES, bounded_text};
 use super::capture_context::TunnelCapture;
 use http_inspector_exchange::{FailureStage, TunnelWriter};
 
+pub(super) mod websocket;
+
 /// Waits for the client upgrade, then relays bytes until both sides finish.
 ///
 /// The outcome is written to `tunnel`: an upgrade error becomes an `Upgrade`
@@ -40,6 +42,7 @@ where
     let mut client = CountingClient {
         inner: client,
         tunnel: writer,
+        frames: tunnel.websocket_compression().map(FrameTap::new),
     };
     match copy_bidirectional(&mut client, &mut upstream).await {
         Ok(_) => writer.close(),
@@ -82,6 +85,28 @@ fn failure_text(error: &impl Display) -> String {
 struct CountingClient<'tunnel, C> {
     inner: C,
     tunnel: &'tunnel TunnelWriter,
+    frames: Option<FrameTap>,
+}
+
+struct FrameTap {
+    client_to_upstream: websocket::FrameParser,
+    upstream_to_client: websocket::FrameParser,
+}
+
+impl FrameTap {
+    const fn new(compression: bool) -> Self {
+        use http_inspector_exchange::FrameDirection;
+        Self {
+            client_to_upstream: websocket::FrameParser::new(
+                FrameDirection::ClientToUpstream,
+                compression,
+            ),
+            upstream_to_client: websocket::FrameParser::new(
+                FrameDirection::UpstreamToClient,
+                compression,
+            ),
+        }
+    }
 }
 
 impl<C: AsyncRead + Unpin> AsyncRead for CountingClient<'_, C> {
@@ -95,6 +120,20 @@ impl<C: AsyncRead + Unpin> AsyncRead for CountingClient<'_, C> {
         if matches!(result, Poll::Ready(Ok(()))) {
             let read = buffer.filled().len().saturating_sub(before);
             self.tunnel.add_client_to_upstream(read);
+            let tunnel = self.tunnel;
+            if let Some(frames) = self.frames.as_mut() {
+                let parser = &mut frames.client_to_upstream;
+                let had_error = parser.error().is_some();
+                parser.push(
+                    buffer.filled().get(before..).unwrap_or_default(),
+                    &mut |frame| {
+                        tunnel.record_frame(frame);
+                    },
+                );
+                if !had_error && let Some(error) = parser.error() {
+                    tunnel.record_frame_parse_error(error.to_owned());
+                }
+            }
         }
         result
     }
@@ -109,6 +148,17 @@ impl<C: AsyncWrite + Unpin> AsyncWrite for CountingClient<'_, C> {
         let result = Pin::new(&mut self.inner).poll_write(context, data);
         if let Poll::Ready(Ok(written)) = result {
             self.tunnel.add_upstream_to_client(written);
+            let tunnel = self.tunnel;
+            if let Some(frames) = self.frames.as_mut() {
+                let parser = &mut frames.upstream_to_client;
+                let had_error = parser.error().is_some();
+                parser.push(data.get(..written).unwrap_or_default(), &mut |frame| {
+                    tunnel.record_frame(frame);
+                });
+                if !had_error && let Some(error) = parser.error() {
+                    tunnel.record_frame_parse_error(error.to_owned());
+                }
+            }
         }
         result
     }
