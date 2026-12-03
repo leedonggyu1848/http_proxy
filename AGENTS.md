@@ -93,6 +93,7 @@ agent의 토큰은 대부분 매 턴 컨텍스트 전체를 다시 읽는 데 �
 - **캡처 데이터 확인**. 프록시가 실제로 받은 데이터는 [CLI의 `--json` 출력](.agents/skills/http-inspector-cli/SKILL.md)으로 확인한다.
 - 함수·타입·모듈은 명확한 책임 하나를 가진다.
 - 외부 입력은 경계에서 검증하고 내부에는 도메인 타입을 전달한다.
+- AGENTS.md나 `.agents/skills/*/SKILL.md`를 만들거나 고칠 때는 `.agents/skills/agent-instructions/SKILL.md`를 따른다.
 
 ## UI 디자인 지침
 
