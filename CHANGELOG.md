@@ -4,6 +4,8 @@
 
 ## [Unreleased]
 
+- 평문 `ws://` WebSocket 연결을 전달하고 연결 시간과 방향별 바이트를 기록한다.
+
 ### 추가
 
 - CLI `records show --json`과 HAR 내보내기에서 WebSocket 업그레이드 연결의 상태, 양방향 전송 바이트, 연결 시간을 확인할 수 있다. HAR은 연결 오류와 중단 상태도 표시한다.

@@ -19,7 +19,7 @@
 
 `run`은 종료 신호와 `listener.accept()`를 `select!`로 기다린다. 연결을 수락한 다음 `acquire_owned()`로 슬롯을 얻는다. 슬롯이 모두 사용 중이면 이미 수락한 소켓은 대기하고, 그동안 루프는 다음 `accept()`로 진행하지 않는다. 슬롯을 기다리는 동안에도 종료 신호를 받을 수 있다. 일시적인 수락 오류는 짧게 기다린 뒤 재시도하고, 치명적인 오류는 반환한다. [수락 루프](../../../crates/http-inspector-core/src/interception/handle.rs#L249)
 
-슬롯을 얻으면 `serve_connection`을 별도 Tokio 작업으로 실행한다. 이 함수는 헤더 읽기 제한 시간이 있는 Hyper HTTP/1.1 서버를 만들고 `with_upgrades()`를 활성화한다. 각 요청은 같은 연결 슬롯의 `Arc`를 받아 `proxy_request`에서 처리된다. CONNECT가 업그레이드되면 그 작업이 슬롯을 이어서 보유하므로 터널을 열었다고 연결 한도가 풀리지 않는다. [연결 처리](../../../crates/http-inspector-core/src/interception/handle.rs#L315) · [CONNECT 업그레이드](../../../crates/http-inspector-core/src/interception/inspect.rs)
+슬롯을 얻으면 `serve_connection`을 별도 Tokio 작업으로 실행한다. 이 함수는 헤더 읽기 제한 시간이 있는 Hyper HTTP/1.1 서버를 만들고 `with_upgrades()`를 활성화한다. 각 요청은 같은 연결 슬롯의 `Arc`를 받아 `proxy_request`에서 처리된다. CONNECT가 업그레이드되면 그 작업이 슬롯을 이어서 보유하므로 터널을 열었다고 연결 한도가 풀리지 않는다. 평문 WebSocket 업그레이드도 중계 작업이 슬롯을 이어서 보유한다. [연결 처리](../../../crates/http-inspector-core/src/interception/handle.rs#L315) · [CONNECT 업그레이드](../../../crates/http-inspector-core/src/interception/inspect.rs)
 
 ## 3. `proxy_request`가 캡처한 뒤 전달 방식을 고른다
 
