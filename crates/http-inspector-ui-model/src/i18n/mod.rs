@@ -135,6 +135,7 @@ pub mod process;
 pub mod requests;
 pub mod shared;
 pub mod toolbar;
+pub mod websocket;
 
 #[cfg(test)]
 mod tests;
@@ -264,6 +265,12 @@ impl Language {
     #[must_use]
     pub const fn hls(self) -> &'static dialogs::hls::HlsText {
         dialogs::hls::HlsText::for_language(self)
+    }
+
+    /// Returns the WebSocket frame tab UI text catalog for this language.
+    #[must_use]
+    pub const fn websocket(self) -> &'static websocket::WebSocketText {
+        websocket::WebSocketText::for_language(self)
     }
 }
 

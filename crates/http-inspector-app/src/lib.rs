@@ -32,17 +32,65 @@ pub mod exchange {
     pub use http_inspector_exchange::{
         APP_NAME, AuthScheme, BodyLifecycle, BodyPreview, BodyRetention, BodySide, BodySnapshot,
         BodySource, ByteSize, CaptureSource, CapturedHeader, CapturedRequest, CapturedResponse,
-        ClientConnection, ConnectionId, ExactByteSize, Exchange, FailureStage, HeaderPreview,
-        ImageFormat, MediaType, Outcome, PhaseSpan, ProcessAncestor, ProcessIdentity, ProcessInfo,
-        ProcessLookupWriter, ProcessUnavailable, ReadBodyOutcome, RecordId, SendCompleteHandle,
-        SessionId, Timing, TunnelPreview, TunnelSnapshot, TunnelState, UpstreamConnection,
-        http_semantics,
+        ClientConnection, ConnectionId, ExactByteSize, Exchange, FailureStage, FrameDirection,
+        FrameKind, FrameSnapshot, HeaderPreview, ImageFormat, MediaType, Outcome, PhaseSpan,
+        ProcessAncestor, ProcessIdentity, ProcessInfo, ProcessLookupWriter, ProcessUnavailable,
+        ReadBodyOutcome, RecordId, SendCompleteHandle, SessionId, Timing, TunnelPreview,
+        TunnelSnapshot, TunnelState, UpstreamConnection, WebSocketFrame, http_semantics,
     };
     #[cfg(feature = "test-support")]
     pub use http_inspector_exchange::{
-        ConnectExchangeBuilder, ExchangeBuilder, FixtureError, MemoryBodySource, ResponseFixture,
-        body_preview_fixture,
+        ConnectExchangeBuilder, ExchangeBuilder, FixtureError, MAX_FRAMES, MemoryBodySource,
+        ResponseFixture, body_preview_fixture,
     };
+
+    /// Builds an upgraded `101 Switching Protocols` exchange with recorded
+    /// WebSocket frames for view-model and UI tests.
+    #[cfg(feature = "test-support")]
+    #[must_use]
+    pub fn websocket_exchange_fixture(
+        target: &str,
+        frames: impl IntoIterator<Item = WebSocketFrame>,
+        parse_error: Option<&str>,
+        closed: bool,
+    ) -> Exchange {
+        let tunnel = http_inspector_exchange::TunnelWriter::new();
+        for frame in frames {
+            tunnel.record_frame(frame);
+        }
+        if let Some(message) = parse_error {
+            tunnel.record_frame_parse_error(message.to_owned());
+        }
+        if closed {
+            tunnel.close();
+        }
+        let response_body = http_inspector_exchange::BodyPreviewWriter::new(0);
+        let request = CapturedRequest::new(
+            http::Method::GET,
+            target.to_owned(),
+            HeaderPreview::default(),
+            Vec::new(),
+        );
+        let writer = http_inspector_exchange::ExchangeWriter::start(
+            RecordId::next(),
+            SessionId::next(),
+            CaptureSource::HttpProxy,
+            request,
+        );
+        let record = writer.exchange().clone();
+        writer.settle(Outcome::Response(
+            CapturedResponse::new(
+                http::StatusCode::SWITCHING_PROTOCOLS,
+                http::Version::HTTP_11,
+                "Switching Protocols".to_owned(),
+                HeaderPreview::default(),
+                response_body.preview(),
+            )
+            .with_upgrade(tunnel.preview()),
+        ));
+        response_body.complete();
+        record
+    }
 
     /// Helpers for captured metadata and preview limits.
     ///
