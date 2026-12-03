@@ -4,6 +4,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use super::websocket::{FrameLog, FrameSnapshot, WebSocketFrame};
 use super::{FailureStage, lock_recovering};
 
 #[derive(Debug)]
@@ -12,6 +13,7 @@ struct TunnelInner {
     client_to_upstream: AtomicU64,
     upstream_to_client: AtomicU64,
     end: Mutex<Option<TunnelEnd>>,
+    frames: Mutex<FrameLog>,
 }
 
 #[derive(Clone, Debug)]
@@ -52,6 +54,7 @@ impl TunnelWriter {
                     client_to_upstream: AtomicU64::new(0),
                     upstream_to_client: AtomicU64::new(0),
                     end: Mutex::new(None),
+                    frames: Mutex::new(FrameLog::default()),
                 }),
             },
         }
@@ -71,6 +74,21 @@ impl TunnelWriter {
     /// Adds relayed upstream-to-client byte count.
     pub fn add_upstream_to_client(&self, bytes: usize) {
         add(&self.preview.inner.upstream_to_client, bytes);
+    }
+
+    /// Retains a bounded observation of a relayed WebSocket frame.
+    pub fn record_frame(&self, frame: WebSocketFrame) {
+        let at = self.preview.inner.opened.elapsed();
+        lock_recovering(&self.preview.inner.frames).record(frame, at);
+    }
+
+    /// Stores the first frame parse error without interrupting the relay.
+    #[expect(
+        clippy::needless_pass_by_value,
+        reason = "parser passes an owned error message"
+    )]
+    pub fn record_frame_parse_error(&self, message: String) {
+        lock_recovering(&self.preview.inner.frames).record_parse_error(&message);
     }
 
     /// Marks the tunnel cleanly closed.
@@ -106,6 +124,18 @@ impl Default for TunnelWriter {
 }
 
 impl TunnelPreview {
+    /// Returns a bounded copy of the observed WebSocket frames.
+    #[must_use]
+    pub fn frames(&self) -> FrameSnapshot {
+        lock_recovering(&self.inner.frames).snapshot()
+    }
+
+    /// Returns the number of observed frames, including those omitted by the limit.
+    #[must_use]
+    pub fn frame_count(&self) -> u64 {
+        lock_recovering(&self.inner.frames).count()
+    }
+
     /// Returns the transfer totals and state at this instant.
     #[must_use]
     pub fn snapshot(&self) -> TunnelSnapshot {
@@ -192,8 +222,19 @@ impl TunnelSnapshot {
 }
 
 #[cfg(test)]
+#[expect(
+    clippy::assert_is_empty,
+    clippy::indexing_slicing,
+    clippy::unwrap_used,
+    reason = "test fixtures assert known frame positions and required values"
+)]
 mod tests {
     use super::*;
+    use crate::{FrameDirection, FrameKind, MAX_FRAME_PAYLOAD_BYTES, MAX_FRAMES};
+
+    fn frame(direction: FrameDirection, kind: FrameKind, payload: Vec<u8>) -> WebSocketFrame {
+        WebSocketFrame::new(direction, kind, true, false, payload.len() as u64, payload)
+    }
 
     #[test]
     fn keeps_the_first_end_and_freezes_duration() {
@@ -229,5 +270,116 @@ mod tests {
             TunnelState::Incomplete.to_string(),
             "Incomplete: the proxy stopped while it was open"
         );
+    }
+
+    #[test]
+    fn preserves_frame_order_and_metadata() {
+        let writer = TunnelWriter::new();
+        let view = writer.preview();
+        assert!(view.frames().frames().is_empty());
+        writer.record_frame(WebSocketFrame::new(
+            FrameDirection::ClientToUpstream,
+            FrameKind::Text,
+            false,
+            true,
+            5,
+            b"hello".to_vec(),
+        ));
+        writer.record_frame(frame(
+            FrameDirection::UpstreamToClient,
+            FrameKind::Continuation,
+            b"world".to_vec(),
+        ));
+        let snapshot = view.frames();
+        assert_eq!(view.frame_count(), 2);
+        assert_eq!(
+            snapshot.frames()[0].direction(),
+            FrameDirection::ClientToUpstream
+        );
+        assert_eq!(snapshot.frames()[0].kind(), FrameKind::Text);
+        assert!(!snapshot.frames()[0].fin());
+        assert!(snapshot.frames()[0].is_compressed());
+        assert_eq!(snapshot.frames()[0].payload(), b"hello");
+        assert_eq!(
+            snapshot.frames()[1].direction(),
+            FrameDirection::UpstreamToClient
+        );
+        assert_eq!(snapshot.frames()[1].kind(), FrameKind::Continuation);
+        assert!(snapshot.frames()[1].at() >= snapshot.frames()[0].at());
+    }
+
+    #[test]
+    fn retains_only_the_first_ten_thousand_frames() {
+        let writer = TunnelWriter::new();
+        for _ in 0..MAX_FRAMES + 2 {
+            writer.record_frame(frame(
+                FrameDirection::ClientToUpstream,
+                FrameKind::Ping,
+                vec![],
+            ));
+        }
+        let snapshot = writer.preview().frames();
+        assert_eq!(snapshot.frames().len(), MAX_FRAMES);
+        assert_eq!(snapshot.omitted_frames(), 2);
+        assert_eq!(writer.preview().frame_count(), MAX_FRAMES as u64 + 2);
+    }
+
+    #[test]
+    fn bounds_each_payload_and_total_retained_payload() {
+        let writer = TunnelWriter::new();
+        for _ in 0..MAX_FRAME_PAYLOAD_BYTES / 8192 {
+            writer.record_frame(frame(
+                FrameDirection::ClientToUpstream,
+                FrameKind::Binary,
+                vec![1; 8192],
+            ));
+        }
+        writer.record_frame(frame(
+            FrameDirection::ClientToUpstream,
+            FrameKind::Binary,
+            vec![2; 10],
+        ));
+        let snapshot = writer.preview().frames();
+        let last = snapshot.frames().last().unwrap();
+        assert!(last.payload().is_empty());
+        assert_eq!(last.length(), 10);
+        assert!(last.payload_truncated());
+
+        let writer = TunnelWriter::new();
+        writer.record_frame(frame(
+            FrameDirection::ClientToUpstream,
+            FrameKind::Binary,
+            vec![3; 8193],
+        ));
+        let frame = &writer.preview().frames().frames()[0].clone();
+        assert_eq!(frame.payload().len(), 8192);
+        assert!(frame.payload_truncated());
+    }
+
+    #[test]
+    fn parses_close_code_and_reason_from_unmasked_payload() {
+        let writer = TunnelWriter::new();
+        for payload in [vec![], vec![0x03], vec![0x03, 0xe8, b'b', b'y', b'e']] {
+            writer.record_frame(frame(
+                FrameDirection::UpstreamToClient,
+                FrameKind::Close,
+                payload,
+            ));
+        }
+        let snapshot = writer.preview().frames();
+        assert_eq!(snapshot.frames()[0].close_code(), None);
+        assert_eq!(snapshot.frames()[1].close_code(), None);
+        assert_eq!(snapshot.frames()[2].close_code(), Some(1000));
+        assert_eq!(snapshot.frames()[2].close_reason(), Some("bye"));
+    }
+
+    #[test]
+    fn keeps_first_bounded_parse_error() {
+        let writer = TunnelWriter::new();
+        writer.record_frame_parse_error("x".repeat(10_000));
+        writer.record_frame_parse_error("late".to_owned());
+        let snapshot = writer.preview().frames();
+        assert!(snapshot.parse_error().unwrap().len() <= crate::capture::ERROR_BYTES + 3);
+        assert!(!snapshot.parse_error().unwrap().contains("late"));
     }
 }
