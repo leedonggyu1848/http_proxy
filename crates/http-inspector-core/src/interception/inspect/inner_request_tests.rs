@@ -239,12 +239,12 @@ async fn send_https_request(
         .uri(path)
         .header(HOST, format!("localhost:{port}"))
         .body(Empty::<Bytes>::new().map_err(infallible_to_hyper).boxed())?;
-    let capture = CaptureContext::start(
+    let capture = Arc::new(CaptureContext::start(
         &req,
         CaptureSource::InspectedHttps,
         &destination.absolute_target(path),
         engine,
-    );
+    ));
     let resp = forward_https(req, engine, &capture, inspector, destination).await;
     let _ = resp.into_body().collect().await?;
     Ok(())

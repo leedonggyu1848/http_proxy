@@ -9,6 +9,33 @@ fn empty_body() -> ProxyBody {
 }
 
 #[test]
+fn preserves_only_websocket_upgrade_headers_for_http1() -> Result<(), Box<dyn std::error::Error>> {
+    let path = Uri::from_static("/chat");
+    let mut websocket = Request::builder()
+        .uri("/chat")
+        .header(http::header::CONNECTION, "Upgrade, keep-alive")
+        .header(http::header::UPGRADE, "websocket")
+        .header("sec-websocket-key", "test")
+        .body(empty_body())?;
+    prepare_upstream_head(&mut websocket, &path, None, HttpProtocol::Http1);
+    assert_eq!(websocket.headers()[http::header::CONNECTION], "upgrade");
+    assert_eq!(websocket.headers()[http::header::UPGRADE], "websocket");
+    assert_eq!(websocket.headers()["sec-websocket-key"], "test");
+
+    let mut h2c = Request::builder()
+        .uri("/chat")
+        .header(http::header::CONNECTION, "Upgrade, HTTP2-Settings")
+        .header(http::header::UPGRADE, "h2c")
+        .header("http2-settings", "test")
+        .body(empty_body())?;
+    prepare_upstream_head(&mut h2c, &path, None, HttpProtocol::Http1);
+    assert!(!h2c.headers().contains_key(http::header::CONNECTION));
+    assert!(!h2c.headers().contains_key(http::header::UPGRADE));
+    assert!(!h2c.headers().contains_key("http2-settings"));
+    Ok(())
+}
+
+#[test]
 fn http2_authority_prefers_client_host_and_preserves_trailers()
 -> Result<(), Box<dyn std::error::Error>> {
     let path = Uri::from_static("/path");

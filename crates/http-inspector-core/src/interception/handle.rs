@@ -375,7 +375,13 @@ async fn proxy_request(
         let capture = CaptureContext::start(&request, CaptureSource::Connect, &target, &engine);
         connect_tunnel(&mut request, &engine, capture, permit).await
     } else {
-        let capture = CaptureContext::start(&request, CaptureSource::HttpProxy, &target, &engine);
+        let capture = Arc::new(CaptureContext::start(
+            &request,
+            CaptureSource::HttpProxy,
+            &target,
+            &engine,
+        ));
+        request.extensions_mut().insert(Arc::clone(&permit));
         forward_http(request.map(BodyExt::boxed), &engine, &capture).await
     };
 

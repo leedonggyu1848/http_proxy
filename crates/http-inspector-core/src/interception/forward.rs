@@ -6,7 +6,10 @@ use http::header::{HOST, TE};
 use http::uri::Authority;
 use http::{HeaderMap, Method, Request, Response, StatusCode, Uri, Version};
 use http_body_util::BodyExt;
-use http_inspector_exchange::http_semantics::remove_hop_by_hop_headers;
+use http_inspector_exchange::http_semantics::{
+    is_websocket_upgrade, remove_hop_by_hop_headers,
+    remove_hop_by_hop_headers_keeping_websocket_upgrade,
+};
 use http_inspector_exchange::{
     BodyPreview, BodyPreviewWriter, BodySide, ConnectionId, FailureStage, Outcome,
 };
@@ -20,6 +23,7 @@ use tokio::time::timeout;
 
 use super::capture::{BODY_PREVIEW_BYTES, ObservedBody, captured_response, response_body_preview};
 use super::capture_context::CaptureContext;
+use super::handle::ConnectionPermit;
 use super::handle::Engine;
 use super::pool::{
     MAX_RETRY_BODY_BYTES, PoolKey, PoolReturnBody, PooledConnection, RetryBodyHandle,
@@ -28,6 +32,9 @@ use super::pool::{
 use super::target::upstream_target;
 use super::upstream::{UpstreamFailure, connect_upstream};
 use super::{ProxyBody, failed_response};
+
+mod upgrade;
+use upgrade::finalize_upgrade;
 
 #[derive(Clone)]
 struct RequestHead {
@@ -64,7 +71,7 @@ struct ForwardContext<'a> {
     request_method: Method,
     request_version: Version,
     engine: &'a Engine,
-    capture: &'a CaptureContext,
+    capture: &'a Arc<CaptureContext>,
     request_body_preview: BodyPreview,
 }
 
@@ -82,7 +89,7 @@ enum SendOutcome {
 pub(super) async fn forward_http(
     request: Request<ProxyBody>,
     engine: &Engine,
-    capture: &CaptureContext,
+    capture: &Arc<CaptureContext>,
 ) -> Response<ProxyBody> {
     let target_parts = match upstream_target(&request) {
         Ok(parts) => parts,
@@ -139,7 +146,7 @@ where
             )
         })?;
     let driver = tokio::spawn(async move {
-        if let Err(error) = connection.await {
+        if let Err(error) = connection.with_upgrades().await {
             tracing::debug!(%error, "upstream HTTP connection ended");
         }
     })
@@ -193,7 +200,7 @@ fn prepare_upstream_head(
         .get(TE)
         .filter(|value| value.as_bytes().eq_ignore_ascii_case(b"trailers"))
         .cloned();
-    remove_hop_by_hop_headers(request.headers_mut());
+    remove_hop_by_hop_headers_keeping_websocket_upgrade(request.headers_mut());
     match protocol {
         HttpProtocol::Http1 => {
             *request.uri_mut() = path.clone();
@@ -226,37 +233,54 @@ fn prepare_upstream_head(
     }
 }
 
-/// Forwards `request` using an idle pooled connection for `key` when available,
-/// or dials a new one via `dial`. When a reused idle connection was closed by
-/// the upstream server before answering, only idempotent requests are retried
-/// once on a fresh connection.
+/// Gives WebSocket handshakes a fresh connection and pools ordinary requests.
+async fn acquire_connection<F, Fut>(
+    websocket: bool,
+    key: &PoolKey,
+    engine: &Engine,
+    capture: &CaptureContext,
+    dial: &mut F,
+) -> Result<PooledConnection, UpstreamFailure>
+where
+    F: FnMut() -> Fut,
+    Fut: Future<Output = Result<(PooledConnection, Duration), UpstreamFailure>>,
+{
+    if !websocket && let Some(reused) = engine.upstream_pool.checkout(key).await {
+        return Ok(reused);
+    }
+    let (fresh, connect_duration) = dial().await?;
+    capture.writer.record_connect(connect_duration);
+    if !websocket {
+        engine.upstream_pool.register_shared(key.clone(), &fresh);
+    }
+    Ok(fresh)
+}
+
+/// Forwards a request and retries an idempotent request once if its reused
+/// upstream connection was closed before answering.
 pub(super) async fn forward_pooled<F, Fut>(
     mut request: Request<ProxyBody>,
     target: UpstreamTarget,
     key: PoolKey,
     engine: &Engine,
-    capture: &CaptureContext,
+    capture: &Arc<CaptureContext>,
     mut dial: F,
 ) -> Response<ProxyBody>
 where
     F: FnMut() -> Fut,
     Fut: Future<Output = Result<(PooledConnection, Duration), UpstreamFailure>>,
 {
-    let mut conn = match engine.upstream_pool.checkout(&key).await {
-        Some(reused) => reused,
-        None => match dial().await {
-            Ok((fresh, connect_duration)) => {
-                capture.writer.record_connect(connect_duration);
-                engine.upstream_pool.register_shared(key.clone(), &fresh);
-                fresh
-            }
-            Err(failure) => return failure.respond(capture),
-        },
+    let websocket = is_websocket_upgrade(request.headers());
+    let client_upgrade = websocket.then(|| hyper::upgrade::on(&mut request));
+    let permit = request.extensions_mut().remove::<ConnectionPermit>();
+    let mut conn = match acquire_connection(websocket, &key, engine, capture, &mut dial).await {
+        Ok(conn) => conn,
+        Err(failure) => return failure.respond(capture),
     };
     capture.writer.record_upstream_connection(conn.metadata());
 
     let request_version = request.version();
-    let retry_head = (conn.is_reused() && is_idempotent_method(request.method()))
+    let retry_head = (!websocket && conn.is_reused() && is_idempotent_method(request.method()))
         .then(|| RequestHead::from_request(&request));
     let can_retry = retry_head.is_some();
     prepare_upstream_head(
@@ -301,6 +325,15 @@ where
     };
 
     match send_once(&mut conn, first_request, can_retry, engine, capture).await {
+        SendOutcome::Response(response)
+            if websocket && response.status() == StatusCode::SWITCHING_PROTOCOLS =>
+        {
+            if let Some(client_upgrade) = client_upgrade {
+                finalize_upgrade(response, conn, client_upgrade, permit, &context)
+            } else {
+                finalize_response(response, conn, context)
+            }
+        }
         SendOutcome::Response(response) => finalize_response(response, conn, context),
         SendOutcome::Failed(response) => {
             conn.close();

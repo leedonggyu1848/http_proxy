@@ -7,7 +7,7 @@ use std::task::{Context, Poll, Waker};
 
 use tokio::io::{AsyncReadExt, AsyncWriteExt, DuplexStream, duplex};
 
-use super::relay;
+use super::{relay, relay_upgrade};
 use crate::interception::capture_context::{CaptureContext, TunnelCapture};
 use http_inspector_exchange::{FailureStage, TunnelState};
 use http_inspector_store::journal::FullLog;
@@ -16,6 +16,23 @@ fn test_tunnel(log: Option<FullLog>, stopped: bool) -> (u64, TunnelCapture) {
     let capture = CaptureContext::for_test(log, Arc::new(AtomicBool::new(stopped)));
     let id = capture.id();
     (id, TunnelCapture::start(capture))
+}
+
+#[tokio::test]
+async fn records_upstream_upgrade_failure() {
+    let (_, tunnel) = test_tunnel(None, false);
+    let view = tunnel.preview();
+    let (client, _far_client) = duplex(64);
+    let on_client = async { Ok::<_, &'static str>(client) };
+    let on_upstream = async { Err::<DuplexStream, _>("upstream closed before upgrade") };
+    relay_upgrade(on_client, on_upstream, tunnel).await;
+    assert_eq!(
+        view.snapshot().state(),
+        &TunnelState::Failed {
+            stage: FailureStage::Upgrade,
+            message: "upstream closed before upgrade".to_owned(),
+        }
+    );
 }
 
 fn export_log(log: &FullLog) -> io::Result<String> {
