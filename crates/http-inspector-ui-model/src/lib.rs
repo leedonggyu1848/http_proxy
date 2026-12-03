@@ -8,3 +8,4 @@ pub mod target_view;
 pub mod text;
 pub mod timing;
 pub mod tone;
+pub mod websocket_view;
