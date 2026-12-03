@@ -174,6 +174,37 @@ fn clones_share_progress() {
     assert!(matches!(view.outcome(), Outcome::InspectionEstablished));
 }
 
+#[test]
+fn upgraded_response_tracks_connection_lifecycle_and_bytes() {
+    for state in 0..4 {
+        let tunnel = TunnelWriter::new();
+        tunnel.add_upstream_to_client(7);
+        let body = BodyPreviewWriter::new(8);
+        let writer = start();
+        let record = writer.exchange();
+        writer.settle(Outcome::Response(
+            CapturedResponse::new(
+                StatusCode::SWITCHING_PROTOCOLS,
+                Version::HTTP_11,
+                "Switching Protocols".to_owned(),
+                HeaderPreview::default(),
+                body.preview(),
+            )
+            .with_upgrade(tunnel.preview()),
+        ));
+        body.complete();
+        match state {
+            1 => tunnel.close(),
+            2 => tunnel.fail(FailureStage::Tunnel, String::new()),
+            3 => tunnel.abandon(),
+            _ => {}
+        }
+        assert_eq!(record.received_bytes(), Some(7));
+        assert_eq!(record.is_live(), state == 0);
+        assert_eq!(record.outcome().is_failure(), state >= 2);
+    }
+}
+
 fn response(body: &BodyPreview) -> Outcome {
     Outcome::Response(CapturedResponse::new(
         StatusCode::OK,

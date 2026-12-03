@@ -4,7 +4,7 @@ use std::sync::OnceLock;
 
 use http::{Method, StatusCode, Version};
 
-use crate::exchange::{AuthScheme, BodyPreview, HeaderPreview, MediaType};
+use crate::exchange::{AuthScheme, BodyPreview, HeaderPreview, MediaType, TunnelPreview};
 
 /// Request line and headers as they arrived from the client.
 #[derive(Debug)]
@@ -107,6 +107,7 @@ pub struct CapturedResponse {
     headers: HeaderPreview,
     media_type: Option<MediaType>,
     body: BodyPreview,
+    upgrade: Option<TunnelPreview>,
 }
 
 impl CapturedResponse {
@@ -126,7 +127,21 @@ impl CapturedResponse {
             media_type: content_media_type(&headers),
             headers,
             body,
+            upgrade: None,
         }
+    }
+
+    /// Attaches the live connection opened by a 101 response.
+    #[must_use]
+    pub fn with_upgrade(mut self, upgrade: TunnelPreview) -> Self {
+        self.upgrade = Some(upgrade);
+        self
+    }
+
+    /// Returns the live connection opened by a 101 response, if any.
+    #[must_use]
+    pub const fn upgrade(&self) -> Option<&TunnelPreview> {
+        self.upgrade.as_ref()
     }
 
     #[must_use]

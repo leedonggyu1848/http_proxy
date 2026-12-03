@@ -180,7 +180,12 @@ impl Exchange {
     pub fn is_live(&self) -> bool {
         match self.outcome() {
             Outcome::InFlight => true,
-            Outcome::Response(response) => response.body().lifecycle() == BodyLifecycle::Streaming,
+            Outcome::Response(response) => {
+                response.body().lifecycle() == BodyLifecycle::Streaming
+                    || response
+                        .upgrade()
+                        .is_some_and(|upgrade| upgrade.snapshot().state() == &TunnelState::Open)
+            }
             Outcome::Tunnel(tunnel) => tunnel.snapshot().state() == &TunnelState::Open,
             Outcome::InspectionEstablished
             | Outcome::Failed { .. }
@@ -193,7 +198,10 @@ impl Exchange {
     #[must_use]
     pub fn received_bytes(&self) -> Option<u64> {
         match self.outcome() {
-            Outcome::Response(response) => Some(response.body().observed_bytes()),
+            Outcome::Response(response) => Some(response.upgrade().map_or_else(
+                || response.body().observed_bytes(),
+                |upgrade| upgrade.snapshot().upstream_to_client(),
+            )),
             Outcome::Tunnel(tunnel) => Some(tunnel.snapshot().upstream_to_client()),
             Outcome::InFlight
             | Outcome::InspectionEstablished

@@ -1,10 +1,10 @@
 //! Removal of hop-by-hop header fields before a message is forwarded.
 
-use http::HeaderMap;
 use http::header::{
     CONNECTION, HeaderName, PROXY_AUTHENTICATE, PROXY_AUTHORIZATION, TE, TRAILER,
     TRANSFER_ENCODING, UPGRADE,
 };
+use http::{HeaderMap, HeaderValue};
 
 const FIXED_HOP_BY_HOP: [&str; 3] = [
     "proxy-connection",
@@ -36,6 +36,28 @@ pub fn remove_hop_by_hop_headers(headers: &mut HeaderMap) {
     }
 }
 
+/// Returns whether the headers request a WebSocket protocol upgrade.
+pub fn is_websocket_upgrade(headers: &HeaderMap) -> bool {
+    let connection_requests_upgrade = connection_options(headers).contains(&UPGRADE);
+    let websocket_protocol = headers.get_all(UPGRADE).iter().any(|value| {
+        value
+            .as_bytes()
+            .split(|byte| *byte == b',')
+            .any(|protocol| protocol.trim_ascii().eq_ignore_ascii_case(b"websocket"))
+    });
+    connection_requests_upgrade && websocket_protocol
+}
+
+/// Removes hop-by-hop headers while retaining a normalized WebSocket upgrade.
+pub fn remove_hop_by_hop_headers_keeping_websocket_upgrade(headers: &mut HeaderMap) {
+    let websocket_upgrade = is_websocket_upgrade(headers);
+    remove_hop_by_hop_headers(headers);
+    if websocket_upgrade {
+        headers.insert(UPGRADE, HeaderValue::from_static("websocket"));
+        headers.insert(CONNECTION, HeaderValue::from_static("upgrade"));
+    }
+}
+
 fn connection_options(headers: &HeaderMap) -> Vec<HeaderName> {
     headers
         .get_all(CONNECTION)
@@ -53,6 +75,55 @@ mod tests {
     use http::HeaderValue;
 
     use super::*;
+
+    #[test]
+    fn detects_websocket_upgrade_case_insensitively() {
+        let map = headers(&[("connection", "Upgrade"), ("upgrade", "WebSocket")]);
+        assert!(is_websocket_upgrade(&map));
+        assert!(!is_websocket_upgrade(&headers(&[
+            ("connection", "upgrade"),
+            ("upgrade", "h2c"),
+        ])));
+        assert!(!is_websocket_upgrade(&headers(&[("upgrade", "websocket")])));
+    }
+
+    #[test]
+    fn keeps_only_websocket_upgrade_and_end_to_end_headers() {
+        let mut map = headers(&[
+            ("connection", "keep-alive, Upgrade"),
+            ("upgrade", "h2c, WebSocket"),
+            ("keep-alive", "timeout=5"),
+            ("sec-websocket-key", "abc"),
+        ]);
+        remove_hop_by_hop_headers_keeping_websocket_upgrade(&mut map);
+        assert_eq!(
+            map.get(CONNECTION),
+            Some(&HeaderValue::from_static("upgrade"))
+        );
+        assert_eq!(
+            map.get(UPGRADE),
+            Some(&HeaderValue::from_static("websocket"))
+        );
+        assert!(!map.contains_key("keep-alive"));
+        assert_eq!(
+            map.get("sec-websocket-key"),
+            Some(&HeaderValue::from_static("abc"))
+        );
+    }
+
+    #[test]
+    fn non_websocket_headers_follow_existing_removal() {
+        let mut expected = headers(&[
+            ("connection", "upgrade, x-extra"),
+            ("upgrade", "h2c"),
+            ("x-extra", "value"),
+            ("x-kept", "value"),
+        ]);
+        let mut actual = expected.clone();
+        remove_hop_by_hop_headers(&mut expected);
+        remove_hop_by_hop_headers_keeping_websocket_upgrade(&mut actual);
+        assert_eq!(actual, expected);
+    }
 
     fn headers(fields: &[(&'static str, &'static str)]) -> HeaderMap {
         let mut map = HeaderMap::new();
