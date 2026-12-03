@@ -25,7 +25,9 @@
 
 ### 자동 머지와 필수 체크
 
-리뷰 agent가 `gh pr merge <N> --auto --squash`로 자동 머지를 걸려면 저장소에서 **Allow auto-merge**를 켜고 `main` 브랜치의 필수 체크를 `pr-platform`, `quality (ubuntu-24.04, x86_64-unknown-linux-gnu)`, `dependencies`로 설정한다. 문서만 바뀌어 `quality`와 `dependencies`를 건너뛴 PR에서는 건너뛴 체크가 통과로 취급된다. 저장소 설정은 별도로 변경한다.
+저장소는 **Allow auto-merge**와 머지 후 브랜치 자동 삭제를 켜 둔다. `main` ruleset의 필수 체크는 `pr-gate` 하나다. `pr-gate`는 PR에서 `pr-platform`, `quality`, `dependencies`가 모두 성공하거나 건너뛰었을 때 통과한다. 건너뛴 matrix job은 펼쳐지지 않은 이름으로 보고되므로, `quality (ubuntu-24.04, …)`를 직접 필수 체크로 두면 문서만 바뀐 PR이 머지되지 않는다. 그래서 필수 체크를 `pr-gate` 하나로 모았다.
+
+`gh pr merge <N> --auto --squash`는 `pr-gate`가 통과하면 GitHub가 머지한다. 실패하면 PR은 열린 채로 남는다.
 
 ### macOS 대상 교차 Clippy
 
