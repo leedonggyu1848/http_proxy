@@ -1,3 +1,4 @@
+use super::capture::{ERROR_BYTES, bounded_text};
 use super::capture_context::{CaptureContext, TunnelCapture};
 use super::forward::{UpstreamTarget, forward_pooled, handshake_http1, handshake_http2};
 use super::handle::{ConnectionPermit, Engine, HEADER_READ_TIMEOUT, server_builder};
@@ -9,6 +10,7 @@ use http::header::{HOST, UPGRADE};
 use http::uri::Authority;
 use http::{Method, Request, Response, StatusCode, Uri, Version};
 use http_body_util::BodyExt;
+use http_inspector_exchange::http_semantics::is_websocket_upgrade;
 use http_inspector_exchange::{CaptureSource, FailureStage, Outcome};
 use http_inspector_trust::{
     Destination, HttpProtocol, PreparedInspection, TlsInspector, UpstreamTlsError,
@@ -107,19 +109,23 @@ fn connect_inspected(
     let on_upgrade = hyper::upgrade::on(request);
     let connection_engine = Arc::clone(engine);
     tokio::spawn(async move {
-        let _permit = permit;
         run_inspected_connection(
             on_upgrade,
             prepared,
             destination,
             inspector,
             connection_engine,
-            capture,
+            ConnectionCapture { capture, permit },
         )
         .await;
     });
 
     empty_response(StatusCode::OK)
+}
+
+struct ConnectionCapture {
+    capture: CaptureContext,
+    permit: ConnectionPermit,
 }
 
 async fn run_inspected_connection(
@@ -128,7 +134,7 @@ async fn run_inspected_connection(
     destination: Arc<Destination>,
     inspector: Arc<TlsInspector>,
     engine: Arc<Engine>,
-    capture: CaptureContext,
+    ConnectionCapture { capture, permit }: ConnectionCapture,
 ) {
     let upgraded = match timeout(TLS_TIMEOUT, on_upgrade).await {
         Ok(Ok(upgraded)) => upgraded,
@@ -164,6 +170,7 @@ async fn run_inspected_connection(
     let service_streams = streams.clone();
     let service = service_fn(move |mut request: Request<Incoming>| {
         let guard = service_streams.enter();
+        request.extensions_mut().insert(Arc::clone(&permit));
         if let Some(attribution) = attribution.as_ref() {
             request.extensions_mut().insert(attribution.clone());
         }
@@ -254,8 +261,8 @@ enum InnerRequestError {
     NonOriginTarget,
     #[error("HTTP/2 requests inside CONNECT must use the https scheme")]
     SchemeMismatch,
-    #[error("protocol upgrades inside inspected HTTPS are not supported")]
-    ProtocolUpgrade,
+    #[error("upgrade to `{protocol}` is not supported; only HTTP/1.1 websocket is supported")]
+    UnsupportedUpgrade { protocol: String },
     #[error("the inspected request has no valid Host or :authority")]
     InvalidHost,
     #[error("the inspected Host or :authority does not match the CONNECT authority")]
@@ -274,8 +281,14 @@ fn validate_inner_request<B>(
     {
         return Err(InnerRequestError::NonOriginTarget);
     }
-    if request.headers().contains_key(UPGRADE) {
-        return Err(InnerRequestError::ProtocolUpgrade);
+    if let Some(upgrade) = request.headers().get(UPGRADE)
+        && (request.version() == Version::HTTP_2 || !is_websocket_upgrade(request.headers()))
+    {
+        let mut protocol = bounded_text(&String::from_utf8_lossy(upgrade.as_bytes()), ERROR_BYTES);
+        if request.version() == Version::HTTP_2 {
+            protocol.push_str(" over HTTP/2");
+        }
+        return Err(InnerRequestError::UnsupportedUpgrade { protocol });
     }
     let host = request
         .headers()
@@ -343,6 +356,7 @@ pub(super) async fn forward_https(
         }
     };
     let key = PoolKey::https(destination, inspector.upstream_tls_key().clone());
+    let websocket = is_websocket_upgrade(request.headers());
     forward_pooled(
         request,
         UpstreamTarget {
@@ -352,7 +366,7 @@ pub(super) async fn forward_https(
         key,
         engine,
         capture,
-        || dial_https(destination, inspector, engine),
+        || dial_https(destination, inspector, engine, websocket),
     )
     .await
 }
@@ -361,6 +375,7 @@ async fn dial_https(
     destination: &Destination,
     inspector: &TlsInspector,
     engine: &Engine,
+    http1_only: bool,
 ) -> Result<(PooledConnection, Duration), UpstreamFailure> {
     let connect_started = Instant::now();
     let stream = match timeout(
@@ -379,7 +394,14 @@ async fn dial_https(
         }
         Err(_) => return Err(UpstreamFailure::connect_timeout(engine)),
     };
-    let stream = match timeout(TLS_TIMEOUT, inspector.handshake(destination, stream)).await {
+    let handshake = async {
+        if http1_only {
+            inspector.handshake_http1(destination, stream).await
+        } else {
+            inspector.handshake(destination, stream).await
+        }
+    };
+    let stream = match timeout(TLS_TIMEOUT, handshake).await {
         Ok(Ok(stream)) => stream,
         Ok(Err(UpstreamTlsError::Handshake(error))) => {
             return Err(UpstreamFailure::new(

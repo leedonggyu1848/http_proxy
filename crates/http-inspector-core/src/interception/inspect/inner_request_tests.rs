@@ -50,7 +50,9 @@ fn rejects_invalid_tunnel_requests_by_kind() -> Result<(), Box<dyn std::error::E
             "/",
             Some("example.com"),
             true,
-            Some(InnerRequestError::ProtocolUpgrade),
+            Some(InnerRequestError::UnsupportedUpgrade {
+                protocol: "websocket".into(),
+            }),
         ),
         (
             Method::GET,
@@ -137,7 +139,9 @@ fn validates_http2_authority_scheme_and_host() -> Result<(), Box<dyn std::error:
             "https://example.com/",
             None,
             true,
-            Some(InnerRequestError::ProtocolUpgrade),
+            Some(InnerRequestError::UnsupportedUpgrade {
+                protocol: "websocket over HTTP/2".into(),
+            }),
         ),
     ] {
         let mut builder = Request::builder()
@@ -154,6 +158,30 @@ fn validates_http2_authority_scheme_and_host() -> Result<(), Box<dyn std::error:
             validate_inner_request(&builder.body(())?, &destination),
             expected.map_or(Ok(()), Err)
         );
+    }
+    Ok(())
+}
+
+#[test]
+fn accepts_http1_websocket_upgrade_and_rejects_other_protocols()
+-> Result<(), Box<dyn std::error::Error>> {
+    let destination = Destination::from_authority(&Authority::from_static("example.com:443"))?;
+    for (protocol, expected) in [
+        ("websocket", Ok(())),
+        (
+            "h2c",
+            Err(InnerRequestError::UnsupportedUpgrade {
+                protocol: "h2c".into(),
+            }),
+        ),
+    ] {
+        let request = Request::builder()
+            .uri("/chat")
+            .header(HOST, "example.com")
+            .header(http::header::CONNECTION, "Upgrade")
+            .header(UPGRADE, protocol)
+            .body(())?;
+        assert_eq!(validate_inner_request(&request, &destination), expected);
     }
     Ok(())
 }

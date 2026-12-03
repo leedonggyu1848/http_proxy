@@ -6,6 +6,7 @@
 
 ### 추가
 
+- HTTPS 복호화를 켠 상태에서도 `wss://` WebSocket 연결을 전달한다.
 - CLI `records show --json`과 HAR 내보내기에서 WebSocket 업그레이드 연결의 상태, 양방향 전송 바이트, 연결 시간을 확인할 수 있다. HAR은 연결 오류와 중단 상태도 표시한다.
 - 평문 `ws://` WebSocket 연결을 전달하고 연결 시간과 방향별 바이트를 기록한다.
 - HTTPS 복호화가 HTTP/2를 지원한다. 클라이언트와 업스트림 서버 각각 ALPN으로 `h2` 또는 `http/1.1`을 협상하고 두 쪽 버전이 달라도 전달하므로, gRPC처럼 HTTP/2가 필수인 클라이언트도 동작한다. HTTP/2 스트림마다 기록을 남기며 같은 업스트림 HTTP/2 연결을 여러 요청이 함께 쓴다. 상세 패널 결과 줄은 두 쪽 버전이 다르면 클라이언트 버전도 보이고(`200 OK · HTTP/1.1 · Client HTTP/2.0`), `records show --json`의 `request.version`에서 프록시가 받은 클라이언트 요청의 HTTP 버전을 확인할 수 있고, 열린 스트림 없이 30초가 지난 클라이언트 HTTP/2 연결은 HTTP/1.1의 헤더 대기 제한처럼 닫는다. 평문 HTTP/2(h2c)는 지원하지 않는다. [HTTPS 복호화](docs/guide/https.md)
