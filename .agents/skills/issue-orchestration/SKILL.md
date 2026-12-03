@@ -1,18 +1,30 @@
 ---
 name: issue-orchestration
-description: "이슈 해결을 맡은 메인 agent가 탐색·작성·캡처·리뷰 agent를 조율하는 절차. 브리프 전달, PR 분할, 동시 실행 수, 사용할 AI와 역할별 모델 선택, 재리뷰 범위, 정리를 정한다. AGENTS.md의 이슈 해결 지침을 수행할 때 사용한다."
+description: "이슈 해결을 맡은 메인 agent가 탐색·작성·캡처·리뷰 agent를 조율하는 절차. 단계, 역할별 지시 템플릿, 브리프 전달, PR 분할, 동시 실행 수, 사용할 AI와 역할별 모델 선택, 재리뷰 범위, 정리를 정한다. 이슈 해결 요청을 받았을 때 사용한다."
 ---
 
 # 이슈 조율
 
-AGENTS.md "이슈 해결 지침"을 수행하는 방법이다. 컨텍스트를 작게 유지하고, 큰 컨텍스트로 도는 턴을 줄인다.
+메인 agent는 직접 코드를 쓰지 않고 subagent를 조율한다. 컨텍스트를 작게 유지하고, 큰 컨텍스트로 도는 턴을 줄인다.
+
+## 단계
+
+역할별 지시는 [templates/](templates/)의 파일을 scratchpad에 복사해 이슈별 값(이슈 번호, 파트, 결정 사항)만 채워 경로로 넘긴다. 템플릿은 AGENTS.md에 없는 역할별 규칙을 담는다.
+
+1. **탐색**: [explore.md](templates/explore.md)로 탐색 agent를 띄운다. 파일을 써야 하므로 쓰기 가능한 타입으로 띄운다. 작성용 브리프 `brief-<N>-<part>.md`와 리뷰용 요약 `review-<N>-<part>.md`를 받는다.
+2. **작성**: 파트마다 [writer.md](templates/writer.md)로 작성 agent 하나를 띄운다. 브랜치·워크트리 생성부터 구현, 검증, PR 생성까지 맡긴다. 화면 모양이 바뀌는 파트는 커밋까지 마치고 멈춘다.
+3. **캡처**(화면 모양 변경 시): [capture.md](templates/capture.md)로 캡처 agent를 새로 띄운다. 돌려받은 시트 경로와 점검 결과를 같은 작성 agent에게 보내 PR을 만들게 한다. 위반이 나오면 작성 agent가 고치고 캡처 agent를 새로 띄워 다시 찍는다.
+4. **리뷰**: PR이 생기면 [reviewer.md](templates/reviewer.md)로 리뷰 agent를 새로 띄운다. 문제가 없으면 리뷰 agent가 자동 머지를 걸고 CI를 기다리지 않고 끝낸다.
+5. **수정**: 코멘트가 남으면 같은 작성 agent(같은 세션)에게 코멘트 링크와 고칠 내용을 보낸다.
+6. **반복**: PR이 머지될 때까지 4~5단계를 반복한다. 재리뷰는 매번 새 리뷰 agent가 맡고, 이전 코멘트와 수정 커밋만 본다.
+
+코드를 옮기기만 하는 리팩터링(파일 분할, 테스트 분리)은 작성·리뷰 agent 지시에 `.agents/skills/move-only-refactor/SKILL.md`를 추가한다.
 
 ## 브리프 전달
 
-- 탐색 agent 프롬프트에 저장소를 수정하지 말라고 적는다. 부모 대화는 물려주지 않는다.
-- 첫 지시에 함께 적는다: 브리프 경로(scratchpad의 `brief-<issue>-<part>.md`), 응답은 경로와 10줄 이하 요약만, 결정할 쟁점은 요약에 적기.
-- 메인 agent는 요약만 보고 결정하고, 결정 사항만 작성 agent 프롬프트에 적는다. 브리프는 경로로 넘기고 다시 쓰지 않는다.
-- 여러 agent에 같은 규칙을 줄 때는 scratchpad에 공통 지침 파일 하나를 만들고 프롬프트에는 경로와 차이만 적는다.
+- 탐색 agent에게는 부모 대화를 물려주지 않는다. 응답은 경로와 10줄 이하 요약, 결정할 쟁점만 받는다.
+- 메인 agent는 요약만 보고 결정하고, 결정 사항만 템플릿에 채운다. 브리프는 경로로 넘기고 다시 쓰지 않는다.
+- 리뷰 agent에게는 리뷰용 요약만 넘긴다. 코드 발췌는 diff로 보므로 작성용 브리프를 넘기지 않는다.
 
 ## PR 분할
 
@@ -44,7 +56,6 @@ AGENTS.md "이슈 해결 지침"을 수행하는 방법이다. 컨텍스트를 �
 
 ### 외부 AI 실행 시 주의
 
-- 프롬프트에 "너는 AGENTS.md 2단계의 작성 agent이며 subagent를 띄우지 않는다"를 적는다.
 - 백그라운드로 띄우고 `$!`로 받은 PID를 `while kill -0 $PID`로 기다린다(`pgrep -f`는 대기 셸 자신과 매치된다). 시간 제한 옵션도 건다.
 - 수정 요청은 같은 세션을 이어 쓴다(`codex exec resume <id>`, `agy --conversation <id>`, `gemini --resume`).
 - Codex는 `-s danger-full-access`로 실행한다(이 머신은 AppArmor 때문에 `workspace-write`가 실패한다). `resume`에는 `-c sandbox_mode='"danger-full-access"'`를 다시 준다.
@@ -52,15 +63,11 @@ AGENTS.md "이슈 해결 지침"을 수행하는 방법이다. 컨텍스트를 �
 
 ## 리뷰와 머지
 
-- 자동 머지 거부나 `main` 충돌은 리뷰 agent가 직접 고치지 않는다.
-- 리뷰 agent는 CI를 기다리지 않는다. `pr-gate` 통과 후 머지는 GitHub가 한다.
-- 메인 agent는 다음 agent가 끝날 때나 다음 파트를 시작하기 전에 `gh pr view <N> --json state,statusCheckRollup`으로 확인한다. 기다려야 할 다음 작업이 없을 때만 `gh pr checks <N> --watch --fail-fast`를 백그라운드로 돌린다.
-- 커밋이 여러 개인 PR을 squash 머지할 때는 `gh pr merge <N> --auto --squash --subject '<type>: <English summary> (#N)'`로 제목을 커밋 규칙에 맞춘다. 생략하면 한국어 PR 제목이 커밋 제목이 된다.
-- 수정 요청은 같은 작성 agent(같은 세션)에게 코멘트 링크와 고칠 내용을 보낸다.
-- 재리뷰 프롬프트에는 이전 코멘트, 수정 커밋, 이전 리뷰가 통과시킨 항목을 적어 범위를 좁힌다.
+- 머지는 GitHub가 한다. `main` ruleset의 필수 체크 `pr-gate`가 통과하면 자동 머지가 실행된다.
+- 메인 agent는 다음 agent가 끝날 때나 다음 파트를 시작하기 전에 `gh pr view <N> --json state,statusCheckRollup`으로 확인한다. CI가 실패하면 실패한 job과 로그 링크를 같은 작성 agent에게 보낸다. 기다려야 할 다음 작업이 없을 때만 `gh pr checks <N> --watch --fail-fast`를 백그라운드로 돌린다.
 - 이슈 전체가 끝나면 다음 일정 실행 또는 `workflow_dispatch`의 전체 검사가 통과한 것을 확인하고 이슈를 닫는다.
 
 ## 정리와 기록
 
-- 머지 후 원격 브랜치는 자동으로 지워진다. `git worktree list`로 남은 로컬 워크트리와 브랜치를 정리한다.
+- 머지 후 `scripts/agent/cleanup-merged.sh`로 로컬 워크트리와 브랜치를 정리한다. 원격 브랜치는 GitHub가 지운다.
 - agent별 AI·모델, 토큰, 도구 호출 수, 소요 시간을 모은다. 끝나면 가장 큰 agent를 확인하고, 이 문서에 없는 낭비 원인이 있으면 문서를 고친다.
