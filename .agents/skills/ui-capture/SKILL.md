@@ -1,6 +1,6 @@
 ---
 name: ui-capture
-description: "Xvfb에서 앱을 실행해 화면 상태별로 캡처하고 합성 시트와 ui-unslop 점검 결과를 돌려주는 절차. 화면 모양이 바뀐 PR의 캡처 agent(AGENTS.md 이슈 해결 지침 3단계)가 사용한다."
+description: "Xvfb에서 앱을 실행해 화면 상태별로 캡처하고 합성 시트와 ui-unslop 점검 결과를 돌려주는 절차. 화면 모양이 바뀐 PR의 캡처 agent(issue-orchestration 스킬 3단계)가 사용한다."
 ---
 
 # UI 캡처
@@ -18,7 +18,7 @@ description: "Xvfb에서 앱을 실행해 화면 상태별로 캡처하고 합�
 
 ## 실행과 캡처
 
-1. [ui-unslop의 PR 전 점검 절차](../ui-unslop/SKILL.md#pr-전-점검-절차)와 [UI 디자인 시스템의 프로젝트 점검 항목](../../../docs/ui-design-system.md#프로젝트-점검-항목)을 읽는다.
+1. [ui-unslop의 PR 전 점검 절차](../ui-unslop/checklist.md)와 [UI 디자인 시스템의 프로젝트 점검 항목](../../../docs/ui-design-system.md#프로젝트-점검-항목)을 읽는다.
 2. Linux에서 Xvfb, `xauth`, `xdotool`, ImageMagick의 `import`와 `montage`를 준비한다. HTTP 요청이 필요한 상태에는 BusyBox의 `httpd`를 쓸 수 있다.
 3. 빈 루프백 포트 두 개를 고른다. 아래 예에서 첫 포트는 앱 프록시, 둘째 포트는 테스트 서버에 쓴다. 바이너리 경로와 포트를 실제 값으로 바꾼 뒤 가상 디스플레이에서 Bash를 연다.
 

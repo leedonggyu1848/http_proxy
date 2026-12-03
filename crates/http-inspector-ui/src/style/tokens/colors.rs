@@ -126,7 +126,7 @@ pub(crate) struct TextColors {
     pub(crate) disabled: Color32,
 }
 
-/// Point colors. Never used for text: see `docs/ui-design-system.md`, "대비".
+/// Point colors. Never used for text: see `docs/ui-design-tokens.md`, "대비".
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Accents {
     /// Selection bars, bars of toggles that are on, active paths, chart lines.
