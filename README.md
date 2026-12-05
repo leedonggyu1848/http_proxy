@@ -16,7 +16,7 @@ HTTP Inspector는 로컬 HTTP 프록시를 거치는 요청과 응답을 기록�
 
 ### 배포 파일로 실행
 
-공개 버전이 있으면 [GitHub Releases](https://github.com/leedonggyu1848/http_proxy/releases)에서 대상에 맞는 `.tar.gz`와 대응하는 `.tar.gz.sha256` 파일을 받는다. 매일 검증에 성공하면 갱신되는 `main`의 개발 빌드는 [nightly 릴리스](https://github.com/leedonggyu1848/http_proxy/releases/tag/nightly)에서 로그인 없이 받을 수 있다. nightly는 검증되지 않은 사전 배포이므로 안정 버전이 필요하면 정식 릴리스를 사용한다. 일정·수동 실행의 세 대상 빌드는 [CI 실행 목록](https://github.com/leedonggyu1848/http_proxy/actions/workflows/ci.yml)의 **Artifacts**에서 받는다(GitHub 로그인 필요, 보관 기간 14일). CI artifact ZIP을 먼저 풀면 배포 파일이 나온다.
+운영체제와 아키텍처에 맞는 `.tar.gz`와 해당 `.tar.gz.sha256`을 받는다. 안정 버전은 [GitHub Releases](https://github.com/leedonggyu1848/http_proxy/releases)에서, 매일 패키지 검사에 성공한 `main`의 개발 빌드는 [nightly 릴리스](https://github.com/leedonggyu1848/http_proxy/releases/tag/nightly)에서 받는다. 일정·수동 실행의 빌드는 [CI 실행 목록](https://github.com/leedonggyu1848/http_proxy/actions/workflows/ci.yml)의 **Artifacts**에서 14일 동안 받을 수 있다. GitHub에 로그인한 뒤 artifact ZIP을 풀면 배포 파일이 나온다.
 
 | 대상 | 파일 이름의 대상 식별자 | 빌드·실행 검증 환경 |
 | --- | --- | --- |
@@ -24,13 +24,16 @@ HTTP Inspector는 로컬 HTTP 프록시를 거치는 요청과 응답을 기록�
 | macOS Apple Silicon | `aarch64-apple-darwin` | macOS 15 arm64 |
 | macOS Intel | `x86_64-apple-darwin` | macOS 15 x86_64 |
 
-파일 이름은 `http-proxy-v버전-대상.tar.gz`이며 개발 빌드에는 버전 뒤에 전체 커밋 ID가 붙는다. Linux는 glibc 2.39 이상인 Ubuntu 24.04 환경을 기준으로 제공한다. 다른 배포판과 이전 macOS의 실행은 보장하지 않는다. Linux에는 X11 디스플레이와 다음 런타임 라이브러리가 필요하다.
+- 데스크톱 앱과 CLI는 `http-proxy-v버전-대상.tar.gz`에 들어 있다.
+- CLI 전용 파일 이름은 `http-proxy-v버전-cli-대상.tar.gz`다. 압축을 푼 디렉터리에서 `./http-proxy --help`를 실행한다. Linux에서 CLI 전용 빌드는 X11 디스플레이, OpenGL, ALSA 없이 실행할 수 있다. [명령줄 인터페이스](docs/cli.md)
+
+개발 빌드 파일 이름에는 버전 뒤에 전체 커밋 ID가 붙는다. Linux는 glibc 2.39 이상인 Ubuntu 24.04 환경을 기준으로 제공한다. 다른 배포판과 이전 macOS의 실행은 보장하지 않는다. Linux에서 데스크톱 앱을 실행하려면 X11 디스플레이와 다음 런타임 라이브러리가 필요하다.
 
 ```bash
 sudo apt-get install --yes libgl1 libegl1 libx11-6 libxkbcommon0 libxkbcommon-x11-0 libxcursor1 libxi6 libxrandr2 libasound2t64 libnss3-tools
 ```
 
-Ubuntu 24.04 계열 x86_64에서는 `.deb` 패키지(`http-inspector_버전-1_amd64.deb`)로 설치할 수도 있다. apt가 위 런타임 라이브러리를 함께 설치하고, 애플리케이션 메뉴에 **HTTP Inspector** 항목과 아이콘을 등록한다. 실행 파일은 `/usr/bin/http-proxy`에 설치된다. 아래 파일 이름은 실제 받은 이름으로 바꾼다.
+Ubuntu 24.04 계열 x86_64에서는 데스크톱 앱을 `.deb` 패키지(`http-inspector_버전-1_amd64.deb`)로 설치할 수도 있다. apt가 위 런타임 라이브러리를 함께 설치하고, 애플리케이션 메뉴에 **HTTP Inspector** 항목과 아이콘을 등록한다. 실행 파일은 `/usr/bin/http-proxy`에 설치된다. 아래 파일 이름은 실제 받은 이름으로 바꾼다.
 
 ```bash
 sha256sum --check http-inspector_0.1.0-1_amd64.deb.sha256
@@ -57,7 +60,7 @@ xattr -d com.apple.quarantine ./http-proxy-v0.1.0-aarch64-apple-darwin/http-prox
 ./http-proxy-v0.1.0-aarch64-apple-darwin/http-proxy
 ```
 
-체크섬은 다운로드 손상을 확인하며 서명이나 배포자의 신원 검증을 대신하지 않는다. 배포 압축에는 실행 파일, README, 코드·폰트 라이선스와 빌드 정보만 포함한다. `.deb`에는 여기에 데스크톱 항목, 아이콘과 `CHANGELOG.md`가 더해진다. CA 개인키·설정·트래픽은 포함하지 않는다. CI는 artifact를 다시 내려받아 체크섬과 실행 권한을 확인하고, GUI 프로세스가 실행된 상태에서 로컬 HTTP 요청을 전달한다. `.deb`는 Ubuntu 24.04에 실제로 설치한 뒤 같은 검사를 한다. Gatekeeper 승인, 실제 사용자 화면 조작과 브라우저 CA 등록은 이 자동 검사 범위에 포함되지 않는다.
+체크섬은 다운로드 손상을 확인하며 서명이나 배포자의 신원 검증을 대신하지 않는다. 배포 압축에는 실행 파일, README, 코드·폰트 라이선스와 빌드 정보만 포함한다. `.deb`에는 여기에 데스크톱 항목, 아이콘과 `CHANGELOG.md`가 더해진다. CA 개인키·설정·트래픽은 포함하지 않는다. CI는 패키지를 다시 내려받아 체크섬과 실행 권한을 확인한다. 데스크톱 앱으로 로컬 HTTP 요청을 전달하고 CLI 전용 빌드에서 `schema` 명령을 실행한다. `.deb`는 Ubuntu 24.04에 설치한 뒤 데스크톱 앱과 같은 검사를 한다. Gatekeeper 승인, 실제 사용자 화면 조작과 브라우저 CA 등록은 이 자동 검사 범위에 포함되지 않는다.
 
 ### 소스에서 빌드
 
