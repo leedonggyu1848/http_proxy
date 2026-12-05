@@ -1,0 +1,35 @@
+name: Release label
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, labeled, unlabeled]
+
+permissions:
+  pull-requests: read
+
+concurrency:
+  group: release-label-${{ github.event.pull_request.number }}-${{ github.sha }}
+  cancel-in-progress: true
+
+jobs:
+  release-label:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Require one release label
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          # 이전 이벤트의 스냅샷 대신 현재 PR의 라벨을 읽는다.
+          pages=$(gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/issues/$PR_NUMBER/labels?per_page=100")
+          if ! jq -e '
+            type == "array"
+            and all(.[]; type == "array" and all(.[]; (.name | type) == "string"))
+            and (
+              [.[][] | .name | select(ascii_downcase | startswith("release:"))]
+              | . == ["release:patch"] or . == ["release:minor"] or . == ["release:none"]
+            )
+          ' <<< "$pages" >/dev/null; then
+            echo "::error::Use exactly one release label: release:patch, release:minor, or release:none."
+            exit 1
+          fi
