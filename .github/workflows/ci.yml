@@ -61,16 +61,10 @@ jobs:
           shared-key: cli-only
           # 일정·main 수동 실행에서 캐시를 저장한다.
           save-if: ${{ github.ref == 'refs/heads/main' && github.event_name != 'pull_request' }}
-      - name: Build CLI-only binary
-        run: cargo build --release --locked --no-default-features
       - name: Lint CLI-only targets
         run: cargo clippy -p http-proxy --no-default-features --all-targets -- -D warnings
       - name: Test without the UI crate
         run: cargo test --workspace --exclude http-inspector-ui --no-default-features
-      - name: Check CLI-only dependency tree
-        run: |
-          cargo tree -p http-proxy --no-default-features -e normal > /tmp/http-proxy-cli-tree.txt
-          ! grep -Ei '(^|[[:space:]])(eframe|egui|winit|x11|alsa|rodio|cpal)(-|[[:space:]]|$)' /tmp/http-proxy-cli-tree.txt
 
   quality:
     # package 값을 넣어도 작업 이름이 바뀌지 않도록 기존 이름을 명시한다.
@@ -142,10 +136,22 @@ jobs:
         env:
           RUSTDOCFLAGS: -D warnings
         run: cargo doc --workspace --all-features --no-deps
-      - name: Build release binary
+      - name: Build desktop release binary
         # PR에서는 Release 빌드·패키지·실행 검사를 건너뛴다.
         if: matrix.package
         run: cargo build --release --locked --target ${{ matrix.target }}
+      - name: Build CLI-only release binary
+        if: matrix.package
+        run: |
+          cargo build --release --locked -p http-proxy --no-default-features \
+            --target ${{ matrix.target }} --target-dir target/cli
+      - name: Check CLI-only dependency tree
+        if: matrix.package
+        run: |
+          cargo tree --locked -p http-proxy --no-default-features -e normal \
+            --target ${{ matrix.target }} > "$RUNNER_TEMP/http-proxy-cli-tree.txt"
+          ! grep -Ei '(^|[[:space:]])(http-inspector-ui|eframe|egui|winit|x11|x11rb|alsa|rodio|cpal)(-|[[:space:]]|$)' \
+            "$RUNNER_TEMP/http-proxy-cli-tree.txt"
       - name: Package allowlisted files
         if: matrix.package
         env:
@@ -190,12 +196,18 @@ jobs:
           - os: macos-15-intel
             target: x86_64-apple-darwin
     runs-on: ${{ matrix.os }}
+    env:
+      REF_TYPE: ${{ github.ref_type }}
+      REF_NAME: ${{ github.ref_name }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
           name: http-proxy-${{ github.sha }}-${{ matrix.target }}
           path: downloaded
+      - name: Run downloaded CLI-only binary
+        timeout-minutes: 2
+        run: bash scripts/package.sh --smoke downloaded ${{ matrix.target }} cli
       - name: Install Linux runtime smoke dependencies
         if: runner.os == 'Linux'
         # README의 Linux 런타임 라이브러리와 Xvfb만 설치한다.
@@ -215,7 +227,7 @@ jobs:
             xvfb
       - name: Run downloaded binary (Linux X11)
         if: runner.os == 'Linux'
-        run: xvfb-run -a bash scripts/package.sh --smoke downloaded
+        run: xvfb-run -a bash scripts/package.sh --smoke downloaded ${{ matrix.target }}
       - name: Install and run Debian package (Linux X11)
         if: runner.os == 'Linux'
         # apt가 Depends를 해석해 설치하므로 패키지 이름이 틀리면 여기서 실패한다.
@@ -229,7 +241,7 @@ jobs:
           xvfb-run -a bash scripts/package.sh --smoke --installed /usr/bin/http-proxy
       - name: Run downloaded binary (macOS)
         if: runner.os == 'macOS'
-        run: bash scripts/package.sh --smoke downloaded
+        run: bash scripts/package.sh --smoke downloaded ${{ matrix.target }}
 
   dependencies:
     needs: pr-platform
@@ -268,21 +280,22 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
           pattern: http-proxy-*
           merge-multiple: true
           path: dist
+      - name: Verify packages and checksums
+        run: bash scripts/package.sh --verify-dist dist
       - name: Publish nightly archives
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
-          test "$(find dist -name '*.tar.gz' | wc -l)" -eq 3
-          test "$(find dist -name '*.deb' | wc -l)" -eq 1
-          test "$(find dist -name '*.sha256' | wc -l)" -eq 4
-          (cd dist && sha256sum --check ./*.sha256)
-          printf '커밋: %s\n빌드 시각(UTC): %s\n\n검증되지 않은 개발 빌드입니다. 안정 버전은 정식 릴리스를 사용하세요.\n' \
+          printf '커밋: %s\n빌드 시각(UTC): %s\n\n개발 빌드입니다. 안정 버전은 정식 릴리스를 사용하세요.\n' \
             "$GITHUB_SHA" "$(date -u +%FT%TZ)" > nightly-notes.md
           if gh release view nightly >/dev/null 2>&1; then
             gh release delete nightly --cleanup-tag --yes
@@ -303,21 +316,24 @@ jobs:
       contents: write
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
           pattern: http-proxy-*
           merge-multiple: true
           path: dist
+      - name: Verify packages and checksums
+        env:
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+        run: bash scripts/package.sh --verify-dist dist
       - name: Publish verified archives
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           RELEASE_TAG: ${{ github.ref_name }}
         run: |
-          test "$(find dist -name '*.tar.gz' | wc -l)" -eq 3
-          test "$(find dist -name '*.deb' | wc -l)" -eq 1
-          test "$(find dist -name '*.sha256' | wc -l)" -eq 4
-          (cd dist && sha256sum --check ./*.sha256)
           bash scripts/package.sh --notes "${RELEASE_TAG#v}" > release-notes.md
           # v1.2.0-rc.1처럼 SemVer 사전 배포 꼬리표가 있으면 사전 배포로 표시한다.
           prerelease=false

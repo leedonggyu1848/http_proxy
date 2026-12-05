@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+targets=(x86_64-unknown-linux-gnu aarch64-apple-darwin x86_64-apple-darwin)
+
 fail() {
     printf '%s\n' "$*" >&2
     exit 1
@@ -49,27 +51,32 @@ make_temp() {
     trap 'rm -rf -- "$temporary"' EXIT
 }
 
-package() {
-    local target="$1" package_version commit identity name root archive
-    case "$target" in
-        x86_64-unknown-linux-gnu|aarch64-apple-darwin|x86_64-apple-darwin) ;;
-        *) fail "Unsupported distribution target: $target" ;;
-    esac
-
-    package_version=$(version)
-    commit=$(git rev-parse HEAD)
-    identity="v$package_version-$commit"
+package_identity() {
+    local package_version="$1" commit="$2"
     if [[ ${REF_TYPE-} == tag ]]; then
         validate_tag "$package_version"
-        identity="$REF_NAME"
+        printf '%s\n' "$REF_NAME"
+    else
+        printf 'v%s-%s\n' "$package_version" "$commit"
     fi
-    name="http-proxy-$identity-$target"
-    archive="$name.tar.gz"
+}
 
-    make_temp
+archive_name() {
+    local identity="$1" target="$2" edition="$3"
+    case "$edition" in
+        gui) printf 'http-proxy-%s-%s\n' "$identity" "$target" ;;
+        cli) printf 'http-proxy-%s-cli-%s\n' "$identity" "$target" ;;
+        *) fail "Unsupported package edition: $edition" ;;
+    esac
+}
+
+package_archive() {
+    local name="$1" binary="$2" package_version="$3" commit="$4" target="$5"
+    local root archive
+    archive="$name.tar.gz"
     root="$temporary/$name"
     mkdir -p "$root" dist
-    install -m 755 "target/$target/release/http-proxy" "$root/http-proxy"
+    install -m 755 "$binary" "$root/http-proxy"
     install -m 644 README.md LICENSE "$root"
     install -m 644 assets/fonts/OFL.txt "$root/FONT-LICENSE.txt"
     printf 'version=%s\ncommit=%s\ntarget=%s\n' "$package_version" "$commit" "$target" > "$root/BUILD.txt"
@@ -79,25 +86,73 @@ package() {
     printf 'dist/%s\n' "$archive"
 }
 
+package() {
+    local target="$1" package_version commit identity
+    [[ "$target" != *[[:space:]]* && " ${targets[*]} " == *" $target "* ]] ||
+        fail "Unsupported distribution target: $target"
+    package_version=$(version)
+    commit=$(git rev-parse HEAD)
+    identity=$(package_identity "$package_version" "$commit")
+    make_temp
+    package_archive "$(archive_name "$identity" "$target" gui)" \
+        "target/$target/release/http-proxy" "$package_version" "$commit" "$target"
+    package_archive "$(archive_name "$identity" "$target" cli)" \
+        "target/cli/$target/release/http-proxy" "$package_version" "$commit" "$target"
+}
+
+verify_checksum() (
+    local file="$1" name checksum
+    cd "$(dirname "$file")"
+    name=$(basename "$file")
+    [[ -f "$name" && -f "$name.sha256" ]] || fail "Missing package or checksum: $file"
+    checksum=$(shasum -a 256 "$name")
+    [[ "$checksum" == "$(< "$name.sha256")" ]] || fail "Checksum mismatch: $file"
+)
+
+verify_dist() {
+    local directory="$1" package_version commit identity target edition name
+    local files=("$directory"/*) debs=("$directory"/*.deb)
+    [[ ${#files[@]} -eq $((4 * ${#targets[@]} + 2)) ]] ||
+        fail "Expected two archives per target, one Debian package and their checksums in $directory"
+    [[ ${#debs[@]} -eq 1 && -f ${debs[0]} ]] || fail "Expected one Debian package in $directory"
+    package_version=$(version)
+    commit=$(git rev-parse HEAD)
+    identity=$(package_identity "$package_version" "$commit")
+    for target in "${targets[@]}"; do
+        for edition in gui cli; do
+            name=$(archive_name "$identity" "$target" "$edition")
+            verify_checksum "$directory/$name.tar.gz"
+        done
+    done
+    verify_checksum "${debs[0]}"
+}
+
 smoke() {
-    local binary archive checksum expected
+    local binary archive package_version commit identity name status=0 edition="${3-gui}"
     make_temp
     if [[ "$1" == --installed ]]; then
         binary="$2"
     else
-        local archives=("$1"/*.tar.gz)
-        [[ ${#archives[@]} -eq 1 && -f ${archives[0]} ]] ||
-            fail "Expected one .tar.gz archive in $1"
-        archive=${archives[0]}
-        read -r expected _ < "$archive.sha256"
-        checksum=$(shasum -a 256 "$archive")
-        [[ ${checksum%% *} == "$expected" ]] || fail "Checksum mismatch: $archive"
-        tar -xzf "$archive" -C "$temporary" --strip-components=1 "$(basename "$archive" .tar.gz)/http-proxy"
+        package_version=$(version)
+        commit=$(git rev-parse HEAD)
+        identity=$(package_identity "$package_version" "$commit")
+        name=$(archive_name "$identity" "$2" "$edition")
+        archive="$1/$name.tar.gz"
+        verify_checksum "$archive"
+        tar -xzf "$archive" -C "$temporary" --strip-components=1 "$name/http-proxy"
         binary="$temporary/http-proxy"
         printf 'Smoke testing %s\n' "$archive"
     fi
     [[ -f "$binary" && -x "$binary" && ! -L "$binary" ]] ||
         fail "Expected an executable regular file: $binary"
+    if [[ "$edition" == cli ]]; then
+        DISPLAY='' "$binary" > /dev/null 2> "$temporary/stderr" || status=$?
+        [[ "$status" -eq 2 ]] || fail "Expected exit code 2 from $binary, got $status"
+        grep -Fq 'does not include the GUI' "$temporary/stderr" ||
+            fail "Expected a CLI-only binary: $binary"
+        DISPLAY='' "$binary" schema | jq -e '.schema == 1' > /dev/null
+        return
+    fi
     rustc --edition=2024 -D warnings scripts/smoke-package.rs -o "$temporary/smoke-package"
     "$temporary/smoke-package" "$binary" "$temporary"
 }
@@ -112,5 +167,6 @@ case "${1-}" in
         ;;
     --notes) release_notes "$2" ;;
     --smoke) shift; smoke "$@" ;;
+    --verify-dist) verify_dist "$2" ;;
     *) package "${1-}" ;;
 esac
