@@ -1,0 +1,42 @@
+name: Release preparation
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+
+permissions: {}
+
+jobs:
+  reconcile:
+    # 항상 현재 main을 읽으므로 대기 중인 실행이 교체되어도 변경을 놓치지 않는다.
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      (github.event_name != 'workflow_run' ||
+        (github.event.workflow_run.conclusion == 'success' &&
+         github.event.workflow_run.head_repository.full_name == github.repository &&
+         startsWith(github.event.workflow_run.head_branch, 'v0.') &&
+         (github.event.workflow_run.event == 'workflow_dispatch' ||
+          github.event.workflow_run.event == 'push')))
+    runs-on: ubuntu-24.04
+    concurrency:
+      group: release-preparation
+      cancel-in-progress: false
+    permissions:
+      contents: write
+      pull-requests: write
+      actions: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: refs/heads/main
+          fetch-depth: 0
+      - name: Reconcile release preparation
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git switch --detach
+          python3 scripts/prepare-release.py
