@@ -1,6 +1,8 @@
 from contextlib import chdir
 from datetime import date
 import importlib.util
+import json
+import os
 from pathlib import Path
 import subprocess
 from tempfile import TemporaryDirectory
@@ -10,6 +12,7 @@ from unittest.mock import patch
 
 
 SCRIPT = Path(__file__).with_name("prepare-release.py")
+PUBLISH = SCRIPT.with_name("publish-release.sh").resolve()
 SPEC = importlib.util.spec_from_file_location("prepare_release", SCRIPT)
 release = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(release)
@@ -176,6 +179,67 @@ class ScratchRepositoryTests(unittest.TestCase):
                 self.assertEqual(api.call_args_list[0].args, (REPO, "pulls"))
                 self.assertEqual(api.call_args_list[1].kwargs["data"], {"labels": ["release:none"]})
             self.assertEqual(self.git("rev-parse", ref), orphan)
+
+    def test_publish_recovery_keeps_unverified_assets_in_the_draft(self):
+        with TemporaryDirectory() as remote:
+            self.git("init", "--quiet", "--bare", remote)
+            self.git("remote", "add", "origin", remote)
+            release.ensure_tag("v0.1.1", self.original)
+            expected = ["app.tar.gz", "app.tar.gz.sha256"]
+            Path("dist").mkdir()
+            for name in expected:
+                (Path("dist") / name).touch()
+            Path("bin").mkdir()
+            gh = Path("bin/gh")
+            gh.write_text('''#!/usr/bin/env python3
+import json
+import os
+from pathlib import Path
+import sys
+
+args = sys.argv[1:]
+log = Path("requests")
+requests = log.read_text().splitlines()
+if args == ["api", "--paginate", "--slurp", "repos/owner/repo/releases?per_page=100"]:
+    print(json.dumps([[{"id": 42, "draft": True, "tag_name": "v0.1.1"}]]))
+    action = "get_release"
+elif args == ["api", "--paginate", "--slurp", "repos/owner/repo/releases/42/assets?per_page=100"]:
+    key = "AFTER_UPLOAD" if "upload" in requests else "BEFORE_UPLOAD"
+    assets = [{"name": name, "state": "uploaded"} for name in json.loads(os.environ[key])]
+    print(json.dumps([[asset] for asset in assets]))
+    action = "get_assets"
+elif args == ["release", "upload", "v0.1.1", "dist/app.tar.gz", "dist/app.tar.gz.sha256", "--clobber"]:
+    action = "upload"
+elif args == ["api", "--method", "PATCH", "repos/owner/repo/releases/42", "-F", "draft=false", "--silent"]:
+    action = "publish"
+else:
+    raise SystemExit(f"Unexpected CLI arguments: {args}")
+log.write_text("\\n".join([*requests, action]) + "\\n")
+''')
+            gh.chmod(0o755)
+            draft = [expected[0]]
+            extra = "unsigned-extra.txt"
+            for before, after, operations, error in [
+                (draft, expected, ["upload", "get_assets", "publish"], None),
+                (draft + [extra], expected + [extra], [], "has unexpected assets"),
+                (draft, expected + [extra], ["upload", "get_assets"], "does not contain exactly"),
+                (draft, draft, ["upload", "get_assets"], "does not contain exactly"),
+            ]:
+                with self.subTest(before=before, after=after):
+                    log = Path("requests")
+                    log.write_text("")
+                    result = subprocess.run(["bash", str(PUBLISH), "dist"], capture_output=True, text=True, env={
+                        **os.environ,
+                        "GH_REPO": REPO,
+                        "RELEASE_TAG": "v0.1.1",
+                        "PATH": f"{gh.parent.resolve()}{os.pathsep}{os.environ['PATH']}",
+                        "BEFORE_UPLOAD": json.dumps(before),
+                        "AFTER_UPLOAD": json.dumps(after),
+                    })
+                    self.assertEqual(result.returncode, 0 if error is None else 1, result.stderr)
+                    self.assertEqual(log.read_text().splitlines(), ["get_release", "get_assets", *operations])
+                    if error:
+                        self.assertIn(error, result.stderr)
 
     def test_tag_creation_can_resume_and_never_moves_a_tag(self):
         with TemporaryDirectory() as remote:

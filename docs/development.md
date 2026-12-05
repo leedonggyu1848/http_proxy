@@ -73,7 +73,9 @@ macOS SDK와 교차 C 컴파일러가 없는 Linux에서 워크스페이스 전�
 4. 워크플로는 준비 PR의 병합 커밋이 그 직전 `main`의 릴리스 라벨, Cargo 버전, 변경 기록과 맞는지 검사한다. 검사에 통과하면 그 병합 커밋에 `v<버전>` 태그를 만들고 태그를 대상으로 CI를 실행한다. 태그 CI의 `quality`는 빌드 전에 [패키지 스크립트](../scripts/package.sh)의 `--validate`로 태그와 Cargo 버전이 일치하는지, 날짜가 있는 변경 기록에 본문이 있는지 검사한다.
 5. `quality`, `package-smoke`, `dependencies`, `cli-only`가 모두 성공하면 `release`가 데스크톱 앱과 CLI 전용 압축 파일 각 세 개, Debian 패키지 한 개, 각각의 체크섬을 확인한다. 해당 버전의 변경 기록과 GitHub가 생성한 PR 목록을 릴리스 노트로 써서 패키지를 공개한다. 게시가 끝나면 다음 릴리스에 들어갈 병합 PR을 확인한다.
 
-준비 워크플로가 실패하면 오류에 나온 PR 라벨이나 변경 기록을 확인하고 `gh workflow run release.yml --ref main`으로 다시 실행한다. 이미 만든 태그는 그대로 사용하고, 실패한 태그 CI는 새로 실행한다. 패키지 업로드 중 남은 릴리스 초안은 같은 태그에서 검증한 파일로 채운다.
+준비 워크플로가 실패하면 오류에 나온 PR 라벨이나 변경 기록을 확인하고 `gh workflow run release.yml --ref main`으로 다시 실행한다. 이미 만든 태그는 그대로 사용하고, 실패한 태그 CI는 새로 실행한다. 패키지 업로드 중 남은 릴리스 초안은 같은 태그에서 검증한 파일로 채운다. 초안에 예상 밖 첨부 파일이 있으면 게시가 중단된다. 파일을 확인해 제거한 뒤 워크플로를 다시 실행한다.
+
+태그 푸시가 `.github/workflows/`의 `workflows` 권한 오류로 거부되면 준비 워크플로 로그의 `Validated … at release preparation merge …` 줄에서 태그 이름과 검증한 병합 SHA를 확인한다. 관리자는 `git fetch origin main`으로 커밋을 받은 뒤 그 값을 `tag`와 `merge_sha`에 넣어 `git push origin "$merge_sha:refs/tags/$tag"`를 실행한다. 이 푸시로 태그 CI가 시작된다. [태그 푸시 권한 사례](https://github.com/orgs/community/discussions/35410)
 
 준비 PR이 뒤처진 상태에서 병합되어 태그 생성 전에 검사가 실패했다면, 준비 PR의 병합 커밋을 되돌리는 PR을 만들고 `release:none`을 붙인다. 되돌린 뒤 워크플로가 현재 `main`에서 준비 PR을 다시 만든다.
 

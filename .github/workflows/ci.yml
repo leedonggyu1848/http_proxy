@@ -340,29 +340,4 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           RELEASE_TAG: ${{ github.ref_name }}
-        run: |
-          ref="refs/tags/$RELEASE_TAG"
-          refs="$(git ls-remote origin "$ref" "$ref^{}")"
-          sha="$(awk -v ref="$ref" '$2 == ref { sha = $1 } $2 == ref "^{}" { peeled = $1 } END { print (peeled ? peeled : sha) }' <<< "$refs")"
-          checkout_sha="$(git rev-parse HEAD)"
-          if [[ "$sha" != "$checkout_sha" ]]; then
-            echo "::error::Tag $RELEASE_TAG no longer points to $checkout_sha"
-            exit 1
-          fi
-
-          draft="$(gh api --paginate --slurp "repos/$GH_REPO/releases?per_page=100" |
-            jq -r --arg tag "$RELEASE_TAG" '.[][] | select(.tag_name == $tag) | .draft')"
-          case "$draft" in
-            false) exit 0 ;;
-            true) gh release upload "$RELEASE_TAG" dist/* --clobber ;;
-            '')
-              bash scripts/package.sh --notes "${RELEASE_TAG#v}" > release-notes.md
-              # SemVer 사전 배포 꼬리표가 있으면 사전 배포로 표시한다.
-              prerelease=false
-              case "$RELEASE_TAG" in *-*) prerelease=true ;; esac
-              gh release create "$RELEASE_TAG" dist/* --verify-tag --draft \
-                --prerelease="$prerelease" --notes-file release-notes.md --generate-notes
-              ;;
-            *) echo "::error::Multiple releases for $RELEASE_TAG"; exit 1 ;;
-          esac
-          gh release edit "$RELEASE_TAG" --draft=false
+        run: bash scripts/publish-release.sh dist

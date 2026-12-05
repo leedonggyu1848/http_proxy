@@ -230,6 +230,7 @@ def promote(repo, history, prs, baseline, version):
     tag = f"v{version}"
     subprocess.run(["bash", "scripts/package.sh", "--validate"], check=True,
                    env={**os.environ, "REF_TYPE": "tag", "REF_NAME": tag})
+    print(f"Validated {tag} at release preparation merge {sha}", flush=True)
     ensure_tag(tag, sha)
     dispatch_ci(repo, tag, sha)
 
