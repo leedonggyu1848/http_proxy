@@ -53,7 +53,7 @@ AGENTS.md "이슈 해결 지침"을 수행하는 방법이다. 컨텍스트를 �
 ## 리뷰와 머지
 
 - 자동 머지 거부나 `main` 충돌은 리뷰 agent가 직접 고치지 않는다.
-- 리뷰 agent는 CI를 기다리지 않는다. `pr-gate` 통과 후 머지는 GitHub가 한다.
+- 일반 PR의 리뷰 agent는 CI를 기다리지 않는다. [자동 머지와 필수 체크](../../../docs/development.md#자동-머지와-필수-체크)를 따른다.
 - 메인 agent는 다음 agent가 끝날 때나 다음 파트를 시작하기 전에 `gh pr view <N> --json state,statusCheckRollup`으로 확인한다. 기다려야 할 다음 작업이 없을 때만 `gh pr checks <N> --watch --fail-fast`를 백그라운드로 돌린다.
 - 커밋이 여러 개인 PR을 squash 머지할 때는 `gh pr merge <N> --auto --squash --subject '<type>: <English summary> (#N)'`로 제목을 커밋 규칙에 맞춘다. 생략하면 한국어 PR 제목이 커밋 제목이 된다.
 - 수정 요청은 같은 작성 agent(같은 세션)에게 코멘트 링크와 고칠 내용을 보낸다.

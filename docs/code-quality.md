@@ -27,10 +27,18 @@ RUSTDOCFLAGS="-D warnings" cargo doc --workspace --all-features --no-deps &&
 cargo deny check
 ```
 
-두 번째 `cargo test`는 UI 크레이트를 뺀 명령줄 전용 빌드를 확인한다. PR CI는 Linux 기본 검사, macOS 교차 Clippy, 의존성 검사만 수행한다. Release 빌드와 패키지·실행 검사는 일정 실행에서 확인한다. 릴리스 프로필이나 패키징을 바꾸면 위 검사 뒤에 `cargo build --release`를 실행해 로컬에서도 Release 빌드를 확인한다.
+두 번째 `cargo test`는 UI 크레이트를 뺀 명령줄 전용 빌드를 확인한다. 릴리스 프로필이나 패키징을 바꾸면 위 검사 뒤에 `cargo build --release`를 실행한다. 실행 조건별 검사 목록은 [CI 실행 범위](development.md#ci)에 있다.
 
 ```bash
 cargo build --release
+```
+
+### 릴리스 자동화
+
+릴리스 준비·게시 스크립트를 바꾸면 저장소 루트에서 아래 테스트를 실행한다. Python 3.11 이상과 Git, Cargo, Bash, `jq`가 필요하다. 테스트는 GitHub CLI 호출을 모의 처리한다.
+
+```bash
+python3 -B -m unittest discover -s scripts -p test_prepare_release.py
 ```
 
 포맷이 다르거나 Clippy와 rustdoc에 경고가 있으면 검사가 실패한다. 공백 검사는 추적 중인 파일을 비교하므로 새 파일은 먼저 스테이징한다.
