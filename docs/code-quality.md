@@ -33,6 +33,10 @@ cargo deny check
 cargo build --release
 ```
 
+포맷이 다르거나 Clippy와 rustdoc에 경고가 있으면 검사가 실패한다. 공백 검사는 추적 중인 파일을 비교하므로 새 파일은 먼저 스테이징한다.
+
+변경 범위만 확인할 때는 Clippy와 테스트에 `-p <크레이트>`를 지정한다. 문서만 바뀌면 `git diff --check`를 실행한다. 의존성이나 `deny.toml`이 바뀌면 `cargo deny check`를 실행한다.
+
 ### 릴리스 자동화
 
 릴리스 준비·게시 스크립트를 바꾸면 저장소 루트에서 아래 테스트를 실행한다. Python 3.11 이상과 Git, Cargo, Bash, `jq`가 필요하다. 테스트는 GitHub CLI 호출을 모의 처리한다.
@@ -40,10 +44,6 @@ cargo build --release
 ```bash
 python3 -B -m unittest discover -s scripts -p test_prepare_release.py
 ```
-
-포맷이 다르거나 Clippy와 rustdoc에 경고가 있으면 검사가 실패한다. 공백 검사는 추적 중인 파일을 비교하므로 새 파일은 먼저 스테이징한다.
-
-변경 범위만 확인할 때는 Clippy와 테스트에 `-p <크레이트>`를 지정한다. 문서만 바뀌면 `git diff --check`를 실행한다. 의존성이나 `deny.toml`이 바뀌면 `cargo deny check`를 실행한다.
 
 ## 컴파일러 규칙
 
