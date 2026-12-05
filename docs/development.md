@@ -26,9 +26,12 @@
 
 ### 자동 머지와 필수 체크
 
-저장소는 **Allow auto-merge**와 머지 후 브랜치 자동 삭제를 켜 둔다. `main` ruleset의 필수 체크는 `pr-gate` 하나다. `pr-gate`는 PR에서 `pr-platform`, `quality`, `dependencies`가 모두 성공하거나 건너뛰었을 때 통과한다. 건너뛴 matrix job은 펼쳐지지 않은 이름으로 보고되므로, `quality (ubuntu-24.04, …)`를 직접 필수 체크로 두면 문서만 바뀐 PR이 머지되지 않는다. 그래서 필수 체크를 `pr-gate` 하나로 모았다.
+저장소는 **Allow auto-merge**와 머지 후 브랜치 자동 삭제를 켜 둔다. `main` ruleset은 `pr-gate`와 `release-label`을 요구한다.
 
-`gh pr merge <N> --auto --squash`는 `pr-gate`가 통과하면 GitHub가 머지한다. 실패하면 PR은 열린 채로 남는다.
+- `pr-gate`는 `pr-platform`, `quality`, `dependencies`가 모두 성공하거나 건너뛰었을 때 통과한다. 문서만 바뀌어 빌드 작업을 건너뛴 PR도 통과할 수 있다. 건너뛴 matrix job 이름에는 대상이 붙지 않으므로 `quality (ubuntu-24.04, …)`를 직접 요구하면 이런 PR이 머지되지 않는다.
+- `release-label`은 GitHub에서 PR의 현재 라벨을 읽고 [릴리스 라벨](#릴리스-라벨)이 올바른지 확인한다. 라벨을 붙이거나 떼면 이 검사만 다시 실행한다.
+
+`gh pr merge <N> --auto --squash`를 실행하면 GitHub가 필수 체크를 모두 통과한 PR을 머지한다.
 
 ### macOS 대상 교차 Clippy
 
@@ -43,6 +46,16 @@ macOS SDK와 교차 C 컴파일러가 없는 Linux에서 워크스페이스 전�
 앱은 [SemVer 2.0.0](https://semver.org/lang/ko/)을 따르며 모든 크레이트가 루트 [`Cargo.toml`](../Cargo.toml)의 `[workspace.package] version`을 공유한다. 버전은 앱 단위로 매긴다.
 
 호환성은 사용자가 쓰는 명령줄 옵션, 설정·CA의 저장 위치와 형식, HAR·URL 맵 같은 내보내기 형식, 기능 제공 여부를 기준으로 판단한다. `1.0.0` 전에는 기존 사용법과 호환되지 않는 변경에 MINOR를 올리고, 호환되는 기능 추가와 수정에 PATCH를 올린다. `1.0.0`부터는 SemVer의 MAJOR·MINOR·PATCH 규칙을 따른다.
+
+### 릴리스 라벨
+
+`1.0.0` 전에는 PR 변경을 다음 세 라벨 중 하나로 분류한다.
+
+| 라벨 | 변경 |
+| --- | --- |
+| `release:patch` | 기존 사용법과 호환되는 기능 추가 또는 수정 |
+| `release:minor` | 기존 사용법과 호환되지 않는 변경 |
+| `release:none` | 사용자 동작이나 배포물에 영향이 없는 변경 |
 
 ### CHANGELOG 작성
 
