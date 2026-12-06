@@ -3,7 +3,7 @@
 - CA 개인키 파일을 열어 출력하거나 공유하지 않는다.
 - 코드 탐색은 메인 저장소의 `graphify-out/`에서 시작한다. 워크트리에서도 메인 저장소 그래프를 조회한다.
 - `main`에 큰 변경이 반영되면 `graphify update .`로 그래프를 갱신한다.
-- 이슈 해결 요청은 [이슈 조율 절차](.agents/skills/issue-orchestration/SKILL.md)에 따라 위임한다. 파일 이동만 하는 작성·리뷰에는 [이동 전용 점검](.agents/skills/move-only-refactor/SKILL.md)을 적용한다.
+- 이슈 해결 요청은 [이슈 조율 절차](.agents/skills/issue-orchestration/SKILL.md)에 따라 위임하고, 여러 이슈는 [이슈 일괄 해결](.agents/skills/issue-sweep/SKILL.md)로 계획한다. 파일 이동만 하는 작성·리뷰에는 [이동 전용 점검](.agents/skills/move-only-refactor/SKILL.md)을 적용한다.
 - 화면·위젯·스타일·화면 문구를 바꾸거나 리뷰할 때 [UI 규칙](.agents/skills/ui-unslop/SKILL.md)과 [디자인 시스템](docs/ui-design-system.md)을 따른다.
 - 에이전트 지침을 고칠 때 [지침 작성 규칙](.agents/skills/agent-instructions/SKILL.md)을 따른다.
 
