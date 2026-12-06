@@ -119,6 +119,18 @@ impl EndpointSchemas {
         ordered
     }
 
+    /// Methods observed on one raw node, without cloning any schema.
+    pub fn node_endpoints(
+        &self,
+        node: NodeId,
+    ) -> impl Iterator<Item = (&str, &EndpointSchema)> + '_ {
+        self.by_node.get(&node).into_iter().flat_map(|methods| {
+            methods
+                .iter()
+                .map(|(method, schema)| (method.as_str(), schema))
+        })
+    }
+
     /// Requests aggregated for `method` across `nodes`.
     #[must_use]
     pub fn request_count(&self, nodes: &[NodeId], method: &Method) -> u64 {
@@ -212,6 +224,34 @@ mod tests {
         assert_eq!(schemas.omitted_endpoints(), 2);
         assert_eq!(schemas.request_count(&[first_node], &Method::GET), 2);
         assert_eq!(schemas.request_count(&[first_node], &Method::POST), 0);
+        Ok(())
+    }
+
+    #[test]
+    fn node_endpoints_borrows_recorded_methods() -> Result<(), Box<dyn Error>> {
+        let mut map = UrlMap::new();
+        let exchange = ExchangeBuilder::http(Method::GET, "http://fixture.test/a")?
+            .respond(ResponseFixture::new(StatusCode::OK))?;
+        let node = map.observe_exchange(&exchange).ok_or("missing node")?;
+        let mut schemas = EndpointSchemas::new();
+        schemas.record(
+            &EndpointKey {
+                node,
+                method: Method::GET,
+            },
+            &observe_exchange(&exchange, &MemoryBodySource::new()),
+        );
+        assert_eq!(
+            schemas
+                .node_endpoints(node)
+                .map(|(method, schema)| (method, schema.requests()))
+                .collect::<Vec<_>>(),
+            [("GET", 1)]
+        );
+        let other = ExchangeBuilder::http(Method::GET, "http://fixture.test/b")?
+            .respond(ResponseFixture::new(StatusCode::OK))?;
+        let other_node = map.observe_exchange(&other).ok_or("missing other node")?;
+        assert_eq!(schemas.node_endpoints(other_node).count(), 0);
         Ok(())
     }
 }

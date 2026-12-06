@@ -1,0 +1,252 @@
+use std::error::Error;
+
+use http_inspector_app::analysis::endpoint_schema::{
+    BodyAnalysis, BodyObservation, EndpointKey, EndpointSchema, EndpointSchemas,
+    ResponseObservation, TypeCounts, ValueKind, ValueShape, observe_exchange,
+};
+use http_inspector_app::analysis::url_map::{
+    SortDirection, TreeFilter, TreeSortField, UrlMap, build_view_roots, find_view_node,
+};
+use http_inspector_app::exchange::{BodySide, MemoryBodySource};
+use http_inspector_app::test_support::{endpoint_doc_exchanges, get_exchanges};
+
+use super::doc::*;
+use super::*;
+use crate::i18n::Language;
+
+fn fixture() -> Result<(UrlMap, EndpointSchemas), Box<dyn Error>> {
+    let mut map = UrlMap::new();
+    let mut schemas = EndpointSchemas::new();
+    let exchanges = endpoint_doc_exchanges()?;
+    for (index, exchange) in exchanges.iter().enumerate() {
+        let node = map.observe_exchange(exchange).ok_or("missing node")?;
+        let mut bodies = MemoryBodySource::new();
+        if index == 0 {
+            bodies = bodies.with_body(
+                exchange.id(),
+                BodySide::Response,
+                r#"{"items":[{"gift":true,"note":null}],"next":"c"}"#,
+            );
+        } else if index == 1 {
+            bodies = bodies.with_body(
+                exchange.id(),
+                BodySide::Response,
+                r#"{"items":[{"gift":false}],"next":"d"}"#,
+            );
+        } else if index == 2 {
+            bodies = bodies.with_body(
+                exchange.id(),
+                BodySide::Response,
+                r#"{"error":"bad gateway"}"#,
+            );
+        }
+        schemas.record(
+            &EndpointKey {
+                node,
+                method: exchange.request().method().clone(),
+            },
+            &observe_exchange(exchange, &bodies),
+        );
+    }
+    Ok((map, schemas))
+}
+
+#[test]
+fn subtree_counts_and_default_work_with_both_id_projections() -> Result<(), Box<dyn Error>> {
+    let (map, schemas) = fixture()?;
+    for fold_ids in [false, true] {
+        let roots = build_view_roots(
+            &map,
+            &TreeFilter {
+                fold_ids,
+                ..TreeFilter::default()
+            },
+            TreeSortField::Name,
+            SortDirection::Asc,
+        );
+        let root = roots.first().ok_or("missing root")?;
+        let api = root.children.first().ok_or("missing api")?;
+        let v1 = api.children.first().ok_or("missing v1")?;
+        let rows = collect(v1, &schemas);
+        assert_eq!(rows.len(), 3);
+        let first = rows.first().ok_or("missing first endpoint")?;
+        assert_eq!(
+            (first.method.as_str(), first.requests, first.errors),
+            ("GET", 3, 1)
+        );
+        assert_eq!(relative_path(&v1.key, &first.key), "/orders");
+        assert_eq!(default_selection(&rows), Some(0));
+        assert_eq!(rows.iter().map(|row| row.requests).sum::<u64>(), 5);
+        let endpoint = find_view_node(&roots, &first.key).ok_or("missing endpoint")?;
+        assert_eq!(relative_path(&endpoint.key, &endpoint.key), "/");
+        assert_eq!(collect(endpoint, &schemas).len(), 1);
+    }
+    Ok(())
+}
+
+#[test]
+fn folded_ids_merge_raw_nodes_and_ties_sort_by_path() -> Result<(), Box<dyn Error>> {
+    let mut map = UrlMap::new();
+    let mut schemas = EndpointSchemas::new();
+    for exchange in get_exchanges(&["/api/v1/users/42", "/api/v1/users/43"])? {
+        let node = map.observe_exchange(&exchange).ok_or("missing node")?;
+        schemas.record(
+            &EndpointKey {
+                node,
+                method: exchange.request().method().clone(),
+            },
+            &observe_exchange(&exchange, &MemoryBodySource::new()),
+        );
+    }
+    for (fold_ids, expected_count, expected_path) in [(false, 2, "/42"), (true, 1, "/{id}")] {
+        let roots = build_view_roots(
+            &map,
+            &TreeFilter {
+                fold_ids,
+                ..TreeFilter::default()
+            },
+            TreeSortField::Name,
+            SortDirection::Asc,
+        );
+        let users = roots
+            .first()
+            .and_then(|root| root.children.first())
+            .and_then(|api| api.children.first())
+            .and_then(|v1| v1.children.first())
+            .ok_or("missing users")?;
+        let rows = collect(users, &schemas);
+        assert_eq!(rows.len(), expected_count);
+        let first = rows.first().ok_or("missing endpoint")?;
+        assert_eq!(relative_path(&users.key, &first.key), expected_path);
+        assert_eq!(first.requests, if fold_ids { 2 } else { 1 });
+    }
+    assert_eq!(default_selection(&[]), None);
+    Ok(())
+}
+
+#[test]
+fn presence_boundaries_and_status_selection() -> Result<(), Box<dyn Error>> {
+    let (map, schemas) = fixture()?;
+    let mut counts = TypeCounts::default();
+    assert_eq!(presence_label(Language::Korean, 0, 1, &counts), "0/1 선택");
+    assert_eq!(presence_label(Language::Korean, 1, 2, &counts), "1/2 선택");
+    assert_eq!(presence_label(Language::Korean, 2, 2, &counts), "");
+    assert_eq!(presence_label(Language::Korean, 0, 0, &counts), "");
+    counts.record(ValueShape::plain(ValueKind::Null));
+    counts.record(ValueShape::plain(ValueKind::String));
+    assert_eq!(
+        presence_label(Language::Korean, 1, 2, &counts),
+        "1/2 선택 · null"
+    );
+    counts.record(ValueShape::plain(ValueKind::Integer));
+    assert_eq!(
+        presence_label(Language::English, 1, 2, &counts),
+        "1/2 optional · null · mixed"
+    );
+    assert_eq!(
+        presence_text(Language::Korean, Presence::Items(3), &counts),
+        "3개"
+    );
+    let exchange = endpoint_doc_exchanges()?.remove(0);
+    let mut lookup = map;
+    let node = lookup
+        .observe_exchange(&exchange)
+        .ok_or("missing GET node")?;
+    let (_, schema) = schemas
+        .node_endpoints(node)
+        .find(|(method, _)| *method == "GET")
+        .ok_or("missing GET")?;
+    assert_eq!(default_status(schema), Some(200));
+    assert_eq!(
+        response_statuses(schema)
+            .iter()
+            .find(|tab| tab.status == 502)
+            .map(|tab| tab.is_error),
+        Some(true)
+    );
+    let group = schema
+        .responses()
+        .iter()
+        .find(|(key, _)| key.status == 200)
+        .map(|(_, group)| group)
+        .ok_or("missing 200 group")?;
+    let rows = field_rows(group, 2);
+    let note_row = rows
+        .iter()
+        .find(|row| row.name == "note")
+        .ok_or("missing note")?;
+    assert_eq!(note_row.presence_label(Language::Korean), "1/2 선택 · null");
+    assert!(rows.iter().all(|row| !row.type_text.contains("SECRET")));
+    let params = param_rows(
+        schema,
+        &{
+            let roots = build_view_roots(
+                &lookup,
+                &TreeFilter::default(),
+                TreeSortField::Name,
+                SortDirection::Asc,
+            );
+            roots.first().ok_or("missing root")?.key.clone()
+        },
+        Language::Korean,
+    );
+    let text = format!("{params:?}");
+    assert!(text.contains("page"));
+    assert!(!text.contains("SECRET_TRACE"));
+    assert!(!text.contains("SECRET_TOKEN"));
+    assert!(!text.contains("SECRET_SKU"));
+    Ok(())
+}
+
+#[test]
+fn equal_statuses_choose_lower_and_missing_responses_count_as_errors() -> Result<(), Box<dyn Error>>
+{
+    let exchange = endpoint_doc_exchanges()?.remove(0);
+    let base = observe_exchange(&exchange, &MemoryBodySource::new());
+    let mut schema = EndpointSchema::default();
+    let mut ok = base.clone();
+    ok.response = ResponseObservation::Received {
+        status: 200,
+        body: BodyObservation {
+            content_type: None,
+            analysis: BodyAnalysis::Empty,
+        },
+    };
+    schema.record(&ok);
+    let mut bad = ok.clone();
+    bad.response = ResponseObservation::Received {
+        status: 502,
+        body: BodyObservation {
+            content_type: None,
+            analysis: BodyAnalysis::Empty,
+        },
+    };
+    schema.record(&bad);
+    assert_eq!(default_status(&schema), Some(200));
+    let mut missing = base;
+    missing.response = ResponseObservation::Missing;
+    schema.record(&missing);
+    assert_eq!(super::error_count(&schema), 2);
+    Ok(())
+}
+
+#[test]
+fn omitted_response_groups_make_error_count_a_lower_bound() -> Result<(), Box<dyn Error>> {
+    let exchange = endpoint_doc_exchanges()?.remove(0);
+    let mut observation = observe_exchange(&exchange, &MemoryBodySource::new());
+    let mut schema = EndpointSchema::default();
+    for status in 400..433 {
+        observation.response = ResponseObservation::Received {
+            status,
+            body: BodyObservation {
+                content_type: None,
+                analysis: BodyAnalysis::Empty,
+            },
+        };
+        schema.record(&observation);
+    }
+    assert!(schema.omitted_groups() > 0);
+    // The 33rd distinct status is omitted by MAX_BODY_GROUPS, so this is a lower bound.
+    assert_eq!(super::error_count(&schema), 32);
+    Ok(())
+}

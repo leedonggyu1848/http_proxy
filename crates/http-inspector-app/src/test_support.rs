@@ -145,6 +145,50 @@ pub fn get_exchanges(paths: &[&str]) -> Result<Vec<Exchange>, FixtureError> {
         .collect()
 }
 
+/// Exchanges for the Map endpoint list and document, including a failed response.
+///
+/// # Errors
+/// Returns [`FixtureError`] if a fixed fixture cannot be built.
+pub fn endpoint_doc_exchanges() -> Result<Vec<Exchange>, FixtureError> {
+    let json = value("application/json");
+    let orders = "{\"items\":[{\"gift\":true,\"note\":null}],\"next\":\"c\"}";
+    let first = request(Method::GET, "/api/v1/orders?page=1", false)?.respond(
+        ResponseFixture::new(StatusCode::OK)
+            .header(CONTENT_TYPE, json.clone())
+            .body(orders, BodyLifecycle::Complete),
+    )?;
+    let second = request(Method::GET, "/api/v1/orders?page=1", false)?
+        .header(HeaderName::from_static("x-trace"), value("SECRET_TRACE"))
+        .header(
+            HeaderName::from_static("authorization"),
+            value("Bearer SECRET_TOKEN"),
+        )
+        .respond(
+            ResponseFixture::new(StatusCode::OK)
+                .header(CONTENT_TYPE, json.clone())
+                .body(
+                    "{\"items\":[{\"gift\":false}],\"next\":\"d\"}",
+                    BodyLifecycle::Complete,
+                ),
+        )?;
+    let error = request(Method::GET, "/api/v1/orders", false)?.respond(
+        ResponseFixture::new(StatusCode::BAD_GATEWAY)
+            .header(CONTENT_TYPE, json.clone())
+            .body("{\"error\":\"bad gateway\"}", BodyLifecycle::Complete),
+    )?;
+    let post = request(Method::POST, "/api/v1/cart/items", false)?
+        .header(CONTENT_TYPE, json.clone())
+        .request_body("{\"sku\":\"SECRET_SKU\"}", BodyLifecycle::Complete)
+        .respond(
+            ResponseFixture::new(StatusCode::CREATED)
+                .header(CONTENT_TYPE, json)
+                .body("{\"ok\":true}", BodyLifecycle::Complete),
+        )?;
+    let delete = request(Method::DELETE, "/api/v1/cart/items/42", false)?
+        .respond(ResponseFixture::new(StatusCode::NO_CONTENT))?;
+    Ok(vec![first, second, error, post, delete])
+}
+
 /// `count` keep-alive `GET`s to `/api/v1/users/{i}/orders?page={i % 10}`,
 /// each answered `200` with the JSON body `{"ok":true}`.
 ///
