@@ -4,6 +4,8 @@
 use std::ffi::OsString;
 use std::io;
 
+use http_inspector_app::analysis::filter::{FilterKey, FilterProblem};
+
 use super::{
     Language, LanguagePreference, LanguageSetting, detail, detect_system_language, dialogs, domain,
     language_from_locale, toolbar,
@@ -284,14 +286,19 @@ const HLS_SEGMENT_FAILURE_SAMPLES: &[&str] = &[
     "File write failed: disk full",
 ];
 
-const FILTER_DIAGNOSTIC_SAMPLES: &[&str] = &[
-    "Unclosed quote",
-    "Empty search term",
-    "Reserved filter key `body`",
-    "Unknown filter key `foo`",
-    "Missing value for `status`",
-    "Invalid status value `abc`",
-];
+fn filter_diagnostic_samples() -> [FilterProblem; 6] {
+    [
+        FilterProblem::UnclosedQuote,
+        FilterProblem::EmptyTerm,
+        FilterProblem::ReservedKey("body".into()),
+        FilterProblem::UnknownKey("foo".into()),
+        FilterProblem::MissingValue(FilterKey::Status),
+        FilterProblem::InvalidValue {
+            key: FilterKey::Status,
+            value: "abc".into(),
+        },
+    ]
+}
 
 fn dynamic_tooltip_samples(lang: Language) -> Vec<(&'static str, String)> {
     let mut samples = vec![
@@ -354,10 +361,10 @@ fn dynamic_tooltip_samples(lang: Language) -> Vec<(&'static str, String)> {
             domain::localize_hls_segment_failure(lang, raw),
         ));
     }
-    for raw in FILTER_DIAGNOSTIC_SAMPLES {
+    for problem in filter_diagnostic_samples() {
         samples.push((
             "domain::localize_filter_diagnostic",
-            domain::localize_filter_diagnostic(lang, raw),
+            domain::localize_filter_diagnostic(lang, &problem),
         ));
     }
     samples

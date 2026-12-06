@@ -1,7 +1,7 @@
 use std::ffi::OsString;
 use std::io;
 
-use http_inspector_app::analysis::filter::FilterQuery;
+use http_inspector_app::analysis::filter::{FilterKey, FilterProblem};
 use http_inspector_app::content::decode::{BodyText, decode};
 use http_inspector_app::content::format::{BodyFormat, ViewMode, format as format_body};
 use http_inspector_app::hls::HlsDownloadError;
@@ -139,23 +139,37 @@ fn localize_full_log_errors_translates_known_messages() {
 }
 
 #[test]
-fn localize_filter_diagnostic_translates_parser_messages() {
-    for (input, expected_substring) in [
-        ("\"unclosed", "닫히지 않은 따옴표"),
-        ("foo:bar", "알 수 없는 필터 키 `foo`"),
-        ("body:test", "예약된 필터 키 `body`"),
-        ("status:", "`status` 필터 값이 비어 있습니다"),
-        ("status:abc", "잘못된 status 값 `abc`"),
+fn localize_filter_diagnostic_translates_each_problem() {
+    for (problem, expected) in [
+        (FilterProblem::UnclosedQuote, "닫히지 않은 따옴표"),
+        (FilterProblem::EmptyTerm, "비어 있는 검색어"),
+        (
+            FilterProblem::ReservedKey("Body".into()),
+            "예약된 필터 키 `Body`",
+        ),
+        (
+            FilterProblem::UnknownKey("Foo".into()),
+            "알 수 없는 필터 키 `Foo`",
+        ),
+        (
+            FilterProblem::MissingValue(FilterKey::Status),
+            "`status` 필터 값이 비어 있습니다",
+        ),
+        (
+            FilterProblem::InvalidValue {
+                key: FilterKey::Status,
+                value: "a value `b".into(),
+            },
+            "잘못된 status 값 `a value `b`",
+        ),
     ] {
-        let parsed = FilterQuery::parse(input);
-        let diag = parsed
-            .diagnostics
-            .first()
-            .map_or_default(|d| d.problem.to_string());
-        let ko = localize_filter_diagnostic(Language::Korean, &diag);
-        assert!(
-            ko.contains(expected_substring),
-            "input={input:?}, diag={diag:?}, ko={ko:?}"
+        assert_eq!(
+            localize_filter_diagnostic(Language::Korean, &problem),
+            expected
+        );
+        assert_eq!(
+            localize_filter_diagnostic(Language::English, &problem),
+            problem.to_string()
         );
     }
 }
