@@ -48,6 +48,7 @@ define_catalog! {
         save_body_disabled,
         search_full_bodies,
         search_full_bodies_storage_unavailable,
+        search_full_bodies_worker_unavailable,
     }
     en = {
         col_method: "Method",
@@ -87,6 +88,7 @@ define_catalog! {
         save_body: "Save the decoded body to the Save directory.",
         save_body_disabled: "Unavailable while another body is being saved, or when the body was not observed.",
         search_full_bodies: "Search stored full bodies up to the body-view limit for unmatched requests; excluded terms (-token) are not rechecked.",
+        search_full_bodies_worker_unavailable: "Full body search is unavailable because the background worker could not start or has stopped; reopen the app to retry.",
         search_full_bodies_storage_unavailable: "Full body search is unavailable because body storage is not active.",
     }
     ko = {
@@ -127,6 +129,7 @@ define_catalog! {
         save_body: "디코딩된 본문을 저장 폴더에 저장합니다.",
         save_body_disabled: "다른 본문을 저장 중이거나 관찰된 본문이 없을 때는 사용할 수 없습니다.",
         search_full_bodies: "일치하지 않은 요청의 보관된 전체 본문을 본문 보기 한도까지 검색하며, 제외 검색어(-token)는 다시 검사하지 않습니다.",
+        search_full_bodies_worker_unavailable: "백그라운드 작업을 시작하지 못했거나 작업이 중단되어 전체 본문 검색을 사용할 수 없으므로 앱을 다시 열어 시도하세요.",
         search_full_bodies_storage_unavailable: "본문 저장소가 비활성 상태여서 전체 본문 검색을 사용할 수 없습니다.",
     }
 }

@@ -68,6 +68,8 @@ pub(crate) enum AppAction {
     PlanRanges(RecordId),
     Range(RangeAction),
     Search(SearchSettings),
+    StartDeepSearch,
+    CancelDeepSearch,
     AppendFilter(String),
     Map(MapAction),
 }
@@ -163,6 +165,14 @@ impl InspectorApp {
             AppAction::ProcessFilter(filter) => self.requests.process_filter = filter,
             AppAction::Filter(filter) => self.requests.record_filter = filter,
             AppAction::Search(settings) => self.requests.search.set_settings(settings),
+            AppAction::StartDeepSearch => {
+                self.requests.search.start_deep_search(
+                    self.session.records(),
+                    self.session.body_saving.storage(),
+                    context,
+                );
+            }
+            AppAction::CancelDeepSearch => self.requests.search.cancel_deep_search(),
             AppAction::AppendFilter(term) => self.requests.search.append_filter(&term),
             AppAction::SelectRecord(id) => self.requests.selected = Some(id),
             AppAction::BackToRequests => self.back_to_request_list(context),

@@ -9,7 +9,9 @@ use http_inspector_app::search::{
     DeepChecked, DeepOutcome, DeepReport, DeepSearchWorker, spawn_deep_worker,
 };
 
-use super::RETRY;
+use std::time::Duration;
+
+const HEALTH_CHECK: Duration = Duration::from_millis(300);
 
 #[derive(Default)]
 enum Phase {
@@ -34,6 +36,10 @@ pub(super) struct DeepSearch {
 impl DeepSearch {
     pub(super) const fn can_start(&self) -> bool {
         matches!(self.phase, Phase::Idle | Phase::Done)
+    }
+
+    pub(super) const fn is_unavailable(&self) -> bool {
+        matches!(self.phase, Phase::Unavailable)
     }
 
     pub(super) fn start(
@@ -68,6 +74,7 @@ impl DeepSearch {
         if let Some(worker) = &self.worker {
             worker.cancel();
         }
+        self.results.clear();
         if !matches!(self.phase, Phase::Unavailable) {
             self.phase = Phase::Idle;
         }
@@ -75,7 +82,6 @@ impl DeepSearch {
 
     pub(super) fn reset(&mut self) {
         self.cancel();
-        self.results.clear();
     }
 
     pub(super) fn supersede(&mut self, generation: u64) {
@@ -83,6 +89,10 @@ impl DeepSearch {
         if let Some(worker) = &self.worker {
             worker.supersede(generation);
         }
+    }
+
+    pub(super) fn checked(&self, id: RecordId) -> bool {
+        self.results.contains_key(&id)
     }
 
     pub(super) fn matches(&self, id: RecordId) -> bool {
@@ -128,6 +138,7 @@ impl DeepSearch {
                 Err(TryRecvError::Empty) => break,
                 Err(TryRecvError::Disconnected) => {
                     self.worker = None;
+                    self.results.clear();
                     self.phase = Phase::Unavailable;
                     return;
                 }
@@ -147,7 +158,7 @@ impl DeepSearch {
         }
         // A worker can exit before it posts a report or wakes the UI.
         if self.can_poll() {
-            context.request_repaint_after(RETRY);
+            context.request_repaint_after(HEALTH_CHECK);
         }
     }
 

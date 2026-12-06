@@ -597,6 +597,13 @@ fn deep_body_search_copy_is_localized_and_single_sentence() {
                 .search_full_bodies_storage_unavailable
         ));
     }
+    for lang in LANGUAGES {
+        assert!(is_single_sentence(
+            lang.requests()
+                .tooltips
+                .search_full_bodies_worker_unavailable
+        ));
+    }
     assert!(en.requests().tooltips.search_full_bodies.contains("-token"));
     assert!(ko.requests().tooltips.search_full_bodies.contains("-token"));
 

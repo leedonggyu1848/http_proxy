@@ -256,6 +256,15 @@ fn exits_running_or_pending_when_the_worker_panics() -> TestResult {
             search.deep.progress().is_none()
         });
         assert!(!search.deep.can_start());
+        assert_eq!(
+            search.deep_search_control(&records),
+            Some(super::super::DeepSearchControl::Unavailable)
+        );
+        search.cancel_deep_search();
+        assert_eq!(
+            search.deep_search_control(&records),
+            Some(super::super::DeepSearchControl::Unavailable)
+        );
         assert!(!search.start_deep_search_with(
             &records,
             Arc::new(MemoryBodySource::new()),
@@ -316,5 +325,53 @@ fn preview_inline_fallback_cannot_start_full_body_reads() -> TestResult {
     };
     preview(&mut search, &records, &context);
     assert!(!search.start_deep_search_with(&records, Arc::new(MemoryBodySource::new()), &context));
+    Ok(())
+}
+
+#[test]
+fn cancellation_clears_received_matches_and_restores_the_start_action() -> TestResult {
+    let context = egui::Context::default();
+    let first = response(Method::GET, BodyLifecycle::Complete)?;
+    let id = first.id();
+    let mut records = RecordList::new(2);
+    let _ = records.push(first);
+    let _ = records.push(response(Method::GET, BodyLifecycle::Complete)?);
+    let mut search = RequestSearch::new(&context);
+    preview(&mut search, &records, &context);
+    assert_eq!(
+        search.deep_search_control(&records),
+        Some(super::super::DeepSearchControl::Start)
+    );
+    let (source, waiting, release) = delayed(false);
+    assert!(search.start_deep_search_with(&records, source, &context));
+    assert_eq!(
+        search.deep_search_control(&records),
+        Some(super::super::DeepSearchControl::Cancel)
+    );
+    search.update(&records, &context);
+    waiting.recv_timeout(TIMEOUT)?;
+    release.send(())?;
+    waiting.recv_timeout(TIMEOUT)?;
+    update_until(&mut search, &records, &context, |search| search.shows(id));
+    search.cancel_deep_search();
+    assert!(!search.shows(id));
+    assert!(search.deep.summary().is_none());
+    assert_eq!(
+        search.deep_search_control(&records),
+        Some(super::super::DeepSearchControl::Start)
+    );
+    release.send(())?;
+    assert!(search.start_deep_search_with(&records, Arc::new(MemoryBodySource::new()), &context));
+    update_until(&mut search, &records, &context, |search| {
+        search.deep.summary().is_some()
+    });
+    assert!(!search.shows(id));
+    assert_eq!(
+        search.deep.summary(),
+        Some(Counts {
+            missing: 2,
+            ..Counts::default()
+        })
+    );
     Ok(())
 }

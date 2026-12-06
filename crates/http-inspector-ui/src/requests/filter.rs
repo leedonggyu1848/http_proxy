@@ -14,7 +14,7 @@ use super::request_table::{RequestTable, TableKeys, TableMenus, TableResult};
 use super::toolbar::CopyTarget;
 use crate::AppAction;
 use crate::app::state::RequestsState;
-use crate::detail::search::{RequestSearch, SearchCoverage};
+use crate::detail::search::{DeepSearchControl, RequestSearch, SearchCoverage};
 use crate::i18n::{self, Language, domain, requests};
 use crate::map::RecordMatchCache;
 use crate::style::indicator;
@@ -28,6 +28,7 @@ pub(crate) struct ListView<'a> {
     pub(crate) analysis: &'a AnalysisPipeline,
     pub(crate) proxy: Option<SocketAddr>,
     pub(crate) saving_body: bool,
+    pub(crate) body_storage_available: bool,
     pub(crate) lang: Language,
 }
 
@@ -38,21 +39,24 @@ impl ListView<'_> {
         &self,
         ui: &mut egui::Ui,
         table: &mut RequestTable,
+        has_rows: bool,
         actions: &mut Vec<AppAction>,
     ) {
         let lang = self.lang;
+        let deep = has_rows.then(|| self.deep_control()).flatten();
         let fits = chrome::pane_header(ui, "requests-header", |ui| {
             actions.extend(self.outcome_tabs(ui).map(AppAction::Filter));
-            let fits = ui.available_width() >= list_actions_width(ui, table, lang) + Space::LG;
+            let fits =
+                ui.available_width() >= list_actions_width(ui, table, lang, deep) + Space::LG;
             if fits {
-                list_actions(ui, table, lang, actions);
+                list_actions(ui, table, lang, deep, actions);
             }
             fits
         });
         if !fits {
             // Too narrow for both: the actions take a second header row.
             chrome::pane_header(ui, "requests-actions", |ui| {
-                list_actions(ui, table, lang, actions);
+                list_actions(ui, table, lang, deep, actions);
             });
         }
         self.map_filter_banner(ui, actions);
@@ -171,6 +175,16 @@ impl ListView<'_> {
         result
     }
 
+    fn deep_control(&self) -> Option<DeepControl> {
+        self.requests
+            .search
+            .deep_search_control(self.records)
+            .map(|control| DeepControl {
+                control,
+                storage_available: self.body_storage_available,
+            })
+    }
+
     fn empty_list(&self, ui: &mut egui::Ui, actions: &mut Vec<AppAction>) {
         let captured = self.records.len();
         let message = weak_wrapped_galley(ui, empty_list_text(captured, self.proxy, self.lang));
@@ -178,7 +192,12 @@ impl ListView<'_> {
         let notice =
             empty_list_coverage_notice(captured, self.requests.search.search_coverage(), self.lang)
                 .map(|text| weak_wrapped_galley(ui, text));
-        let button_count = if copy_address.is_some() { 2 } else { 0 };
+        let deep = self.deep_control();
+        let button_count = if copy_address.is_some() {
+            2
+        } else {
+            usize::from(deep.is_some())
+        };
         let height = empty_list_content_height(
             message.size().y,
             notice.as_ref().map(|galley| galley.size().y),
@@ -191,6 +210,9 @@ impl ListView<'_> {
             if let Some(notice) = notice {
                 ui.add_space(Space::XS);
                 ui.add(egui::Label::new(notice));
+            }
+            if let Some(control) = deep {
+                deep_search_button(ui, control, self.lang, actions);
             }
             if let Some(address) = copy_address {
                 controls::ghost_style(ui);
@@ -221,6 +243,7 @@ fn list_actions(
     ui: &mut egui::Ui,
     table: &mut RequestTable,
     lang: Language,
+    deep: Option<DeepControl>,
     actions: &mut Vec<AppAction>,
 ) {
     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -236,20 +259,84 @@ fn list_actions(
             actions.push(AppAction::ClearSession);
         }
         table.controls(ui, lang);
+        if let Some(control) = deep {
+            deep_search_button(ui, control, lang, actions);
+        }
     });
 }
 
 /// Width [`list_actions`] takes.
-fn list_actions_width(ui: &egui::Ui, table: &RequestTable, lang: Language) -> f32 {
+fn list_actions_width(
+    ui: &egui::Ui,
+    table: &RequestTable,
+    lang: Language,
+    deep: Option<DeepControl>,
+) -> f32 {
     let spacing = ui.spacing().item_spacing.x;
     let mut width = controls::button_width(ui, lang.shared().clear)
         + controls::checkbox_width(ui, super::request_table::follow_newest_label(lang))
         + spacing;
+    if let Some(control) = deep {
+        width += controls::button_width(ui, control.label(lang)) + spacing;
+    }
     if table.is_sorted() {
         width +=
             controls::button_width(ui, super::request_table::arrival_order_label(lang)) + spacing;
     }
     width
+}
+
+#[derive(Clone, Copy)]
+struct DeepControl {
+    control: DeepSearchControl,
+    storage_available: bool,
+}
+
+impl DeepControl {
+    fn label(self, lang: Language) -> &'static str {
+        if self.control == DeepSearchControl::Cancel {
+            lang.shared().cancel
+        } else {
+            lang.requests().search_full_bodies
+        }
+    }
+}
+
+fn deep_search_button(
+    ui: &mut egui::Ui,
+    control: DeepControl,
+    lang: Language,
+    actions: &mut Vec<AppAction>,
+) {
+    let cancelling = control.control == DeepSearchControl::Cancel;
+    let enabled =
+        cancelling || (control.storage_available && control.control == DeepSearchControl::Start);
+    let hints = &lang.requests().tooltips;
+    controls::ghost_style(ui);
+    let response = ui.add_enabled(
+        enabled,
+        controls::ghost(control.label(lang), Layout::PANE_BUTTON_HEIGHT),
+    );
+    if cancelling {
+        if response.clicked() {
+            actions.push(AppAction::CancelDeepSearch);
+        }
+    } else {
+        let hint = if !control.storage_available {
+            hints.search_full_bodies_storage_unavailable
+        } else if control.control == DeepSearchControl::Unavailable {
+            hints.search_full_bodies_worker_unavailable
+        } else {
+            hints.search_full_bodies
+        };
+        if response
+            .on_hover_text(hint)
+            .on_disabled_hover_text(hint)
+            .clicked()
+        {
+            actions.push(AppAction::StartDeepSearch);
+        }
+    }
 }
 
 fn map_retention_label(retained: usize, evicted: u64, approximate: bool, lang: Language) -> String {
