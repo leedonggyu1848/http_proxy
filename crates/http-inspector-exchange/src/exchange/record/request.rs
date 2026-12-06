@@ -12,6 +12,7 @@ pub struct CapturedRequest {
     method: Method,
     version: Version,
     target: String,
+    target_truncated: bool,
     headers: HeaderPreview,
     auth_schemes: Vec<AuthScheme>,
     media_type: Option<MediaType>,
@@ -31,6 +32,7 @@ impl CapturedRequest {
             method,
             version: Version::HTTP_11,
             target,
+            target_truncated: false,
             media_type: content_media_type(&headers),
             headers,
             auth_schemes,
@@ -43,6 +45,20 @@ impl CapturedRequest {
     pub const fn with_version(mut self, version: Version) -> Self {
         self.version = version;
         self
+    }
+
+    /// Marks whether the target was cut at the capture limit.
+    #[must_use]
+    pub const fn with_target_truncated(mut self, truncated: bool) -> Self {
+        self.target_truncated = truncated;
+        self
+    }
+
+    /// Returns whether the target was cut at the capture limit and ends with
+    /// an ellipsis instead of the rest of the URL.
+    #[must_use]
+    pub const fn target_truncated(&self) -> bool {
+        self.target_truncated
     }
 
     /// Returns the HTTP version the client sent the request with.

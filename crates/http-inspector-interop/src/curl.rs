@@ -144,7 +144,7 @@ pub fn curl_command(
         return Err(reason);
     }
     let request = exchange.request();
-    let uri = request_uri(request.target())?;
+    let uri = request_uri(request)?;
     if request.headers().omitted() {
         return Err(CurlUnavailable::OmittedHeaders);
     }
@@ -160,12 +160,12 @@ pub fn curl_command(
 }
 
 /// Validates the captured target as the absolute URL curl will request.
-fn request_uri(target: &str) -> Result<Uri, CurlUnavailable> {
-    // Captured targets are ASCII URIs, so the ellipsis only marks truncation.
-    if target.ends_with('…') {
+fn request_uri(request: &CapturedRequest) -> Result<Uri, CurlUnavailable> {
+    if request.target_truncated() {
         return Err(CurlUnavailable::TruncatedUrl);
     }
-    let uri = target
+    let uri = request
+        .target()
         .parse::<Uri>()
         .map_err(|_| CurlUnavailable::UnsupportedUrl)?;
     if !matches!(uri.scheme_str(), Some("http" | "https")) || uri.authority().is_none() {

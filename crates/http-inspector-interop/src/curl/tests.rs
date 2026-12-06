@@ -206,11 +206,24 @@ fn redacted_headers_are_omitted_or_replaced_by_placeholders() {
 #[test]
 fn refuses_requests_that_cannot_be_reproduced() {
     let headers = [("user-agent", "u")];
-    let truncated = exchange(Method::GET, "http://h.test/aaaa…", &headers, None);
+    let truncated = ExchangeWriter::start(
+        RecordId::new(1),
+        SessionId::next(),
+        CaptureSource::HttpProxy,
+        CapturedRequest::new(
+            Method::GET,
+            "http://h.test/aaaa…".into(),
+            HeaderPreview::default(),
+            Vec::new(),
+        )
+        .with_target_truncated(true),
+    );
     assert_eq!(
-        curl_command(&truncated, RedactedHeaders::Omit),
+        curl_command(truncated.exchange(), RedactedHeaders::Omit),
         Err(CurlUnavailable::TruncatedUrl)
     );
+    let unmarked = exchange(Method::GET, "http://h.test/aaaa…", &headers, None);
+    assert!(curl_command(&unmarked, RedactedHeaders::Omit).is_ok());
     let lossy = exchange(
         Method::GET,
         "http://h.test/",
