@@ -267,9 +267,73 @@ jobs:
       - name: Check dependencies
         run: cargo deny check
 
+  installer-lint:
+    needs: pr-platform
+    if: needs.pr-platform.outputs.code == 'true'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check POSIX sh syntax
+        run: sh -n install.sh scripts/test-install.sh
+      - name: Run ShellCheck
+        run: shellcheck -s sh install.sh scripts/test-install.sh
+      - name: Run offline installer tests (dash)
+        run: INSTALL_TEST_SHELL=dash dash scripts/test-install.sh
+
+  installer-smoke:
+    name: installer-smoke (${{ matrix.os }})
+    needs: pr-platform
+    if: needs.pr-platform.outputs.code == 'true' && github.event_name != 'pull_request'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15]
+    runs-on: ${{ matrix.os }}
+    env:
+      GITHUB_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Linux runtime dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes \
+            libgl1 \
+            libegl1 \
+            libx11-6 \
+            libxkbcommon0 \
+            libxkbcommon-x11-0 \
+            libxcursor1 \
+            libxi6 \
+            libxrandr2 \
+            libasound2t64 \
+            libnss3-tools
+      - name: Smoke test stable release (GUI and CLI)
+        run: |
+          prefix="$RUNNER_TEMP/installer-stable/bin"
+          sh install.sh --prefix "$prefix"
+          "$prefix/http-proxy" --version
+          sh install.sh --prefix "$prefix" | grep -q "already up to date"
+          sh install.sh --cli --prefix "$prefix"
+          "$prefix/http-proxy" --version
+          sh install.sh --cli --prefix "$prefix" | grep -q "already up to date"
+          sh install.sh --uninstall --prefix "$prefix"
+          test ! -e "$prefix/http-proxy"
+      - name: Smoke test nightly release (GUI and CLI)
+        run: |
+          prefix="$RUNNER_TEMP/installer-nightly/bin"
+          sh install.sh --nightly --prefix "$prefix"
+          "$prefix/http-proxy" --version
+          sh install.sh --nightly --prefix "$prefix" | grep -q "already up to date"
+          sh install.sh --nightly --cli --prefix "$prefix"
+          "$prefix/http-proxy" --version
+          sh install.sh --nightly --cli --prefix "$prefix" | grep -q "already up to date"
+          sh install.sh --uninstall --prefix "$prefix"
+          test ! -e "$prefix/http-proxy"
+
   pr-gate:
-    # 문서만 바뀌어 quality·dependencies를 건너뛴 PR도 통과한다.
-    needs: [pr-platform, quality, dependencies]
+    # 문서만 바뀌어 quality·dependencies·installer-lint를 건너뛴 PR도 통과한다.
+    needs: [pr-platform, quality, dependencies, installer-lint]
     if: always() && github.event_name == 'pull_request'
     runs-on: ubuntu-24.04
     steps:

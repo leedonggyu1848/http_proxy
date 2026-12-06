@@ -14,6 +14,46 @@ HTTP Inspector는 로컬 HTTP 프록시를 거치는 요청과 응답을 기록�
 
 ## 설치
 
+### 빠른 설치(스크립트)
+
+Linux x86_64와 macOS(Apple Silicon·Intel)에서는 설치 스크립트로 최신 정식 릴리스를 내려받아 SHA-256 체크섬을 확인한 뒤 `~/.local/bin/http-proxy`에 설치할 수 있다. `sudo`를 쓰지 않으며 셸 설정 파일도 자동으로 수정하지 않는다.
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/leedonggyu1848/http_proxy/main/install.sh | sh
+```
+
+파이프로 바로 실행하기 전에 스크립트를 내려받아 내용을 먼저 확인할 수 있다.
+
+```bash
+curl -fsSLO https://raw.githubusercontent.com/leedonggyu1848/http_proxy/main/install.sh
+less install.sh
+sh install.sh
+```
+
+같은 명령을 다시 실행하면 최신 버전으로 업데이트한다. 이미 같은 버전이 설치돼 있으면 아무것도 바꾸지 않고 종료한다.
+
+```bash
+# CLI 전용 판 설치
+curl -fsSL https://raw.githubusercontent.com/leedonggyu1848/http_proxy/main/install.sh | sh -s -- --cli
+
+# 특정 릴리스 태그 고정 설치
+curl -fsSL https://raw.githubusercontent.com/leedonggyu1848/http_proxy/main/install.sh | sh -s -- --version v0.1.0
+
+# main 개발 빌드(검증되지 않은 사전 배포) 설치·업데이트
+curl -fsSL https://raw.githubusercontent.com/leedonggyu1848/http_proxy/main/install.sh | sh -s -- --nightly
+
+# 설치 경로 변경 (HTTP_INSPECTOR_INSTALL_DIR 환경 변수로도 지정 가능)
+curl -fsSL https://raw.githubusercontent.com/leedonggyu1848/http_proxy/main/install.sh | sh -s -- --prefix "$HOME/bin"
+
+# 제거
+curl -fsSL https://raw.githubusercontent.com/leedonggyu1848/http_proxy/main/install.sh | sh -s -- --uninstall
+```
+
+- `--uninstall`은 설치한 실행 파일과 설치 메타데이터만 지운다. 사용자 데이터 폴더의 CA·설정과 브라우저에 등록한 CA는 남기므로, 등록한 CA는 제거 전에 앱의 **Remove CA**로 지운다.
+- macOS 바이너리는 서명·공증하지 않는다. `--remove-quarantine` 옵션을 주면 설치한 실행 파일 하나의 `com.apple.quarantine` 속성만 제거한다.
+- `.deb` 패키지로 `/usr/bin/http-proxy`가 이미 설치돼 있으면 스크립트가 이를 덮어쓰지 않고 안내만 한다.
+- 체크섬은 다운로드 손상을 확인하며 서명이나 배포자의 신원 검증을 대신하지 않는다.
+
 ### 배포 파일로 실행
 
 운영체제와 아키텍처에 맞는 `.tar.gz`와 해당 `.tar.gz.sha256`을 받는다. 안정 버전은 [GitHub Releases](https://github.com/leedonggyu1848/http_proxy/releases)에서, 매일 패키지 검사에 성공한 `main`의 개발 빌드는 [nightly 릴리스](https://github.com/leedonggyu1848/http_proxy/releases/tag/nightly)에서 받는다. 일정·수동 실행의 빌드는 [CI 실행 목록](https://github.com/leedonggyu1848/http_proxy/actions/workflows/ci.yml)의 **Artifacts**에서 14일 동안 받을 수 있다. GitHub에 로그인한 뒤 artifact ZIP을 풀면 배포 파일이 나온다.
