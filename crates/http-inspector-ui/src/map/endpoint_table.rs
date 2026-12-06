@@ -557,6 +557,7 @@ fn take_keyboard_selection(
     page: usize,
 ) -> Option<usize> {
     let mut selected = current;
+    let mut moved_with_arrow = false;
     ui.input_mut(|input| {
         input.events.retain(|event| {
             if let egui::Event::Key {
@@ -568,11 +569,15 @@ fn take_keyboard_selection(
                 && let Some(index) = move_selection(key, selected, len, page)
             {
                 selected = Some(index);
+                moved_with_arrow |= matches!(key, Key::ArrowUp | Key::ArrowDown);
                 return false;
             }
             true
         });
     });
+    if moved_with_arrow {
+        ui.memory_mut(|memory| memory.move_focus(egui::FocusDirection::None));
+    }
     selected.filter(|&index| Some(index) != current)
 }
 
