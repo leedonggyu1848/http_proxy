@@ -53,6 +53,7 @@
 | 복호화하지 않은 `CONNECT` 터널 | `method`는 `CONNECT`, `url`은 `https://호스트:포트`, `response.status`는 프록시가 답한 `200`. 요청·응답 `bodySize`는 클라이언트→서버, 서버→클라이언트 바이트 수이고 터널이 열려 있던 시간은 `timings.receive`다. 항목 `comment`에 터널 상태를 쓰고, 실패하거나 미완료로 끝난 터널은 `response._error`도 쓴다 |
 | HTTPS 복호화용 `CONNECT` | 위와 같은 `CONNECT` 항목이며, 복호화한 요청은 각각 별도 항목이다 |
 | **Edit and Resend**로 보낸 요청 | 항목 `comment`에 원본 기록 번호를 쓴다 |
+| 4KiB를 넘어 잘린 요청 URL | `request.url`은 `…`로 끝나고 항목 `comment`에 `URL truncated` 안내, 마지막 `queryString` 항목에 `comment`를 쓴다 |
 
 Chrome DevTools는 상태가 `0`인 항목을 `(failed)`가 아니라 `Finished`로 표시한다. 실패 이유는 HAR 파일의 `_error`와 `comment`에서 확인한다.
 

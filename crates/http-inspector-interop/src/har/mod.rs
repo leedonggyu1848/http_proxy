@@ -146,7 +146,10 @@ fn request(record: &Exchange, options: HarOptions) -> Value {
     };
     let mut value = Map::new();
     let _ = value.insert("method".into(), json!(request.method().as_str()));
-    let _ = value.insert("queryString".into(), query_string(&url));
+    let _ = value.insert(
+        "queryString".into(),
+        query_string(&url, request.target_truncated()),
+    );
     let _ = value.insert("url".into(), json!(url));
     let _ = value.insert("httpVersion".into(), json!(http_version(request.version())));
     let _ = value.insert("cookies".into(), json!([]));
@@ -241,11 +244,15 @@ fn request_url(record: &Exchange) -> String {
 }
 
 /// Splits the query of `url` into raw, still percent-encoded pairs.
-fn query_string(url: &str) -> Value {
+fn query_string(url: &str, truncated: bool) -> Value {
     let query = urlencoded::split_target(url).query.unwrap_or_default();
-    urlencoded::raw_pairs(query)
+    let mut pairs: Vec<Value> = urlencoded::raw_pairs(query)
         .map(|pair| json!({ "name": pair.name, "value": pair.value.unwrap_or_default() }))
-        .collect()
+        .collect();
+    if truncated && let Some(Value::Object(last)) = pairs.last_mut() {
+        let _ = last.insert("comment".into(), json!("Value truncated."));
+    }
+    Value::Array(pairs)
 }
 
 fn headers(headers: &HeaderPreview, options: HarOptions) -> Value {
@@ -264,6 +271,12 @@ fn entry_notes(record: &Exchange) -> Vec<String> {
     }
     if let Some(original) = record.replay_of() {
         notes.push(format!("Manual replay of record #{}.", original.value()));
+    }
+    if record.request().target_truncated() {
+        notes.push(
+            "URL truncated: only the first 4096 bytes were kept; request.url and queryString are incomplete."
+                .into(),
+        );
     }
     if record.request().headers().omitted() {
         notes.push("Some request headers were not kept because of the preview limit.".into());
