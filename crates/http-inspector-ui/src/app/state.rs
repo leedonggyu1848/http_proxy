@@ -111,6 +111,7 @@ impl RequestsState {
 
     pub(super) fn clear(&mut self) {
         self.selected = None;
+        self.search.clear_deep_search();
         self.clear_map_filter();
         self.process_filter = None;
     }

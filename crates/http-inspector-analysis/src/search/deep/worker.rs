@@ -1,7 +1,7 @@
 use std::io;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::mpsc::{self, Receiver, SyncSender, TrySendError};
+use std::sync::mpsc::{self, Receiver, SyncSender, TryRecvError, TrySendError};
 use std::time::Duration;
 
 use http_inspector_exchange::{BodySource, Exchange};
@@ -133,14 +133,20 @@ impl DeepSearchWorker {
     /// Discards queued reports from cancelled runs and older generations.
     #[must_use]
     pub fn try_report(&self) -> Option<DeepReport> {
-        while let Ok(envelope) = self.reports.try_recv() {
+        self.poll_report().ok()
+    }
+
+    /// Distinguishes a temporarily empty queue from a stopped worker.
+    /// Buffered reports are delivered before disconnection is reported.
+    pub fn poll_report(&self) -> Result<DeepReport, TryRecvError> {
+        loop {
+            let envelope = self.reports.try_recv()?;
             if !envelope.cancelled.load(Ordering::Acquire)
                 && envelope.report.generation() == self.latest.load(Ordering::Acquire)
             {
-                return Some(envelope.report);
+                return Ok(envelope.report);
             }
         }
-        None
     }
 }
 
