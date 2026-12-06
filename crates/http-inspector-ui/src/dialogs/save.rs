@@ -120,6 +120,10 @@ impl SaveControls {
         self.directory = directory;
     }
 
+    pub(crate) fn directory_text(&self) -> &str {
+        &self.directory
+    }
+
     pub(crate) fn save_logs(&mut self, capture: &Capture) {
         self.status = None;
         match self

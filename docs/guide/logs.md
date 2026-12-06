@@ -66,7 +66,7 @@
 
 1. **Save** 메뉴에서 **Save bodies…**를 누른다.
 2. 대상 요청(**Filtered list**, **All**, **Selected request**), 본문(**Responses**, **Requests**, **Both**), 형식(**Decoded**, **As received**), 폴더 구조(**One folder**, **host/path folders**)를 고르고 **Save**를 누른다.
-3. 저장 폴더 안에 `http-inspector-bodies-<시각>` 폴더를 새로 만들어 저장한다. 하단 상태 바에 진행률과 **Cancel** 버튼이 나타나며, 저장 중에도 프록시와 화면은 계속 동작한다. **Cancel**을 누르면 쓰고 있던 본문까지만 저장하고 멈춘다.
+3. 저장 폴더 안에 `http-inspector-bodies-<시각>` 폴더를 새로 만들어 저장한다. 하단 상태 바에 진행률과 **Cancel** 버튼이 나타나며, 저장 중에도 프록시와 화면은 계속 동작한다. **Cancel**을 누르면 쓰고 있던 본문까지만 저장하고 멈춘다. 창 아래의 **Save to** 줄에서 저장 폴더를 확인한다. 폴더가 없으면 오류가 표시되고 **Save**가 꺼진다.
 
 ![Save bodies 창](../screenshots/save-bodies-dialog.png)
 

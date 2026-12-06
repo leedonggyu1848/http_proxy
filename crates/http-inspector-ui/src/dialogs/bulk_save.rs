@@ -1,8 +1,10 @@
 //! The `Save bodies…` dialog and the progress of a running bulk save.
 
 use crate::i18n::{self, Language};
-use crate::style::tokens::Layout;
+use crate::style::fonts;
+use crate::style::tokens::{Layout, ThemeTokens};
 use std::io;
+use std::path::Path;
 use std::time::Duration;
 
 use eframe::egui;
@@ -12,7 +14,9 @@ use http_inspector_app::storage::{BulkBodyFormat, BulkLayout, BulkRun, BulkSides
 
 use crate::InspectorApp;
 use crate::dialogs::body_saving::privacy_notice;
-use crate::dialogs::save::localize_directory_error;
+use crate::dialogs::save::{SaveControls, localize_directory_error};
+
+const MANIFEST_FILENAME: &str = "manifest.json";
 
 /// Which requests a bulk save covers.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -54,6 +58,33 @@ pub(super) struct ScopeCounts {
     pub(crate) all: usize,
     pub(crate) filtered: usize,
     pub(super) selected: usize,
+}
+
+/// Destination preview and validation state for the bulk save dialog.
+struct SaveTarget {
+    path_display: String,
+    error: Option<&'static str>,
+}
+
+impl SaveTarget {
+    fn from_save(save: &SaveControls, lang: Language) -> Self {
+        let raw = save.directory_text().trim();
+        let error = save.directory_error(lang);
+        let path_display = if error.is_some() {
+            raw.to_owned()
+        } else {
+            let folder = Path::new(raw).join(format!("{BODIES_FOLDER_PREFIX}-<time>"));
+            format!("{}{}", folder.display(), std::path::MAIN_SEPARATOR)
+        };
+        Self {
+            path_display,
+            error,
+        }
+    }
+
+    const fn can_save(&self) -> bool {
+        self.error.is_none()
+    }
 }
 
 enum BulkFailure {
@@ -104,6 +135,7 @@ impl BulkControls {
         &mut self,
         context: &egui::Context,
         counts: ScopeCounts,
+        target: &SaveTarget,
         lang: Language,
     ) -> Option<BulkAction> {
         let choice = self.dialog.as_mut()?;
@@ -116,8 +148,8 @@ impl BulkControls {
             ui.heading(lang.bulk_save().heading);
             egui::ScrollArea::vertical()
                 .max_height(max_scroll_height)
-                .show(ui, |ui| choice_options(ui, choice, counts, lang));
-            confirmed = confirm_buttons(ui, lang);
+                .show(ui, |ui| choice_options(ui, choice, counts, target, lang));
+            confirmed = confirm_buttons(ui, target.can_save(), lang);
         });
         if modal.should_close() {
             confirmed = Some(false);
@@ -222,7 +254,13 @@ impl BulkControls {
     }
 }
 
-fn choice_options(ui: &mut egui::Ui, choice: &mut BulkChoice, counts: ScopeCounts, lang: Language) {
+fn choice_options(
+    ui: &mut egui::Ui,
+    choice: &mut BulkChoice,
+    counts: ScopeCounts,
+    target: &SaveTarget,
+    lang: Language,
+) {
     let text = lang.bulk_save();
     ui.label(text.requests_label);
     ui.horizontal_wrapped(|ui| {
@@ -264,15 +302,57 @@ fn choice_options(ui: &mut egui::Ui, choice: &mut BulkChoice, counts: ScopeCount
             text.host_path_folders,
         );
     });
-    ui.weak(text.manifest_note);
+    save_to_row(ui, target, lang);
+    ui.horizontal_wrapped(|ui| {
+        ui.weak(text.empty_skipped);
+        ui.weak("·");
+        ui.label(egui::RichText::new(MANIFEST_FILENAME).font(fonts::data()))
+            .on_hover_text(text.tooltips.manifest_hint);
+    });
     ui.label(privacy_notice(lang));
 }
 
-fn confirm_buttons(ui: &mut egui::Ui, lang: Language) -> Option<bool> {
+fn save_to_row(ui: &mut egui::Ui, target: &SaveTarget, lang: Language) {
+    let label = lang.bulk_save().save_to;
+    ui.horizontal(|ui| {
+        ui.label(label);
+        if let Some(reason) = target.error {
+            let error_color = ThemeTokens::for_theme(ui.ctx().theme()).status.error;
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.label(
+                    egui::RichText::new(reason)
+                        .font(fonts::input_error())
+                        .color(error_color),
+                );
+                if !target.path_display.is_empty() {
+                    ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                        ui.add(
+                            egui::Label::new(
+                                egui::RichText::new(&target.path_display)
+                                    .font(fonts::data())
+                                    .color(error_color),
+                            )
+                            .truncate(),
+                        )
+                        .on_hover_text(&target.path_display);
+                    });
+                }
+            });
+        } else {
+            ui.add(
+                egui::Label::new(egui::RichText::new(&target.path_display).font(fonts::data()))
+                    .truncate(),
+            )
+            .on_hover_text(&target.path_display);
+        }
+    });
+}
+
+fn confirm_buttons(ui: &mut egui::Ui, can_save: bool, lang: Language) -> Option<bool> {
     let shared = lang.shared();
     let mut confirmed = None;
     ui.horizontal_wrapped(|ui| {
-        if ui.button(shared.save).clicked() {
+        if save_button(ui, can_save, lang).clicked() {
             confirmed = Some(true);
         }
         if ui.button(shared.cancel).clicked() {
@@ -280,6 +360,10 @@ fn confirm_buttons(ui: &mut egui::Ui, lang: Language) -> Option<bool> {
         }
     });
     confirmed
+}
+
+fn save_button(ui: &mut egui::Ui, can_save: bool, lang: Language) -> egui::Response {
+    ui.add_enabled(can_save, egui::Button::new(lang.shared().save))
 }
 
 impl InspectorApp {
@@ -291,7 +375,11 @@ impl InspectorApp {
             selected: usize::from(self.requests.selected.is_some()),
         };
         let lang = self.language();
-        self.session.body_saving.bulk.show(context, counts, lang)
+        let target = SaveTarget::from_save(&self.dialogs.save, lang);
+        self.session
+            .body_saving
+            .bulk
+            .show(context, counts, &target, lang)
     }
 
     pub(crate) fn apply_bulk_action(&mut self, action: BulkAction) {
@@ -336,6 +424,39 @@ impl InspectorApp {
 mod tests {
     use super::*;
 
+    fn has_text(shape: &egui::Shape, needle: &str) -> bool {
+        match shape {
+            egui::Shape::Text(text) => text.galley.text().contains(needle),
+            egui::Shape::Vec(items) => items.iter().any(|item| has_text(item, needle)),
+            _ => false,
+        }
+    }
+
+    fn render_dialog(target: &SaveTarget, lang: Language) -> Vec<egui::epaint::ClippedShape> {
+        let ctx = egui::Context::default();
+        let mut controls = BulkControls::default();
+        controls.open();
+        let counts = ScopeCounts {
+            all: 3,
+            filtered: 2,
+            selected: 1,
+        };
+        let viewport = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(640.0, 420.0));
+        let mut shapes = Vec::new();
+        for _ in 0..3 {
+            let input = egui::RawInput {
+                screen_rect: Some(viewport),
+                ..Default::default()
+            };
+            let mut output = ctx.run_ui(input, |ui| {
+                let _ = controls.show(ui.ctx(), counts, target, lang);
+            });
+            output.textures_delta.clear();
+            shapes = output.shapes;
+        }
+        shapes
+    }
+
     #[test]
     fn reopening_remembers_the_confirmed_choice_after_a_cancellation() {
         let choice = BulkChoice {
@@ -355,5 +476,98 @@ mod tests {
 
         controls.open();
         assert_eq!(controls.dialog, Some(choice));
+    }
+
+    #[test]
+    fn save_target_shows_folder_preview_for_existing_directory() {
+        let dir = std::env::temp_dir();
+        let mut save = SaveControls::new();
+        save.set_directory(dir.display().to_string());
+
+        let target = SaveTarget::from_save(&save, Language::English);
+        let expected = format!(
+            "{}{}",
+            dir.join(format!("{BODIES_FOLDER_PREFIX}-<time>")).display(),
+            std::path::MAIN_SEPARATOR
+        );
+        assert_eq!(target.path_display, expected);
+        assert_eq!(target.error, None);
+        assert!(target.can_save());
+    }
+
+    #[test]
+    fn save_target_reports_error_for_missing_directory() {
+        let missing = std::env::temp_dir().join("http-inspector-missing-bulk-save-dir");
+        let mut save = SaveControls::new();
+        save.set_directory(missing.display().to_string());
+
+        for lang in [Language::English, Language::Korean] {
+            let target = SaveTarget::from_save(&save, lang);
+            assert_eq!(target.path_display, missing.display().to_string());
+            assert_eq!(target.error, Some(lang.save().directory_invalid_short));
+            assert!(!target.can_save());
+        }
+
+        save.set_directory(String::new());
+        let empty = SaveTarget::from_save(&save, Language::English);
+        assert_eq!(empty.path_display, "");
+        assert_eq!(
+            empty.error,
+            Some(Language::English.save().directory_invalid_short)
+        );
+        assert!(!empty.can_save());
+    }
+
+    #[test]
+    fn save_button_enabled_tracks_directory_validity() {
+        let ctx = egui::Context::default();
+        let mut enabled_state = (false, true);
+        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            egui::CentralPanel::default().show(ui, |ui| {
+                enabled_state.0 = save_button(ui, true, Language::English).enabled();
+                enabled_state.1 = save_button(ui, false, Language::English).enabled();
+            });
+        });
+        output.textures_delta.clear();
+        assert!(enabled_state.0);
+        assert!(!enabled_state.1);
+    }
+
+    #[test]
+    fn dialog_renders_destination_manifest_privacy_and_error_states() {
+        for lang in [Language::English, Language::Korean] {
+            let valid = SaveTarget {
+                path_display: format!("/tmp/{BODIES_FOLDER_PREFIX}-<time>/"),
+                error: None,
+            };
+            let shapes = render_dialog(&valid, lang);
+            assert!(
+                shapes
+                    .iter()
+                    .any(|s| has_text(&s.shape, lang.bulk_save().save_to))
+            );
+            assert!(
+                shapes
+                    .iter()
+                    .any(|s| has_text(&s.shape, lang.bulk_save().empty_skipped))
+            );
+            assert!(shapes.iter().any(|s| has_text(&s.shape, MANIFEST_FILENAME)));
+            assert!(
+                shapes
+                    .iter()
+                    .any(|s| has_text(&s.shape, privacy_notice(lang)))
+            );
+
+            let invalid = SaveTarget {
+                path_display: "/no/such/folder".to_owned(),
+                error: Some(lang.save().directory_invalid_short),
+            };
+            let shapes = render_dialog(&invalid, lang);
+            assert!(
+                shapes
+                    .iter()
+                    .any(|s| has_text(&s.shape, lang.save().directory_invalid_short))
+            );
+        }
     }
 }

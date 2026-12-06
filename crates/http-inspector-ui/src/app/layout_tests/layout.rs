@@ -363,9 +363,25 @@ fn dialogs_fit_minimum_window_without_text_overlap() -> Result<(), Box<dyn std::
     }
     assert_no_text_overlap(&drawn, viewport, "replay-panel@640x420");
 
-    // Bulk body save modal at 640x420.
+    // Bulk body save modal at 640x420 (default and long path, valid and invalid).
+    let long_segment = "nested-save-directory-segment/".repeat(7);
+    let long_invalid = format!("/very/long/{long_segment}output");
+    assert_bulk_save_modal_layout(viewport, "bulk-save@640x420", None);
+    assert_bulk_save_modal_layout(
+        viewport,
+        "bulk-save-long-path@640x420",
+        Some(long_invalid.as_str()),
+    );
+
+    Ok(())
+}
+
+fn assert_bulk_save_modal_layout(viewport: egui::Rect, case_name: &str, custom_dir: Option<&str>) {
     let ctx = egui::Context::default();
     let mut app = test_app(ctx);
+    if let Some(dir) = custom_dir {
+        app.dialogs.save.set_directory(dir.to_owned());
+    }
     app.session.body_saving.open_bulk();
     let mut drawn = Vec::new();
     for _ in 0..3 {
@@ -379,11 +395,27 @@ fn dialogs_fit_minimum_window_without_text_overlap() -> Result<(), Box<dyn std::
         output.textures_delta.clear();
         drawn = collect_text_shapes(&output.shapes);
     }
-    assert_no_text_overlap(&drawn, viewport, "bulk-save@640x420");
+    assert_no_text_overlap(&drawn, viewport, case_name);
+    let min_x = drawn
+        .iter()
+        .map(|item| item.rect.min.x)
+        .fold(f32::INFINITY, f32::min);
+    let max_x = drawn
+        .iter()
+        .map(|item| item.rect.max.x)
+        .fold(f32::NEG_INFINITY, f32::max);
+    let max_modal_width = crate::style::tokens::Layout::BODY_EXPORT_WIDTH.fit(viewport.width());
+    assert!(
+        max_x - min_x <= max_modal_width + 2.0,
+        "{case_name}: modal content width {} exceeded {max_modal_width}",
+        max_x - min_x
+    );
     assert!(drawn.iter().any(|item| item.text == "Save"));
     assert!(drawn.iter().any(|item| item.text == "Cancel"));
-
-    Ok(())
+    assert!(drawn.iter().any(|item| {
+        item.text
+            .contains(crate::i18n::Language::English.body_saving().privacy_notice)
+    }));
 }
 
 fn har_frame(

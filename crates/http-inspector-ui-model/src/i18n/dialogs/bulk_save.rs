@@ -22,12 +22,14 @@ define_catalog! {
         folders_label,
         one_folder,
         host_path_folders,
-        manifest_note,
+        save_to,
+        empty_skipped,
         cancelled,
     }
     tooltips: pub struct BulkSaveTooltips {
         decoded_hint,
         as_received_hint,
+        manifest_hint,
     }
     en = {
         unavailable: "Saving bodies is unavailable",
@@ -45,12 +47,14 @@ define_catalog! {
         folders_label: "Folders",
         one_folder: "One folder",
         host_path_folders: "host/path folders",
-        manifest_note: "Files go into a new folder inside the Save directory, with a manifest.json that lists each URL, status, size and SHA-256. Empty bodies are skipped.",
+        save_to: "Save to",
+        empty_skipped: "Empty bodies are skipped.",
         cancelled: "cancelled",
     }
     en_tooltips = {
         decoded_hint: "Remove gzip, deflate, br and zstd Content-Encoding.",
         as_received_hint: "Keep the exact bytes that were received.",
+        manifest_hint: "Records each file's request, URL, status, Content-Type, size, SHA-256, and completeness.",
     }
     ko = {
         unavailable: "본문 저장을 사용할 수 없습니다",
@@ -68,12 +72,14 @@ define_catalog! {
         folders_label: "폴더 구조",
         one_folder: "단일 폴더",
         host_path_folders: "host/path 폴더 구조",
-        manifest_note: "저장 폴더 안의 새 폴더에 파일이 저장되며, 각 URL·상태·크기·SHA-256을 기록한 manifest.json이 함께 생성됩니다. 빈 본문은 건너뜁니다.",
+        save_to: "저장 위치",
+        empty_skipped: "빈 본문은 건너뜁니다.",
         cancelled: "취소됨",
     }
     ko_tooltips = {
         decoded_hint: "gzip, deflate, br, zstd Content-Encoding을 해제해 저장합니다.",
         as_received_hint: "수신한 바이트 그대로 저장합니다.",
+        manifest_hint: "각 파일의 요청, URL, 상태, Content-Type, 크기, SHA-256, 완료 여부를 기록합니다.",
     }
 }
 
