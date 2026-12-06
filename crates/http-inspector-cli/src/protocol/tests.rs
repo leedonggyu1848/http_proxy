@@ -4,9 +4,8 @@ use http_inspector_exchange::BodySide;
 
 use super::*;
 
-#[test]
-fn requests_survive_the_wire() -> Result<(), CliError> {
-    let filter = FilterSpec {
+fn sample_filter() -> FilterSpec {
+    FilterSpec {
         text: "method:GET users".to_owned(),
         scope: SearchScope::ResponseBody,
         options: MatchOptions {
@@ -14,7 +13,12 @@ fn requests_survive_the_wire() -> Result<(), CliError> {
             regex: false,
         },
         kind: Kind(RecordFilter::Failures),
-    };
+    }
+}
+
+#[test]
+fn requests_survive_the_wire() -> Result<(), CliError> {
+    let filter = sample_filter();
     for request in [
         Request::Status,
         Request::Start(StartOptions {
@@ -71,6 +75,7 @@ fn requests_survive_the_wire() -> Result<(), CliError> {
             output: Some(PathBuf::from("/tmp/session.har")),
             include_bodies: true,
             include_redacted_headers: false,
+            redact_query: vec!["access_token".to_owned(), "sig".to_owned()],
         }),
         Request::Endpoints {
             filter: FilterSpec::default(),

@@ -22,3 +22,24 @@ fn parses_durations() {
     assert!(parse_header("no colon").is_err());
     assert!(parse_header(": value").is_err());
 }
+
+#[test]
+fn parses_repeatable_redact_query_keys() -> Result<(), Box<dyn std::error::Error>> {
+    let cli = Cli::try_parse_from([
+        "http-proxy",
+        "records",
+        "export",
+        "--redact-query",
+        "access_token",
+        "--redact-query",
+        "sig",
+    ])?;
+    let Command::Records(command) = cli.command else {
+        return Err("expected records subcommand".into());
+    };
+    let crate::protocol::Request::Export(request) = command.request() else {
+        return Err("expected export request".into());
+    };
+    assert_eq!(request.redact_query, vec!["access_token", "sig"]);
+    Ok(())
+}

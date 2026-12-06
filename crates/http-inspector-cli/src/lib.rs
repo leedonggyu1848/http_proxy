@@ -92,7 +92,7 @@ use args::{CaCommand, Cli, Command, LogCommand, ProxyCommand, RecordsCommand};
 use control::ControlPath;
 use error::{CliError, ErrorCode};
 use output::{Kind, Output};
-use protocol::Request;
+use protocol::{CAPABILITY_EXPORT_REDACT_QUERY, Request};
 
 /// First arguments that select the command line instead of the desktop app.
 const COMMANDS: [&str; 14] = [
@@ -195,6 +195,11 @@ fn run_records(
 ) -> Result<(), CliError> {
     let mut request = records.request();
     absolutize(&mut request)?;
+    if let Request::Export(export) = &request
+        && !export.redact_query.is_empty()
+    {
+        require_capability(control, CAPABILITY_EXPORT_REDACT_QUERY, "--redact-query")?;
+    }
     match (records, &request) {
         (RecordsCommand::Watch(_), _) => {
             client::stream(control, &request, |event| output.event(event))?;
@@ -254,9 +259,40 @@ fn absolute(path: &std::path::Path) -> Result<PathBuf, CliError> {
     })
 }
 
+/// Ensures the running daemon advertises `capability` before sending a
+/// security-sensitive option that an older daemon would silently ignore.
+fn require_capability(
+    control: &ControlPath,
+    capability: &str,
+    option: &str,
+) -> Result<(), CliError> {
+    let status = client::call(control, &Request::Status)?;
+    if daemon_supports(&status, capability) {
+        return Ok(());
+    }
+    Err(CliError::new(
+        ErrorCode::DaemonUnavailable,
+        format!("The running daemon does not support {option}"),
+    )
+    .with_hint("run `http-proxy proxy stop && http-proxy proxy start` to restart the daemon"))
+}
+
+fn daemon_supports(status: &serde_json::Value, capability: &str) -> bool {
+    status
+        .get("capabilities")
+        .and_then(serde_json::Value::as_array)
+        .is_some_and(|items| items.iter().any(|item| item.as_str() == Some(capability)))
+}
+
 #[cfg(test)]
 mod tests {
+    use std::io::{BufRead as _, BufReader, Write as _};
+    use std::thread;
+
+    use serde_json::{Value, json};
+
     use super::*;
+    use crate::protocol::ok_line;
 
     #[test]
     fn commands_run_the_cli_and_other_arguments_open_the_app() {
@@ -265,5 +301,52 @@ mod tests {
         assert!(is_cli_invocation(&args(&["http-proxy", "--help"])));
         assert!(!is_cli_invocation(&args(&["http-proxy"])));
         assert!(!is_cli_invocation(&args(&["http-proxy", "--port", "9000"])));
+    }
+
+    #[test]
+    fn redact_query_fails_closed_against_older_daemon_without_capability()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let dir = tempfile::tempdir()?;
+        let control = ControlPath::in_directory(dir.path().join("control"));
+        let bound = control.bind()?;
+        let server = thread::spawn(move || -> std::io::Result<Vec<String>> {
+            let mut commands = Vec::new();
+            let (mut stream, _) = bound.listener.accept()?;
+            let mut line = String::new();
+            let _ = BufReader::new(stream.try_clone()?).read_line(&mut line)?;
+            let req: Value = serde_json::from_str(&line).unwrap_or(Value::Null);
+            if let Some(command) = req.get("command").and_then(Value::as_str) {
+                commands.push(command.to_owned());
+            }
+            let reply = ok_line(&json!({ "running": true })).to_string();
+            stream.write_all(reply.as_bytes())?;
+            stream.write_all(b"\n")?;
+            stream.flush()?;
+            Ok(commands)
+        });
+
+        let out_file = dir.path().join("out.har");
+        let cli = Cli::try_parse_from([
+            "http-proxy",
+            "records",
+            "export",
+            "--redact-query",
+            "token",
+            "--output",
+            out_file.to_str().ok_or("utf8 path")?,
+        ])?;
+        let Command::Records(records) = cli.command else {
+            return Err("expected records command".into());
+        };
+        let error = run_records(&records, &control, Output::new(true))
+            .err()
+            .ok_or("expected outdated daemon error")?;
+        assert_eq!(error.code, ErrorCode::DaemonUnavailable);
+        assert!(error.message.contains("--redact-query"));
+        assert!(!out_file.exists());
+
+        let commands = server.join().map_err(|_| "mock daemon thread panicked")??;
+        assert_eq!(commands, vec!["proxy.status"]);
+        Ok(())
     }
 }

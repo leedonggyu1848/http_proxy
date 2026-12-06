@@ -73,6 +73,9 @@ pub(crate) struct ExportArgs {
     /// Include credential headers with their `[REDACTED]` marker instead of leaving them out.
     #[arg(long)]
     pub(crate) include_redacted_headers: bool,
+    /// Replace the value of this query parameter with `[REDACTED]` in `url` and `queryString`. Repeatable.
+    #[arg(long = "redact-query", value_name = "KEY")]
+    pub(crate) redact_query: Vec<String>,
 }
 
 #[derive(Clone, Copy, Debug, ValueEnum)]
@@ -196,6 +199,7 @@ impl RecordsCommand {
                 output: args.output.clone(),
                 include_bodies: args.include_bodies,
                 include_redacted_headers: args.include_redacted_headers,
+                redact_query: args.redact_query.clone(),
             }),
             Self::Endpoints(args) => Request::Endpoints {
                 filter: FilterSpec::from(&args.filter),

@@ -19,8 +19,9 @@ mod types;
 
 pub(crate) use names::{side_name, view_name};
 pub(crate) use types::{
-    BodyRequest, BodyView, ExportRequest, FilterSpec, HlsRequest, Kind, MAX_REQUEST_BYTES,
-    MAX_WAIT, Part, RecordRef, ReplayRequest, SCHEMA_VERSION, StartOptions, TreePath,
+    BodyRequest, BodyView, CAPABILITY_EXPORT_REDACT_QUERY, ExportRequest, FilterSpec, HlsRequest,
+    Kind, MAX_REQUEST_BYTES, MAX_WAIT, Part, RecordRef, ReplayRequest, SCHEMA_VERSION,
+    StartOptions, TreePath,
 };
 
 use fields::Args;
@@ -141,6 +142,7 @@ impl Request {
                 "output": export.output.as_ref().map(|path| path.to_string_lossy()),
                 "include_bodies": export.include_bodies,
                 "include_redacted_headers": export.include_redacted_headers,
+                "redact_query": export.redact_query,
             }),
             Self::Endpoints { filter, openapi } => {
                 json!({ "filter": filter_json(filter), "openapi": openapi })
@@ -211,6 +213,7 @@ impl Request {
                 output: args.optional_absolute_path("output")?,
                 include_bodies: args.flag("include_bodies")?,
                 include_redacted_headers: args.flag("include_redacted_headers")?,
+                redact_query: args.strings("redact_query")?,
             }),
             "records.endpoints" => Self::Endpoints {
                 filter: args.filter()?,
