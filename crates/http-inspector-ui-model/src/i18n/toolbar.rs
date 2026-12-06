@@ -164,6 +164,47 @@ pub fn search_progress(lang: Language, checked: usize, total: usize) -> String {
     format!("{} {checked}/{total}", lang.toolbar().searching)
 }
 
+/// Deep body search progress in the status bar and empty-list notice.
+#[must_use]
+pub fn deep_search_progress(lang: Language, checked: usize, total: usize) -> String {
+    match lang {
+        Language::English => format!("Searching full bodies… {checked}/{total}"),
+        Language::Korean => format!("전체 본문 검색 중… {checked}/{total}"),
+    }
+}
+
+/// Completed deep body search summary in the status bar.
+#[must_use]
+pub fn deep_search_summary(lang: Language, extra_matches: usize, partly_stored: usize) -> String {
+    match lang {
+        Language::English => {
+            let matches = if extra_matches == 1 {
+                "1 more match".to_owned()
+            } else {
+                format!("{extra_matches} more matches")
+            };
+            if partly_stored == 0 {
+                format!("Searched full bodies: {matches}")
+            } else if partly_stored == 1 {
+                format!("Searched full bodies: {matches}; 1 body was only partly stored")
+            } else {
+                format!(
+                    "Searched full bodies: {matches}; {partly_stored} bodies were only partly stored"
+                )
+            }
+        }
+        Language::Korean => {
+            if partly_stored == 0 {
+                format!("전체 본문 검색 완료: 추가 일치 {extra_matches}건")
+            } else {
+                format!(
+                    "전체 본문 검색 완료: 추가 일치 {extra_matches}건, 일부만 보관된 본문 {partly_stored}건"
+                )
+            }
+        }
+    }
+}
+
 /// Tooltip of the removed-records entry of the status bar.
 #[must_use]
 pub fn older_removed_hint(lang: Language, kept: usize) -> String {
