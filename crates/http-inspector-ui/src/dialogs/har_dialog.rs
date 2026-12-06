@@ -151,7 +151,7 @@ impl HarDialog {
             if export {
                 Some(HarAction::Export(HarExport {
                     scope: self.scope,
-                    options: self.options,
+                    options: self.options.clone(),
                     path: PathBuf::from(self.path.trim()),
                 }))
             } else {

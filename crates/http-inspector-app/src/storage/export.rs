@@ -59,12 +59,16 @@ pub fn map_export_text(
 
 /// Builds a HAR document from a snapshot of the selected records.
 #[must_use]
-pub fn har_document(records: &[Exchange], options: HarOptions) -> serde_json::Value {
+pub fn har_document(records: &[Exchange], options: &HarOptions) -> serde_json::Value {
     har::document(records, options, SystemTime::now())
 }
 
 /// Writes the selected records as HAR without changing its content options.
-pub fn export_har(records: Vec<Exchange>, options: HarOptions, path: &Path) -> io::Result<PathBuf> {
+pub fn export_har(
+    records: Vec<Exchange>,
+    options: &HarOptions,
+    path: &Path,
+) -> io::Result<PathBuf> {
     let document = har_document(&records, options);
     drop(records);
     write_har(path, &document)
@@ -79,10 +83,10 @@ mod tests {
     {
         let directory = tempfile::tempdir()?;
         let path = directory.path().join("capture.har");
-        assert_eq!(export_har(vec![], HarOptions::default(), &path)?, path);
+        assert_eq!(export_har(vec![], &HarOptions::default(), &path)?, path);
         let content = std::fs::read_to_string(&path)?;
         assert!(content.contains("\"entries\": []"));
-        assert!(export_har(vec![], HarOptions::default(), &path).is_err());
+        assert!(export_har(vec![], &HarOptions::default(), &path).is_err());
         assert_eq!(std::fs::read_to_string(&path)?, content);
         Ok(())
     }

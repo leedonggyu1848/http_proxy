@@ -141,7 +141,7 @@ impl SaveControls {
     ) {
         self.status = None;
         self.pending = Some(BackgroundTask::start("export-har", context, move || {
-            storage::export_har(records, options, &path)
+            storage::export_har(records, &options, &path)
         }));
     }
 

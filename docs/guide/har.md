@@ -26,7 +26,7 @@
 | 요청·응답 본문 | 넣지 않는다. 응답 `content.size`와 `bodySize`에는 관찰한 크기를 쓴다 | **Request and response bodies**: 메모리 미리보기를 `postData.text`, `content.text`에 넣는다 |
 | `cookies` 배열 | 항상 빈 배열 | 항상 빈 배열 |
 
-민감 헤더의 원본 값은 앱이 처음부터 보관하지 않으므로 어떤 설정으로도 HAR에 들어가지 않는다. URL의 쿼리 문자열, 다른 헤더, 본문에는 토큰이나 개인정보가 있을 수 있으니 공유하기 전에 확인한다.
+민감 헤더의 원본 값은 앱이 처음부터 보관하지 않으므로 어떤 설정으로도 HAR에 들어가지 않는다. URL의 쿼리 문자열, 다른 헤더, 본문에는 토큰이나 개인정보가 있을 수 있으니 공유하기 전에 확인한다. 지정한 쿼리 값을 가리더라도 요청의 `request.url`과 `request.queryString`만 바뀌며, `Referer`·`Location` 헤더, `application/x-www-form-urlencoded` 요청 본문, 응답 본문, 실패 기록의 항목 `comment`와 `response._error`에 포함된 값은 그대로 나간다.
 
 ## 본문 표현
 
@@ -63,7 +63,7 @@ Chrome DevTools는 상태가 `0`인 항목을 `(failed)`가 아니라 `Finished`
 - `timings`는 관찰한 단계만 채운다. `connect`는 업스트림 연결 시간(복호화한 HTTPS는 TLS 핸드셰이크 포함)이고, `dns`와 `ssl`은 따로 측정하지 않아 `-1`이다. 응답의 `send`, `wait`, `receive`는 앱의 Timing 표시와 같은 구간이며, 어느 단계에도 속하지 않는 시간은 `blocked`에 넣는다. 응답이 아닌 결과는 결과가 정해질 때까지의 시간을 `wait`에 넣는다.
 - `time`은 `-1`이 아닌 `timings` 값의 합이다. 내보낼 때 진행 중인 요청은 내보낸 시점까지의 시간이다.
 - `request.httpVersion`은 기록된 클라이언트 요청 버전(`HTTP/1.0`, `HTTP/1.1`, `HTTP/2.0`)을, `response.httpVersion`은 업스트림 응답 버전을 쓴다. 헤더 크기는 기록하지 않아 `headersSize`는 `-1`이고, Chrome이 읽는 `response._transferSize`는 본문 바이트만 센다.
-- 쿼리 문자열은 퍼센트 인코딩을 풀지 않고 `queryString`에 그대로 나눠 넣는다.
+- 쿼리 문자열은 퍼센트 인코딩을 풀지 않고 `queryString`에 그대로 나눠 넣는다. 가릴 이름으로 지정한 쿼리 값은 `request.url`과 `queryString`에서 `[REDACTED]`로 바뀐다.
 
 ## Chrome DevTools 호환 확인
 

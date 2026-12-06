@@ -293,16 +293,17 @@ async fn proxy_captures_export_har_and_map_like_builder_fixtures() -> TestResult
             HarOptions {
                 include_bodies: true,
                 include_sensitive_headers: true,
+                ..HarOptions::default()
             },
         ] {
-            let captured_har = document(&captured, options, now);
+            let captured_har = document(&captured, &options, now);
             let serialized = serde_json::to_string(&captured_har)?;
             for secret in SECRETS {
                 assert!(!serialized.contains(secret), "{secret} leaked");
             }
             assert_eq!(captured_har["log"]["version"], "1.2");
             assert_eq!(
-                without_clock(document(&built, options, now)),
+                without_clock(document(&built, &options, now)),
                 without_clock(captured_har),
             );
         }

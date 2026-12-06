@@ -326,7 +326,7 @@ fn assert_preview_and_har(exchange: &Exchange) -> TestResult {
         include_bodies: true,
         ..HarOptions::default()
     };
-    let har = document(std::slice::from_ref(exchange), options, SystemTime::now());
+    let har = document(std::slice::from_ref(exchange), &options, SystemTime::now());
     assert_eq!(
         har.pointer("/log/entries/0/response/content/text")
             .and_then(serde_json::Value::as_str),

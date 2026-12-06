@@ -3,7 +3,8 @@
 //! The export describes what the proxy observed and keeps in memory. It never
 //! holds sensitive header values: the engine replaces them with `[REDACTED]`
 //! when it captures them. By default the export also leaves out those header
-//! fields and every body; [`HarOptions`] turns each back on.
+//! fields and every body; [`HarOptions`] turns each back on and can redact
+//! named query parameter values in `request.url` and `request.queryString`.
 //!
 //! Records that are not plain responses are mapped as follows:
 //!
@@ -34,24 +35,32 @@ use serde_json::{Map, Value, json};
 
 use self::timings::{Phases, iso8601, millis};
 
-/// What an export adds on top of the default, which leaves out bodies and
-/// sensitive header fields.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+/// What an export changes on top of the default, which leaves out bodies and
+/// sensitive header fields and keeps query parameter values as captured.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct HarOptions {
     /// Writes body previews, which may be truncated, as `postData` and
     /// `content.text`.
     pub include_bodies: bool,
     /// Writes sensitive header fields with their `[REDACTED]` marker.
     pub include_sensitive_headers: bool,
+    /// Query parameter names whose values are replaced with `[REDACTED]` in
+    /// `request.url` and `request.queryString`.
+    ///
+    /// Names are matched after percent-decoding (`+` as space) and ASCII
+    /// case-folding; only pairs with an `=` value are replaced.
+    pub redacted_query_keys: Vec<String>,
 }
 
 /// Builds the HAR document for `records` in the given order, as observed at `now`.
 #[must_use]
-pub fn document(records: &[Exchange], options: HarOptions, now: SystemTime) -> Value {
+pub fn document(records: &[Exchange], options: &HarOptions, now: SystemTime) -> Value {
+    let mut redactor = QueryRedactor::from_options(options);
     let entries: Vec<Value> = records
         .iter()
-        .map(|record| entry(record, options, now))
+        .map(|record| entry(record, options, &mut redactor, now))
         .collect();
+    let redacted_queries = redactor.redacted_names();
     json!({
         "log": {
             "version": "1.2",
@@ -61,7 +70,7 @@ pub fn document(records: &[Exchange], options: HarOptions, now: SystemTime) -> V
             },
             "pages": [],
             "entries": entries,
-            "comment": log_comment(options),
+            "comment": log_comment(options, &redacted_queries),
         }
     })
 }
@@ -90,7 +99,7 @@ pub fn write(path: &Path, document: &Value) -> io::Result<PathBuf> {
     Ok(path.to_path_buf())
 }
 
-fn log_comment(options: HarOptions) -> String {
+fn log_comment(options: &HarOptions, redacted_queries: &[&str]) -> String {
     let bodies = if options.include_bodies {
         "Bodies are in-memory previews and may be truncated; see each comment."
     } else {
@@ -101,13 +110,24 @@ fn log_comment(options: HarOptions) -> String {
     } else {
         "Authorization, Proxy-Authorization, Cookie, and Set-Cookie headers were left out."
     };
-    format!(
+    let mut comment = format!(
         "Exported by {}. {bodies} {headers} Cookie values are never exported.",
         http_inspector_exchange::APP_NAME
-    )
+    );
+    if !redacted_queries.is_empty() {
+        comment.push_str(" Query values for: ");
+        comment.push_str(&redacted_queries.join(", "));
+        comment.push_str(" were replaced with [REDACTED].");
+    }
+    comment
 }
 
-fn entry(record: &Exchange, options: HarOptions, now: SystemTime) -> Value {
+fn entry(
+    record: &Exchange,
+    options: &HarOptions,
+    redactor: &mut QueryRedactor<'_>,
+    now: SystemTime,
+) -> Value {
     let phases = Phases::of(record, now);
     let mut entry = Map::new();
     let _ = entry.insert(
@@ -115,7 +135,7 @@ fn entry(record: &Exchange, options: HarOptions, now: SystemTime) -> Value {
         json!(iso8601(record.started_at())),
     );
     let _ = entry.insert("time".into(), json!(millis(phases.total())));
-    let _ = entry.insert("request".into(), request(record, options));
+    let _ = entry.insert("request".into(), request(record, options, redactor));
     let mut response = response(record.outcome(), options);
     if let (Some(error), Value::Object(fields)) = (error_text(record.outcome()), &mut response) {
         let _ = fields.insert("_error".into(), json!(error));
@@ -136,9 +156,9 @@ fn entry(record: &Exchange, options: HarOptions, now: SystemTime) -> Value {
     Value::Object(entry)
 }
 
-fn request(record: &Exchange, options: HarOptions) -> Value {
+fn request(record: &Exchange, options: &HarOptions, redactor: &mut QueryRedactor<'_>) -> Value {
     let request = record.request();
-    let url = request_url(record);
+    let url = redactor.redact_url(&request_url(record));
     let body = request.body();
     let body_size = match record.outcome() {
         Outcome::Tunnel(tunnel) => json!(tunnel.snapshot().client_to_upstream()),
@@ -162,7 +182,7 @@ fn request(record: &Exchange, options: HarOptions) -> Value {
     Value::Object(value)
 }
 
-fn response(outcome: &Outcome, options: HarOptions) -> Value {
+fn response(outcome: &Outcome, options: &HarOptions) -> Value {
     match outcome {
         Outcome::Response(response) => {
             let mut content = content::response_content(
@@ -255,13 +275,89 @@ fn query_string(url: &str, truncated: bool) -> Value {
     Value::Array(pairs)
 }
 
-fn headers(headers: &HeaderPreview, options: HarOptions) -> Value {
+fn headers(headers: &HeaderPreview, options: &HarOptions) -> Value {
     headers
         .entries()
         .iter()
         .filter(|header| options.include_sensitive_headers || !is_sensitive_header(header.name()))
         .map(|header| json!({ "name": header.name(), "value": header.value() }))
         .collect()
+}
+
+/// Replaces configured query parameter values in URLs while tracking which
+/// user-supplied names were actually redacted across entries.
+struct QueryRedactor<'a> {
+    names: Vec<&'a str>,
+    matched: Vec<bool>,
+}
+
+impl<'a> QueryRedactor<'a> {
+    fn from_options(options: &'a HarOptions) -> Self {
+        let mut names: Vec<&'a str> = Vec::new();
+        for raw in &options.redacted_query_keys {
+            let trimmed = raw.trim();
+            if trimmed.is_empty()
+                || names
+                    .iter()
+                    .any(|existing| existing.eq_ignore_ascii_case(trimmed))
+            {
+                continue;
+            }
+            names.push(trimmed);
+        }
+        let matched = vec![false; names.len()];
+        Self { names, matched }
+    }
+
+    fn redact_url(&mut self, url: &str) -> String {
+        if self.names.is_empty() {
+            return url.to_owned();
+        }
+        let parts = urlencoded::split_target(url);
+        let Some(query) = parts.query else {
+            return url.to_owned();
+        };
+        let mut out = String::with_capacity(url.len());
+        out.push_str(parts.base);
+        out.push('?');
+        let mut changed = false;
+        for (position, raw) in query.split('&').enumerate() {
+            if position > 0 {
+                out.push('&');
+            }
+            let pair = urlencoded::RawPair::parse(raw);
+            if let Some(index) = pair.value.and_then(|_| self.match_index(pair.name)) {
+                if let Some(slot) = self.matched.get_mut(index) {
+                    *slot = true;
+                }
+                out.push_str(pair.name);
+                out.push_str("=[REDACTED]");
+                changed = true;
+            } else {
+                out.push_str(raw);
+            }
+        }
+        if !changed {
+            return url.to_owned();
+        }
+        out.push_str(parts.fragment);
+        out
+    }
+
+    fn match_index(&self, encoded_name: &str) -> Option<usize> {
+        let decoded = urlencoded::decode(encoded_name, urlencoded::Plus::Space);
+        self.names
+            .iter()
+            .position(|key| decoded.eq_ignore_ascii_case(key.as_bytes()))
+    }
+
+    fn redacted_names(&self) -> Vec<&'a str> {
+        self.names
+            .iter()
+            .zip(&self.matched)
+            .filter_map(|(&name, &hit)| hit.then_some(name))
+            .collect()
+    }
 }
 
 fn entry_notes(record: &Exchange) -> Vec<String> {
