@@ -3,6 +3,7 @@
 use crate::app::state::{HlsSessionError, MainView, RangeMergeError, SessionError};
 use crate::dialogs::save::localize_directory_error;
 use crate::i18n::{Language, domain, toolbar};
+use crate::map::MapAction;
 use crate::style::theme::Palette;
 use crate::style::{
     fonts, indicator,
@@ -159,9 +160,7 @@ impl InspectorApp {
         );
     }
 
-    /// The request filter. It only filters the request list, so the Map
-    /// view leaves its place empty instead of offering a control that does
-    /// nothing there.
+    /// Filter the active view in the same toolbar slot.
     fn filter_input(
         &self,
         ui: &mut egui::Ui,
@@ -178,7 +177,16 @@ impl InspectorApp {
                     .map(AppAction::Search),
             );
         } else {
-            ui.add_space(width);
+            let mut query = self.map.host_query().to_owned();
+            let field = Field::new(width)
+                .hint(lang.map().filter_hosts)
+                .search_icon()
+                .monospace();
+            let response = field::single_line(ui, &mut query, field, |_| {});
+            response.accessible_name(lang.map().filter_hosts);
+            if query != self.map.host_query() {
+                actions.push(AppAction::Map(MapAction::SetHostQuery(query)));
+            }
         }
     }
 

@@ -336,6 +336,7 @@ impl InspectorApp {
 
     pub(super) fn handle_map_action(&mut self, ctx: &egui::Context, action: MapAction) {
         match action {
+            MapAction::SetHostQuery(query) => self.map.panel.set_host_query(query),
             MapAction::ShowInRequests(key) => {
                 self.requests.show_map_scope(key, self.session.records());
                 self.layout.main_view = MainView::Requests;

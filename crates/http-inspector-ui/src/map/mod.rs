@@ -42,6 +42,8 @@ pub(super) enum MapSubView {
 /// Actions emitted by [`MapPanel`] for [`crate::InspectorApp`] to handle.
 #[derive(Clone, Debug)]
 pub(super) enum MapAction {
+    /// Set the host query shared by the Map toolbar and Tree projection.
+    SetHostQuery(String),
     /// Filter the Requests view to a node's subtree or one endpoint and switch to it.
     ShowInRequests(RequestScope),
     /// Select a specific retained exchange and switch to the Requests view.
@@ -122,6 +124,13 @@ impl Default for MapPanel {
 }
 
 impl MapPanel {
+    pub(crate) fn host_query(&self) -> &str {
+        &self.filter.host_query
+    }
+
+    pub(crate) fn set_host_query(&mut self, query: String) {
+        self.filter.host_query = query;
+    }
     pub(super) fn new() -> Self {
         Self {
             sub_view: MapSubView::Tree,
