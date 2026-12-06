@@ -11,6 +11,18 @@ use crate::filter::TextTerm;
 pub struct TextTerms(Vec<(Matcher, bool)>);
 
 impl TextTerms {
+    pub(super) fn matchers(&self) -> impl Iterator<Item = (&Matcher, bool)> {
+        self.0
+            .iter()
+            .map(|(matcher, excluded)| (matcher, *excluded))
+    }
+
+    /// Deep searches require an included term. Exclusions keep preview semantics.
+    #[must_use]
+    pub fn supports_deep_search(&self) -> bool {
+        self.0.iter().any(|(_, excluded)| !excluded)
+    }
+
     /// Compiles the terms with the current text search options.
     pub fn compile(terms: &[TextTerm], options: MatchOptions) -> Result<Self, MatcherError> {
         terms
