@@ -95,6 +95,20 @@ struct Summary {
     undecodable: usize,
 }
 
+/// Bodies whose content was not fully searched by the active query.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub(crate) struct SearchCoverage {
+    pub(crate) partial: usize,
+    pub(crate) binary: usize,
+    pub(crate) undecodable: usize,
+}
+
+impl SearchCoverage {
+    pub(crate) const fn is_empty(self) -> bool {
+        self.partial == 0 && self.binary == 0 && self.undecodable == 0
+    }
+}
+
 /// Background search worker, or an inline fallback when thread creation fails.
 enum SearchBackend {
     Worker(SearchWorker),
@@ -227,6 +241,23 @@ impl RequestSearch {
             ));
         }
         items
+    }
+
+    /// Unsearched body counts once a body-covering search has finished.
+    pub(crate) fn search_coverage(&self) -> Option<SearchCoverage> {
+        let active = self.active.as_ref()?;
+        if !active.settings.scope.covers_bodies()
+            || self.summary.checked < self.summary.total
+            || !self.queued.is_empty()
+        {
+            return None;
+        }
+        let coverage = SearchCoverage {
+            partial: self.summary.partial,
+            binary: self.summary.binary,
+            undecodable: self.summary.undecodable,
+        };
+        (!coverage.is_empty()).then_some(coverage)
     }
 
     /// Applies edits after the debounce, collects results, and queues new

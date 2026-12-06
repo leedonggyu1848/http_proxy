@@ -312,6 +312,10 @@ fn dynamic_tooltip_samples(lang: Language) -> Vec<(&'static str, String)> {
             detail::search_coverage_detail(lang, 2, 1, 1, 256).unwrap_or_default(),
         ),
         (
+            "detail::search_coverage_notice",
+            detail::search_coverage_notice(lang, 2, 1, 1, 8).unwrap_or_default(),
+        ),
+        (
             "toolbar::older_removed_hint",
             toolbar::older_removed_hint(lang, 5000),
         ),
@@ -625,4 +629,62 @@ fn deep_body_search_copy_is_localized_and_single_sentence() {
         toolbar::deep_search_summary(ko, 3, 2),
         "전체 본문 검색 완료: 추가 일치 3건, 일부만 보관된 본문 2건"
     );
+}
+
+#[test]
+fn search_coverage_notice_formats_every_non_empty_combination() {
+    for lang in LANGUAGES {
+        assert_eq!(detail::search_coverage_notice(lang, 0, 0, 0, 8), None);
+    }
+
+    let korean_cases = [
+        ((5, 0, 0), "본문 5건은 앞 8 KiB만 검색했습니다."),
+        ((0, 2, 0), "바이너리 2건은 건너뛰고 검색했습니다."),
+        (
+            (0, 0, 1),
+            "디코딩할 수 없는 본문 1건은 건너뛰고 검색했습니다.",
+        ),
+        (
+            (5, 2, 0),
+            "본문 5건은 앞 8 KiB만, 바이너리 2건은 건너뛰고 검색했습니다.",
+        ),
+        (
+            (5, 0, 1),
+            "본문 5건은 앞 8 KiB만, 디코딩할 수 없는 본문 1건은 건너뛰고 검색했습니다.",
+        ),
+        (
+            (0, 2, 1),
+            "바이너리 2건과 디코딩할 수 없는 본문 1건은 건너뛰고 검색했습니다.",
+        ),
+        (
+            (5, 2, 1),
+            "본문 5건은 앞 8 KiB만, 바이너리 2건과 디코딩할 수 없는 본문 1건은 건너뛰고 검색했습니다.",
+        ),
+    ];
+    for ((partial, binary, undecodable), expected) in korean_cases {
+        let actual =
+            detail::search_coverage_notice(Language::Korean, partial, binary, undecodable, 8);
+        assert_eq!(actual.as_deref(), Some(expected));
+        assert!(is_single_sentence(expected));
+    }
+
+    let english_cases = [
+        ((1, 0, 0), "1 body was searched only in its first 8 KiB."),
+        (
+            (5, 2, 0),
+            "5 bodies were searched only in their first 8 KiB, 2 binary bodies were skipped.",
+        ),
+        ((0, 1, 0), "1 binary body was skipped."),
+        ((0, 0, 1), "1 body could not be decoded."),
+        (
+            (2, 1, 3),
+            "2 bodies were searched only in their first 8 KiB, 1 binary body was skipped, 3 bodies could not be decoded.",
+        ),
+    ];
+    for ((partial, binary, undecodable), expected) in english_cases {
+        let actual =
+            detail::search_coverage_notice(Language::English, partial, binary, undecodable, 8);
+        assert_eq!(actual.as_deref(), Some(expected));
+        assert!(is_single_sentence(expected));
+    }
 }

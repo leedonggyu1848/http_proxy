@@ -5,5 +5,5 @@ mod controller;
 mod controls;
 pub(super) mod highlight;
 
-pub(crate) use controller::{RequestSearch, SearchSettings};
+pub(crate) use controller::{RequestSearch, SearchCoverage, SearchSettings};
 pub(super) use http_inspector_app::analysis::search::Query;

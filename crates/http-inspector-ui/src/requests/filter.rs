@@ -14,8 +14,8 @@ use super::request_table::{RequestTable, TableMenus};
 use super::toolbar::CopyTarget;
 use crate::AppAction;
 use crate::app::state::RequestsState;
-use crate::detail::search::RequestSearch;
-use crate::i18n::{Language, domain, requests};
+use crate::detail::search::{RequestSearch, SearchCoverage};
+use crate::i18n::{self, Language, domain, requests};
 use crate::map::RecordMatchCache;
 use crate::style::indicator;
 use crate::style::theme::Palette;
@@ -152,46 +152,7 @@ impl ListView<'_> {
     ) -> Option<RecordId> {
         let requests = self.requests;
         if rows.is_empty() {
-            let message = empty_list_text(self.records.len(), self.proxy, self.lang);
-            if let Some(address) = empty_list_copy_address(self.records.len(), self.proxy) {
-                let message = egui::WidgetText::from(egui::RichText::new(message).weak())
-                    .into_galley(
-                        ui,
-                        Some(egui::TextWrapMode::Wrap),
-                        ui.available_width(),
-                        egui::TextStyle::Body,
-                    );
-                let height = 2.0_f32.mul_add(
-                    Layout::PANE_BUTTON_HEIGHT + ui.spacing().item_spacing.y,
-                    message.size().y,
-                );
-                ui.vertical_centered(|ui| {
-                    ui.add_space(((ui.available_height() - height) / 2.0).max(0.0));
-                    ui.add(egui::Label::new(message));
-                    controls::ghost_style(ui);
-                    for (target, label) in [
-                        (
-                            CopyTarget::Address,
-                            self.lang.requests().copy_proxy_url_action,
-                        ),
-                        (
-                            CopyTarget::Environment,
-                            self.lang.requests().copy_http_proxy_env_action,
-                        ),
-                    ] {
-                        if ui
-                            .add(controls::ghost(label, Layout::PANE_BUTTON_HEIGHT))
-                            .clicked()
-                        {
-                            actions.push(AppAction::CopyText(target.text(address)));
-                        }
-                    }
-                });
-            } else {
-                ui.centered_and_justified(|ui| {
-                    ui.add(egui::Label::new(egui::RichText::new(message).weak()).wrap());
-                });
-            }
+            self.empty_list(ui, actions);
             return None;
         }
         let result = table.show(
@@ -208,6 +169,50 @@ impl ListView<'_> {
         actions.extend(result.selected.map(AppAction::SelectRecord));
         actions.extend(result.action);
         result.selected
+    }
+
+    fn empty_list(&self, ui: &mut egui::Ui, actions: &mut Vec<AppAction>) {
+        let captured = self.records.len();
+        let message = weak_wrapped_galley(ui, empty_list_text(captured, self.proxy, self.lang));
+        let copy_address = empty_list_copy_address(captured, self.proxy);
+        let notice =
+            empty_list_coverage_notice(captured, self.requests.search.search_coverage(), self.lang)
+                .map(|text| weak_wrapped_galley(ui, text));
+        let button_count = if copy_address.is_some() { 2 } else { 0 };
+        let height = empty_list_content_height(
+            message.size().y,
+            notice.as_ref().map(|galley| galley.size().y),
+            button_count,
+            ui.spacing().item_spacing.y,
+        );
+        ui.vertical_centered(|ui| {
+            ui.add_space(((ui.available_height() - height) / 2.0).max(0.0));
+            ui.add(egui::Label::new(message));
+            if let Some(notice) = notice {
+                ui.add_space(Space::XS);
+                ui.add(egui::Label::new(notice));
+            }
+            if let Some(address) = copy_address {
+                controls::ghost_style(ui);
+                for (target, label) in [
+                    (
+                        CopyTarget::Address,
+                        self.lang.requests().copy_proxy_url_action,
+                    ),
+                    (
+                        CopyTarget::Environment,
+                        self.lang.requests().copy_http_proxy_env_action,
+                    ),
+                ] {
+                    if ui
+                        .add(controls::ghost(label, Layout::PANE_BUTTON_HEIGHT))
+                        .clicked()
+                    {
+                        actions.push(AppAction::CopyText(target.text(address)));
+                    }
+                }
+            }
+        });
     }
 }
 
@@ -265,6 +270,51 @@ pub(crate) fn visible_records<'a>(
             .map_or(ScopeFilter::Live(key), ScopeFilter::Cached)
     });
     analysis_filter::visible_records(records, filter, scope, |record| search.matches(record))
+}
+
+fn weak_wrapped_galley(ui: &egui::Ui, text: String) -> std::sync::Arc<egui::Galley> {
+    egui::WidgetText::from(egui::RichText::new(text).weak()).into_galley(
+        ui,
+        Some(egui::TextWrapMode::Wrap),
+        ui.available_width(),
+        egui::TextStyle::Body,
+    )
+}
+
+fn empty_list_content_height(
+    message_height: f32,
+    notice_height: Option<f32>,
+    button_count: usize,
+    item_spacing: f32,
+) -> f32 {
+    let mut height = message_height;
+    if let Some(notice_height) = notice_height {
+        height += item_spacing + Space::XS + notice_height;
+    }
+    if button_count > 0 {
+        let buttons = f32::from(u16::try_from(button_count).unwrap_or(u16::MAX));
+        height = buttons.mul_add(Layout::PANE_BUTTON_HEIGHT + item_spacing, height);
+    }
+    height
+}
+
+fn empty_list_coverage_notice(
+    captured: usize,
+    coverage: Option<SearchCoverage>,
+    lang: Language,
+) -> Option<String> {
+    if captured == 0 {
+        return None;
+    }
+    let coverage = coverage?;
+    let preview_kib = http_inspector_app::exchange::capture::BODY_PREVIEW_BYTES / 1024;
+    i18n::detail::search_coverage_notice(
+        lang,
+        coverage.partial,
+        coverage.binary,
+        coverage.undecodable,
+        preview_kib,
+    )
 }
 
 fn empty_list_copy_address(captured: usize, proxy: Option<SocketAddr>) -> Option<SocketAddr> {

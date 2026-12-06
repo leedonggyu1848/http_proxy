@@ -263,3 +263,91 @@ fn list_filter_matches_the_shared_request_query() -> Result<(), Box<dyn std::err
     }
     Ok(())
 }
+
+#[test]
+fn search_coverage_requires_finished_body_covering_search() -> Result<(), Box<dyn std::error::Error>>
+{
+    use http::header::{CONTENT_ENCODING, CONTENT_TYPE};
+    use http::{HeaderValue, Method, StatusCode};
+    use http_inspector_app::exchange::capture::BODY_PREVIEW_BYTES;
+    use http_inspector_app::exchange::{BodyLifecycle, ExchangeBuilder, ResponseFixture};
+
+    let partial_body = format!("{}tail-word", "a".repeat(BODY_PREVIEW_BYTES + 100));
+    let partial_record = ExchangeBuilder::http(Method::GET, "http://api.example.test/large")?
+        .respond(
+            ResponseFixture::new(StatusCode::OK)
+                .header(CONTENT_TYPE, HeaderValue::from_static("text/plain"))
+                .body(partial_body, BodyLifecycle::Complete),
+        )?;
+    let binary_record = ExchangeBuilder::http(Method::GET, "http://api.example.test/bin")?
+        .respond(
+            ResponseFixture::new(StatusCode::OK)
+                .header(
+                    CONTENT_TYPE,
+                    HeaderValue::from_static("application/octet-stream"),
+                )
+                .body(vec![0_u8, 1, 2, 3], BodyLifecycle::Complete),
+        )?;
+    let undecodable_record = ExchangeBuilder::http(Method::GET, "http://api.example.test/bad")?
+        .respond(
+            ResponseFixture::new(StatusCode::OK)
+                .header(CONTENT_TYPE, HeaderValue::from_static("text/plain"))
+                .header(CONTENT_ENCODING, HeaderValue::from_static("gzip"))
+                .body(b"not-valid-gzip".to_vec(), BodyLifecycle::Complete),
+        )?;
+    let small_record = ExchangeBuilder::http(Method::GET, "http://api.example.test/small")?
+        .respond(
+            ResponseFixture::new(StatusCode::OK)
+                .header(CONTENT_TYPE, HeaderValue::from_static("text/plain"))
+                .body("short body", BodyLifecycle::Complete),
+        )?;
+
+    let mut records = RecordList::new(4);
+    for record in [partial_record, binary_record, undecodable_record] {
+        let _evicted = records.push(record);
+    }
+    let context = egui::Context::default();
+    let mut search = RequestSearch::new(&context);
+    let plain = MatchOptions::default();
+
+    // No active search.
+    assert_eq!(search.search_coverage(), None);
+
+    // Field-only filter does not activate a text search.
+    search.search_now(("status:5xx", SearchScope::All, plain), &records, &context);
+    assert_eq!(search.search_coverage(), None);
+
+    // Scopes that do not search bodies never report body coverage.
+    for scope in [SearchScope::Url, SearchScope::Headers] {
+        search.search_now(("tail-word", scope, plain), &records, &context);
+        assert_eq!(search.search_coverage(), None, "{scope:?}");
+    }
+
+    // Finished body-covering search reports exact unsearched counts.
+    search.search_now(("tail-word", SearchScope::All, plain), &records, &context);
+    assert_eq!(
+        search.search_coverage(),
+        Some(SearchCoverage {
+            partial: 1,
+            binary: 1,
+            undecodable: 1,
+        })
+    );
+
+    // While a search is still in progress, coverage is hidden.
+    search.summary.checked = search.summary.total.saturating_sub(1);
+    assert_eq!(search.search_coverage(), None);
+    search.summary.checked = search.summary.total;
+    if let Some(first) = records.iter().next() {
+        search.queued.insert(first.id());
+        assert_eq!(search.search_coverage(), None);
+        search.queued.clear();
+    }
+
+    // Fully searched records yield None even when nothing matches.
+    let mut small_only = RecordList::new(1);
+    let _evicted = small_only.push(small_record);
+    search.search_now(("missing", SearchScope::All, plain), &small_only, &context);
+    assert_eq!(search.search_coverage(), None);
+    Ok(())
+}
