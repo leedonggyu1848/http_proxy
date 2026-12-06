@@ -11,12 +11,16 @@ use http_inspector_app::analysis::search::document::{self, BodyCache, Checked};
 use http_inspector_app::analysis::search::{
     MatchOptions, Query, SearchScope, SearchWorker, TextTerms,
 };
-use http_inspector_app::exchange::{Exchange, RecordId};
+use http_inspector_app::exchange::{BodySource, Exchange, RecordId};
 use http_inspector_app::search::spawn_worker;
+use http_inspector_app::storage::Storage;
 
 use crate::i18n::{self, Language};
 use crate::style::tokens::Tone;
 use crate::workbench::status::StatusItem;
+
+mod deep;
+use deep::DeepSearch;
 
 /// Wait after the last keystroke before a search starts, so typing a word
 /// does not start a search for every letter.
@@ -113,6 +117,7 @@ pub(crate) struct RequestSearch {
     queued: HashSet<RecordId>,
     summary: Summary,
     backend: SearchBackend,
+    deep: DeepSearch,
 }
 
 impl RequestSearch {
@@ -135,6 +140,7 @@ impl RequestSearch {
             queued: HashSet::new(),
             summary: Summary::default(),
             backend,
+            deep: DeepSearch::default(),
         }
     }
 
@@ -170,6 +176,7 @@ impl RequestSearch {
             };
         }
         self.settings = settings;
+        self.deep.reset();
         if self.parsed.text.is_empty()
             && (!self.settings.options.regex || self.settings.text.is_empty())
         {
@@ -217,6 +224,17 @@ impl RequestSearch {
                 summary.total,
             )));
         }
+        if let Some((done, total)) = self.deep.progress() {
+            items.push(StatusItem::progress(i18n::toolbar::deep_search_progress(
+                lang, done, total,
+            )));
+        } else if let Some(result) = self.deep.summary() {
+            items.push(StatusItem::count(i18n::toolbar::deep_search_summary(
+                lang,
+                result.extra_matches,
+                result.partly_stored,
+            )));
+        }
         if active.settings.scope.covers_bodies()
             && let Some(coverage) = coverage_text(summary, lang)
         {
@@ -241,7 +259,7 @@ impl RequestSearch {
             }
         }
         self.receive();
-        self.forget_missing(records);
+        self.receive_and_forget_missing(records, context);
         if !self.submit(records, Instant::now()) {
             context.request_repaint_after(RETRY);
         }
@@ -251,6 +269,7 @@ impl RequestSearch {
     /// Reports whether the list shows the record with `id`.
     pub(crate) fn shows(&self, id: RecordId) -> bool {
         self.active.is_none()
+            || self.deep.matches(id)
             || self
                 .results
                 .get(&id)
@@ -266,10 +285,83 @@ impl RequestSearch {
         self.parsed.matches(record) && self.shows(record.id())
     }
 
+    /// Starts a snapshot of settled preview misses that can benefit from full bodies.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "PR D connects the search action")
+    )]
+    pub(crate) fn start_deep_search(
+        &mut self,
+        records: &RecordList<Exchange>,
+        storage: &Storage,
+        context: &egui::Context,
+    ) -> bool {
+        if !storage.is_available() {
+            return false;
+        }
+        self.start_deep_search_with(records, storage.body_source(), context)
+    }
+
+    fn start_deep_search_with(
+        &mut self,
+        records: &RecordList<Exchange>,
+        source: Arc<dyn BodySource>,
+        context: &egui::Context,
+    ) -> bool {
+        if !matches!(self.backend, SearchBackend::Worker(_)) {
+            return false;
+        }
+        let Some(query) = self.active_query() else {
+            return false;
+        };
+        if self.changed_at.is_some()
+            || !self.queued.is_empty()
+            || !query.scope.covers_bodies()
+            || !query.terms.supports_deep_search()
+            || !self.deep.can_start()
+        {
+            return false;
+        }
+        let mut candidates = Vec::new();
+        for record in records.iter() {
+            let Some(result) = self.results.get(&record.id()) else {
+                return false;
+            };
+            let checked = result.checked;
+            if checked.retry {
+                return false;
+            }
+            if checked.settled
+                && !checked.matched
+                && checked.coverage.partial
+                && !self.deep.matches(checked.id)
+                && self.parsed.matches(record)
+            {
+                candidates.push(record.clone());
+            }
+        }
+        let generation = query.generation;
+        self.deep.start(generation, candidates, source, context)
+    }
+
+    /// Stops pending reads and keeps matches already received for this query.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "PR D connects the cancel action")
+    )]
+    pub(crate) fn cancel_deep_search(&mut self) {
+        self.deep.cancel();
+    }
+
+    pub(crate) fn clear_deep_search(&mut self) {
+        self.deep.reset();
+    }
+
     fn apply(&mut self) {
         self.changed_at = None;
         let finished = self.queued.is_empty();
         self.generation += 1;
+        self.deep.supersede(self.generation);
         if let SearchBackend::Worker(worker) = &self.backend {
             worker.supersede(self.generation);
         }
@@ -324,13 +416,24 @@ impl RequestSearch {
     }
 
     /// Drops results of records the list no longer holds.
-    fn forget_missing(&mut self, records: &RecordList<Exchange>) {
+    fn receive_and_forget_missing(
+        &mut self,
+        records: &RecordList<Exchange>,
+        context: &egui::Context,
+    ) {
         if self.results.is_empty() && self.queued.is_empty() {
+            self.deep.update(
+                &HashMap::new(),
+                self.active.as_ref().map(|a| &a.query),
+                context,
+            );
             return;
         }
-        let present: HashSet<RecordId> = records.iter().map(Exchange::id).collect();
-        self.results.retain(|id, _| present.contains(id));
-        self.queued.retain(|id| present.contains(id));
+        let present: HashMap<_, _> = records.iter().map(|record| (record.id(), record)).collect();
+        self.results.retain(|id, _| present.contains_key(id));
+        self.queued.retain(|id| present.contains_key(id));
+        self.deep
+            .update(&present, self.active.as_ref().map(|a| &a.query), context);
     }
 
     /// Queues ready records. Returns `false` if a locked preview or a full
