@@ -473,7 +473,7 @@ fn recent_requests_paints_method_colors_status_ticks_and_fits_min_window() -> Te
     let (_, status_rect, status_color) = texts
         .iter()
         .find(|(text, rect, _)| {
-            text.starts_with("502")
+            text == "502"
                 && rect.left() > size[0] * 0.45
                 && (rect.center().y - delete_rect.center().y).abs() < 4.0
         })

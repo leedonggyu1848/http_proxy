@@ -35,6 +35,12 @@ mod map_detail_summary;
     clippy::disallowed_types,
     reason = "render tests wait on the async endpoint analysis pipeline with a timeout"
 )]
+mod map_endpoint_doc;
+#[expect(
+    clippy::disallowed_methods,
+    clippy::disallowed_types,
+    reason = "render tests wait on the async endpoint analysis pipeline with a timeout"
+)]
 mod map_endpoints;
 mod map_host_filter;
 mod perf;

@@ -218,8 +218,8 @@ async fn map_detail_shows_endpoint_structure_without_values()
         );
     }
     assert!(
-        texts.iter().any(|text| text.starts_with("users: array")),
-        "missing users field in {texts:?}"
+        texts.contains(&"users") && texts.contains(&"array"),
+        "missing users array field in {texts:?}"
     );
     Ok(())
 }

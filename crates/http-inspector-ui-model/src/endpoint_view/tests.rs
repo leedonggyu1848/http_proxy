@@ -144,8 +144,16 @@ fn presence_boundaries_and_status_selection() -> Result<(), Box<dyn Error>> {
         "1/2 optional · null · mixed"
     );
     assert_eq!(
-        presence_text(Language::Korean, Presence::Items(3), &counts),
+        format_presence(Language::Korean, Presence::Items(3), &[]),
         "3개"
+    );
+    assert_eq!(
+        format_presence(Language::English, Presence::Items(1), &[]),
+        "1 item"
+    );
+    assert_eq!(
+        format_presence(Language::English, Presence::Items(3), &[]),
+        "3 items"
     );
     let exchange = endpoint_doc_exchanges()?.remove(0);
     let mut lookup = map;
@@ -248,5 +256,70 @@ fn omitted_response_groups_make_error_count_a_lower_bound() -> Result<(), Box<dy
     assert!(schema.omitted_groups() > 0);
     // The 33rd distinct status is omitted by MAX_BODY_GROUPS, so this is a lower bound.
     assert_eq!(super::error_count(&schema), 32);
+    Ok(())
+}
+
+#[test]
+fn non_object_root_emits_root_row_and_endpoint_copy_uses_proper_plurals()
+-> Result<(), Box<dyn Error>> {
+    use crate::i18n::map::{
+        OmittedItem, endpoint_evidence, endpoint_omitted_note, endpoint_requests_without_body,
+    };
+
+    let exchange = endpoint_doc_exchanges()?.remove(0);
+    let bodies = MemoryBodySource::new().with_body(
+        exchange.id(),
+        BodySide::Response,
+        r#"[{"id":1},{"id":2}]"#,
+    );
+    let mut schema = EndpointSchema::default();
+    schema.record(&observe_exchange(&exchange, &bodies));
+    let group = schema
+        .responses()
+        .values()
+        .next()
+        .ok_or("missing response group")?;
+    let rows = field_rows(group, 2);
+    let first = rows.first().ok_or("missing root row")?;
+    assert_eq!(
+        (first.depth, first.name.as_str(), first.type_text.as_str()),
+        (0, "$", "array")
+    );
+    assert!(first.expandable);
+    assert!(rows.iter().any(|row| row.name == "[ ]" && row.depth == 1));
+    assert!(rows.iter().any(|row| row.name == "id" && row.depth == 2));
+
+    assert_eq!(
+        endpoint_evidence(Language::Korean, 2, 2, 0, 0),
+        "요청 2 · 본문 샘플 2 · 값은 표시하지 않음"
+    );
+    assert_eq!(
+        endpoint_evidence(Language::Korean, 3, 2, 1, 1),
+        "요청 3 · 본문 샘플 2 · 값은 표시하지 않음 · 제외 1 · 응답 없음 1"
+    );
+    assert_eq!(
+        endpoint_evidence(Language::English, 1, 1, 0, 0),
+        "1 request · 1 body sample · values hidden"
+    );
+    assert_eq!(
+        endpoint_evidence(Language::English, 2, 0, 1, 2),
+        "2 requests · 0 body samples · values hidden · 1 excluded · 2 without response"
+    );
+    assert_eq!(
+        endpoint_requests_without_body(Language::English, 1),
+        "1 request without a body"
+    );
+    assert_eq!(
+        endpoint_requests_without_body(Language::English, 2),
+        "2 requests without a body"
+    );
+    assert_eq!(
+        endpoint_omitted_note(Language::English, 1, OmittedItem::Query),
+        "1 more query parameter not kept (limit reached)"
+    );
+    assert_eq!(
+        endpoint_omitted_note(Language::English, 3, OmittedItem::Header),
+        "3 more headers not kept (limit reached)"
+    );
     Ok(())
 }

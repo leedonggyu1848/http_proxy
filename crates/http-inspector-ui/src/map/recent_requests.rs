@@ -8,7 +8,7 @@
 use eframe::egui::{self, RichText};
 use http_inspector_app::analysis::filter::RecordList;
 use http_inspector_app::analysis::url::{parse_exchange_target, percent_decode_display};
-use http_inspector_app::exchange::Exchange;
+use http_inspector_app::exchange::{Exchange, Outcome};
 
 use super::MapAction;
 use super::detail_pane::RecordMatchCache;
@@ -19,7 +19,7 @@ use crate::requests::request_table::MethodTone;
 use crate::style::fonts;
 use crate::style::indicator;
 use crate::style::theme::Palette;
-use crate::style::tokens::{Layout, Space, StrokeWidth};
+use crate::style::tokens::{Layout, Space, StrokeWidth, Tone};
 use crate::workbench::tree;
 
 /// Maximum matching retained requests listed directly inside the node detail pane.
@@ -143,7 +143,7 @@ fn render_request_cells(ui: &mut egui::Ui, record: &Exchange, safe_path: &str, l
     let palette = Palette::of(ui);
     let method = record.request().method();
     let method_color = MethodTone::of(method).color(ui.ctx().theme());
-    let (status_label, status_tone) = outcome_text(record.outcome(), lang);
+    let (status_label, status_tone) = recent_status_text(record.outcome(), lang);
     let started_text = format_wall_time(Some(record.started_at()));
     let cols = Layout::RECENT_REQUEST_COLUMNS;
 
@@ -210,6 +210,14 @@ fn render_request_cells(ui: &mut egui::Ui, record: &Exchange, safe_path: &str, l
             );
         });
     });
+}
+
+fn recent_status_text(outcome: &Outcome, lang: Language) -> (String, Option<Tone>) {
+    let (label, tone) = outcome_text(outcome, lang);
+    match outcome {
+        Outcome::Response(response) => (response.status().as_str().to_owned(), tone),
+        _ => (label, tone),
+    }
 }
 
 /// Formats an exchange target for the Map screen WITHOUT query values.
