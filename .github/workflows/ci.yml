@@ -34,6 +34,14 @@ jobs:
         with:
           fetch-depth: 2
           persist-credentials: false
+      - name: Check AGENTS.md line limit
+        if: github.event_name == 'pull_request'
+        run: |
+          lines=$(awk 'END { print NR }' AGENTS.md)
+          if [ "$lines" -ge 30 ]; then
+            echo "::error file=AGENTS.md::AGENTS.md has $lines lines. Reduce it to 29 or fewer."
+            exit 1
+          fi
       - name: Detect CI scope
         id: scope
         run: |
