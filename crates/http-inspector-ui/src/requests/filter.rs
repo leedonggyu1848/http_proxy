@@ -7,10 +7,10 @@ use http_inspector_app::analysis::filter::{
 };
 use http_inspector_app::analysis::pipeline::AnalysisPipeline;
 use http_inspector_app::analysis::url_map::RequestScope;
-use http_inspector_app::exchange::{Exchange, RecordId};
+use http_inspector_app::exchange::Exchange;
 use std::net::SocketAddr;
 
-use super::request_table::{RequestTable, TableMenus};
+use super::request_table::{RequestTable, TableKeys, TableMenus, TableResult};
 use super::toolbar::CopyTarget;
 use crate::AppAction;
 use crate::app::state::RequestsState;
@@ -147,19 +147,19 @@ impl ListView<'_> {
         ui: &mut egui::Ui,
         table: &mut RequestTable,
         rows: Vec<&Exchange>,
-        shortcuts_allowed: bool,
+        keys: TableKeys,
         actions: &mut Vec<AppAction>,
-    ) -> Option<RecordId> {
+    ) -> TableResult {
         let requests = self.requests;
         if rows.is_empty() {
             self.empty_list(ui, actions);
-            return None;
+            return TableResult::default();
         }
-        let result = table.show(
+        let mut result = table.show(
             ui,
             rows,
             requests.selected,
-            shortcuts_allowed,
+            keys,
             TableMenus {
                 saving_body: self.saving_body,
                 filter_enabled: self.requests.search.field_menu_enabled(),
@@ -167,8 +167,8 @@ impl ListView<'_> {
             },
         );
         actions.extend(result.selected.map(AppAction::SelectRecord));
-        actions.extend(result.action);
-        result.selected
+        actions.extend(result.action.take());
+        result
     }
 
     fn empty_list(&self, ui: &mut egui::Ui, actions: &mut Vec<AppAction>) {

@@ -74,14 +74,14 @@ fn paint_row_cell(ui: &egui::Ui, selection_bar: bool, last: bool) {
     }
 }
 
-/// Fills a row and reports selection and context actions.
+/// Fills a row and returns the method widget response and context action.
 pub(super) fn show_cells(
     row: &mut egui_extras::TableRow<'_, '_>,
     record: &Exchange,
     context: RowContext,
-) -> (bool, Option<AppAction>) {
+) -> (Option<egui::Response>, Option<AppAction>) {
     let lang = context.menus.lang;
-    let mut clicked = false;
+    let mut method = None;
     let mut action = None;
     for field in Field::ALL {
         let mut method_response = None;
@@ -113,9 +113,9 @@ pub(super) fn show_cells(
         });
         let cell = if field == Field::Waterfall {
             waterfall::attach_hover(cell, record, context.timeline, context.now, lang)
-        } else if let Some(method) = method_response {
-            clicked = method.clicked();
-            cell.union(method)
+        } else if let Some(response) = method_response {
+            method = Some(response.clone());
+            cell.union(response)
         } else {
             cell
         };
@@ -123,7 +123,7 @@ pub(super) fn show_cells(
             action = Some(selected_action);
         }
     }
-    (clicked, action)
+    (method, action)
 }
 
 /// Monospace data that truncates to the cell.

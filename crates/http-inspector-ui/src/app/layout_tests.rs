@@ -30,4 +30,5 @@ mod map;
 mod perf;
 mod shell;
 mod shortcuts;
+mod stacked_requests;
 mod support;

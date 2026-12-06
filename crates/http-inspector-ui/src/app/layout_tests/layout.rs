@@ -185,14 +185,6 @@ fn narrow_and_resized_windows_do_not_overlap_text() -> Result<(), Box<dyn std::e
                 .collect::<Vec<_>>(),
         );
 
-        // At 640x900, query parameters and wrapped request/response headers are all visible.
-        if (size[0] - Layout::MIN_WINDOW[0]).abs() < 1.0 && (size[1] - 900.0).abs() < 1.0 {
-            assert!(
-                drawn.iter().any(|item| item.text.contains("x-request-id")),
-                "expected wrapped response headers to be visible at 640x900"
-            );
-        }
-
         // At 1100x700 after shrinking to 640px, verify the details pane recovered its width.
         if (size[0] - 1_100.0).abs() < 1.0 {
             let headers_tab = drawn
@@ -209,6 +201,16 @@ fn narrow_and_resized_windows_do_not_overlap_text() -> Result<(), Box<dyn std::e
             );
         }
     }
+
+    app.layout.stacked.open(app.requests.selected, 0.0);
+    let tall = [Layout::MIN_WINDOW[0], 900.0];
+    let drawn = render_settled(&mut app, tall);
+    let viewport = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(tall[0], tall[1]));
+    assert_no_text_overlap(&drawn, viewport, "narrow-headers");
+    assert!(
+        drawn.iter().any(|item| item.text.contains("x-request-id")),
+        "expected wrapped response headers to be visible at 640x900"
+    );
 
     for mode in body_format::ViewMode::ALL {
         app.detail.tab = DetailTab::Body;

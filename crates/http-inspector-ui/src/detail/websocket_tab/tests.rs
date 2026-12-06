@@ -314,6 +314,7 @@ fn detail_view_falls_back_to_headers_when_record_has_no_websocket()
     let mut actions = Vec::new();
     let view = DetailView {
         show_selection_hint: true,
+        back_to_requests: None,
         record: Some(&plain),
         search: None,
         tab: DetailTab::WebSocket,
