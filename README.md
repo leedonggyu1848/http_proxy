@@ -73,6 +73,8 @@ curl -fsSL https://raw.githubusercontent.com/leedonggyu1848/http_proxy/main/inst
 sudo apt-get install --yes libgl1 libegl1 libx11-6 libxkbcommon0 libxkbcommon-x11-0 libxcursor1 libxi6 libxrandr2 libasound2t64 libnss3-tools
 ```
 
+**Save** 메뉴의 폴더 선택 창은 `xdg-desktop-portal`과 데스크톱 환경의 포털 백엔드, `libdbus-1-3`을 쓰고, 이들이 없으면 `zenity`로 띄운다. 둘 다 없으면 저장 폴더를 직접 입력한다. `.deb` 패키지는 세 패키지를 권장 패키지로 함께 설치한다.
+
 Ubuntu 24.04 계열 x86_64에서는 데스크톱 앱을 `.deb` 패키지(`http-inspector_버전-1_amd64.deb`)로 설치할 수도 있다. apt가 위 런타임 라이브러리를 함께 설치하고, 애플리케이션 메뉴에 **HTTP Inspector** 항목과 아이콘을 등록한다. 실행 파일은 `/usr/bin/http-proxy`에 설치된다. 아래 파일 이름은 실제 받은 이름으로 바꾼다.
 
 ```bash

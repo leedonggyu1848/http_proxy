@@ -14,6 +14,7 @@ egui_extras.workspace = true
 http.workspace = true
 http-inspector-app.workspace = true
 http-inspector-ui-model.workspace = true
+rfd.workspace = true
 rodio.workspace = true
 serde_json.workspace = true
 skrifa.workspace = true

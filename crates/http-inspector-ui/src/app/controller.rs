@@ -228,6 +228,7 @@ impl InspectorApp {
 
     fn apply_save_menu(&mut self, context: &egui::Context, action: SaveMenuAction) {
         match action {
+            SaveMenuAction::Browse => self.dialogs.save.start_browse(context),
             SaveMenuAction::Directory(directory) => self.dialogs.save.set_directory(directory),
             SaveMenuAction::SavePng => self.dialogs.save.start_screenshot(context),
             SaveMenuAction::SaveLogs => {

@@ -1,3 +1,8 @@
+mod directory_picker;
+
+#[cfg(test)]
+mod tests;
+
 use crate::i18n::{self, Language};
 use crate::style::tokens::Layout;
 use crate::workbench::controls;
@@ -20,6 +25,7 @@ use super::background_task::{BackgroundTask, TaskPoll};
 enum SaveFailure {
     MissingDirectory,
     WorkerStopped,
+    PickerStopped,
     Io(io::Error),
 }
 
@@ -35,6 +41,7 @@ impl SaveFailure {
     fn localized(&self, lang: Language) -> String {
         let text = lang.save();
         match self {
+            Self::PickerStopped => text.picker_stopped.to_owned(),
             Self::MissingDirectory => text.missing_directory.to_owned(),
             Self::WorkerStopped => text.worker_stopped.to_owned(),
             Self::Io(error) => error.to_string(),
@@ -57,6 +64,7 @@ type SaveCompletion = Result<PathBuf, SaveFailure>;
 #[derive(Debug, Eq, PartialEq)]
 pub(crate) enum SaveMenuAction {
     Directory(String),
+    Browse,
     SavePng,
     SaveLogs,
     ExportHar,
@@ -65,6 +73,8 @@ pub(crate) enum SaveMenuAction {
 
 pub(crate) struct SaveControls {
     directory: String,
+    picker: Option<BackgroundTask<Option<PathBuf>>>,
+    picker_available: bool,
     pending: Option<BackgroundTask<PathBuf>>,
     status: Option<SaveCompletion>,
 }
@@ -74,6 +84,8 @@ impl SaveControls {
         Self {
             directory: std::env::current_dir()
                 .map_or_else(|_| String::new(), |path| path.display().to_string()),
+            picker: None,
+            picker_available: directory_picker::available(),
             pending: None,
             status: None,
         }
@@ -97,7 +109,7 @@ impl SaveControls {
                 .unwrap_or_default()
             })
             .inner;
-        if self.pending.is_some() {
+        if self.pending.is_some() || self.picker.is_some() {
             ui.spinner();
             ui.ctx().request_repaint_after(Duration::from_millis(100));
         }
@@ -176,12 +188,7 @@ impl SaveControls {
         let text = lang.save();
         let mut actions = Vec::new();
         ui.label(text.save_directory);
-        let input_width = Layout::SAVE_DIRECTORY_WIDTH.fit(ui.ctx().content_rect().width());
-        let mut directory = self.directory.clone();
-        let field = Field::new(input_width).hint(text.existing_directory_hint);
-        if field::single_line(ui, &mut directory, field, |_| {}).changed() {
-            actions.push(SaveMenuAction::Directory(directory));
-        }
+        self.directory_row(ui, lang, &mut actions);
         if ui
             .button(text.save_window_png)
             .on_hover_text(text.tooltips.save_window_png)
@@ -239,7 +246,44 @@ impl SaveControls {
         }
     }
 
+    fn directory_row(&self, ui: &mut egui::Ui, lang: Language, actions: &mut Vec<SaveMenuAction>) {
+        ui.horizontal(|ui| {
+            let input_width = Layout::SAVE_DIRECTORY_WIDTH.fit(ui.ctx().content_rect().width());
+            let mut directory = self.directory.clone();
+            let field = Field::new(input_width)
+                .hint(lang.save().existing_directory_hint)
+                .error(self.directory_error(lang));
+            if field::single_line(ui, &mut directory, field, |_| {}).changed() {
+                actions.push(SaveMenuAction::Directory(directory));
+            }
+            if self.browse_button(ui, lang).clicked() {
+                actions.push(SaveMenuAction::Browse);
+            }
+        });
+    }
+
+    fn browse_button(&self, ui: &mut egui::Ui, lang: Language) -> egui::Response {
+        let tooltips = &lang.save().tooltips;
+        ui.add_enabled(
+            self.picker_available && self.picker.is_none(),
+            controls::ghost(lang.save().browse, Layout::TOOLBAR_BUTTON_HEIGHT),
+        )
+        .on_hover_text(tooltips.browse)
+        .on_disabled_hover_text(if self.picker_available {
+            tooltips.browse
+        } else {
+            tooltips.browse_unavailable
+        })
+    }
+
+    pub(crate) fn directory_error(&self, lang: Language) -> Option<&'static str> {
+        self.directory()
+            .err()
+            .map(|_| lang.save().directory_invalid_short)
+    }
+
     pub(crate) fn poll(&mut self) {
+        self.poll_browse();
         let Some(task) = &self.pending else {
             return;
         };
