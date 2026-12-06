@@ -29,6 +29,7 @@ mod layout;
     reason = "the test uses a Tokio runtime to wait for the analysis pipeline with a timeout"
 )]
 mod map;
+mod map_host_filter;
 mod perf;
 mod shell;
 mod shortcuts;

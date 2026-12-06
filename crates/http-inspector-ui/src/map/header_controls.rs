@@ -4,7 +4,6 @@
 use super::{MapAction, MapExportFormat, MapPanel, MapSubView, graph_pane};
 use crate::i18n::{self, Language, domain};
 use crate::style::tokens::Layout;
-use crate::workbench::field::{self, Field};
 use crate::workbench::{controls, text};
 use eframe::egui;
 use http_inspector_app::analysis::url_map::{
@@ -32,12 +31,6 @@ impl MapPanel {
     pub(super) fn tree_controls(&mut self, ui: &mut egui::Ui, lang: Language) {
         let map = lang.map();
         let shared = lang.shared();
-        let width = Layout::MAP_SEARCH_WIDTH.fit(ui.available_width());
-        let field = Field::new(width)
-            .hint(map.filter_hosts)
-            .search_icon()
-            .monospace();
-        let _ = field::single_line(ui, &mut self.filter.host_query, field, |_| {});
         choice_menu(ui, &mut self.filter.status, &StatusFilter::ALL, |option| {
             domain::status_filter(lang, option)
         });

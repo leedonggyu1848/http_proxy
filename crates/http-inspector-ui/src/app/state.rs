@@ -223,6 +223,9 @@ pub(crate) struct MapState {
 }
 
 impl MapState {
+    pub(crate) fn host_query(&self) -> &str {
+        self.panel.host_query()
+    }
     pub(super) fn new() -> Self {
         Self {
             panel: MapPanel::new(),
