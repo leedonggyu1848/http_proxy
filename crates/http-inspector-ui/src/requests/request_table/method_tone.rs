@@ -42,6 +42,17 @@ impl MethodTone {
         }
     }
 
+    pub(crate) fn of_str(method: &str) -> Self {
+        match method {
+            "GET" => Self::Get,
+            "POST" => Self::Post,
+            "PUT" => Self::Put,
+            "PATCH" => Self::Patch,
+            "DELETE" => Self::Delete,
+            _ => Self::Other,
+        }
+    }
+
     pub(crate) const fn color(self, theme: Theme) -> Color32 {
         let tokens = ThemeTokens::for_theme(theme);
         match self {

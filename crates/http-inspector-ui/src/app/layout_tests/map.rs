@@ -202,7 +202,16 @@ async fn map_detail_shows_endpoint_structure_without_values()
     }
     let drawn = render_settled(&mut app, tall);
     let texts: Vec<&str> = drawn.iter().map(|item| item.text.as_str()).collect();
-    for expected in ["Endpoints", "GET · 1 request(s)", "OPTIONS · 1 request(s)"] {
+    for expected in [
+        "Method",
+        "Endpoint",
+        "Requests",
+        "Errors",
+        "GET",
+        "OPTIONS",
+        "/",
+        "GET /api/v2/users",
+    ] {
         assert!(
             texts.contains(&expected),
             "missing {expected:?} in {texts:?}"
