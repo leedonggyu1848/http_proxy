@@ -11,6 +11,7 @@ use http_inspector_app::exchange::{Exchange, RecordId};
 use std::net::SocketAddr;
 
 use super::request_table::{RequestTable, TableMenus};
+use super::toolbar::CopyTarget;
 use crate::AppAction;
 use crate::app::state::RequestsState;
 use crate::detail::search::RequestSearch;
@@ -152,9 +153,45 @@ impl ListView<'_> {
         let requests = self.requests;
         if rows.is_empty() {
             let message = empty_list_text(self.records.len(), self.proxy, self.lang);
-            ui.centered_and_justified(|ui| {
-                ui.add(egui::Label::new(egui::RichText::new(message).weak()).wrap());
-            });
+            if let Some(address) = empty_list_copy_address(self.records.len(), self.proxy) {
+                let message = egui::WidgetText::from(egui::RichText::new(message).weak())
+                    .into_galley(
+                        ui,
+                        Some(egui::TextWrapMode::Wrap),
+                        ui.available_width(),
+                        egui::TextStyle::Body,
+                    );
+                let height = 2.0_f32.mul_add(
+                    Layout::PANE_BUTTON_HEIGHT + ui.spacing().item_spacing.y,
+                    message.size().y,
+                );
+                ui.vertical_centered(|ui| {
+                    ui.add_space(((ui.available_height() - height) / 2.0).max(0.0));
+                    ui.add(egui::Label::new(message));
+                    controls::ghost_style(ui);
+                    for (target, label) in [
+                        (
+                            CopyTarget::Address,
+                            self.lang.requests().copy_proxy_url_action,
+                        ),
+                        (
+                            CopyTarget::Environment,
+                            self.lang.requests().copy_http_proxy_env_action,
+                        ),
+                    ] {
+                        if ui
+                            .add(controls::ghost(label, Layout::PANE_BUTTON_HEIGHT))
+                            .clicked()
+                        {
+                            actions.push(AppAction::CopyText(target.text(address)));
+                        }
+                    }
+                });
+            } else {
+                ui.centered_and_justified(|ui| {
+                    ui.add(egui::Label::new(egui::RichText::new(message).weak()).wrap());
+                });
+            }
             return None;
         }
         let result = table.show(
@@ -228,6 +265,10 @@ pub(crate) fn visible_records<'a>(
             .map_or(ScopeFilter::Live(key), ScopeFilter::Cached)
     });
     analysis_filter::visible_records(records, filter, scope, |record| search.matches(record))
+}
+
+fn empty_list_copy_address(captured: usize, proxy: Option<SocketAddr>) -> Option<SocketAddr> {
+    proxy.filter(|_| captured == 0)
 }
 
 /// One line for a list without rows: why it is empty and, while capturing,

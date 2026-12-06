@@ -108,3 +108,12 @@ fn request_search_counts_partially_searched_previews() -> Result<(), Box<dyn std
     assert_eq!(search.partially_searched(), 1);
     Ok(())
 }
+
+#[test]
+fn empty_list_copy_requires_running_proxy_and_no_captured_records() {
+    let address = SocketAddr::from(([127, 0, 0, 1], 18080));
+    assert_eq!(empty_list_copy_address(0, Some(address)), Some(address));
+    assert_eq!(empty_list_copy_address(1, Some(address)), None);
+    assert_eq!(empty_list_copy_address(0, None), None);
+    assert_eq!(empty_list_copy_address(3, Some(address)), None);
+}

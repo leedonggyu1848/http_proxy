@@ -6,6 +6,7 @@
 
 ### 추가
 
+- 프록시가 실행 중이고 기록이 없을 때 빈 목록에 **Copy proxy URL**(**프록시 URL 복사**)과 **Copy HTTP_PROXY variables**(**HTTP_PROXY 환경 변수 복사**) 버튼을 표시한다. 기록이 없는 Requests와 Map의 상세 패널은 선택 안내 없이 비워 둔다.
 - `install.sh` 한 줄 명령으로 최신 정식 릴리스(또는 `--version`·`--nightly`)의 GUI·CLI(`--cli`) 판을 체크섬 확인 후 `~/.local/bin`에 설치·업데이트·제거(`--uninstall`)할 수 있다.
 
 ### 변경

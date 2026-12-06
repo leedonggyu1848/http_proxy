@@ -145,9 +145,11 @@ pub(super) fn show(
         chrome::pane_header(ui, "map-detail-header", |ui| {
             pane_title(ui, map_text.node);
         });
-        ui.centered_and_justified(|ui| {
-            ui.add(egui::Label::new(RichText::new(map_text.no_node_selected).weak()).wrap());
-        });
+        if !records.is_empty() {
+            ui.centered_and_justified(|ui| {
+                ui.add(egui::Label::new(RichText::new(map_text.no_node_selected).weak()).wrap());
+            });
+        }
         return None;
     };
 
