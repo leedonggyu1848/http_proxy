@@ -4,6 +4,7 @@
 //! Search only decides which records the list shows. It does not change what
 //! the proxy forwards or what the full-session log records.
 
+pub mod deep;
 pub mod document;
 pub mod text_search;
 mod text_terms;
