@@ -829,6 +829,24 @@ fn export_and_endpoints_describe_the_capture() -> TestResult {
     let printed: Value = serde_json::from_str(&printed_text)?;
     assert_eq!(printed["log"]["entries"].as_array().map(Vec::len), Some(1));
 
+    let redacted = sandbox.run(&["records", "export", "--redact-query", "page"])?;
+    let redacted_text = String::from_utf8(redacted.stdout)?;
+    assert_no_secret("redacted HAR", &redacted_text);
+    assert!(!redacted_text.contains("page=2"));
+    let redacted: Value = serde_json::from_str(&redacted_text)?;
+    assert!(
+        redacted["log"]["entries"][0]["request"]["url"]
+            .as_str()
+            .is_some_and(|url| url.ends_with("/api/users?page=[REDACTED]"))
+    );
+    assert_eq!(
+        redacted["log"]["entries"][0]["request"]["queryString"],
+        serde_json::json!([{"name": "page", "value": "[REDACTED]"}])
+    );
+    assert!(redacted["log"]["comment"].as_str().is_some_and(|comment| {
+        comment.ends_with(" Query values for: page were replaced with [REDACTED].")
+    }));
+
     let summary = sandbox.json(&["records", "endpoints", "--json"])?;
     let endpoint = &summary["endpoints"][0];
     assert_eq!(endpoint["path"], "/api/users");

@@ -135,6 +135,7 @@ pub(crate) struct ExportRequest {
     pub(crate) output: Option<PathBuf>,
     pub(crate) include_bodies: bool,
     pub(crate) include_redacted_headers: bool,
+    pub(crate) redact_query: Vec<String>,
 }
 
 /// `records hls`: inspect a playlist, or download one variant to `output`.

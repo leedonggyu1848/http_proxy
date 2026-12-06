@@ -48,7 +48,7 @@ pub(super) fn export(shared: &Shared, request: &ExportRequest) -> Result<Value, 
     let options = HarOptions {
         include_bodies: request.include_bodies,
         include_sensitive_headers: request.include_redacted_headers,
-        ..HarOptions::default()
+        redacted_query_keys: request.redact_query.clone(),
     };
     let document = har_document(&records, &options);
     let Some(path) = &request.output else {

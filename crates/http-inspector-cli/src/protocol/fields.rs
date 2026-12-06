@@ -88,7 +88,7 @@ impl Args<'_> {
         self.absolute_path(key).map(Some)
     }
 
-    fn strings(&self, key: &str) -> Result<Vec<String>, CliError> {
+    pub(super) fn strings(&self, key: &str) -> Result<Vec<String>, CliError> {
         self.get(key).map_or(Ok(Vec::new()), |value| {
             value
                 .as_array()
