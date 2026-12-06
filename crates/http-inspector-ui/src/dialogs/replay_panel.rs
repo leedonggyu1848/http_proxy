@@ -16,6 +16,7 @@ mod body_view;
 mod pairs;
 mod summary;
 
+use crate::i18n::dialogs::replay::{PairKind, remove_row_label, send_row_label};
 use body_view::BodyView;
 use pairs::{PairSyntax, PairTable, edit_query};
 use summary::summary;
@@ -157,7 +158,7 @@ impl ReplayPanel {
                         ui,
                         &mut field.value,
                         PairSyntax::Cookie,
-                        text.add_cookie,
+                        PairKind::Cookie,
                         lang,
                     );
                 });
@@ -180,7 +181,7 @@ impl ReplayPanel {
         ui.collapsing(text.query_params, |ui| {
             edit_query(&mut self.draft.url, |query| {
                 self.query
-                    .show(ui, query, PairSyntax::UrlEncoded, text.add_parameter, lang)
+                    .show(ui, query, PairSyntax::UrlEncoded, PairKind::Query, lang)
             });
         });
     }
@@ -210,7 +211,7 @@ impl ReplayPanel {
                 ui.collapsing(text.form_fields, |ui| {
                     edited |=
                         self.form
-                            .show(ui, body_text, PairSyntax::UrlEncoded, text.add_field, lang);
+                            .show(ui, body_text, PairSyntax::UrlEncoded, PairKind::Form, lang);
                 });
             }
             edited |= input::multi_line(ui, body_text, 6).changed();
@@ -390,6 +391,34 @@ fn pair_input_widths(ui: &egui::Ui) -> (f32, f32) {
     (name_width, value_width)
 }
 
+/// Send checkbox with a visible-label-free accessible name naming its row.
+fn row_toggle(
+    ui: &mut egui::Ui,
+    enabled: &mut bool,
+    kind: PairKind,
+    name: &str,
+    index: usize,
+    lang: Language,
+) -> bool {
+    let label = send_row_label(lang, kind, name, index + 1);
+    let response = ui
+        .checkbox(enabled, "")
+        .on_hover_text(lang.replay().tooltips.send_toggle_hint);
+    let checked = *enabled;
+    response.widget_info(|| {
+        egui::WidgetInfo::selected(egui::Role::CheckBox, true, checked, label.clone())
+    });
+    response.changed()
+}
+
+/// Remove button whose tooltip and accessible name identify its row.
+fn row_remove(ui: &mut egui::Ui, kind: PairKind, name: &str, index: usize, lang: Language) -> bool {
+    let label = remove_row_label(lang, kind, name, index + 1);
+    let response = ui.button("−").on_hover_text(label.clone());
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label.clone()));
+    response.clicked()
+}
+
 fn fields(ui: &mut egui::Ui, fields: &mut Vec<ReplayField>, lang: Language) {
     let text = lang.replay();
     let (name_width, value_width) = pair_input_widths(ui);
@@ -397,7 +426,14 @@ fn fields(ui: &mut egui::Ui, fields: &mut Vec<ReplayField>, lang: Language) {
     for (index, field) in fields.iter_mut().enumerate() {
         ui.push_id(index, |ui| {
             ui.horizontal(|ui| {
-                ui.checkbox(&mut field.enabled, "");
+                let _ = row_toggle(
+                    ui,
+                    &mut field.enabled,
+                    PairKind::Header,
+                    &field.name,
+                    index,
+                    lang,
+                );
                 let masked = matches!(
                     field.name.to_lowercase().as_str(),
                     "authorization" | "cookie" | "proxy-authorization" | "set-cookie"
@@ -417,7 +453,7 @@ fn fields(ui: &mut egui::Ui, fields: &mut Vec<ReplayField>, lang: Language) {
                         .password(masked),
                     |_| {},
                 );
-                if ui.button("−").clicked() {
+                if row_remove(ui, PairKind::Header, &field.name, index, lang) {
                     remove = Some(index);
                 }
             });

@@ -8,6 +8,10 @@
 
 - `install.sh` 한 줄 명령으로 최신 정식 릴리스(또는 `--version`·`--nightly`)의 GUI·CLI(`--cli`) 판을 체크섬 확인 후 `~/.local/bin`에 설치·업데이트·제거(`--uninstall`)할 수 있다.
 
+### 변경
+
+- 재전송 편집기 표의 행 삭제 버튼(`−`)과 전송 체크박스를 화면 읽기 프로그램이 `Accept 헤더 삭제`, `Accept 헤더 전송`처럼 대상과 함께 읽고, 삭제 버튼의 툴팁은 대상을, 체크박스의 툴팁은 삭제하지 않고 전송에서 제외하는 동작을 안내한다. 쿠키는 값 없이 이름만 쓴다. [화면 읽기 프로그램](docs/guide/interface.md#화면-읽기-프로그램)
+
 ### 수정
 
 - 상태 클래스 필터가 `status:04xx`, `status:004xx`, `status:+4xx`를 `4xx`로 받아들이던 문제를 수정한다. `1xx`~`5xx`만 허용하고 그 밖의 형식은 `Invalid status value` 오류로 표시한다. CLI `--filter`는 `invalid_filter`로 실패한다.

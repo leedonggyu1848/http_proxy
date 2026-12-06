@@ -32,6 +32,7 @@ define_catalog! {
     }
     tooltips: pub struct ReplayTooltips {
         headers_hint,
+        send_toggle_hint,
     }
     en = {
         update_host_from_url: "Update Host from URL",
@@ -62,6 +63,7 @@ define_catalog! {
     }
     en_tooltips = {
         headers_hint: "Cookies are written as Cookie: name=value; name2=value2, hop-by-hop headers are removed, and Content-Length is recalculated.",
+        send_toggle_hint: "Turn off to leave it out without deleting",
     }
     ko = {
         update_host_from_url: "URL에 맞춰 Host 자동 갱신",
@@ -92,6 +94,7 @@ define_catalog! {
     }
     ko_tooltips = {
         headers_hint: "쿠키는 Cookie: name=value; name2=value2 형식으로 쓰며 hop-by-hop 헤더는 제거되고 Content-Length는 자동 계산됩니다.",
+        send_toggle_hint: "끄면 삭제하지 않고 전송에서 제외",
     }
 }
 
@@ -142,4 +145,67 @@ pub fn body_summary(
             format!("바이너리 본문: {size}바이트. 변경하려면 대체 파일을 불러오세요.")
         }
     }
+}
+
+/// Kind of editable row table in the replay editor.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PairKind {
+    /// Request header row.
+    Header,
+    /// URL query parameter row.
+    Query,
+    /// Cookie row inside a `Cookie` header.
+    Cookie,
+    /// URL-encoded form field row.
+    Form,
+}
+
+/// Names the row for assistive technology; empty names fall back to the row number.
+fn row_label(
+    lang: Language,
+    kind: PairKind,
+    name: &str,
+    row_number: usize,
+    verb: (&str, &str),
+) -> String {
+    let (en, ko) = verb;
+    let name = name.trim();
+    match lang {
+        Language::English => {
+            if name.is_empty() {
+                return format!("{en} empty row {row_number}");
+            }
+            let noun = match kind {
+                PairKind::Header => "header",
+                PairKind::Query => "query parameter",
+                PairKind::Cookie => "cookie",
+                PairKind::Form => "form field",
+            };
+            format!("{en} {noun} {name}")
+        }
+        Language::Korean => {
+            if name.is_empty() {
+                return format!("빈 행 {row_number} {ko}");
+            }
+            let noun = match kind {
+                PairKind::Header => "헤더",
+                PairKind::Query => "쿼리 파라미터",
+                PairKind::Cookie => "쿠키",
+                PairKind::Form => "폼 필드",
+            };
+            format!("{name} {noun} {ko}")
+        }
+    }
+}
+
+/// Tooltip and accessibility name of a row's remove button (never includes the value).
+#[must_use]
+pub fn remove_row_label(lang: Language, kind: PairKind, name: &str, row_number: usize) -> String {
+    row_label(lang, kind, name, row_number, ("Remove", "삭제"))
+}
+
+/// Accessibility name of a row's send checkbox (never includes the value).
+#[must_use]
+pub fn send_row_label(lang: Language, kind: PairKind, name: &str, row_number: usize) -> String {
+    row_label(lang, kind, name, row_number, ("Send", "전송"))
 }
