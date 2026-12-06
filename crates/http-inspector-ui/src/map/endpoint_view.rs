@@ -5,113 +5,88 @@
 //! counts from [`EndpointSchema`]. The schema holds no query, header,
 //! cookie, credential or body value, so none can appear here.
 
+use crate::style::fonts;
 use crate::style::tokens::{Layout, Space};
-use crate::workbench::tree;
 use std::fmt::Write as _;
 
 use eframe::egui::{self, RichText};
 use http::Method;
 use http_inspector_app::analysis::endpoint_schema::{
-    BodySchema, EndpointSchema, EndpointSchemas, FieldShape, ResponseKey, TypeCounts, ValueKind,
+    BodySchema, EndpointSchema, FieldShape, ResponseKey, TypeCounts, ValueKind,
 };
 use http_inspector_app::analysis::url::{PathSegmentPattern, percent_decode_display};
-use http_inspector_app::analysis::url_map::{NodeId, RequestScope, ViewNode, ViewNodeKey};
+use http_inspector_app::analysis::url_map::{RequestScope, ViewNodeKey};
 
 use super::MapAction;
+use super::endpoint_cache::SelectedEndpoint;
 use crate::i18n::{self, Language, domain};
 use crate::style::theme::Palette;
 
-/// Per-method endpoint aggregates merged for the selected node, rebuilt only
-/// when the node, its folded raw nodes, or the aggregates change.
-#[derive(Default)]
-pub(super) struct EndpointCache {
-    key: Option<ViewNodeKey>,
-    raw_node_ids: Vec<NodeId>,
-    version: Option<u64>,
-    merged: Vec<(String, EndpointSchema)>,
-}
-
-impl EndpointCache {
-    pub(super) fn clear(&mut self) {
-        *self = Self::default();
-    }
-
-    pub(super) fn sync(
-        &mut self,
-        node: &ViewNode,
-        schemas: &EndpointSchemas,
-    ) -> &[(String, EndpointSchema)] {
-        let fresh = self.key.as_ref() == Some(&node.key)
-            && self.raw_node_ids == node.raw_node_ids
-            && self.version == Some(schemas.version());
-        if !fresh {
-            self.key = Some(node.key.clone());
-            self.raw_node_ids.clone_from(&node.raw_node_ids);
-            self.version = Some(schemas.version());
-            self.merged = schemas.merged(&node.raw_node_ids);
-        }
-        &self.merged
-    }
-}
-
-/// Renders the endpoint group and returns a `Show in Requests` action.
+/// Renders the selected endpoint's document and returns a `Show in Requests` action.
 pub(super) fn show(
     ui: &mut egui::Ui,
-    node: &ViewNode,
-    endpoints: &[(String, EndpointSchema)],
+    selected: Option<SelectedEndpoint<'_>>,
     skipped: u64,
     lang: Language,
 ) -> Option<MapAction> {
-    let map_text = lang.map();
+    if selected.is_none() && skipped == 0 {
+        return None;
+    }
     let palette = Palette::of(ui);
     let mut action = None;
-    tree::group(
-        ui,
-        "map-endpoints",
-        map_text.endpoints,
-        Some(endpoints.len()),
-        |ui| {
-            egui::Frame::new()
-                .inner_margin(Layout::GROUP_BODY_MARGIN)
-                .show(ui, |ui| {
-                    ui.spacing_mut().item_spacing.y = Space::XS;
-                    if skipped > 0 {
-                        ui.label(
-                            RichText::new(i18n::map::analysis_skipped(lang, skipped))
-                                .color(palette.warning),
-                        );
-                    }
-                    for (index, (method, schema)) in endpoints.iter().enumerate() {
-                        let salt = format!("{}#{method}", node.key.display_url());
-                        let title = i18n::map::endpoint_header(lang, method, schema.requests());
-                        egui::CollapsingHeader::new(RichText::new(title).monospace().strong())
-                            .id_salt(&salt)
-                            .default_open(index == 0)
-                            .show(ui, |ui| {
-                                if let Some(clicked) =
-                                    render_endpoint(ui, node, method, schema, &salt, lang)
-                                {
-                                    action = Some(clicked);
-                                }
-                            });
-                    }
-                });
-        },
-    )
-    .on_hover_text(map_text.tooltips.endpoints_hint);
+    egui::Frame::new()
+        .inner_margin(Layout::REQUEST_LINE_MARGIN)
+        .show(ui, |ui| {
+            ui.spacing_mut().item_spacing.y = Space::XS;
+            if skipped > 0 {
+                ui.label(
+                    RichText::new(i18n::map::analysis_skipped(lang, skipped))
+                        .color(palette.warning),
+                );
+            }
+            if let Some(selected) = selected {
+                let salt = format!("{}#{}", selected.key.display_url(), selected.method);
+                action = render_endpoint(
+                    ui,
+                    selected.key,
+                    selected.method,
+                    selected.schema,
+                    &salt,
+                    lang,
+                );
+            }
+        });
     action
+}
+
+fn display_path(key: &ViewNodeKey) -> String {
+    if key.path.is_empty() {
+        return "/".to_owned();
+    }
+    let mut out = String::new();
+    for pattern in &key.path {
+        out.push('/');
+        out.push_str(&pattern.display_text());
+    }
+    out
 }
 
 fn render_endpoint(
     ui: &mut egui::Ui,
-    node: &ViewNode,
+    key: &ViewNodeKey,
     method: &str,
     schema: &EndpointSchema,
     salt: &str,
     lang: Language,
 ) -> Option<MapAction> {
     let mut action = None;
+    let heading = format!("{method} {}", display_path(key));
     ui.horizontal_wrapped(|ui| {
+        ui.label(
+            RichText::new(&heading)
+                .font(fonts::data())
+                .color(Palette::of(ui).text),
+        );
         if let Ok(parsed) = Method::from_bytes(method.as_bytes()) {
             let label = i18n::map::show_method_in_requests(lang, method);
             if ui
@@ -120,14 +95,14 @@ fn render_endpoint(
                 .clicked()
             {
                 action = Some(MapAction::ShowInRequests(RequestScope::endpoint(
-                    node.key.clone(),
+                    key.clone(),
                     parsed,
                 )));
             }
         }
     });
     render_evidence(ui, schema, lang);
-    render_path_params(ui, &node.key, schema, lang);
+    render_path_params(ui, key, schema, lang);
     render_query(ui, schema, salt, lang);
     render_headers(ui, schema, salt, lang);
     render_auth(ui, schema, lang);

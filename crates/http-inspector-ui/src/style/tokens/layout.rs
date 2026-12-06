@@ -74,6 +74,14 @@ pub(crate) struct RecentRequestColumns {
     pub(crate) time: f32,
 }
 
+/// Fixed and minimum widths of the endpoint table in the Map detail pane.
+pub(crate) struct EndpointColumns {
+    pub(crate) method: f32,
+    pub(crate) endpoint_min: f32,
+    pub(crate) requests: f32,
+    pub(crate) errors: f32,
+}
+
 /// Fixed sizes of the workbench layout in points.
 pub(crate) struct Layout;
 
@@ -156,15 +164,6 @@ impl Layout {
     pub(crate) const TREE_INDENT: f32 = Space::LG;
     /// Expand and collapse chevrons.
     pub(crate) const CHEVRON_SIZE: f32 = 12.0;
-    /// Padding of free-form content under a tree group: it starts where the
-    /// group's depth-1 rows start their content (`Space::SM` + one indent +
-    /// chevron + `Space::XS`).
-    pub(crate) const GROUP_BODY_MARGIN: egui::Margin = egui::Margin {
-        left: 40,
-        right: 12,
-        top: 0,
-        bottom: 4,
-    };
     /// Width of a right-aligned count column in a URL map tree row.
     pub(crate) const MAP_COUNT_WIDTH: f32 = 64.0;
     pub(crate) const GRAPH_CANVAS_MIN: f32 = 120.0;
@@ -292,6 +291,15 @@ impl Layout {
         status: 64.0,
         path_min: 60.0,
         time: 84.0,
+    };
+    /// Maximum visible rows of the Map detail endpoint table before it scrolls internally.
+    pub(crate) const ENDPOINT_TABLE_MAX_ROWS: usize = 8;
+    /// Fixed and minimum column widths of the Map detail endpoint table.
+    pub(crate) const ENDPOINT_COLUMNS: EndpointColumns = EndpointColumns {
+        method: 52.0,
+        endpoint_min: 72.0,
+        requests: 54.0,
+        errors: 44.0,
     };
     /// Narrowest value column of a key-value row before it wraps under a
     /// very long key.

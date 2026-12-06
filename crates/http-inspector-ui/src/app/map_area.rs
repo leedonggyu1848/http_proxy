@@ -2,8 +2,7 @@
 
 use super::{InspectorApp, can_dock_graph_legend, split_graph_legend, split_panes};
 use crate::i18n::Language;
-use crate::map::MapAction;
-use crate::map::{MapPanel, MapSubView};
+use crate::map::{DetailInput, MapAction, MapPanel, MapSubView};
 use crate::style::tokens::Layout;
 use eframe::egui;
 
@@ -19,7 +18,7 @@ impl InspectorApp {
         let lang = self.language();
         let save_busy = self.dialogs.save.is_busy();
         if self.map.panel.sub_view == MapSubView::Graph {
-            return self.map_graph_area(ui, height, save_busy, lang);
+            return self.map_graph_area(ui, height, save_busy, shortcuts_allowed, lang);
         }
 
         let mut share = self.layout.detail_share;
@@ -50,10 +49,13 @@ impl InspectorApp {
                 );
                 let detail = self.map.panel.show_detail_pane(
                     right_ui,
-                    self.session.analysis().url_map(),
-                    self.session.records(),
-                    self.session.analysis().endpoint_schemas(),
-                    lang,
+                    &DetailInput {
+                        map: self.session.analysis().url_map(),
+                        records: self.session.records(),
+                        schemas: self.session.analysis().endpoint_schemas(),
+                        shortcuts_allowed,
+                        lang,
+                    },
                 );
                 detail.or(header)
             },
@@ -67,6 +69,7 @@ impl InspectorApp {
         ui: &mut egui::Ui,
         height: f32,
         save_busy: bool,
+        shortcuts_allowed: bool,
         lang: Language,
     ) -> Option<MapAction> {
         let mut share = self.layout.detail_share;
@@ -91,10 +94,13 @@ impl InspectorApp {
                 self.show_graph_body(left_ui, lang);
                 let detail = self.map.panel.show_detail_pane(
                     right_ui,
-                    self.session.analysis().url_map(),
-                    self.session.records(),
-                    self.session.analysis().endpoint_schemas(),
-                    lang,
+                    &DetailInput {
+                        map: self.session.analysis().url_map(),
+                        records: self.session.records(),
+                        schemas: self.session.analysis().endpoint_schemas(),
+                        shortcuts_allowed,
+                        lang,
+                    },
                 );
                 detail.or(header)
             },

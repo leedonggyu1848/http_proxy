@@ -7,11 +7,13 @@
 use std::collections::HashSet;
 
 use eframe::egui::{self, RichText};
-use http_inspector_app::analysis::endpoint_schema::EndpointSchema;
+use http_inspector_app::analysis::endpoint_schema::EndpointSchemas;
 use http_inspector_app::analysis::filter::RecordList;
 use http_inspector_app::analysis::url_map::{RequestScope, ViewNode};
 use http_inspector_app::exchange::{Exchange, RecordId};
 
+use super::endpoint_cache::{EndpointCache, ProjectionStamp};
+use super::endpoint_table::{self, EndpointTableState, TableContext};
 use super::recent_requests::{MAX_INLINE_REQUESTS, TargetPreview, safe_display_target};
 use super::{MapAction, endpoint_view, node_summary, recent_requests};
 use crate::i18n::Language;
@@ -101,11 +103,13 @@ impl RecordMatchCache {
     }
 }
 
-/// Endpoint aggregates merged for the selected node.
+/// Endpoint list cache, selection, and table state for the selected node.
 pub(super) struct Endpoints<'a> {
-    pub(super) merged: &'a [(String, EndpointSchema)],
-    /// Requests never analyzed because the analysis queue was full.
-    pub(super) skipped: u64,
+    pub(super) cache: &'a mut EndpointCache,
+    pub(super) table: &'a mut EndpointTableState,
+    pub(super) schemas: &'a EndpointSchemas,
+    pub(super) stamp: ProjectionStamp,
+    pub(super) shortcuts_allowed: bool,
 }
 
 pub(super) struct DetailSelection<'a> {
@@ -119,11 +123,12 @@ pub(super) fn show(
     selection: &DetailSelection<'_>,
     records: &RecordList<Exchange>,
     cache: &mut RecordMatchCache,
-    endpoints: &Endpoints<'_>,
+    endpoints: &mut Endpoints<'_>,
     lang: Language,
 ) -> (Option<MapAction>, bool) {
     let map_text = lang.map();
     let Some(node) = selection.node else {
+        endpoints.table.clear_focus(ui.ctx());
         chrome::pane_header(ui, "map-detail-header", |ui| {
             pane_title(ui, map_text.node);
         });
@@ -136,6 +141,14 @@ pub(super) fn show(
     };
 
     cache.sync(&RequestScope::subtree(node.key.clone()), records, true);
+    let (node_changed, mut selected_idx) =
+        endpoints
+            .cache
+            .sync_list(node, endpoints.schemas, endpoints.stamp);
+    if node_changed {
+        endpoints.table.clear_focus(ui.ctx());
+    }
+
     let mut show_in_tree_clicked = false;
     let mut action = super::detail_header::show(
         ui,
@@ -155,8 +168,27 @@ pub(super) fn show(
                 .request_count
                 .saturating_sub(u64::try_from(retained).unwrap_or(u64::MAX));
             node_summary::show(ui, node, retained, evicted, lang);
+            if let Some(next) = endpoint_table::show(
+                ui,
+                &TableContext {
+                    node_key: &node.key,
+                    rows: endpoints.cache.rows(),
+                    selected: selected_idx,
+                    shortcuts_allowed: endpoints.shortcuts_allowed,
+                    lang,
+                },
+                endpoints.table,
+            ) {
+                selected_idx = Some(next);
+            }
+            let selected_doc = endpoints.cache.sync_selected(
+                node,
+                selected_idx,
+                endpoints.schemas,
+                endpoints.stamp,
+            );
             if let Some(endpoint_action) =
-                endpoint_view::show(ui, node, endpoints.merged, endpoints.skipped, lang)
+                endpoint_view::show(ui, selected_doc, endpoints.schemas.skipped_requests(), lang)
             {
                 action = Some(endpoint_action);
             }

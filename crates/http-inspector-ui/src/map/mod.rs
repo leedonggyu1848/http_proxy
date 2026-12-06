@@ -2,6 +2,8 @@
 
 mod detail_header;
 mod detail_pane;
+mod endpoint_cache;
+mod endpoint_table;
 mod endpoint_view;
 mod graph_pane;
 mod header_controls;
@@ -56,6 +58,15 @@ pub(super) enum MapAction {
     Copy(MapExportFormat),
     /// Clear captured records and the URL map.
     ClearAll,
+}
+
+/// Inputs needed to render the Map detail pane for the currently selected node.
+pub(super) struct DetailInput<'a> {
+    pub(super) map: &'a UrlMap,
+    pub(super) records: &'a RecordList<Exchange>,
+    pub(super) schemas: &'a EndpointSchemas,
+    pub(super) shortcuts_allowed: bool,
+    pub(super) lang: Language,
 }
 
 /// Edge visibility flags for the relationship graph.
@@ -119,7 +130,9 @@ pub(super) struct MapPanel {
     pub(super) legend_open: bool,
     pub(super) legend_width: f32,
     detail_match_cache: RecordMatchCache,
-    endpoint_cache: endpoint_view::EndpointCache,
+    endpoint_cache: endpoint_cache::EndpointCache,
+    endpoint_table: endpoint_table::EndpointTableState,
+    projection_generation: u64,
 }
 
 impl Default for MapPanel {
@@ -169,7 +182,9 @@ impl MapPanel {
             legend_open: true,
             legend_width: Layout::GRAPH_LEGEND_DEFAULT_WIDTH,
             detail_match_cache: RecordMatchCache::default(),
-            endpoint_cache: endpoint_view::EndpointCache::default(),
+            endpoint_cache: endpoint_cache::EndpointCache::default(),
+            endpoint_table: endpoint_table::EndpointTableState::default(),
+            projection_generation: 0,
         }
     }
 
@@ -187,6 +202,8 @@ impl MapPanel {
         self.rows_dirty = true;
         self.detail_match_cache.clear();
         self.endpoint_cache.clear();
+        self.endpoint_table.clear();
+        self.projection_generation = self.projection_generation.wrapping_add(1);
         self.keyboard_scroll_to = None;
         self.reveal_selected = false;
         self.dragged_node = None;
@@ -217,6 +234,7 @@ impl MapPanel {
             self.cached_filter = self.filter.clone();
             self.cached_sort = self.sort;
             self.cached_direction = self.direction;
+            self.projection_generation = self.projection_generation.wrapping_add(1);
             self.rows_dirty = true;
         }
 
@@ -244,6 +262,7 @@ impl MapPanel {
             self.unfiltered_filter = filter;
             self.unfiltered_sort = self.sort;
             self.unfiltered_direction = self.direction;
+            self.projection_generation = self.projection_generation.wrapping_add(1);
         }
     }
 
@@ -331,33 +350,37 @@ impl MapPanel {
                 .and_then(|key| self.cached_rows.iter().position(|row| &row.key == key));
             self.reveal_selected = false;
         }
-        tree_pane::show(self, ui, map, shortcuts_allowed, lang);
+        let tree_shortcuts = shortcuts_allowed && !self.endpoint_table.has_focus(ui.ctx());
+        tree_pane::show(self, ui, map, tree_shortcuts, lang);
     }
 
     /// Renders the right detail pane for the selected tree node.
     pub(super) fn show_detail_pane(
         &mut self,
         ui: &mut egui::Ui,
-        map: &UrlMap,
-        records: &RecordList<Exchange>,
-        schemas: &EndpointSchemas,
-        lang: Language,
+        input: &DetailInput<'_>,
     ) -> Option<MapAction> {
-        self.ensure_projection(map);
+        self.ensure_projection(input.map);
         let hidden = self
             .selected
             .as_ref()
             .is_some_and(|key| find_view_node(&self.cached_roots, key).is_none());
         if hidden {
-            self.ensure_unfiltered_projection(map);
+            self.ensure_unfiltered_projection(input.map);
         }
         let selected_node = self.selected.as_ref().and_then(|key| {
             find_view_node(&self.cached_roots, key)
                 .or_else(|| find_view_node(&self.unfiltered_roots, key))
         });
-        let endpoints = detail_pane::Endpoints {
-            merged: selected_node.map_or(&[], |node| self.endpoint_cache.sync(node, schemas)),
-            skipped: schemas.skipped_requests(),
+        let mut endpoints = detail_pane::Endpoints {
+            cache: &mut self.endpoint_cache,
+            table: &mut self.endpoint_table,
+            schemas: input.schemas,
+            stamp: endpoint_cache::ProjectionStamp {
+                generation: self.projection_generation,
+                unfiltered: hidden,
+            },
+            shortcuts_allowed: input.shortcuts_allowed,
         };
         let (action, show_in_tree_clicked) = detail_pane::show(
             ui,
@@ -366,10 +389,10 @@ impl MapPanel {
                 show_empty_selection: self.sub_view == MapSubView::Graph,
                 show_in_tree: self.sub_view == MapSubView::Graph,
             },
-            records,
+            input.records,
             &mut self.detail_match_cache,
-            &endpoints,
-            lang,
+            &mut endpoints,
+            input.lang,
         );
         if show_in_tree_clicked
             && let Some(host) = self
@@ -377,7 +400,7 @@ impl MapPanel {
                 .as_ref()
                 .map(|key| key.origin.host().to_owned())
         {
-            self.jump_to_host(map, &host);
+            self.jump_to_host(input.map, &host);
         }
         action
     }

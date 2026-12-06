@@ -88,6 +88,7 @@ pub(super) fn show(
     }
     if let Some(key) = select_key {
         panel.selected = Some(key);
+        panel.endpoint_table.clear_focus(ui.ctx());
     }
     if any_fading {
         ui.ctx().request_repaint_after(Duration::from_millis(200));
