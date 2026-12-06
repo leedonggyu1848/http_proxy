@@ -461,6 +461,7 @@ fn graph_legend_hidden_in_tree_and_toggles_docked_panel() -> Result<(), Box<dyn 
     );
 
     app.map.panel.sub_view = super::MapSubView::Graph;
+    app.map.panel.legend_open = false;
     assert!(!app.map.panel.legend_open);
     let size = Layout::WINDOW;
     let mut time = 1.0;
@@ -522,6 +523,7 @@ fn graph_legend_resize_and_toggle_preserve_graph_state() -> Result<(), Box<dyn s
     use http_inspector_app::analysis::url_map::ViewNodeKey;
 
     let mut app = seeded_graph_app()?;
+    app.map.panel.legend_open = false;
     let selected = ViewNodeKey {
         origin: OriginKey::new("https", "app.example.test", None),
         path: Vec::new(),
@@ -651,6 +653,7 @@ fn graph_legend_toggle_and_labels_are_accessible() -> Result<(), Box<dyn std::er
         .set_analysis(AnalysisPipeline::seeded(url_map));
     app.layout.main_view = MainView::Map;
     app.map.panel.sub_view = super::MapSubView::Graph;
+    app.map.panel.legend_open = false;
 
     let collect_tree = |app: &mut InspectorApp| -> Result<egui::accesskit::TreeUpdate, String> {
         let viewport = egui::Rect::from_min_size(
@@ -714,6 +717,70 @@ fn graph_legend_toggle_and_labels_are_accessible() -> Result<(), Box<dyn std::er
             "missing accessible legend label {expected:?}"
         );
     }
+
+    Ok(())
+}
+
+#[test]
+fn graph_legend_defaults_open_and_persists_closed_state_across_sub_views()
+-> Result<(), Box<dyn std::error::Error>> {
+    assert!(crate::map::MapPanel::new().legend_open);
+
+    let mut app = seeded_graph_app()?;
+    app.map.panel.sub_view = super::MapSubView::Tree;
+    let _ = render_settled(&mut app, Layout::WINDOW);
+
+    app.map.panel.sub_view = super::MapSubView::Graph;
+    assert!(app.map.panel.legend_open);
+    let size = Layout::WINDOW;
+    let mut time = 1.0;
+    let open_out = settle_graph_frames(&mut app, size, &mut time, 4);
+    let open_drawn = collect_text_shapes(&open_out.shapes);
+    assert!(
+        open_drawn
+            .iter()
+            .any(|item| item.text == "One domain (host)"),
+        "expected legend panel to be open on first Graph view"
+    );
+
+    let legend_button = open_drawn
+        .iter()
+        .find(|item| item.text == "Legend")
+        .ok_or("missing Legend toggle button")?
+        .rect
+        .center();
+    click_point(&mut app, size, &mut time, legend_button);
+    assert!(!app.map.panel.legend_open);
+
+    app.map.panel.sub_view = super::MapSubView::Tree;
+    let _ = settle_graph_frames(&mut app, size, &mut time, 2);
+    app.map.panel.sub_view = super::MapSubView::Graph;
+    assert!(!app.map.panel.legend_open);
+    let closed_out = settle_graph_frames(&mut app, size, &mut time, 3);
+    let closed_drawn = collect_text_shapes(&closed_out.shapes);
+    assert!(
+        !closed_drawn
+            .iter()
+            .any(|item| item.text == "One domain (host)"),
+        "expected closed legend state to persist across Tree <-> Graph switches"
+    );
+
+    // Narrow window that cannot dock the legend falls back to full-width graph even when open by default.
+    let mut narrow_app = seeded_graph_app()?;
+    assert!(narrow_app.map.panel.legend_open);
+    let tiny = [Layout::GRAPH_CANVAS_MIN + 18.0, Layout::MIN_WINDOW[1]];
+    let mut narrow_time = 1.0;
+    let narrow_out = settle_graph_frames(&mut narrow_app, tiny, &mut narrow_time, 3);
+    let narrow_drawn = collect_text_shapes(&narrow_out.shapes);
+    assert!(
+        !narrow_drawn
+            .iter()
+            .any(|item| item.text == "One domain (host)"),
+        "expected legend to stay undocked when window is too narrow"
+    );
+    let narrow_canvas = clip_rect_for_text(&narrow_out.shapes, "app.example.test")
+        .ok_or("missing narrow graph canvas clip rect")?;
+    assert!(narrow_canvas.width() >= Layout::GRAPH_CANVAS_MIN);
 
     Ok(())
 }

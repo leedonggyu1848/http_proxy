@@ -136,7 +136,7 @@ impl MapPanel {
             viewport: GraphViewport::default(),
             edge_visibility: EdgeVisibility::default(),
             dragged_node: None,
-            legend_open: false,
+            legend_open: true,
             legend_width: Layout::GRAPH_LEGEND_DEFAULT_WIDTH,
             detail_match_cache: RecordMatchCache::default(),
             endpoint_cache: endpoint_view::EndpointCache::default(),
