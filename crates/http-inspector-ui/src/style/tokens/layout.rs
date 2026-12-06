@@ -66,6 +66,14 @@ pub(crate) struct WebSocketColumns {
     pub(crate) data_min: f32,
 }
 
+/// Fixed and minimum widths of the recent-request rows in the Map detail pane.
+pub(crate) struct RecentRequestColumns {
+    pub(crate) method: f32,
+    pub(crate) status: f32,
+    pub(crate) path_min: f32,
+    pub(crate) time: f32,
+}
+
 /// Fixed sizes of the workbench layout in points.
 pub(crate) struct Layout;
 
@@ -273,6 +281,18 @@ impl Layout {
     pub(crate) const BODY_SETTINGS_WIDTH: SizeLimit = SizeLimit::new(48.0, 220.0, 380.0);
     pub(crate) const TREE_SEARCH_WIDTH: SizeLimit = SizeLimit::new(0.0, 100.0, 180.0);
     pub(crate) const DETAIL_KEY_WIDTH: SizeLimit = SizeLimit::new(0.0, 72.0, 180.0);
+    /// Narrowest map detail pane that lays the node summary out in two
+    /// key-value columns instead of one.
+    pub(crate) const SUMMARY_TWO_COLUMN_MIN_WIDTH: f32 = 440.0;
+    /// Width of the key column inside a node summary table cell.
+    pub(crate) const SUMMARY_KEY_WIDTH: SizeLimit = SizeLimit::new(0.0, 72.0, 96.0);
+    /// Fixed and minimum column widths of a recent-request row in the Map detail pane.
+    pub(crate) const RECENT_REQUEST_COLUMNS: RecentRequestColumns = RecentRequestColumns {
+        method: 52.0,
+        status: 64.0,
+        path_min: 60.0,
+        time: 84.0,
+    };
     /// Narrowest value column of a key-value row before it wraps under a
     /// very long key.
     pub(crate) const DETAIL_VALUE_MIN_WIDTH: f32 = 48.0;

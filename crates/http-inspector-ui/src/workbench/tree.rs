@@ -290,8 +290,20 @@ pub(crate) fn group(
     count: Option<usize>,
     add: impl FnOnce(&mut egui::Ui),
 ) -> egui::Response {
+    group_with_default(ui, id_salt, title, count, true, add)
+}
+
+/// Same as [`group`], with a caller-chosen initial open state `default_open`.
+pub(crate) fn group_with_default(
+    ui: &mut egui::Ui,
+    id_salt: &str,
+    title: &str,
+    count: Option<usize>,
+    default_open: bool,
+    add: impl FnOnce(&mut egui::Ui),
+) -> egui::Response {
     let id = ui.make_persistent_id(id_salt);
-    let mut open = ui.data_mut(|data| *data.get_persisted_mut_or(id, true));
+    let mut open = ui.data_mut(|data| *data.get_persisted_mut_or(id, default_open));
     let shown = row(
         ui,
         TreeRow::new(0, title)
