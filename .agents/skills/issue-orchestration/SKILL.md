@@ -43,7 +43,10 @@ description: "이슈 해결을 맡은 메인 agent가 탐색·작성·캡처·�
 
 메인 agent가 작업 시작 시 사용 가능한 AI를 확인하고, 각 AI 안에서 역할에 맞는 등급의 모델을 고른다.
 
-1. **사용 가능 확인**: `command -v claude codex agy gemini`로 설치를 보고, 모델 목록과 한도를 확인한다(`agy models`, `codex exec -m`의 기본값과 설정, Agent 도구의 `model` 선택지, `gemini -m`). 남은 한도는 `agy usage`와 최근 Codex 세션 로그(`~/.codex/sessions/**/*.jsonl`)의 마지막 `rate_limits`로 본다. 한도 오류(429, usage limit)가 최근에 났던 AI는 제외한다.
+1. **사용 가능 확인**: `command -v claude codex agy gemini`로 설치를 보고, 모델 목록과 한도를 확인한다(`agy models`, `codex exec -m`의 기본값과 설정, Agent 도구의 `model` 선택지, `gemini -m`). 한도 오류(429, usage limit)가 최근에 났던 AI는 제외한다. 남은 한도는 아래 명령으로 본다. 모델을 호출하지 않아 토큰을 쓰지 않는다.
+   - Claude: `claude -p /usage`
+   - agy: `agy -p /usage --output-format json --print-timeout 20s`
+   - Codex: `codex app-server`에 `initialize`, `initialized`, `account/rateLimits/read`를 차례로 보낸다. `{ printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"clientInfo":{"name":"probe","version":"0"}}}' '{"jsonrpc":"2.0","method":"initialized"}' '{"jsonrpc":"2.0","id":2,"method":"account/rateLimits/read","params":{}}'; sleep 4; } | timeout 15 codex app-server | grep '"id":2'`
 2. **역할별 등급**: 각 AI의 모델 목록에서 아래 등급에 해당하는 모델이나 effort를 고른다.
 
 | 역할 | 등급 | 높이는 경우 |
