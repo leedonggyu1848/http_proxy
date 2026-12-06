@@ -55,6 +55,30 @@ fn update_until(
     assert!(condition(search));
 }
 
+fn assert_status_drawn(search: &RequestSearch, lang: Language, expected: &str) {
+    let input = egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(
+            egui::Pos2::ZERO,
+            egui::vec2(1200.0, 80.0),
+        )),
+        ..Default::default()
+    };
+    let context = egui::Context::default();
+    let items = search.status_items(lang);
+    let mut output = context.run_ui(input, |ui| {
+        egui::CentralPanel::default().show(ui, |ui| {
+            crate::workbench::status::show(ui, &items, ui.available_width());
+        });
+    });
+    output.textures_delta.clear();
+    assert!(
+        output.shapes.iter().any(|clipped| {
+            matches!(&clipped.shape, egui::Shape::Text(text) if text.galley.text() == expected)
+        }),
+        "status text was not drawn: {expected}"
+    );
+}
+
 #[test]
 fn searches_only_eligible_misses_and_keeps_matches_until_query_changes() -> TestResult {
     let hit = response(Method::GET, BodyLifecycle::Complete)?;
@@ -91,6 +115,7 @@ fn searches_only_eligible_misses_and_keeps_matches_until_query_changes() -> Test
         assert!(search.status_items(lang).iter().any(|item| {
             item.spinner && item.text == toolbar::deep_search_progress(lang, 0, 1)
         }));
+        assert_status_drawn(&search, lang, &toolbar::deep_search_progress(lang, 0, 1));
     }
     update_until(&mut search, &records, &context, |search| {
         search.deep.summary().is_some()
@@ -107,6 +132,7 @@ fn searches_only_eligible_misses_and_keeps_matches_until_query_changes() -> Test
         assert!(search.status_items(lang).iter().any(|item| {
             !item.spinner && item.text == toolbar::deep_search_summary(lang, 1, 0)
         }));
+        assert_status_drawn(&search, lang, &toolbar::deep_search_summary(lang, 1, 0));
     }
     assert!(!search.shows(post_id));
     assert!(!search.shows(streaming_id));
