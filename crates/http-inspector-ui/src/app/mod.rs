@@ -1,6 +1,14 @@
 mod controller;
 mod dialogs;
 mod request_area;
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "Part 2 will connect stacked navigation to rendering"
+    )
+)]
+mod stacked;
 pub(super) mod state;
 mod status_bar;
 
