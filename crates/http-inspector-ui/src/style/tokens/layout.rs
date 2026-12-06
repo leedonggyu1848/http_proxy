@@ -138,6 +138,9 @@ impl Layout {
     pub(crate) const TERMINAL_MIN_HEIGHT: f32 = 120.0;
     pub(crate) const MIN_TABLE_WIDTH: f32 = 320.0;
     pub(crate) const MIN_DETAIL_WIDTH: f32 = 280.0;
+    /// Request areas narrower than this use one pane at a time once stacked
+    /// rendering is connected: the pane minima plus 240pt of room.
+    pub(crate) const STACKED_LAYOUT_MAX_WIDTH: f32 = 840.0;
     /// Share of the split given to the inspector pane by default.
     pub(crate) const DEFAULT_DETAIL_SHARE: f32 = 1.0 - Self::PRIMARY_PANE_FRACTION;
     /// Height of a tree or key-value row whose value fits on one line.

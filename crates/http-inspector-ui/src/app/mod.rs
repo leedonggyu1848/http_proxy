@@ -1,5 +1,14 @@
 mod controller;
 mod dialogs;
+mod request_area;
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "Part 2 will connect stacked navigation to rendering"
+    )
+)]
+mod stacked;
 pub(super) mod state;
 mod status_bar;
 
@@ -8,11 +17,9 @@ pub(super) use controller::AppAction;
 use self::state::{
     DetailState, Dialogs, LayoutState, MainView, MapState, RequestsState, SessionState,
 };
-use crate::detail::detail_tabs::DetailTab;
-use crate::detail::detail_view::DetailView;
 use crate::i18n::Language;
 use crate::map::{MapAction, MapPanel, MapSubView};
-use crate::requests::{filter::ListView, request_table::RequestTable};
+use crate::requests::request_table::RequestTable;
 use crate::style::fonts;
 use crate::style::theme::{self, Palette};
 use crate::style::tokens::{Layout, Radius, Space, StrokeWidth};
@@ -174,67 +181,6 @@ impl InspectorApp {
 
         actions.extend(pending_map_action.map(AppAction::Map));
         actions
-    }
-
-    /// Requests and details are clipped to disjoint panes.
-    fn request_area(
-        &mut self,
-        ui: &mut egui::Ui,
-        height: f32,
-        shortcuts_allowed: bool,
-        actions: &mut Vec<AppAction>,
-    ) -> usize {
-        let lang = self.language();
-        let rows = self.requests.filtered_records(self.session.records());
-        let shown = rows.len();
-        let requests = ListView {
-            requests: &self.requests,
-            records: self.session.records(),
-            analysis: self.session.analysis(),
-            proxy: self.session.capture().proxy_addr(),
-            saving_body: self.session.body_saving.is_busy(),
-            lang,
-        };
-        split_panes(
-            ui,
-            height,
-            &mut self.layout.detail_share,
-            ("main-area", "main-split", "requests-pane", "details-pane"),
-            lang,
-            |left_ui, right_ui| {
-                requests.header(left_ui, &mut self.request_table, actions);
-                let websocket_focused = self.detail.tab == DetailTab::WebSocket
-                    && self.detail.widgets.websocket_has_focus(left_ui.ctx());
-                let selected = requests
-                    .table(
-                        left_ui,
-                        &mut self.request_table,
-                        rows,
-                        shortcuts_allowed && !websocket_focused,
-                        actions,
-                    )
-                    .or(self.requests.selected);
-                let record = selected.and_then(|id| self.session.service.record(id));
-                let detail = DetailView {
-                    record,
-                    show_selection_hint: !self.session.records().is_empty(),
-                    search: self.requests.search.active_query().map(AsRef::as_ref),
-                    tab: self.detail.tab,
-                    process_filter_active: self.requests.process_filter.is_some(),
-                    body_mode: self.detail.body_mode,
-                    body_saving: &self.session.body_saving,
-                    field_menu_enabled: self.requests.search.field_menu_enabled(),
-                    lang,
-                };
-                detail.show(
-                    right_ui,
-                    &mut self.detail.widgets,
-                    shortcuts_allowed,
-                    actions,
-                );
-            },
-        );
-        shown
     }
 
     /// The docked terminal pane between the main area and the status bar.
