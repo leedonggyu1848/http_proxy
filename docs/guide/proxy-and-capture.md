@@ -16,7 +16,7 @@ cargo run --release -- --port 18080
 HTTP_INSPECTOR_PORT=0 cargo run --release
 ```
 
-`0`은 운영체제가 비어 있는 포트를 고르게 한다. 실제 포트는 툴바 주소에 표시된다. 다른 프로그램이 포트를 쓰고 있으면 앱은 툴바 아래에 `Port 8080 is already in use; enter another port, or 0 for a free one.`처럼 한 줄로 안내한다. 프록시가 멈춘 동안 툴바의 `Port` 칸에 다른 번호를 입력하고 오른쪽의 **Start**를 눌러 다시 시작한다. 명령줄 인자와 환경 변수는 그 실행에만 적용되며 저장하지 않는다.
+앱을 열면 프록시는 중지 상태다. 툴바의 **Start**를 누르면 위 순서로 정한 포트에서 시작한다. `0`은 운영체제가 비어 있는 포트를 고르게 한다. 실제 포트는 툴바 주소에 표시된다. 다른 프로그램이 포트를 쓰고 있으면 **Start**를 누른 뒤 툴바 아래에 `Port 8080 is already in use; enter another port, or 0 for a free one.`처럼 한 줄로 안내한다. 이때 툴바의 `Port` 칸에 다른 번호를 입력하고 **Start**를 다시 누른다. 명령줄 인자와 환경 변수는 그 실행에만 적용되며 저장하지 않는다.
 
 HTTP 요청을 확인하려면 `curl`에 프록시 주소를 지정한다.
 

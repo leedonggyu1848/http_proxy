@@ -71,7 +71,7 @@ impl InspectorApp {
     fn new(context: &egui::Context) -> Self {
         let layout = LayoutState::new(context);
         let session = SessionState::new(crate::dialogs::background_task::wake(context));
-        let mut app = Self {
+        Self {
             session,
             requests: RequestsState::new(context),
             request_table: RequestTable::new(),
@@ -82,9 +82,7 @@ impl InspectorApp {
             terminal: TerminalPanel::default(),
             #[cfg(test)]
             context: context.clone(),
-        };
-        app.start_proxy();
-        app
+        }
     }
 }
 
