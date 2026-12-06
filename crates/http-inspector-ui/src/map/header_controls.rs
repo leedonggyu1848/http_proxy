@@ -20,6 +20,9 @@ impl MapPanel {
                 (MapSubView::Graph, map.graph),
             ] {
                 if controls::text_tab(ui, self.sub_view == view, label).clicked() {
+                    if view == MapSubView::Tree && self.sub_view == MapSubView::Graph {
+                        self.reveal_selected = self.selected.is_some();
+                    }
                     self.sub_view = view;
                 }
             }

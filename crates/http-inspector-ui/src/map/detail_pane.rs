@@ -132,20 +132,25 @@ pub(super) struct Endpoints<'a> {
     pub(super) skipped: u64,
 }
 
+pub(super) struct DetailSelection<'a> {
+    pub(super) node: Option<&'a ViewNode>,
+    pub(super) show_empty_selection: bool,
+}
+
 pub(super) fn show(
     ui: &mut egui::Ui,
-    node: Option<&ViewNode>,
+    selection: &DetailSelection<'_>,
     records: &RecordList<Exchange>,
     cache: &mut RecordMatchCache,
     endpoints: &Endpoints<'_>,
     lang: Language,
 ) -> Option<MapAction> {
     let map_text = lang.map();
-    let Some(node) = node else {
+    let Some(node) = selection.node else {
         chrome::pane_header(ui, "map-detail-header", |ui| {
             pane_title(ui, map_text.node);
         });
-        if !records.is_empty() {
+        if selection.show_empty_selection || !records.is_empty() {
             ui.centered_and_justified(|ui| {
                 ui.add(egui::Label::new(RichText::new(map_text.no_node_selected).weak()).wrap());
             });

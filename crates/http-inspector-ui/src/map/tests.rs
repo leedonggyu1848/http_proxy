@@ -76,6 +76,49 @@ fn observe_url(map: &mut UrlMap, url: &str, status: StatusBucket, content_type: 
 }
 
 #[test]
+fn graph_select_uses_first_unfiltered_root_without_changing_tree_filters() {
+    let mut map = UrlMap::new();
+    observe_url(
+        &mut map,
+        "http://example.test/plain",
+        StatusBucket::S2xx,
+        Some("text/html"),
+    );
+    observe_url(
+        &mut map,
+        "https://example.test:8443/secure",
+        StatusBucket::S5xx,
+        Some("application/json"),
+    );
+    let mut panel = MapPanel::new();
+    panel.sub_view = MapSubView::Graph;
+    panel.sort = TreeSortField::Name;
+    panel.direction = SortDirection::Desc;
+    panel.filter.host_query = "hidden.test".to_owned();
+    panel.filter.status = StatusFilter::S4xx;
+    panel.filter.content_type = ContentTypeFilter::Script;
+    panel.filter.party = PartyFilter::ThirdParty;
+
+    panel.select_host(&map, "example.test");
+    let expected = build_view_roots(&map, &TreeFilter::default(), panel.sort, panel.direction)
+        .into_iter()
+        .find(|root| root.key.origin.host() == "example.test")
+        .map(|root| root.key);
+    assert_eq!(panel.selected, expected);
+    assert_eq!(panel.sub_view, MapSubView::Graph);
+    assert_eq!(panel.filter.host_query, "hidden.test");
+    assert_eq!(panel.filter.status, StatusFilter::S4xx);
+    assert_eq!(panel.filter.content_type, ContentTypeFilter::Script);
+    assert_eq!(panel.filter.party, PartyFilter::ThirdParty);
+
+    panel.select_host(&map, "absent.test");
+    assert_eq!(panel.selected, expected);
+    panel.clear();
+    assert!(panel.selected.is_none());
+    assert!(panel.unfiltered_roots.is_empty());
+}
+
+#[test]
 fn jump_to_host_preserves_port_and_scheme_filters_matching_origin() {
     let mut map = UrlMap::new();
     observe_url(

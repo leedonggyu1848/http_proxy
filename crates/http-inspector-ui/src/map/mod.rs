@@ -95,8 +95,14 @@ pub(super) struct MapPanel {
     cached_filter: TreeFilter,
     cached_sort: TreeSortField,
     cached_direction: SortDirection,
+    unfiltered_roots: Vec<ViewNode>,
+    unfiltered_version: u64,
+    unfiltered_filter: TreeFilter,
+    unfiltered_sort: TreeSortField,
+    unfiltered_direction: SortDirection,
     rows_dirty: bool,
     keyboard_scroll_to: Option<usize>,
+    reveal_selected: bool,
     page_rows: usize,
     layout: ForceLayout,
     viewport: GraphViewport,
@@ -129,8 +135,14 @@ impl MapPanel {
             cached_filter: TreeFilter::default(),
             cached_sort: TreeSortField::Name,
             cached_direction: SortDirection::Asc,
+            unfiltered_roots: Vec::new(),
+            unfiltered_version: u64::MAX,
+            unfiltered_filter: TreeFilter::default(),
+            unfiltered_sort: TreeSortField::Name,
+            unfiltered_direction: SortDirection::Asc,
             rows_dirty: true,
             keyboard_scroll_to: None,
+            reveal_selected: false,
             page_rows: 10,
             layout: ForceLayout::new(DEFAULT_MAX_GRAPH_DOMAINS),
             viewport: GraphViewport::default(),
@@ -149,11 +161,14 @@ impl MapPanel {
         self.expanded_overrides.clear();
         self.cached_roots.clear();
         self.cached_rows.clear();
+        self.unfiltered_roots.clear();
         self.cached_version = u64::MAX;
+        self.unfiltered_version = u64::MAX;
         self.rows_dirty = true;
         self.detail_match_cache.clear();
         self.endpoint_cache.clear();
         self.keyboard_scroll_to = None;
+        self.reveal_selected = false;
         self.dragged_node = None;
         self.layout = ForceLayout::new(self.layout.max_domains());
         self.viewport.reset();
@@ -194,7 +209,25 @@ impl MapPanel {
         }
     }
 
-    /// The pane header of the tree pane, or of the whole graph: the Tree
+    fn ensure_unfiltered_projection(&mut self, map: &UrlMap) {
+        let filter = TreeFilter {
+            fold_ids: self.filter.fold_ids,
+            ..TreeFilter::default()
+        };
+        if self.unfiltered_version != map.version()
+            || self.unfiltered_filter != filter
+            || self.unfiltered_sort != self.sort
+            || self.unfiltered_direction != self.direction
+        {
+            self.unfiltered_roots = build_view_roots(map, &filter, self.sort, self.direction);
+            self.unfiltered_version = map.version();
+            self.unfiltered_filter = filter;
+            self.unfiltered_sort = self.sort;
+            self.unfiltered_direction = self.direction;
+        }
+    }
+
+    /// The pane header of the tree or graph pane: the Tree
     /// and Graph tabs on the left and the pane's actions on the right (D22).
     pub(super) fn header(
         &mut self,
@@ -205,8 +238,26 @@ impl MapPanel {
     ) -> Option<MapAction> {
         chrome::pane_header(ui, "map-header", |ui| {
             self.sub_view_tabs(ui, lang);
+            let compact_graph_actions =
+                self.sub_view == MapSubView::Graph && ui.available_width() < 520.0;
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 controls::ghost_style(ui);
+                if compact_graph_actions {
+                    let menu =
+                        controls::ghost_menu(ui, "☰ ▼", Layout::PANE_BUTTON_HEIGHT, |ui| {
+                            self.graph_actions(ui, lang);
+                            let export = Self::export_menu(ui, map, save_busy, lang);
+                            let clear = ui
+                                .button(lang.shared().clear)
+                                .clicked()
+                                .then_some(MapAction::ClearAll);
+                            export.or(clear)
+                        });
+                    ui.ctx().accesskit_node_builder(menu.response.id, |node| {
+                        node.set_label(lang.map().graph);
+                    });
+                    return menu.inner.flatten();
+                }
                 let clear = ui
                     .add(controls::ghost(
                         lang.shared().clear,
@@ -253,6 +304,13 @@ impl MapPanel {
         lang: Language,
     ) {
         self.ensure_projection(map);
+        if self.reveal_selected {
+            self.keyboard_scroll_to = self
+                .selected
+                .as_ref()
+                .and_then(|key| self.cached_rows.iter().position(|row| &row.key == key));
+            self.reveal_selected = false;
+        }
         tree_pane::show(self, ui, map, shortcuts_allowed, lang);
     }
 
@@ -266,17 +324,27 @@ impl MapPanel {
         lang: Language,
     ) -> Option<MapAction> {
         self.ensure_projection(map);
-        let selected_node = self
+        let hidden = self
             .selected
             .as_ref()
-            .and_then(|key| find_view_node(&self.cached_roots, key));
+            .is_some_and(|key| find_view_node(&self.cached_roots, key).is_none());
+        if hidden {
+            self.ensure_unfiltered_projection(map);
+        }
+        let selected_node = self.selected.as_ref().and_then(|key| {
+            find_view_node(&self.cached_roots, key)
+                .or_else(|| find_view_node(&self.unfiltered_roots, key))
+        });
         let endpoints = detail_pane::Endpoints {
             merged: selected_node.map_or(&[], |node| self.endpoint_cache.sync(node, schemas)),
             skipped: schemas.skipped_requests(),
         };
         detail_pane::show(
             ui,
-            selected_node,
+            &detail_pane::DetailSelection {
+                node: selected_node,
+                show_empty_selection: self.sub_view == MapSubView::Graph,
+            },
             records,
             &mut self.detail_match_cache,
             &endpoints,
@@ -296,14 +364,16 @@ impl MapPanel {
             selected_host: selected_host.as_deref(),
             lang,
         };
-        if let Some(host) = graph_pane::show(
+        match graph_pane::show(
             ui,
             &view,
             &mut self.layout,
             &mut self.dragged_node,
             &mut self.viewport,
         ) {
-            self.jump_to_host(map, &host);
+            Some(graph_pane::GraphClick::Node(host)) => self.select_host(map, &host),
+            Some(graph_pane::GraphClick::Background) => self.selected = None,
+            None => {}
         }
     }
 
@@ -369,6 +439,10 @@ impl MapPanel {
     /// content-type, and party filters; if still hidden, clears the remaining
     /// blocking filters. If `host` is absent from `map`, leaves active filters
     /// unchanged.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "used by Show in Tree in issue #450 Part 3")
+    )]
     pub(super) fn jump_to_host(&mut self, map: &UrlMap, host: &str) {
         self.sub_view = MapSubView::Tree;
         self.ensure_projection(map);
@@ -399,6 +473,21 @@ impl MapPanel {
         }
     }
 
+    fn select_host(&mut self, map: &UrlMap, host: &str) {
+        self.ensure_unfiltered_projection(map);
+        if let Some(root) = self
+            .unfiltered_roots
+            .iter()
+            .find(|root| root.key.origin.host() == host)
+        {
+            self.selected = Some(root.key.clone());
+        }
+    }
+
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "used by Show in Tree in issue #450 Part 3")
+    )]
     fn first_root_for_host(&self, host: &str) -> Option<ViewNodeKey> {
         self.cached_roots
             .iter()

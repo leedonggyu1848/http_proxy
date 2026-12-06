@@ -186,9 +186,9 @@ fn graph_legend_aligns_description_column_and_skips_unreadable_strip()
         }
     }
 
-    // At body_width == GRAPH_CANVAS_MIN + 2.0 (window width 138px), the legend must not dock.
+    // The detail split leaves too little room to dock a legend at minimum window width.
     app.layout.language = LanguageSettings::fixed(Language::English);
-    let tiny = [Layout::GRAPH_CANVAS_MIN + 18.0, Layout::MIN_WINDOW[1]];
+    let tiny = Layout::MIN_WINDOW;
     let out = settle_graph_frames(&mut app, tiny, &mut time, 3);
     let drawn = collect_text_shapes(&out.shapes);
     assert!(!drawn.iter().any(|item| item.text == "One domain (host)"));
@@ -251,6 +251,170 @@ fn graph_node_radii(out: &egui::FullOutput, canvas: egui::Rect) -> Vec<f32> {
     }
     radii.sort_by(f32::total_cmp);
     radii
+}
+
+fn node_outline_width(out: &egui::FullOutput, center: egui::Pos2) -> Option<f32> {
+    fn visit(shape: &egui::Shape, center: egui::Pos2) -> Option<f32> {
+        match shape {
+            egui::Shape::Circle(circle) if circle.center.distance(center) < 1.0 => {
+                (circle.stroke.width > 0.0).then_some(circle.stroke.width)
+            }
+            egui::Shape::Vec(items) => items.iter().find_map(|item| visit(item, center)),
+            _ => None,
+        }
+    }
+    out.shapes
+        .iter()
+        .find_map(|clipped| visit(&clipped.shape, center))
+}
+
+fn seeded_graph_app_with_offscreen_host() -> Result<InspectorApp, Box<dyn std::error::Error>> {
+    let mut app = seeded_graph_app()?;
+    let mut url_map = UrlMap::new();
+    seed_synthetic_map_data(&mut url_map)?;
+    for index in 0..28 {
+        let url = format!("https://a{index:02}.example.test/");
+        let target = http_inspector_app::analysis::url::parse_url(&url).ok_or("valid URL")?;
+        let _ = url_map.observe(http_inspector_app::analysis::url_map::ObservedInput {
+            target,
+            method: http::Method::GET,
+            status: http_inspector_app::analysis::url_map::StatusBucket::S2xx,
+            content_type: None,
+            bytes: 1,
+            duration: None,
+            started_at: std::time::SystemTime::UNIX_EPOCH,
+            referer: None,
+            origin_header: None,
+            redirect_location: None,
+        });
+    }
+    app.session
+        .service
+        .set_analysis(AnalysisPipeline::seeded(url_map));
+    Ok(app)
+}
+
+#[test]
+fn graph_selection_keeps_detail_and_reveals_tree_row() -> Result<(), Box<dyn std::error::Error>> {
+    let mut app = seeded_graph_app_with_offscreen_host()?;
+    let size = Layout::WINDOW;
+    let mut time = 1.0;
+    app.map.panel.sub_view = super::MapSubView::Tree;
+    let tree_before = settle_graph_frames(&mut app, size, &mut time, 2);
+    assert!(
+        !collect_text_shapes(&tree_before.shapes)
+            .iter()
+            .any(|item| item.text == "https://app.example.test")
+    );
+    app.map.panel.sub_view = super::MapSubView::Graph;
+    let before = settle_graph_frames(&mut app, size, &mut time, 40);
+    let canvas = clip_rect_for_text(&before.shapes, "app.example.test").ok_or("graph canvas")?;
+    let node = app
+        .map
+        .panel
+        .graph_node_screen_pos(canvas, "app.example.test")
+        .ok_or("graph node")?;
+    assert_eq!(node_outline_width(&before, node), Some(1.0));
+
+    click_point(&mut app, size, &mut time, node);
+    assert_eq!(app.map.panel.sub_view, super::MapSubView::Graph);
+    assert_eq!(
+        app.map.panel.selected.as_ref().map(|key| key.origin.host()),
+        Some("app.example.test")
+    );
+    time += 0.05;
+    let selected = run_app_frame(
+        &mut app,
+        size,
+        time,
+        vec![egui::Event::PointerMoved(egui::pos2(4.0, 4.0))],
+    );
+    let drawn = collect_text_shapes(&selected.shapes);
+    assert!(
+        drawn
+            .iter()
+            .any(|item| item.text == "https://app.example.test")
+    );
+    assert_eq!(node_outline_width(&selected, node), Some(1.5));
+
+    let tree_tab = drawn
+        .iter()
+        .find(|item| item.text == "Tree")
+        .ok_or("Tree tab")?
+        .rect
+        .center();
+    click_point(&mut app, size, &mut time, tree_tab);
+    assert_eq!(app.map.panel.sub_view, super::MapSubView::Tree);
+    time += 0.05;
+    let tree = run_app_frame(&mut app, size, time, Vec::new());
+    let tree_text = collect_text_shapes(&tree.shapes);
+    assert!(
+        tree_text.iter().any(|item| {
+            item.text == "https://app.example.test" && item.rect.left() < canvas.right()
+        }),
+        "Tree row not visible: {:?}",
+        tree_text.iter().map(|item| &item.text).collect::<Vec<_>>()
+    );
+    assert_eq!(
+        app.map.panel.selected.as_ref().map(|key| key.origin.host()),
+        Some("app.example.test")
+    );
+    Ok(())
+}
+
+#[test]
+fn graph_hidden_host_detail_and_background_clicks() -> Result<(), Box<dyn std::error::Error>> {
+    let mut app = seeded_graph_app()?;
+    app.map.panel.filter.host_query = "api.example.test".to_owned();
+    let size = Layout::WINDOW;
+    let mut time = 1.0;
+    let before = settle_graph_frames(&mut app, size, &mut time, 40);
+    let canvas = clip_rect_for_text(&before.shapes, "app.example.test").ok_or("graph canvas")?;
+    let node = app
+        .map
+        .panel
+        .graph_node_screen_pos(canvas, "app.example.test")
+        .ok_or("graph node")?;
+    click_point(&mut app, size, &mut time, node);
+    time += 0.05;
+    let selected = run_app_frame(&mut app, size, time, Vec::new());
+    assert_eq!(app.map.panel.filter.host_query, "api.example.test");
+    assert!(
+        collect_text_shapes(&selected.shapes)
+            .iter()
+            .any(|item| item.text == "https://app.example.test")
+    );
+
+    drag_point(
+        &mut app,
+        size,
+        &mut time,
+        node,
+        node + egui::vec2(24.0, 12.0),
+    );
+    assert_eq!(
+        app.map.panel.selected.as_ref().map(|key| key.origin.host()),
+        Some("app.example.test")
+    );
+    let blank = egui::pos2(canvas.left() + 20.0, canvas.top() + 20.0);
+    drag_point(
+        &mut app,
+        size,
+        &mut time,
+        blank,
+        blank + egui::vec2(30.0, 20.0),
+    );
+    assert!(app.map.panel.selected.is_some());
+    click_point(&mut app, size, &mut time, blank);
+    assert!(app.map.panel.selected.is_none());
+    time += 0.05;
+    let empty = run_app_frame(&mut app, size, time, Vec::new());
+    assert!(
+        collect_text_shapes(&empty.shapes)
+            .iter()
+            .any(|item| item.text == crate::i18n::Language::English.map().no_node_selected)
+    );
+    Ok(())
 }
 
 #[test]
@@ -385,12 +549,11 @@ fn graph_pan_node_drag_click_and_resets() -> Result<(), Box<dyn std::error::Erro
         .graph_node_screen_pos(canvas, "app.example.test")
         .ok_or("missing panned app node")?;
     click_point(&mut app, size, &mut time, node);
-    assert_eq!(app.map.panel.sub_view, super::MapSubView::Tree);
+    assert_eq!(app.map.panel.sub_view, super::MapSubView::Graph);
     assert_eq!(
         app.map.panel.selected.as_ref().map(|key| key.origin.host()),
         Some("app.example.test")
     );
-    app.map.panel.sub_view = super::MapSubView::Graph;
     time += 0.4;
     let _ = run_app_frame(&mut app, size, time, Vec::new());
     click_point(&mut app, size, &mut time, blank);
@@ -474,8 +637,9 @@ fn graph_legend_hidden_in_tree_and_toggles_docked_panel() -> Result<(), Box<dyn 
     );
     let closed_canvas = clip_rect_for_text(&closed_out.shapes, "app.example.test")
         .ok_or("missing graph node clip rect while legend is closed")?;
-    let expected_full_width = size[0] - 16.0;
-    assert!((closed_canvas.width() - expected_full_width).abs() < 1.5);
+    let graph_pane_width = closed_canvas.width();
+    assert!(graph_pane_width >= Layout::GRAPH_CANVAS_MIN);
+    assert!(graph_pane_width < size[0] - 16.0);
 
     let legend_button = closed_drawn
         .iter()
@@ -496,7 +660,7 @@ fn graph_legend_hidden_in_tree_and_toggles_docked_panel() -> Result<(), Box<dyn 
         .ok_or("missing graph node clip rect while legend is open")?;
     let legend_clip = clip_rect_for_text(&open_out.shapes, "One domain (host)")
         .ok_or("missing legend description clip rect")?;
-    let expected_open_canvas = expected_full_width - Layout::GRAPH_LEGEND_DEFAULT_WIDTH;
+    let expected_open_canvas = graph_pane_width - Layout::GRAPH_LEGEND_DEFAULT_WIDTH;
     assert!((open_canvas.width() - expected_open_canvas).abs() < 2.0);
     assert!(legend_clip.left() >= open_canvas.right());
     for required in REQUIRED_LEGEND_LABELS {
@@ -639,6 +803,31 @@ fn graph_legend_narrow_window_keeps_minimum_canvas_without_overlap()
             Layout::GRAPH_CANVAS_MIN
         );
     }
+    app.layout.language = LanguageSettings::fixed(Language::English);
+    let out = settle_graph_frames(&mut app, Layout::MIN_WINDOW, &mut time, 1);
+    let narrow_text = collect_text_shapes(&out.shapes);
+    let overflow = narrow_text
+        .iter()
+        .find(|item| item.text == "☰ ▼")
+        .ok_or_else(|| {
+            format!(
+                "compact graph actions: {:?}",
+                narrow_text
+                    .iter()
+                    .map(|item| &item.text)
+                    .collect::<Vec<_>>()
+            )
+        })?
+        .rect
+        .center();
+    click_point(&mut app, Layout::MIN_WINDOW, &mut time, overflow);
+    time += 0.05;
+    let menu = run_app_frame(&mut app, Layout::MIN_WINDOW, time, Vec::new());
+    assert!(
+        collect_text_shapes(&menu.shapes)
+            .iter()
+            .any(|item| item.text == "Relayout")
+    );
     Ok(())
 }
 
@@ -765,10 +954,10 @@ fn graph_legend_defaults_open_and_persists_closed_state_across_sub_views()
         "expected closed legend state to persist across Tree <-> Graph switches"
     );
 
-    // Narrow window that cannot dock the legend falls back to full-width graph even when open by default.
+    // At minimum window width, the legend stays closed while the detail pane remains visible.
     let mut narrow_app = seeded_graph_app()?;
     assert!(narrow_app.map.panel.legend_open);
-    let tiny = [Layout::GRAPH_CANVAS_MIN + 18.0, Layout::MIN_WINDOW[1]];
+    let tiny = Layout::MIN_WINDOW;
     let mut narrow_time = 1.0;
     let narrow_out = settle_graph_frames(&mut narrow_app, tiny, &mut narrow_time, 3);
     let narrow_drawn = collect_text_shapes(&narrow_out.shapes);
