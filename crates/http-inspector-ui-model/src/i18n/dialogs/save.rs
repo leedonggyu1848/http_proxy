@@ -43,7 +43,7 @@ define_catalog! {
         browse: "Choose the save directory in a folder dialog.",
         browse_unavailable: "No session bus or zenity was found, so type the path or enable a desktop portal or zenity.",
         save_window_png: "Save the visible app content, without the OS window border.",
-        save_all_logs: "Save all captured records and full bodies, regardless of the filter.",
+        save_all_logs: "Save every record since the app started, including ones removed by Clear, with full bodies and regardless of the filter.",
         export_har: "Save the listed requests as a HAR 1.2 file, without bodies or sensitive headers unless you include them.",
         save_bodies: "Save the request and response bodies of many requests into a new folder with a manifest.json.",
     }
@@ -64,7 +64,7 @@ define_catalog! {
         browse: "폴더 선택 창에서 저장 폴더를 고릅니다.",
         browse_unavailable: "세션 버스와 zenity가 없어 경로를 직접 입력하거나 데스크톱 포털 또는 zenity를 설치해야 합니다.",
         save_window_png: "OS 창 테두리를 제외한 현재 앱 화면을 PNG로 저장합니다.",
-        save_all_logs: "필터와 관계없이 캡처된 모든 기록과 전체 본문을 저장합니다.",
+        save_all_logs: "앱 시작 이후의 모든 기록과 전체 본문을 Clear로 지운 기록까지 포함해, 필터와 관계없이 저장합니다.",
         export_har: "목록의 요청을 HAR 1.2 파일로 저장하며, 본문과 민감 헤더는 직접 선택하지 않으면 제외됩니다.",
         save_bodies: "여러 요청의 요청·응답 본문을 manifest.json과 함께 새 폴더에 저장합니다.",
     }
