@@ -119,6 +119,13 @@ enum SearchBackend {
     Inline { reason: String, cache: BodyCache },
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum DeepSearchControl {
+    Start,
+    Cancel,
+    Unavailable,
+}
+
 pub(crate) struct RequestSearch {
     settings: SearchSettings,
     parsed: FilterQuery,
@@ -316,11 +323,33 @@ impl RequestSearch {
         self.parsed.matches(record) && self.shows(record.id())
     }
 
+    pub(crate) fn deep_search_control(
+        &self,
+        records: &RecordList<Exchange>,
+    ) -> Option<DeepSearchControl> {
+        if self.deep.progress().is_some() {
+            return Some(DeepSearchControl::Cancel);
+        }
+        let query = self.active_query()?;
+        if self.summary.checked < self.summary.total
+            || !self.queued.is_empty()
+            || self.changed_at.is_some()
+            || !query.scope.covers_bodies()
+            || !query.terms.supports_deep_search()
+            || !records.iter().any(|record| self.is_deep_candidate(record))
+        {
+            return None;
+        }
+        Some(
+            if self.deep.is_unavailable() || matches!(self.backend, SearchBackend::Inline { .. }) {
+                DeepSearchControl::Unavailable
+            } else {
+                DeepSearchControl::Start
+            },
+        )
+    }
+
     /// Starts a snapshot of settled preview misses that can benefit from full bodies.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "PR D connects the search action")
-    )]
     pub(crate) fn start_deep_search(
         &mut self,
         records: &RecordList<Exchange>,
@@ -362,12 +391,7 @@ impl RequestSearch {
             if checked.retry {
                 return false;
             }
-            if checked.settled
-                && !checked.matched
-                && checked.coverage.partial
-                && !self.deep.matches(checked.id)
-                && self.parsed.matches(record)
-            {
+            if self.is_deep_candidate(record) {
                 candidates.push(record.clone());
             }
         }
@@ -375,11 +399,18 @@ impl RequestSearch {
         self.deep.start(generation, candidates, source, context)
     }
 
-    /// Stops pending reads and keeps matches already received for this query.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "PR D connects the cancel action")
-    )]
+    fn is_deep_candidate(&self, record: &Exchange) -> bool {
+        self.results.get(&record.id()).is_some_and(|result| {
+            let checked = result.checked;
+            checked.settled
+                && !checked.matched
+                && checked.coverage.partial
+                && !self.deep.matches(checked.id)
+                && self.parsed.matches(record)
+        })
+    }
+
+    /// Stops pending reads and clears the full-body results for this query.
     pub(crate) fn cancel_deep_search(&mut self) {
         self.deep.cancel();
     }

@@ -60,6 +60,7 @@ impl InspectorApp {
             analysis: self.session.analysis(),
             proxy: self.session.capture().proxy_addr(),
             saving_body: self.session.body_saving.is_busy(),
+            body_storage_available: self.session.body_saving.storage().is_available(),
             lang,
         };
         let mut area = RequestArea {
@@ -196,7 +197,8 @@ impl RequestArea<'_> {
         layout: MainLayout,
         actions: &mut Vec<AppAction>,
     ) -> TableResult {
-        self.list.header(left_ui, self.request_table, actions);
+        self.list
+            .header(left_ui, self.request_table, !rows.is_empty(), actions);
         let websocket_focused = layout == MainLayout::Split
             && self.detail.tab == DetailTab::WebSocket
             && self.detail.widgets.websocket_has_focus(left_ui.ctx());

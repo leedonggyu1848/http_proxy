@@ -143,3 +143,162 @@ fn empty_list_coverage_notice_requires_captured_records_and_coverage() {
         Some("본문 2건은 앞 8 KiB만, 바이너리 1건은 건너뛰고 검색했습니다.")
     );
 }
+
+#[test]
+fn full_body_action_is_drawn_once_and_clicks_in_empty_and_populated_lists()
+-> Result<(), Box<dyn std::error::Error>> {
+    use http_inspector_app::storage::Storage;
+
+    let directory = tempfile::tempdir()?;
+    let storage = Storage::at(directory.path(), 1, 0);
+    for lang in [Language::English, Language::Korean] {
+        for has_rows in [false, true] {
+            for (running, storage_available) in [(false, false), (false, true), (true, true)] {
+                let context = egui::Context::default();
+                let (mut requests, records) = deep_search_fixture(&context, has_rows)?;
+                if running {
+                    assert!(
+                        requests
+                            .search
+                            .start_deep_search(&records, &storage, &context)
+                    );
+                }
+                let analysis = AnalysisPipeline::disabled();
+                let view = ListView {
+                    requests: &requests,
+                    records: &records,
+                    analysis: &analysis,
+                    proxy: None,
+                    saving_body: false,
+                    body_storage_available: storage_available,
+                    lang,
+                };
+                let mut table = RequestTable::new();
+                let mut actions = Vec::new();
+                let label = if running {
+                    lang.shared().cancel
+                } else {
+                    lang.requests().search_full_bodies
+                };
+                let mut draw =
+                    |events| draw_search_list(&context, &view, &mut table, &mut actions, events);
+                let _ = draw(Vec::new());
+                let output = draw(Vec::new());
+                let buttons: Vec<_> = output
+                    .shapes
+                    .iter()
+                    .filter_map(|clipped| {
+                        if let egui::Shape::Text(text) = &clipped.shape {
+                            (text.galley.text() == label).then(|| text.visual_bounding_rect())
+                        } else {
+                            None
+                        }
+                    })
+                    .collect();
+                assert_eq!(
+                    buttons.len(),
+                    1,
+                    "{lang:?} rows={has_rows} running={running}"
+                );
+                let pos = buttons.first().ok_or("missing full-body button")?.center();
+                let _ = draw(vec![egui::Event::PointerMoved(pos)]);
+                for pressed in [true, false] {
+                    let _ = draw(vec![egui::Event::PointerButton {
+                        pos,
+                        button: egui::PointerButton::Primary,
+                        pressed,
+                        modifiers: egui::Modifiers::NONE,
+                    }]);
+                }
+                if !storage_available {
+                    assert!(actions.is_empty());
+                    continue;
+                }
+                assert_eq!(actions.len(), 1);
+                assert_eq!(
+                    matches!(actions.first(), Some(AppAction::CancelDeepSearch)),
+                    running
+                );
+                assert_ne!(
+                    matches!(actions.first(), Some(AppAction::StartDeepSearch)),
+                    running
+                );
+            }
+        }
+    }
+    Ok(())
+}
+
+fn deep_search_fixture(
+    context: &egui::Context,
+    has_rows: bool,
+) -> Result<(RequestsState, RecordList<Exchange>), Box<dyn std::error::Error>> {
+    let mut records = RecordList::new(2);
+    let _ = records.push(
+        ExchangeBuilder::http(Method::GET, "http://localhost/miss")?.respond(
+            ResponseFixture::new(StatusCode::OK).body(
+                format!("{}needle", "x".repeat(20 * 1024)),
+                BodyLifecycle::Complete,
+            ),
+        )?,
+    );
+    if has_rows {
+        let _ = records.push(
+            ExchangeBuilder::http(Method::GET, "http://localhost/needle")?
+                .respond(ResponseFixture::new(StatusCode::OK))?,
+        );
+    }
+    let mut search = RequestSearch::new(context);
+    search.search_now(
+        ("needle", SearchScope::All, MatchOptions::default()),
+        &records,
+        context,
+    );
+    let requests = RequestsState {
+        search,
+        record_filter: RecordFilter::All,
+        selected: None,
+        map_path_filter: None,
+        process_filter: None,
+        map_filter_cache: RecordMatchCache::default(),
+    };
+    Ok((requests, records))
+}
+
+fn draw_search_list(
+    context: &egui::Context,
+    view: &ListView<'_>,
+    table: &mut RequestTable,
+    actions: &mut Vec<AppAction>,
+    events: Vec<egui::Event>,
+) -> egui::FullOutput {
+    let mut output = context.run_ui(
+        egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(1000.0, 500.0),
+            )),
+            events,
+            ..Default::default()
+        },
+        |ui| {
+            let rows = visible_records(
+                view.records,
+                RecordFilter::All,
+                &view.requests.search,
+                None,
+                None,
+            );
+            view.header(ui, table, !rows.is_empty(), actions);
+            view.table(
+                ui,
+                table,
+                rows,
+                super::super::request_table::TableKeys::Disabled,
+                actions,
+            );
+        },
+    );
+    output.textures_delta.clear();
+    output
+}

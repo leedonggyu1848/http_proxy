@@ -97,7 +97,7 @@ CSS 실제 화면 캡처는 macOS 접근성 권한이 없는 환경에서 추가
 - 보관한 바이트를 압축을 풀지 않은 수신 원본 그대로 보여 준다. `Content-Encoding`이 있으면 그 사실을 위에 한 줄로 표시한다.
 - 본문이 본문 저장소에 보관돼 있으면 앞 8KiB가 아니라 받은 원본 전체를 백그라운드로 읽어 끝까지 스크롤할 수 있다. 읽는 동안에는 `Loading full body…`(**전체 본문 읽는 중…**)를 표시하고 메모리 미리보기를 먼저 보여 준다. 화면에는 보이는 줄만 그리므로 큰 본문도 스크롤이 가볍다.
 - 표시 상한은 64MiB다. 본문이 더 크면 `Showing the first 64 MiB; the body is larger`를 경고 색으로 표시한다. 받는 중인 본문은 `Still receiving; showing what arrived`로 지금까지 받은 만큼만 보여 주고 전송이 끝나면 전체를 다시 읽는다. 중간에 끊긴 본문은 `Ended early; showing what arrived`, 저장소가 비활성이거나 한도·유실로 일부만 보관됐으면 `Showing only what the body store kept`(이유가 있으면 이유 포함)를 표시한다. 저장소를 쓸 수 없으면 앞 8KiB 미리보기만 보인다.
-- 전체 본문 보기는 앱 화면에만 해당한다. 명령줄 `records body`, HAR 내보내기, cURL 복사, 목록 검색은 이전처럼 앞 8KiB 미리보기를 기준으로 한다.
+- 전체 본문 보기는 앱 화면에만 해당한다. 명령줄 `records body`, HAR 내보내기, cURL 복사, 기본 목록 검색은 앞 8KiB 미리보기를 기준으로 한다. 목록의 **Search full bodies**(**전체 본문 검색**)는 [보관 본문을 추가로 검색](search.md#전체-본문-검색)한다.
 
 ![MP3와 Content-Type 없는 바이너리 응답의 이전 텍스트 보기와 Hex 보기](../screenshots/body-hex-before-after.png)
 
