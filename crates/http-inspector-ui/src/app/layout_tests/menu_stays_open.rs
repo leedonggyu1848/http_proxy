@@ -1,0 +1,473 @@
+//! Tests that settings popups stay open across value edits while command menus
+//! and dropdowns still close on selection.
+
+use super::map::seed_synthetic_map_data;
+use super::support::{
+    DrawnText, collect_text_shapes, fetch_via_proxy, render_settled, response_complete,
+    run_app_frame, serve_response, start_proxy_with_store, test_app, wait_for_record,
+};
+use crate::app::{InspectorApp, Layout, MainView, MapSubView};
+use crate::detail::detail_tabs::DetailTab;
+use crate::i18n::{Language, LanguagePreference, domain};
+use eframe::egui;
+use http_inspector_app::analysis::pipeline::AnalysisPipeline;
+use http_inspector_app::analysis::search::SearchScope;
+use http_inspector_app::analysis::url_map::{TreeSortField, UrlMap};
+
+fn click_point(
+    app: &mut InspectorApp,
+    size: [f32; 2],
+    time: &mut f64,
+    pos: egui::Pos2,
+) -> Vec<DrawnText> {
+    let mut drawn = Vec::new();
+    for events in [
+        vec![egui::Event::PointerMoved(pos)],
+        vec![egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed: true,
+            modifiers: egui::Modifiers::NONE,
+        }],
+        vec![egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed: false,
+            modifiers: egui::Modifiers::NONE,
+        }],
+        Vec::new(),
+    ] {
+        *time += 0.05;
+        let out = run_app_frame(app, size, *time, events);
+        drawn = collect_text_shapes(&out.shapes);
+    }
+    drawn
+}
+
+fn text_center(drawn: &[DrawnText], label: &str) -> Result<egui::Pos2, String> {
+    drawn
+        .iter()
+        .find(|item| item.text == label)
+        .map(|item| item.rect.center())
+        .ok_or_else(|| {
+            let visible: Vec<&str> = drawn.iter().map(|item| item.text.as_str()).collect();
+            format!("missing {label:?}; drawn={visible:?}")
+        })
+}
+
+fn has_text(drawn: &[DrawnText], label: &str) -> bool {
+    drawn.iter().any(|item| item.text == label)
+}
+
+fn seeded_map_app(sub_view: MapSubView) -> Result<InspectorApp, Box<dyn std::error::Error>> {
+    let mut app = test_app(egui::Context::default());
+    let mut url_map = UrlMap::new();
+    seed_synthetic_map_data(&mut url_map)?;
+    app.session
+        .service
+        .set_analysis(AnalysisPipeline::seeded(url_map));
+    app.layout.main_view = MainView::Map;
+    app.map.panel.sub_view = sub_view;
+    Ok(app)
+}
+
+#[test]
+fn settings_menu_stays_open_across_theme_and_language_changes_and_closes_on_toggle_or_outside()
+-> Result<(), Box<dyn std::error::Error>> {
+    let mut app = test_app(egui::Context::default());
+    let size = Layout::WINDOW;
+    let mut time = 0.1;
+    let drawn = render_settled(&mut app, size);
+    let settings_btn = text_center(&drawn, Language::English.toolbar().settings)?;
+
+    // Open Settings menu.
+    let drawn = click_point(&mut app, size, &mut time, settings_btn);
+    let dark_pos = text_center(&drawn, Language::English.shared().theme_dark)?;
+
+    // Click Dark theme radio -> menu stays open.
+    let drawn = click_point(&mut app, size, &mut time, dark_pos);
+    assert!(
+        has_text(&drawn, Language::English.shared().theme_light),
+        "Settings menu should stay open after switching theme"
+    );
+
+    // Click Korean language radio -> menu stays open with Korean labels.
+    let korean_pos = text_center(
+        &drawn,
+        LanguagePreference::Korean.menu_label(Language::English),
+    )?;
+    let drawn = click_point(&mut app, size, &mut time, korean_pos);
+    assert!(
+        has_text(&drawn, Language::Korean.shared().theme_light),
+        "Settings menu should stay open with Korean labels after switching language"
+    );
+
+    // Click the Settings button again -> menu closes.
+    let settings_btn_ko = text_center(&drawn, Language::Korean.toolbar().settings)?;
+    let drawn = click_point(&mut app, size, &mut time, settings_btn_ko);
+    assert!(
+        !has_text(&drawn, Language::Korean.shared().theme_light),
+        "Settings menu should close when clicking the menu button again"
+    );
+
+    // Re-open, then click outside -> menu closes.
+    let drawn = click_point(&mut app, size, &mut time, settings_btn_ko);
+    assert!(has_text(&drawn, Language::Korean.shared().theme_light));
+    let drawn = click_point(
+        &mut app,
+        size,
+        &mut time,
+        egui::pos2(size[0] * 0.5, size[1] * 0.8),
+    );
+    assert!(
+        !has_text(&drawn, Language::Korean.shared().theme_light),
+        "Settings menu should close when clicking outside"
+    );
+    Ok(())
+}
+
+#[test]
+fn https_menu_stays_open_on_decrypt_toggle_and_closes_on_outside_click()
+-> Result<(), Box<dyn std::error::Error>> {
+    let mut app = test_app(egui::Context::default());
+    let size = Layout::WINDOW;
+    let mut time = 0.1;
+    let drawn = render_settled(&mut app, size);
+    let https_btn = text_center(
+        &drawn,
+        &format!("{} ▼", Language::English.toolbar().https_off),
+    )?;
+
+    // Open HTTPS menu.
+    let drawn = click_point(&mut app, size, &mut time, https_btn);
+    let decrypt_label = Language::English.toolbar().decrypt_https;
+    let decrypt_pos = text_center(&drawn, decrypt_label)?;
+
+    // Toggle Decrypt HTTPS on -> menu stays open.
+    let drawn = click_point(&mut app, size, &mut time, decrypt_pos);
+    assert!(
+        app.session.capture().https_inspection(),
+        "Decrypt HTTPS checkbox should enable HTTPS inspection"
+    );
+    assert!(
+        has_text(&drawn, decrypt_label),
+        "HTTPS menu should stay open after toggling Decrypt HTTPS"
+    );
+
+    // Clicking outside closes the HTTPS menu.
+    let drawn = click_point(
+        &mut app,
+        size,
+        &mut time,
+        egui::pos2(size[0] * 0.5, size[1] * 0.8),
+    );
+    assert!(
+        !has_text(&drawn, decrypt_label),
+        "HTTPS menu should close when clicking outside"
+    );
+    Ok(())
+}
+
+#[test]
+fn https_menu_closes_when_ca_command_button_is_clicked() -> Result<(), Box<dyn std::error::Error>> {
+    let dir = tempfile::tempdir()?;
+    let ctx = egui::Context::default();
+    let ca_panel = crate::dialogs::ca_panel::CaPanel::default();
+    let size = [640.0, 420.0];
+    let viewport = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(size[0], size[1]));
+    let mut time = 0.1;
+    let mut run = |events: Vec<egui::Event>| -> (Vec<DrawnText>, Vec<crate::app::AppAction>) {
+        time += 0.05;
+        let mut actions = Vec::new();
+        let mut out = ctx.run_ui(
+            egui::RawInput {
+                time: Some(time),
+                screen_rect: Some(viewport),
+                events,
+                ..Default::default()
+            },
+            |ui| {
+                egui::CentralPanel::default().show(ui, |ui| {
+                    let _ = crate::workbench::controls::ghost_settings_menu(
+                        ui,
+                        "HTTPS on ▼",
+                        Layout::TOOLBAR_BUTTON_HEIGHT,
+                        |ui| {
+                            InspectorApp::https_ca_section(
+                                ui,
+                                &ca_panel,
+                                Some(dir.path()),
+                                Language::English,
+                                &mut actions,
+                            );
+                        },
+                    );
+                });
+            },
+        );
+        out.textures_delta.clear();
+        (collect_text_shapes(&out.shapes), actions)
+    };
+    let (drawn, _) = run(Vec::new());
+    let btn_pos = text_center(&drawn, "HTTPS on ▼")?;
+    let mut click = |pos: egui::Pos2| -> (Vec<DrawnText>, Vec<crate::app::AppAction>) {
+        let mut all_actions = Vec::new();
+        let mut drawn = Vec::new();
+        for events in [
+            vec![egui::Event::PointerMoved(pos)],
+            vec![egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed: true,
+                modifiers: egui::Modifiers::NONE,
+            }],
+            vec![egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed: false,
+                modifiers: egui::Modifiers::NONE,
+            }],
+            Vec::new(),
+        ] {
+            let (frame_drawn, frame_actions) = run(events);
+            drawn = frame_drawn;
+            all_actions.extend(frame_actions);
+        }
+        (drawn, all_actions)
+    };
+
+    let (drawn, _) = click(btn_pos);
+    let ca_action_label = Language::English.ca().not_checked;
+    let ca_action_pos = text_center(&drawn, ca_action_label)?;
+    let (drawn, actions) = click(ca_action_pos);
+    assert!(
+        !actions.is_empty(),
+        "clicking CA status button should emit a CA action"
+    );
+    assert!(
+        !has_text(&drawn, ca_action_label),
+        "HTTPS menu should close after clicking a CA command button"
+    );
+    Ok(())
+}
+
+#[test]
+fn save_menu_stays_open_on_directory_edit_and_closes_on_save_command()
+-> Result<(), Box<dyn std::error::Error>> {
+    let mut app = test_app(egui::Context::default());
+    let size = Layout::WINDOW;
+    let mut time = 0.1;
+    let drawn = render_settled(&mut app, size);
+    let save_label = format!("{} ▼", Language::English.shared().save);
+    let save_btn = text_center(&drawn, &save_label)?;
+
+    // Open Save menu.
+    let drawn = click_point(&mut app, size, &mut time, save_btn);
+    let dir_label_pos = text_center(&drawn, Language::English.save().save_directory)?;
+    let browse_pos = text_center(&drawn, Language::English.save().browse)?;
+    let input_pos = egui::pos2(dir_label_pos.x + 20.0, browse_pos.y);
+
+    // Focus the directory input and type characters -> menu stays open.
+    let _ = click_point(&mut app, size, &mut time, input_pos);
+    time += 0.05;
+    let out = run_app_frame(
+        &mut app,
+        size,
+        time,
+        vec![egui::Event::Text("sub".to_owned())],
+    );
+    let drawn = collect_text_shapes(&out.shapes);
+    assert!(
+        has_text(&drawn, Language::English.save().save_window_png),
+        "Save menu should stay open while typing into Save directory"
+    );
+
+    // Simulating a Browse… result update also keeps the menu open.
+    app.dialogs.save.set_directory("/tmp".to_owned());
+    time += 0.05;
+    let out = run_app_frame(&mut app, size, time, Vec::new());
+    let drawn = collect_text_shapes(&out.shapes);
+    assert!(
+        has_text(&drawn, Language::English.save().save_window_png),
+        "Save menu should stay open after Browse… updates the directory"
+    );
+
+    // Clicking a save command closes the menu.
+    let save_png_pos = text_center(&drawn, Language::English.save().save_window_png)?;
+    let drawn = click_point(&mut app, size, &mut time, save_png_pos);
+    assert!(
+        !has_text(&drawn, Language::English.save().save_window_png),
+        "Save menu should close after clicking a save command"
+    );
+    Ok(())
+}
+
+#[test]
+fn map_edges_menu_stays_open_on_checkbox_toggle_in_wide_and_narrow_widths()
+-> Result<(), Box<dyn std::error::Error>> {
+    let mut app = seeded_map_app(MapSubView::Graph)?;
+
+    // Wide layout: Edges is directly in the Map header.
+    let wide = Layout::WINDOW;
+    let mut time = 0.1;
+    let drawn = render_settled(&mut app, wide);
+    let edges_label = format!("{} ▼", Language::English.map().edges);
+    let edges_btn = text_center(&drawn, &edges_label)?;
+
+    let drawn = click_point(&mut app, wide, &mut time, edges_btn);
+    let redirect_label = Language::English.map().redirect;
+    let count_before_close = drawn
+        .iter()
+        .filter(|item| item.text == redirect_label)
+        .count();
+    // Pick the menu checkbox (topmost/header area, or last painted layer).
+    let redirect_pos = drawn
+        .iter()
+        .rfind(|item| item.text == redirect_label)
+        .map(|item| item.rect.center())
+        .ok_or("missing Redirect checkbox in Edges menu")?;
+    let drawn = click_point(&mut app, wide, &mut time, redirect_pos);
+    assert_eq!(
+        drawn
+            .iter()
+            .filter(|item| item.text == redirect_label)
+            .count(),
+        count_before_close,
+        "Map Edges menu should stay open after toggling a checkbox in wide layout"
+    );
+    let drawn = click_point(
+        &mut app,
+        wide,
+        &mut time,
+        egui::pos2(wide[0] * 0.5, wide[1] * 0.8),
+    );
+    assert!(
+        drawn
+            .iter()
+            .filter(|item| item.text == redirect_label)
+            .count()
+            < count_before_close,
+        "Map Edges menu should close when clicking outside"
+    );
+
+    // Narrow layout (< 520px): Edges is nested inside the ☰ ▼ menu.
+    let narrow = [480.0, Layout::MIN_WINDOW[1]];
+    let mut drawn = Vec::new();
+    for _ in 0..4 {
+        time += 0.05;
+        let out = run_app_frame(&mut app, narrow, time, Vec::new());
+        drawn = collect_text_shapes(&out.shapes);
+    }
+    let overflow_btn = text_center(&drawn, "☰ ▼")?;
+    let drawn = click_point(&mut app, narrow, &mut time, overflow_btn);
+    let nested_edges_btn = text_center(&drawn, &edges_label)?;
+    let drawn = click_point(&mut app, narrow, &mut time, nested_edges_btn);
+    let nested_count = drawn
+        .iter()
+        .filter(|item| item.text == redirect_label)
+        .count();
+    let nested_redirect_pos = drawn
+        .iter()
+        .rfind(|item| item.text == redirect_label)
+        .map(|item| item.rect.center())
+        .ok_or("missing Redirect checkbox in nested Edges menu")?;
+    let drawn = click_point(&mut app, narrow, &mut time, nested_redirect_pos);
+    assert_eq!(
+        drawn
+            .iter()
+            .filter(|item| item.text == redirect_label)
+            .count(),
+        nested_count,
+        "Nested Edges menu should stay open after toggling a checkbox in narrow layout"
+    );
+    assert!(
+        has_text(&drawn, &edges_label),
+        "Outer ☰ menu should not close when toggling a checkbox inside nested Edges"
+    );
+    Ok(())
+}
+
+#[test]
+fn dropdowns_still_close_on_selection() -> Result<(), Box<dyn std::error::Error>> {
+    // 1. Search scope dropdown closes on selection.
+    let mut app = test_app(egui::Context::default());
+    let size = Layout::WINDOW;
+    let mut time = 0.1;
+    let drawn = render_settled(&mut app, size);
+    let scope_all = domain::search_scope(Language::English, SearchScope::All);
+    let scope_headers = domain::search_scope(Language::English, SearchScope::Headers);
+    let scope_other = domain::search_scope(
+        Language::English,
+        SearchScope::ALL
+            .last()
+            .copied()
+            .ok_or("SearchScope::ALL is empty")?,
+    );
+    let scope_btn = text_center(&drawn, &format!("{scope_all} ▼"))?;
+    let drawn = click_point(&mut app, size, &mut time, scope_btn);
+    assert!(has_text(&drawn, scope_other));
+    let headers_pos = text_center(&drawn, scope_headers)?;
+    let drawn = click_point(&mut app, size, &mut time, headers_pos);
+    assert!(
+        !has_text(&drawn, scope_other),
+        "Search scope dropdown should close after selecting an option"
+    );
+
+    // 2. Map sort dropdown closes on selection.
+    let mut app = seeded_map_app(MapSubView::Tree)?;
+    let drawn = render_settled(&mut app, size);
+    let sort_btn = text_center(&drawn, "Sort: Name ▼")?;
+    let drawn = click_point(&mut app, size, &mut time, sort_btn);
+    let requests_label = domain::tree_sort_field(Language::English, TreeSortField::Requests);
+    let name_label = domain::tree_sort_field(Language::English, TreeSortField::Name);
+    let requests_pos = text_center(&drawn, requests_label)?;
+    let drawn = click_point(&mut app, size, &mut time, requests_pos);
+    assert!(
+        !has_text(&drawn, name_label),
+        "Map sort dropdown should close after selecting an option"
+    );
+    Ok(())
+}
+
+#[test]
+#[expect(
+    clippy::disallowed_methods,
+    clippy::disallowed_types,
+    reason = "loopback HTTP fixture populates a stored body so the Body Save menu is enabled"
+)]
+fn body_save_command_menu_still_closes_on_item_click() -> Result<(), Box<dyn std::error::Error>> {
+    let (_dir, mut app, proxy_addr) = start_proxy_with_store(16)?;
+    let listener = std::net::TcpListener::bind("127.0.0.1:0")?;
+    let origin_addr = listener.local_addr()?;
+    let server = std::thread::spawn(move || -> std::io::Result<()> {
+        let (mut conn, _) = listener.accept()?;
+        serve_response(&mut conn, "application/json", None, br#"{"ok":true}"#)
+    });
+    let _ = fetch_via_proxy(proxy_addr, origin_addr, "/body-save")?;
+    server.join().map_err(|_| "origin thread panicked")??;
+    let id = wait_for_record(&mut app, "/body-save", "complete", response_complete)?;
+    app.stop_proxy();
+    app.requests.selected = Some(id);
+    app.detail.tab = DetailTab::Body;
+
+    let size = Layout::WINDOW;
+    let drawn = render_settled(&mut app, size);
+    let mut time = app.context.input(|i| i.time);
+    let save_label = format!("{} ▼", Language::English.shared().save);
+    // The Body Save button is in the detail pane below the toolbar Save button.
+    let body_save_btn = drawn
+        .iter()
+        .filter(|item| item.text == save_label)
+        .max_by(|a, b| a.rect.top().total_cmp(&b.rect.top()))
+        .map(|item| item.rect.center())
+        .ok_or("missing Body Save button")?;
+    let drawn = click_point(&mut app, size, &mut time, body_save_btn);
+    let decoded_label = Language::English.body_saving().decoded;
+    let decoded_pos = text_center(&drawn, decoded_label)?;
+    let drawn = click_point(&mut app, size, &mut time, decoded_pos);
+    assert!(
+        !has_text(&drawn, decoded_label),
+        "Body Save menu should close after clicking an item"
+    );
+    Ok(())
+}

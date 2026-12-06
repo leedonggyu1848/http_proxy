@@ -280,9 +280,43 @@ pub(crate) fn ghost_menu<R>(
     height: f32,
     contents: impl FnOnce(&mut egui::Ui) -> R,
 ) -> egui::InnerResponse<Option<R>> {
+    ghost_menu_with_config(ui, text, height, None, contents)
+}
+
+/// A Ghost button that opens a settings menu that stays open until clicked outside.
+pub(crate) fn ghost_settings_menu<R>(
+    ui: &mut egui::Ui,
+    text: impl Into<egui::WidgetText>,
+    height: f32,
+    contents: impl FnOnce(&mut egui::Ui) -> R,
+) -> egui::InnerResponse<Option<R>> {
+    let config = egui::containers::menu::MenuConfig::new()
+        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside);
+    ghost_menu_with_config(ui, text, height, Some(config), contents)
+}
+
+fn ghost_menu_with_config<R>(
+    ui: &mut egui::Ui,
+    text: impl Into<egui::WidgetText>,
+    height: f32,
+    config: Option<egui::containers::menu::MenuConfig>,
+    contents: impl FnOnce(&mut egui::Ui) -> R,
+) -> egui::InnerResponse<Option<R>> {
     ghost_scope(ui, |ui| {
-        let (response, inner) =
-            egui::containers::menu::MenuButton::from_button(ghost(text, height)).ui(ui, contents);
+        let button = ghost(text, height);
+        let (response, inner) = if egui::containers::menu::is_in_menu(ui) {
+            let mut sub = egui::containers::menu::SubMenuButton::from_button(button);
+            if let Some(config) = config {
+                sub = sub.config(config);
+            }
+            sub.ui(ui, contents)
+        } else {
+            let mut menu = egui::containers::menu::MenuButton::from_button(button);
+            if let Some(config) = config {
+                menu = menu.config(config);
+            }
+            menu.ui(ui, contents)
+        };
         egui::InnerResponse::new(inner.map(|inner| inner.inner), response)
     })
 }

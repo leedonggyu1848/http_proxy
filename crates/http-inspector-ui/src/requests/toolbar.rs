@@ -243,12 +243,19 @@ impl InspectorApp {
             } else {
                 text.https_off
             };
-            let menu = controls::ghost_menu(
-                ui,
-                format!("{label} ▼"),
-                Layout::TOOLBAR_BUTTON_HEIGHT,
-                |ui| self.https_menu(ui),
-            );
+            let menu = ui
+                .scope_builder(
+                    egui::UiBuilder::new().scope_id(ui.scope_id().with("https-menu")),
+                    |ui| {
+                        controls::ghost_settings_menu(
+                            ui,
+                            format!("{label} ▼"),
+                            Layout::TOOLBAR_BUTTON_HEIGHT,
+                            |ui| self.https_menu(ui),
+                        )
+                    },
+                )
+                .inner;
             actions.extend(menu.inner.into_iter().flatten());
         });
     }
@@ -277,19 +284,36 @@ impl InspectorApp {
         }
         if capture.https_inspection() {
             ui.separator();
-            actions.extend(
-                self.dialogs
-                    .ca_panel
-                    .summary(ui, capture.ca_directory(), lang),
+            Self::https_ca_section(
+                ui,
+                &self.dialogs.ca_panel,
+                capture.ca_directory(),
+                lang,
+                &mut actions,
             );
         }
         actions
     }
 
+    /// Renders the CA summary row inside the HTTPS menu and closes the menu
+    /// when a CA command button fires an action.
+    pub(crate) fn https_ca_section(
+        ui: &mut egui::Ui,
+        ca_panel: &crate::dialogs::ca_panel::CaPanel,
+        ca_directory: Option<&std::path::Path>,
+        lang: Language,
+        actions: &mut Vec<AppAction>,
+    ) {
+        if let Some(action) = ca_panel.summary(ui, ca_directory, lang) {
+            actions.push(action);
+            ui.close();
+        }
+    }
+
     /// Language, theme, body storage, and cURL redaction.
     fn settings_menu(&self, ui: &mut egui::Ui, actions: &mut Vec<AppAction>) {
         let lang = self.language();
-        let menu = controls::ghost_menu(
+        let menu = controls::ghost_settings_menu(
             ui,
             lang.toolbar().settings,
             Layout::TOOLBAR_BUTTON_HEIGHT,
