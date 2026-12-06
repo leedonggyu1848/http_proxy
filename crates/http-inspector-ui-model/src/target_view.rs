@@ -67,6 +67,56 @@ pub fn middle_ellipsis(path: &str, max_chars: usize) -> Cow<'_, str> {
     Cow::Owned(shortened)
 }
 
+/// Shortens a filesystem `path` to at most `max_chars` characters by eliding
+/// its middle while keeping the final path component.
+///
+/// Trailing `/` and `\` separators stay attached to the final directory name,
+/// as in `/Users/alice/…/http-inspector-bodies-<time>/`.
+#[must_use]
+pub fn middle_ellipsis_path(path: &str, max_chars: usize) -> Cow<'_, str> {
+    let chars: Vec<char> = path.chars().collect();
+    if chars.len() <= max_chars {
+        return Cow::Borrowed(path);
+    }
+    let Some(budget) = max_chars.checked_sub(1).filter(|&budget| budget > 0) else {
+        return Cow::Owned(if max_chars == 0 {
+            String::new()
+        } else {
+            ELLIPSIS.to_string()
+        });
+    };
+    let is_sep = |c: &char| matches!(c, '/' | '\\');
+    // Ignore trailing separators so the last directory name stays in the tail.
+    let content_end = chars
+        .iter()
+        .rposition(|c| !is_sep(c))
+        .map_or(0, |idx| idx + 1);
+    let tail_start = chars
+        .iter()
+        .take(content_end)
+        .rposition(is_sep)
+        .unwrap_or(0);
+    let tail = chars.get(tail_start..).unwrap_or_default();
+    if tail_start == 0 || tail.len() > budget {
+        let keep = chars.len().saturating_sub(budget);
+        let suffix: String = chars.get(keep..).unwrap_or_default().iter().collect();
+        return Cow::Owned(format!("{ELLIPSIS}{suffix}"));
+    }
+    let head_budget = budget - tail.len();
+    let head = chars.get(..head_budget).unwrap_or_default();
+    // Cut the head after a path separator when one exists after the first char.
+    let head = head
+        .iter()
+        .rposition(is_sep)
+        .filter(|&sep| sep > 0)
+        .and_then(|sep| head.get(..=sep))
+        .unwrap_or(head);
+    let mut shortened: String = head.iter().collect();
+    shortened.push(ELLIPSIS);
+    shortened.extend(tail);
+    Cow::Owned(shortened)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -135,5 +185,30 @@ mod tests {
             middle_ellipsis("/한글/경로/파일.json", 12),
             "/한글…/파일.json"
         );
+    }
+
+    #[test]
+    fn middle_ellipsis_path_preserves_trailing_folder_on_unix_and_windows() {
+        let unix = "/Users/alice/projects/http_proxy/deep/nested/dir/http-inspector-bodies-<time>/";
+        assert_eq!(middle_ellipsis_path(unix, 100), unix);
+        let short_unix = middle_ellipsis_path(unix, 45);
+        assert_eq!(short_unix, "/Users/alice/…/http-inspector-bodies-<time>/");
+        assert!(short_unix.chars().count() <= 45);
+
+        let win = r"C:\Users\alice\deep\nested\dir\http-inspector-bodies-<time>\";
+        let short_win = middle_ellipsis_path(win, 42);
+        assert_eq!(short_win, r"C:\Users\…\http-inspector-bodies-<time>\");
+        assert!(short_win.chars().count() <= 42);
+
+        let tight = middle_ellipsis_path(unix, 31);
+        assert_eq!(tight, "…/http-inspector-bodies-<time>/");
+        assert!(tight.chars().count() <= 31);
+
+        let tiny = middle_ellipsis_path(unix, 20);
+        assert!(tiny.starts_with('…'));
+        assert!(tiny.ends_with("bodies-<time>/"));
+        assert!(tiny.chars().count() <= 20);
+        assert_eq!(middle_ellipsis_path(unix, 1), "…");
+        assert_eq!(middle_ellipsis_path(unix, 0), "");
     }
 }
