@@ -24,16 +24,21 @@ pub(super) struct GraphView<'a> {
     pub(super) lang: Language,
 }
 
-/// Renders the relationship graph and returns the clicked host (if any) to jump
-/// to in Tree view. `selected_host` is the host of the node selected in the
-/// tree, drawn as active with the hovered node.
+/// A click on a graph node or on the empty canvas.
+pub(super) enum GraphClick {
+    Node(String),
+    Background,
+}
+
+/// Renders the relationship graph and reports clicks to the Map panel.
+/// `selected_host` is the selected node's host, drawn as active with hover.
 pub(super) fn show(
     ui: &mut egui::Ui,
     view: &GraphView<'_>,
     layout: &mut ForceLayout,
     dragged_node: &mut Option<usize>,
     viewport: &mut GraphViewport,
-) -> Option<String> {
+) -> Option<GraphClick> {
     let GraphView {
         graph,
         visibility,
@@ -78,14 +83,15 @@ pub(super) fn show(
         .hover_pos()
         .and_then(|pos| hit_test(&positions, pos));
 
-    let clicked_host = if response.clicked()
-        && let Some(pos) = response.interact_pointer_pos()
-        && let Some(idx) = hit_test(&positions, pos)
-    {
-        layout.nodes().get(idx).map(|node| node.host.clone())
-    } else {
-        None
-    };
+    let click = response.clicked().then(|| {
+        response
+            .interact_pointer_pos()
+            .and_then(|pos| hit_test(&positions, pos))
+            .and_then(|idx| layout.nodes().get(idx))
+            .map_or(GraphClick::Background, |node| {
+                GraphClick::Node(node.host.clone())
+            })
+    });
 
     let active: Vec<bool> = layout
         .nodes()
@@ -113,7 +119,7 @@ pub(super) fn show(
         let _ = response.on_hover_text(tooltip);
     }
 
-    clicked_host
+    click
 }
 
 fn handle_zoom(ui: &egui::Ui, rect: Rect, response: &egui::Response, viewport: &mut GraphViewport) {
