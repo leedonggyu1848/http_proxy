@@ -15,6 +15,7 @@ mod detail_header;
 mod empty_state;
 mod filter;
 mod graph_legend;
+mod graph_show_in_tree;
 #[expect(
     clippy::disallowed_methods,
     clippy::disallowed_types,

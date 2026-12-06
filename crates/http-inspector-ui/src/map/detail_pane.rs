@@ -19,9 +19,8 @@ use crate::i18n::{self, Language, domain};
 use crate::requests::outcome_view::outcome_text;
 use crate::style::fonts;
 use crate::style::theme::Palette;
-use crate::style::tokens::Layout;
 use crate::workbench::text;
-use crate::workbench::{chrome, controls, tree};
+use crate::workbench::{chrome, tree};
 
 /// Maximum matching retained requests listed directly inside the node detail pane.
 const MAX_INLINE_REQUESTS: usize = 100;
@@ -135,6 +134,7 @@ pub(super) struct Endpoints<'a> {
 pub(super) struct DetailSelection<'a> {
     pub(super) node: Option<&'a ViewNode>,
     pub(super) show_empty_selection: bool,
+    pub(super) show_in_tree: bool,
 }
 
 pub(super) fn show(
@@ -144,7 +144,7 @@ pub(super) fn show(
     cache: &mut RecordMatchCache,
     endpoints: &Endpoints<'_>,
     lang: Language,
-) -> Option<MapAction> {
+) -> (Option<MapAction>, bool) {
     let map_text = lang.map();
     let Some(node) = selection.node else {
         chrome::pane_header(ui, "map-detail-header", |ui| {
@@ -155,11 +155,18 @@ pub(super) fn show(
                 ui.add(egui::Label::new(RichText::new(map_text.no_node_selected).weak()).wrap());
             });
         }
-        return None;
+        return (None, false);
     };
 
     cache.sync(&RequestScope::subtree(node.key.clone()), records, true);
-    let mut action = header(ui, node, lang);
+    let mut show_in_tree_clicked = false;
+    let mut action = super::detail_header::show(
+        ui,
+        node,
+        selection.show_in_tree,
+        lang,
+        &mut show_in_tree_clicked,
+    );
     egui::ScrollArea::vertical()
         .id_salt("url-map-detail-scroll")
         .auto_shrink([false, false])
@@ -184,41 +191,7 @@ pub(super) fn show(
                 action = Some(req_action);
             }
         });
-    action
-}
-
-/// The pane header: the node's URL as the pane name and Show in Requests at
-/// the right (D22).
-fn header(ui: &mut egui::Ui, node: &ViewNode, lang: Language) -> Option<MapAction> {
-    let map_text = lang.map();
-    chrome::pane_header(ui, "map-detail-header", |ui| {
-        let action = ui
-            .with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                controls::ghost_style(ui);
-                let clicked = ui
-                    .add(controls::ghost(
-                        map_text.show_in_requests,
-                        Layout::PANE_BUTTON_HEIGHT,
-                    ))
-                    .on_hover_text(map_text.tooltips.show_in_requests_hint)
-                    .clicked();
-                let url = node.key.display_url();
-                ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                    ui.add(
-                        egui::Label::new(
-                            RichText::new(&url)
-                                .font(fonts::data())
-                                .color(Palette::of(ui).text),
-                        )
-                        .truncate(),
-                    )
-                    .on_hover_text(url);
-                });
-                clicked
-            })
-            .inner;
-        action.then(|| MapAction::ShowInRequests(RequestScope::subtree(node.key.clone())))
-    })
+    (action, show_in_tree_clicked)
 }
 
 fn pane_title(ui: &mut egui::Ui, title: &str) {

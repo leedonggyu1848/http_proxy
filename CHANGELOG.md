@@ -16,6 +16,7 @@
 
 ### 변경
 
+- URL 맵 Graph에서 노드를 클릭하면 보기와 Tree 필터를 유지하며 오른쪽 상세 패널에 호스트 정보를 표시한다. 빈 곳을 클릭하면 선택을 해제한다. Tree로 전환하면 선택한 행을 보여 주며, **Show in Tree**를 누르면 필요한 필터를 풀고 해당 행으로 이동한다.
 - URL 맵 관계 그래프(Graph)의 도킹 범례 패널이 열린 상태로 시작한다. [관계 그래프](docs/guide/url-map.md#관계-그래프-graph)
 - **Save bodies…** 창이 저장될 폴더(Save directory 아래 새 폴더)를 보여 주고, 저장 폴더가 없으면 오류를 표시하며 **Save**를 비활성화한다. `manifest.json` 설명은 툴팁으로 옮겼다. [창, 로그와 본문 저장](docs/guide/logs.md)
 - **Save all logs**의 툴팁과 가이드가 앱 시작 이후의 모든 기록(Clear로 지운 기록 포함)을 저장하고 필터는 적용하지 않음을 밝힌다. [창, 로그와 본문 저장](docs/guide/logs.md)

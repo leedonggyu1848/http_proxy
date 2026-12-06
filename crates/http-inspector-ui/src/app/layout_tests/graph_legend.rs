@@ -151,7 +151,7 @@ fn graph_legend_aligns_description_column_and_skips_unreadable_strip()
                 "One domain (host)",
                 "Page loads resource (caller → target)",
                 "Move node",
-                "Open host in Tree",
+                "Select host",
             ],
         ),
         (
@@ -160,7 +160,7 @@ fn graph_legend_aligns_description_column_and_skips_unreadable_strip()
                 "도메인(호스트) 하나",
                 "페이지 리소스 호출 (참조 → 대상)",
                 "노드 이동",
-                "트리에서 해당 호스트로 이동",
+                "호스트 선택",
             ],
         ),
     ] {
@@ -893,10 +893,10 @@ fn graph_legend_toggle_and_labels_are_accessible() -> Result<(), Box<dyn std::er
         "Page loads resource (caller → target)",
         "Cross-origin request (Origin header)",
         "3xx response Location target",
-        "Hovered or Tree selection",
+        "Hovered or selected host",
         "Same-domain relation",
         "Move node",
-        "Open host in Tree",
+        "Select host",
     ] {
         assert!(
             open_tree
