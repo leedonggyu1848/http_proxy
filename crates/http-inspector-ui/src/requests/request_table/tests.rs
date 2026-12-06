@@ -95,7 +95,17 @@ fn keyboard_selection_uses_sorted_filtered_records() -> Result<(), Box<dyn std::
                 .collect();
             let shortcuts_allowed = crate::request_shortcuts_allowed(ui.ctx());
             if let Some(id) = table
-                .show(ui, rows, selected, shortcuts_allowed, TableMenus::default())
+                .show(
+                    ui,
+                    rows,
+                    selected,
+                    if shortcuts_allowed {
+                        TableKeys::Navigate
+                    } else {
+                        TableKeys::Disabled
+                    },
+                    TableMenus::default(),
+                )
                 .selected
             {
                 selected = Some(id);
@@ -250,7 +260,13 @@ fn manual_column_resize_expands_column_and_persists() -> Result<(), Box<dyn std:
             egui::CentralPanel::default()
                 .frame(egui::Frame::NONE)
                 .show(ui, |ui| {
-                    let _ = table.show(ui, Vec::new(), None, false, TableMenus::default());
+                    let _ = table.show(
+                        ui,
+                        Vec::new(),
+                        None,
+                        TableKeys::Disabled,
+                        TableMenus::default(),
+                    );
                 });
         });
         output.textures_delta.clear();
@@ -344,7 +360,13 @@ fn waterfall_cell_hover_shows_timing_breakdown_and_click_selects_row()
                 .frame(egui::Frame::NONE)
                 .show(ui, |ui| {
                     selected = table
-                        .show(ui, vec![&record], None, false, TableMenus::default())
+                        .show(
+                            ui,
+                            vec![&record],
+                            None,
+                            TableKeys::Disabled,
+                            TableMenus::default(),
+                        )
                         .selected;
                 });
         });
@@ -417,7 +439,13 @@ fn waterfall_header_keeps_scale_when_sorted_at_default_width()
                 egui::CentralPanel::default()
                     .frame(egui::Frame::NONE)
                     .show(ui, |ui| {
-                        let _ = table.show(ui, vec![&record], None, false, TableMenus::default());
+                        let _ = table.show(
+                            ui,
+                            vec![&record],
+                            None,
+                            TableKeys::Disabled,
+                            TableMenus::default(),
+                        );
                     });
             },
         );
@@ -587,7 +615,7 @@ fn request_table_renders_method_colors_in_unselected_and_selected_rows()
                                     ui,
                                     refs.clone(),
                                     selected,
-                                    false,
+                                    TableKeys::Disabled,
                                     TableMenus::default(),
                                 );
                             });

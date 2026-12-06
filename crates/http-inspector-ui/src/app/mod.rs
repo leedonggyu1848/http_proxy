@@ -1,13 +1,6 @@
 mod controller;
 mod dialogs;
 mod request_area;
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "Part 2 will connect stacked navigation to rendering"
-    )
-)]
 mod stacked;
 pub(super) mod state;
 mod status_bar;
@@ -121,6 +114,9 @@ impl InspectorApp {
         let actions = self.view(ui, body_dialog_open, dialog_open);
         self.detail.widgets.finish_frame();
         self.dispatch(ui.ctx(), frame, actions);
+        let focused = ui.ctx().memory(egui::Memory::focused);
+        self.layout.focused_input =
+            focused.filter(|&id| egui::TextEdit::load_state(ui.ctx(), id).is_some());
     }
 
     /// Retained records that pass the list's filters, in arrival order.

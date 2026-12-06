@@ -22,7 +22,7 @@ mod row_menu;
 
 use cells::{RowContext, paint_header_cell, show_cells};
 use columns::{Field, column_widths};
-use keyboard::keyboard_selection;
+use keyboard::{keyboard_selection, row_activation_opens, take_enter};
 
 #[derive(Clone, Copy, Default)]
 pub(super) struct TableMenus {
@@ -77,6 +77,13 @@ pub(super) const fn arrival_order_label(lang: Language) -> &'static str {
     lang.requests().arrival_order
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum TableKeys {
+    Disabled,
+    Navigate,
+    NavigateAndOpen,
+}
+
 /// Sort state and scrolling preference of the request list.
 pub(crate) struct RequestTable {
     sort: Sort,
@@ -84,11 +91,14 @@ pub(crate) struct RequestTable {
     keyboard_row: Option<usize>,
     page_rows: usize,
     last_viewport_width: f32,
+    scroll_offset: f32,
+    restore_offset: Option<f32>,
 }
 
 #[derive(Default)]
-pub(super) struct TableResult {
-    pub(super) selected: Option<RecordId>,
+pub(crate) struct TableResult {
+    pub(crate) selected: Option<RecordId>,
+    pub(crate) opened: bool,
     pub(super) action: Option<AppAction>,
 }
 
@@ -103,7 +113,18 @@ impl RequestTable {
             keyboard_row: None,
             page_rows: 1,
             last_viewport_width: 0.0,
+            scroll_offset: 0.0,
+            restore_offset: None,
         }
+    }
+
+    pub(crate) const fn scroll_offset(&self) -> f32 {
+        self.scroll_offset
+    }
+
+    pub(crate) const fn restore_scroll(&mut self, offset: f32) {
+        self.keyboard_row = None;
+        self.restore_offset = Some(offset);
     }
 
     /// Reports whether the list is sorted by a column instead of arrival.
@@ -149,9 +170,11 @@ impl RequestTable {
         ui: &mut egui::Ui,
         mut rows: Vec<&Exchange>,
         mut selected: Option<RecordId>,
-        shortcuts_allowed: bool,
+        keys: TableKeys,
         menus: TableMenus,
     ) -> TableResult {
+        let shortcuts_allowed = keys != TableKeys::Disabled;
+        let open_on_enter = keys == TableKeys::NavigateAndOpen;
         self.sort_rows(&mut rows);
         let mut result = TableResult::default();
         let mut scroll_to = None;
@@ -171,6 +194,15 @@ impl RequestTable {
                 self.keyboard_row = current;
                 scroll_to = current;
             }
+        }
+
+        if open_on_enter
+            && (result.selected.is_some() || ui.memory(|memory| memory.focused().is_none()))
+            && let Some(id) = selected.filter(|id| rows.iter().any(|record| record.id() == *id))
+            && take_enter(ui)
+        {
+            result.selected = Some(id);
+            result.opened = true;
         }
 
         let viewport_width = ui.available_width();
@@ -193,6 +225,7 @@ impl RequestTable {
                     scroll_to,
                     widths,
                     width_changed,
+                    open_on_enter,
                     &mut result,
                     menus,
                 )
@@ -220,6 +253,7 @@ impl RequestTable {
         scroll_to: Option<usize>,
         widths: [f32; 7],
         width_changed: bool,
+        open_on_enter: bool,
         result: &mut TableResult,
         menus: TableMenus,
     ) -> f32 {
@@ -229,6 +263,11 @@ impl RequestTable {
         // the scope with the wrapped `IdSalt`, not with the string.
         let table_id = ui.scope_id().with(egui::IdSalt::new(TABLE_ID_SALT));
         let lang = menus.lang;
+        let keyboard_opens = row_activation_opens(ui, open_on_enter);
+        let opens = |response: &egui::Response| {
+            response.clicked_by(egui::PointerButton::Primary)
+                || (response.clicked() && keyboard_opens)
+        };
         let mut table = TableBuilder::new(ui)
             .id_salt(TABLE_ID_SALT)
             .striped(false)
@@ -243,9 +282,7 @@ impl RequestTable {
         if width_changed {
             table.reset();
         }
-        if let Some(index) = scroll_to {
-            table = table.scroll_to_row(index, None).animate_scrolling(false);
-        }
+        let table = self.apply_scroll(table, rows.len(), scroll_to);
         // One shared host moves from every row to the column header.
         let shared_host = shared_host(rows.iter().map(|record| record.request().target()));
         let now = Instant::now();
@@ -284,23 +321,49 @@ impl RequestTable {
                         now,
                         menus,
                     };
-                    let (method_clicked, action) = show_cells(&mut row, record, context);
-                    if method_clicked {
+                    let (method, action) = show_cells(&mut row, record, context);
+                    if let Some(method) = method.filter(egui::Response::clicked) {
                         self.follow_newest = false;
                         self.keyboard_row = None;
                         result.selected = Some(record.id());
+                        result.opened = opens(&method);
                     }
                     if let Some(action) = action {
                         result.action = Some(action);
                     }
-                    if row.response().clicked() {
+                    let response = row.response();
+                    if response.clicked() {
                         self.keyboard_row = None;
                         result.selected = Some(record.id());
+                        result.opened |= opens(&response);
                     }
                 });
             });
         announce_column_handles(ui, table_id, lang);
+        self.scroll_offset = body.state.clamped_offset().y;
         body.inner_rect.height()
+    }
+
+    fn apply_scroll<'a>(
+        &mut self,
+        table: TableBuilder<'a>,
+        row_count: usize,
+        scroll_to: Option<usize>,
+    ) -> TableBuilder<'a> {
+        let restore = self.restore_offset.take();
+        if let Some(index) = scroll_to {
+            table.scroll_to_row(index, None).animate_scrolling(false)
+        } else if let Some(offset) = restore {
+            if self.follow_newest {
+                table
+                    .scroll_to_row(row_count.saturating_sub(1), Some(egui::Align::BOTTOM))
+                    .animate_scrolling(false)
+            } else {
+                table.vertical_scroll_offset(offset)
+            }
+        } else {
+            table
+        }
     }
 
     /// The column title, which sorts by the column when clicked, and optional

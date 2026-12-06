@@ -275,6 +275,8 @@ pub(crate) struct LayoutState {
     /// Updated only when the user drags the divider, so shrinking the window
     /// and widening it again restores the split instead of staying narrow.
     pub(super) detail_share: f32,
+    pub(super) stacked: super::stacked::StackedState,
+    pub(super) focused_input: Option<egui::Id>,
 }
 
 impl LayoutState {
@@ -284,6 +286,8 @@ impl LayoutState {
             language: LanguageSettings::new(),
             main_view: MainView::default(),
             detail_share: Layout::DEFAULT_DETAIL_SHARE,
+            stacked: super::stacked::StackedState::default(),
+            focused_input: None,
         }
     }
 }

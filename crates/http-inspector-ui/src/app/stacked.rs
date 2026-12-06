@@ -60,10 +60,9 @@ mod tests {
 
     #[test]
     fn layout_switches_at_the_threshold() {
-        let threshold = Layout::STACKED_LAYOUT_MAX_WIDTH;
-        assert_eq!(layout_for(threshold - 1.0), MainLayout::Stacked);
-        assert_eq!(layout_for(threshold), MainLayout::Split);
-        assert_eq!(layout_for(threshold + 1.0), MainLayout::Split);
+        assert_eq!(layout_for(959.0), MainLayout::Stacked);
+        assert_eq!(layout_for(960.0), MainLayout::Split);
+        assert_eq!(layout_for(961.0), MainLayout::Split);
     }
 
     #[test]

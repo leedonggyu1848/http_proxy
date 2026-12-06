@@ -54,6 +54,7 @@ pub(crate) enum AppAction {
     ProcessFilter(Option<ProcessIdentity>),
     Filter(RecordFilter),
     SelectRecord(RecordId),
+    BackToRequests,
     DetailTab(DetailTab),
     BodyMode(ViewMode),
     OpenReplay(RecordId),
@@ -164,6 +165,7 @@ impl InspectorApp {
             AppAction::Search(settings) => self.requests.search.set_settings(settings),
             AppAction::AppendFilter(term) => self.requests.search.append_filter(&term),
             AppAction::SelectRecord(id) => self.requests.selected = Some(id),
+            AppAction::BackToRequests => self.back_to_request_list(context),
             AppAction::DetailTab(tab) => self.detail.tab = tab,
             AppAction::BodyMode(mode) => self.detail.body_mode = mode,
             AppAction::OpenReplay(id) => self.open_replay_record(id),
@@ -331,6 +333,9 @@ impl InspectorApp {
             }
             MapAction::SelectRequest(id) => {
                 self.requests.selected = Some(id);
+                self.layout
+                    .stacked
+                    .open(Some(id), self.request_table.scroll_offset());
                 self.layout.main_view = MainView::Requests;
                 ctx.request_repaint();
             }

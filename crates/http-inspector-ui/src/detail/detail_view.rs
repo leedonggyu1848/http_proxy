@@ -57,6 +57,7 @@ impl DetailWidgets {
 pub(crate) struct DetailView<'a> {
     pub(crate) record: Option<&'a Exchange>,
     pub(crate) show_selection_hint: bool,
+    pub(crate) back_to_requests: Option<&'static str>,
     pub(crate) search: Option<&'a Query>,
     pub(crate) tab: DetailTab,
     pub(crate) body_mode: ViewMode,
@@ -197,6 +198,16 @@ impl DetailView<'_> {
     ) {
         let lang = self.lang;
         let actions_in_header = chrome::pane_header(ui, "details-header", |ui| {
+            if let Some(label) = self.back_to_requests {
+                controls::ghost_scope(ui, |ui| {
+                    if ui
+                        .add(controls::ghost(label, Layout::PANE_BUTTON_HEIGHT))
+                        .clicked()
+                    {
+                        actions.push(AppAction::BackToRequests);
+                    }
+                });
+            }
             detail_tabs::show(ui, tab, lang, has_websocket);
             let fits = ui.available_width() >= header_actions_width(ui, record, lang) + Space::LG;
             if fits {
