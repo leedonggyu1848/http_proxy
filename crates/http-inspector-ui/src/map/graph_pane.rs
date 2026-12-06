@@ -13,6 +13,7 @@ use eframe::egui::{self, Align2, Color32, Pos2, Rect, Sense, Stroke, Vec2};
 use http_inspector_app::analysis::url_map::{
     EdgeKind, ForceLayout, GraphEdge, GraphNode, RelationshipGraph, STEPS_PER_FRAME,
 };
+use std::collections::HashSet;
 
 const WHEEL_ZOOM_RATE: f32 = 0.0015;
 
@@ -21,6 +22,7 @@ pub(super) struct GraphView<'a> {
     pub(super) graph: &'a RelationshipGraph,
     pub(super) visibility: EdgeVisibility,
     pub(super) selected_host: Option<&'a str>,
+    pub(super) matching_hosts: Option<&'a HashSet<String>>,
     pub(super) lang: Language,
 }
 
@@ -43,6 +45,7 @@ pub(super) fn show(
         graph,
         visibility,
         selected_host,
+        matching_hosts,
         lang,
     } = *view;
     layout.sync(graph);
@@ -93,13 +96,16 @@ pub(super) fn show(
             })
     });
 
-    let active: Vec<bool> = layout
-        .nodes()
-        .iter()
-        .enumerate()
-        .map(|(index, node)| hovered == Some(index) || selected_host == Some(node.host.as_str()))
-        .collect();
-    paint_edges(&painter, layout.edges(), &positions, visibility, &active);
+    let active = active_nodes(layout.nodes(), hovered, selected_host);
+    let dimmed = dimmed_nodes(layout.nodes(), matching_hosts);
+    paint_edges(
+        &painter,
+        layout.edges(),
+        &positions,
+        visibility,
+        &active,
+        &dimmed,
+    );
     paint_nodes(
         &NodeCanvas {
             painter: &painter,
@@ -109,6 +115,7 @@ pub(super) fn show(
         layout.nodes(),
         &positions,
         &active,
+        &dimmed,
     );
 
     if let Some(idx) = hovered
@@ -120,6 +127,25 @@ pub(super) fn show(
     }
 
     click
+}
+
+fn active_nodes(
+    nodes: &[GraphNode],
+    hovered: Option<usize>,
+    selected_host: Option<&str>,
+) -> Vec<bool> {
+    nodes
+        .iter()
+        .enumerate()
+        .map(|(index, node)| hovered == Some(index) || selected_host == Some(node.host.as_str()))
+        .collect()
+}
+
+fn dimmed_nodes(nodes: &[GraphNode], matching_hosts: Option<&HashSet<String>>) -> Vec<bool> {
+    nodes
+        .iter()
+        .map(|node| matching_hosts.is_some_and(|hosts| !hosts.contains(&node.host)))
+        .collect()
 }
 
 fn handle_zoom(ui: &egui::Ui, rect: Rect, response: &egui::Response, viewport: &mut GraphViewport) {
@@ -207,6 +233,20 @@ pub(super) const fn inactive_node_stroke(tokens: &ThemeTokens) -> Stroke {
     }
 }
 
+fn dimmed_edge_stroke(tokens: &ThemeTokens) -> Stroke {
+    Stroke::new(
+        StrokeWidth::GRAPH_EDGE,
+        tokens.text.muted.gamma_multiply(0.55),
+    )
+}
+
+fn dimmed_node_stroke(tokens: &ThemeTokens) -> Stroke {
+    Stroke::new(
+        StrokeWidth::STRUCTURAL,
+        tokens.text.muted.gamma_multiply(0.55),
+    )
+}
+
 /// Stroke of an active node outline and edges touching an active node (D19).
 pub(super) const fn active_stroke(tokens: &ThemeTokens) -> Stroke {
     Stroke {
@@ -268,6 +308,7 @@ fn paint_edges(
     positions: &[(Pos2, f32)],
     visibility: EdgeVisibility,
     active: &[bool],
+    dimmed: &[bool],
 ) {
     let tokens = ThemeTokens::for_theme(painter.ctx().theme());
     let visible: Vec<&GraphEdge> = edges
@@ -290,8 +331,12 @@ fn paint_edges(
         else {
             continue;
         };
+        let only_dimmed = dimmed.get(edge.from).copied().unwrap_or_default()
+            && dimmed.get(edge.to).copied().unwrap_or_default();
         let (stroke, dash) = if is_active(edge) {
             (active_stroke(&tokens), None)
+        } else if only_dimmed {
+            (dimmed_edge_stroke(&tokens), edge_dash(edge.kind))
         } else {
             (inactive_edge_stroke(&tokens), edge_dash(edge.kind))
         };
@@ -398,6 +443,7 @@ fn paint_nodes(
     nodes: &[GraphNode],
     positions: &[(Pos2, f32)],
     active: &[bool],
+    dimmed: &[bool],
 ) {
     let painter = canvas.painter;
     let palette = canvas.palette;
@@ -414,8 +460,11 @@ fn paint_nodes(
         };
         let is_active = active.get(index).copied().unwrap_or_default();
         painter.circle_filled(center, radius, fill);
+        let is_dimmed = dimmed.get(index).copied().unwrap_or_default() && !is_active;
         let stroke = if is_active {
             active_stroke(&tokens)
+        } else if is_dimmed {
+            dimmed_node_stroke(&tokens)
         } else {
             inactive_node_stroke(&tokens)
         };

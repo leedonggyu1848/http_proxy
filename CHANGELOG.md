@@ -16,6 +16,7 @@
 
 ### 변경
 
+- URL 맵의 호스트 필터를 Tree 필터 줄에서 Requests 필터와 같은 툴바 자리로 옮겼다. Tree는 일치하는 origin만 보여 주고 Graph는 일치하지 않는 노드와 그 노드끼리만 잇는 선을 흐리게 표시한다. 두 보기의 검색어는 별도로 유지한다. [URL 맵](docs/guide/url-map.md)
 - URL 맵 Graph에서 노드를 클릭하면 보기와 Tree 필터를 유지하며 오른쪽 상세 패널에 호스트 정보를 표시한다. 빈 곳을 클릭하면 선택을 해제한다. Tree로 전환하면 선택한 행을 보여 주며, **Show in Tree**를 누르면 필요한 필터를 풀고 해당 행으로 이동한다.
 - URL 맵 관계 그래프(Graph)의 도킹 범례 패널이 열린 상태로 시작한다. [관계 그래프](docs/guide/url-map.md#관계-그래프-graph)
 - **Save bodies…** 창이 저장될 폴더(Save directory 아래 새 폴더)를 보여 주고, 저장 폴더가 없으면 오류를 표시하며 **Save**를 비활성화한다. `manifest.json` 설명은 툴팁으로 옮겼다. [창, 로그와 본문 저장](docs/guide/logs.md)

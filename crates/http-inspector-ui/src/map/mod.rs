@@ -98,6 +98,9 @@ pub(super) struct MapPanel {
     cached_filter: TreeFilter,
     cached_sort: TreeSortField,
     cached_direction: SortDirection,
+    graph_match_version: u64,
+    graph_match_query: String,
+    graph_matching_hosts: HashSet<String>,
     unfiltered_roots: Vec<ViewNode>,
     unfiltered_version: u64,
     unfiltered_filter: TreeFilter,
@@ -145,6 +148,9 @@ impl MapPanel {
             cached_filter: TreeFilter::default(),
             cached_sort: TreeSortField::Name,
             cached_direction: SortDirection::Asc,
+            graph_match_version: u64::MAX,
+            graph_match_query: String::new(),
+            graph_matching_hosts: HashSet::new(),
             unfiltered_roots: Vec::new(),
             unfiltered_version: u64::MAX,
             unfiltered_filter: TreeFilter::default(),
@@ -173,6 +179,8 @@ impl MapPanel {
         self.cached_rows.clear();
         self.unfiltered_roots.clear();
         self.cached_version = u64::MAX;
+        self.graph_match_version = u64::MAX;
+        self.graph_matching_hosts.clear();
         self.unfiltered_version = u64::MAX;
         self.rows_dirty = true;
         self.detail_match_cache.clear();
@@ -374,6 +382,7 @@ impl MapPanel {
 
     /// Renders the interactive domain relationship graph.
     pub(super) fn show_graph_pane(&mut self, ui: &mut egui::Ui, map: &UrlMap, lang: Language) {
+        self.ensure_graph_matches(map);
         let selected_host = self
             .selected
             .as_ref()
@@ -382,6 +391,8 @@ impl MapPanel {
             graph: map.graph(),
             visibility: self.edge_visibility,
             selected_host: selected_host.as_deref(),
+            matching_hosts: (!self.filter.host_query.trim().is_empty())
+                .then_some(&self.graph_matching_hosts),
             lang,
         };
         match graph_pane::show(
@@ -395,6 +406,17 @@ impl MapPanel {
             Some(graph_pane::GraphClick::Background) => self.selected = None,
             None => {}
         }
+    }
+
+    fn ensure_graph_matches(&mut self, map: &UrlMap) {
+        if self.graph_match_version == map.version()
+            && self.graph_match_query == self.filter.host_query
+        {
+            return;
+        }
+        self.graph_matching_hosts = matching_graph_hosts(map, &self.filter.host_query);
+        self.graph_match_version = map.version();
+        self.graph_match_query.clone_from(&self.filter.host_query);
     }
 
     /// Renders the docked relationship graph legend panel.
@@ -520,6 +542,18 @@ impl MapPanel {
         }
         self.rows_dirty = true;
     }
+}
+
+fn matching_graph_hosts(map: &UrlMap, query: &str) -> HashSet<String> {
+    let needle = query.trim().to_ascii_lowercase();
+    if needle.is_empty() {
+        return HashSet::new();
+    }
+    map.origins()
+        .keys()
+        .filter(|origin| origin.to_string().to_ascii_lowercase().contains(&needle))
+        .map(|origin| origin.host().to_owned())
+        .collect()
 }
 
 fn collect_branch_keys(nodes: &[ViewNode], out: &mut HashSet<ViewNodeKey>) {
