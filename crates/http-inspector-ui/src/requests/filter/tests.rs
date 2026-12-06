@@ -229,19 +229,98 @@ fn full_body_action_is_drawn_once_and_clicks_in_empty_and_populated_lists()
     Ok(())
 }
 
-fn deep_search_fixture(
-    context: &egui::Context,
-    has_rows: bool,
-) -> Result<(RequestsState, RecordList<Exchange>), Box<dyn std::error::Error>> {
-    let mut records = RecordList::new(2);
-    let _ = records.push(
+#[test]
+fn completed_full_body_search_hides_the_button_until_candidates_change()
+-> Result<(), Box<dyn std::error::Error>> {
+    use http_inspector_app::storage::Storage;
+    use std::time::{Duration, Instant};
+
+    let context = egui::Context::default();
+    let (mut requests, mut records) = deep_search_fixture(&context, true)?;
+    let directory = tempfile::tempdir()?;
+    let storage = Storage::at(directory.path(), 1, 0);
+    assert!(
+        requests
+            .search
+            .start_deep_search(&records, &storage, &context)
+    );
+
+    let lang = Language::English;
+    let summary = i18n::toolbar::deep_search_summary(lang, 0, 0);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        requests.search.update(&records, &context);
+        if requests
+            .search
+            .status_items(lang)
+            .iter()
+            .any(|item| item.text == summary)
+        {
+            break;
+        }
+        assert!(Instant::now() < deadline, "full-body search did not finish");
+        std::thread::yield_now();
+    }
+    let button_is_drawn = |requests: &RequestsState, records: &RecordList<Exchange>| {
+        let analysis = AnalysisPipeline::disabled();
+        let view = ListView {
+            requests,
+            records,
+            analysis: &analysis,
+            proxy: None,
+            saving_body: false,
+            body_storage_available: true,
+            lang,
+        };
+        let output = draw_search_list(
+            &context,
+            &view,
+            &mut RequestTable::new(),
+            &mut Vec::new(),
+            Vec::new(),
+        );
+        output.shapes.iter().any(|clipped| {
+            matches!(&clipped.shape, egui::Shape::Text(text)
+                if text.galley.text() == lang.requests().search_full_bodies)
+        })
+    };
+    assert!(!button_is_drawn(&requests, &records));
+    assert!(
+        !requests
+            .search
+            .start_deep_search(&records, &storage, &context)
+    );
+
+    let _ = records.push(deep_search_miss()?);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !button_is_drawn(&requests, &records) {
+        requests.search.update(&records, &context);
+        assert!(
+            Instant::now() < deadline,
+            "new candidate did not restore the button"
+        );
+        std::thread::yield_now();
+    }
+    Ok(())
+}
+
+fn deep_search_miss() -> Result<Exchange, Box<dyn std::error::Error>> {
+    Ok(
         ExchangeBuilder::http(Method::GET, "http://localhost/miss")?.respond(
             ResponseFixture::new(StatusCode::OK).body(
                 format!("{}needle", "x".repeat(20 * 1024)),
                 BodyLifecycle::Complete,
             ),
         )?,
-    );
+    )
+}
+
+fn deep_search_fixture(
+    context: &egui::Context,
+    has_rows: bool,
+) -> Result<(RequestsState, RecordList<Exchange>), Box<dyn std::error::Error>> {
+    let mut records = RecordList::new(3);
+    let _ = records.push(deep_search_miss()?);
     if has_rows {
         let _ = records.push(
             ExchangeBuilder::http(Method::GET, "http://localhost/needle")?

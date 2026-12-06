@@ -91,6 +91,10 @@ impl DeepSearch {
         }
     }
 
+    pub(super) fn checked(&self, id: RecordId) -> bool {
+        self.results.contains_key(&id)
+    }
+
     pub(super) fn matches(&self, id: RecordId) -> bool {
         self.results.get(&id).is_some_and(|result| result.matched)
     }

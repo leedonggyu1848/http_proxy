@@ -405,7 +405,7 @@ impl RequestSearch {
             checked.settled
                 && !checked.matched
                 && checked.coverage.partial
-                && !self.deep.matches(checked.id)
+                && !self.deep.checked(checked.id)
                 && self.parsed.matches(record)
         })
     }
