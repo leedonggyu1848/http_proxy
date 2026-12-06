@@ -217,6 +217,7 @@ impl InspectorApp {
                 let record = selected.and_then(|id| self.session.service.record(id));
                 let detail = DetailView {
                     record,
+                    show_selection_hint: !self.session.records().is_empty(),
                     search: self.requests.search.active_query().map(AsRef::as_ref),
                     tab: self.detail.tab,
                     process_filter_active: self.requests.process_filter.is_some(),

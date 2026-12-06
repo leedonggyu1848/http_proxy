@@ -530,7 +530,7 @@ fn proxy_menu(
 
 /// Text placed on the clipboard for one of the toolbar copy actions.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(super) enum CopyTarget {
+pub(crate) enum CopyTarget {
     Address,
     Environment,
 }
@@ -546,7 +546,7 @@ impl CopyTarget {
         }
     }
 
-    pub(super) fn text(self, address: std::net::SocketAddr) -> String {
+    pub(crate) fn text(self, address: std::net::SocketAddr) -> String {
         let url = format!("http://{address}");
         match self {
             Self::Address => url,

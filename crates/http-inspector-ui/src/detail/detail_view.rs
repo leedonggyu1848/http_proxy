@@ -56,6 +56,7 @@ impl DetailWidgets {
 
 pub(crate) struct DetailView<'a> {
     pub(crate) record: Option<&'a Exchange>,
+    pub(crate) show_selection_hint: bool,
     pub(crate) search: Option<&'a Query>,
     pub(crate) tab: DetailTab,
     pub(crate) body_mode: ViewMode,
@@ -83,12 +84,16 @@ impl DetailView<'_> {
             chrome::pane_header(ui, "details-header", |ui| {
                 detail_tabs::show(ui, &mut tab, lang, false)
             });
-            ui.centered_and_justified(|ui| {
-                ui.add(
-                    egui::Label::new(egui::RichText::new(lang.detail().no_request_selected).weak())
+            if self.show_selection_hint {
+                ui.centered_and_justified(|ui| {
+                    ui.add(
+                        egui::Label::new(
+                            egui::RichText::new(lang.detail().no_request_selected).weak(),
+                        )
                         .wrap(),
-                );
-            });
+                    );
+                });
+            }
             if tab != self.tab {
                 actions.push(AppAction::DetailTab(tab));
             }
