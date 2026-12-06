@@ -9,6 +9,8 @@ use http_inspector_exchange::{BodySide, RecordId};
 
 /// Version of the request, response, and output documents.
 pub(crate) const SCHEMA_VERSION: u64 = 1;
+/// Capability advertised in `proxy.status` when `records.export` honours `redact_query`.
+pub(crate) const CAPABILITY_EXPORT_REDACT_QUERY: &str = "export_redact_query";
 /// Longest request line the daemon reads.
 pub(crate) const MAX_REQUEST_BYTES: u64 = 1024 * 1024;
 /// Longest `records wait` timeout.

@@ -19,8 +19,9 @@ mod types;
 
 pub(crate) use names::{side_name, view_name};
 pub(crate) use types::{
-    BodyRequest, BodyView, ExportRequest, FilterSpec, HlsRequest, Kind, MAX_REQUEST_BYTES,
-    MAX_WAIT, Part, RecordRef, ReplayRequest, SCHEMA_VERSION, StartOptions, TreePath,
+    BodyRequest, BodyView, CAPABILITY_EXPORT_REDACT_QUERY, ExportRequest, FilterSpec, HlsRequest,
+    Kind, MAX_REQUEST_BYTES, MAX_WAIT, Part, RecordRef, ReplayRequest, SCHEMA_VERSION,
+    StartOptions, TreePath,
 };
 
 use fields::Args;

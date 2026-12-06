@@ -19,7 +19,8 @@ use crate::body;
 use crate::control::ControlPath;
 use crate::error::{CliError, ErrorCode};
 use crate::protocol::{
-    FilterSpec, MAX_REQUEST_BYTES, RecordRef, Request, StartOptions, error_line, ok_line,
+    CAPABILITY_EXPORT_REDACT_QUERY, FilterSpec, MAX_REQUEST_BYTES, RecordRef, Request,
+    StartOptions, error_line, ok_line,
 };
 use crate::view;
 use select::{Selection, WatchState};
@@ -67,6 +68,10 @@ impl Shared {
             status.insert(
                 "control_socket".to_owned(),
                 json!(self.control.socket().to_string_lossy()),
+            );
+            status.insert(
+                "capabilities".to_owned(),
+                json!([CAPABILITY_EXPORT_REDACT_QUERY]),
             );
         }
         status

@@ -231,7 +231,7 @@ http-proxy proxy stop
 - `--output PATH`면 새 파일에 쓰고 `entries`, `path`를 출력한다. 파일은 소유자만 읽을 수 있고, 기존 파일은 덮어쓰지 않는다(`file_exists`).
 - `--output`이 없으면 HAR 문서 자체를 stdout에 쓴다. 다른 도구가 바로 읽도록 `--json`이어도 `schema` 필드로 감싸지 않는다.
 - 기본값은 앱과 같이 본문과 자격 증명 헤더를 넣지 않는다. `--include-bodies`는 잘렸을 수 있는 본문 미리보기를, `--include-redacted-headers`는 자격 증명 헤더를 `[REDACTED]` 표시와 함께 넣는다. 원래 값은 어느 경우에도 들어가지 않는다.
-- `--redact-query KEY`를 한 번 이상 지정하면 `request.url`과 `request.queryString`에서 해당 이름의 쿼리 값을 `[REDACTED]`로 바꾼다. 이름은 퍼센트 디코딩 후 ASCII 대소문자를 구분하지 않고 비교하며, 실제로 가린 키는 `log.comment`에 남긴다. 헤더(`Referer`, `Location` 포함), 요청·응답 본문, 실패 메시지의 값은 가리지 않는다.
+- `--redact-query KEY`를 한 번 이상 지정하면 `request.url`과 `request.queryString`에서 해당 이름의 쿼리 값을 `[REDACTED]`로 바꾼다. 값은 쉼표로 나누지 않으므로 여러 키를 가리려면 `--redact-query`를 반복해 지정한다(`a,b`는 키 하나로 처리된다). 이름은 퍼센트 디코딩 후 ASCII 대소문자를 구분하지 않고 비교하며, 실제로 가린 키는 `log.comment`에 남긴다. 헤더(`Referer`, `Location` 포함), 요청·응답 본문, 실패 메시지의 값은 가리지 않는다.
 
 ### `http-proxy records endpoints`
 
