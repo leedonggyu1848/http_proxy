@@ -221,8 +221,8 @@ fn pair_rows_have_named_controls_and_hide_cookie_values() -> Result<(), Box<dyn 
             PairSyntax::UrlEncoded,
             "Remove query parameter page",
             "Send query parameter page",
-            "page 쿼리 파라미터 삭제",
-            "page 쿼리 파라미터 전송",
+            "page 쿼리 매개변수 삭제",
+            "page 쿼리 매개변수 전송",
         ),
         (
             PairKind::Cookie,

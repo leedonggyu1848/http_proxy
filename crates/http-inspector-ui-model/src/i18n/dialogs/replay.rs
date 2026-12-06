@@ -71,7 +71,7 @@ define_catalog! {
         cookies: "쿠키",
         add_cookie: "쿠키 추가",
         add_cookie_header: "Cookie 헤더 추가",
-        query_params: "쿼리 파라미터 (URL 인코딩)",
+        query_params: "쿼리 매개변수 (URL 인코딩)",
         add_parameter: "파라미터 추가",
         body: "본문",
         valid_json: "유효한 JSON",
@@ -189,7 +189,7 @@ fn row_label(
             }
             let noun = match kind {
                 PairKind::Header => "헤더",
-                PairKind::Query => "쿼리 파라미터",
+                PairKind::Query => "쿼리 매개변수",
                 PairKind::Cookie => "쿠키",
                 PairKind::Form => "폼 필드",
             };

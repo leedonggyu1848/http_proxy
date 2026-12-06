@@ -539,7 +539,7 @@ fn replay_row_labels_name_the_row_without_values() {
     );
     assert_eq!(
         remove_row_label(ko, PairKind::Query, "page", 1),
-        "page 쿼리 파라미터 삭제"
+        "page 쿼리 매개변수 삭제"
     );
     assert_eq!(
         remove_row_label(ko, PairKind::Cookie, "sid", 1),
