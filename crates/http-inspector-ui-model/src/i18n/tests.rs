@@ -503,3 +503,67 @@ fn language_menu_labels_preserve_native_endonyms() {
         "시스템"
     );
 }
+
+#[test]
+fn replay_row_labels_name_the_row_without_values() {
+    use dialogs::replay::{PairKind, remove_row_label, send_row_label};
+    let en = Language::English;
+    let ko = Language::Korean;
+    assert_eq!(
+        remove_row_label(en, PairKind::Header, "Accept", 1),
+        "Remove header Accept"
+    );
+    assert_eq!(
+        remove_row_label(en, PairKind::Query, "page", 1),
+        "Remove query parameter page"
+    );
+    assert_eq!(
+        remove_row_label(en, PairKind::Cookie, "sid", 1),
+        "Remove cookie sid"
+    );
+    assert_eq!(
+        remove_row_label(en, PairKind::Form, "name", 1),
+        "Remove form field name"
+    );
+    assert_eq!(
+        send_row_label(en, PairKind::Header, "Accept", 1),
+        "Send header Accept"
+    );
+    assert_eq!(
+        remove_row_label(en, PairKind::Query, "", 3),
+        "Remove empty row 3"
+    );
+    assert_eq!(
+        remove_row_label(ko, PairKind::Header, "Accept", 1),
+        "Accept 헤더 삭제"
+    );
+    assert_eq!(
+        remove_row_label(ko, PairKind::Query, "page", 1),
+        "page 쿼리 매개변수 삭제"
+    );
+    assert_eq!(
+        remove_row_label(ko, PairKind::Cookie, "sid", 1),
+        "sid 쿠키 삭제"
+    );
+    assert_eq!(
+        remove_row_label(ko, PairKind::Form, "name", 1),
+        "name 폼 필드 삭제"
+    );
+    assert_eq!(
+        send_row_label(ko, PairKind::Header, "Accept", 1),
+        "Accept 헤더 전송"
+    );
+    assert_eq!(remove_row_label(ko, PairKind::Query, "", 3), "빈 행 3 삭제");
+}
+
+#[test]
+fn replay_send_tooltips_explain_exclusion_without_deletion() {
+    assert_eq!(
+        Language::English.replay().tooltips.send_toggle_hint,
+        "Turn off to leave it out without deleting"
+    );
+    assert_eq!(
+        Language::Korean.replay().tooltips.send_toggle_hint,
+        "끄면 삭제하지 않고 전송에서 제외"
+    );
+}

@@ -142,3 +142,141 @@ fn empty_added_rows_are_not_sent() {
     table.apply(&mut text, PairSyntax::Cookie);
     assert_eq!(text, "a=1");
 }
+
+type AccessibleNode = (egui::Role, String, Option<String>);
+
+/// Draws `draw` with AccessKit enabled and collects node roles, labels, and values.
+fn accessible_names(
+    draw: impl FnOnce(&mut egui::Ui),
+) -> Result<Vec<AccessibleNode>, Box<dyn std::error::Error>> {
+    let ctx = egui::Context::default();
+    ctx.enable_accesskit();
+    let mut draw = Some(draw);
+    let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+        if let Some(draw) = draw.take() {
+            draw(ui);
+        }
+    });
+    output.textures_delta.clear();
+    let tree = output
+        .platform_output
+        .accesskit_update
+        .ok_or("missing accessibility tree")?;
+    Ok(tree
+        .nodes
+        .iter()
+        .map(|(_, node)| {
+            (
+                node.role(),
+                node.label().unwrap_or_default().to_owned(),
+                node.value().map(str::to_owned),
+            )
+        })
+        .collect())
+}
+
+fn assert_named(names: &[AccessibleNode], remove: &str, send: &str) {
+    assert!(
+        names
+            .iter()
+            .any(|(r, l, _)| *r == egui::Role::Button && l == remove),
+        "{remove}"
+    );
+    assert!(
+        names
+            .iter()
+            .any(|(r, l, _)| *r == egui::Role::CheckBox && l == send),
+        "{send}"
+    );
+}
+
+#[test]
+fn header_rows_have_named_remove_and_send_controls() -> Result<(), Box<dyn std::error::Error>> {
+    for (lang, remove, send) in [
+        (
+            Language::English,
+            "Remove header Accept",
+            "Send header Accept",
+        ),
+        (Language::Korean, "Accept 헤더 삭제", "Accept 헤더 전송"),
+    ] {
+        let mut headers = vec![ReplayField {
+            enabled: true,
+            name: "Accept".into(),
+            value: "*/*".into(),
+        }];
+        let names = accessible_names(|ui| fields(ui, &mut headers, lang))?;
+        assert_named(&names, remove, send);
+    }
+    Ok(())
+}
+
+#[test]
+fn pair_rows_have_named_controls_and_hide_cookie_values() -> Result<(), Box<dyn std::error::Error>>
+{
+    let cases = [
+        (
+            PairKind::Query,
+            "page=1",
+            PairSyntax::UrlEncoded,
+            "Remove query parameter page",
+            "Send query parameter page",
+            "page 쿼리 매개변수 삭제",
+            "page 쿼리 매개변수 전송",
+        ),
+        (
+            PairKind::Cookie,
+            "sid=secret",
+            PairSyntax::Cookie,
+            "Remove cookie sid",
+            "Send cookie sid",
+            "sid 쿠키 삭제",
+            "sid 쿠키 전송",
+        ),
+        (
+            PairKind::Form,
+            "name=x",
+            PairSyntax::UrlEncoded,
+            "Remove form field name",
+            "Send form field name",
+            "name 폼 필드 삭제",
+            "name 폼 필드 전송",
+        ),
+    ];
+    for (kind, source, syntax, en_remove, en_send, ko_remove, ko_send) in cases {
+        for (lang, remove, send) in [
+            (Language::English, en_remove, en_send),
+            (Language::Korean, ko_remove, ko_send),
+        ] {
+            let mut table = PairTable::default();
+            let mut text = source.to_owned();
+            let names = accessible_names(|ui| {
+                table.show(ui, &mut text, syntax, kind, lang);
+            })?;
+            assert_named(&names, remove, send);
+            assert!(names.iter().all(|(_, l, v)| !l.contains("secret")
+                && v.as_deref().is_none_or(|v| !v.contains("secret"))));
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn unnamed_header_rows_use_their_table_row_number() -> Result<(), Box<dyn std::error::Error>> {
+    for (lang, remove, send) in [
+        (Language::English, "Remove empty row 3", "Send empty row 3"),
+        (Language::Korean, "빈 행 3 삭제", "빈 행 3 전송"),
+    ] {
+        let mut headers = vec![
+            ReplayField {
+                enabled: false,
+                name: String::new(),
+                value: String::new(),
+            };
+            3
+        ];
+        let names = accessible_names(|ui| fields(ui, &mut headers, lang))?;
+        assert_named(&names, remove, send);
+    }
+    Ok(())
+}

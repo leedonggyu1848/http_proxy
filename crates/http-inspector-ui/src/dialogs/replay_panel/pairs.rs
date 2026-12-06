@@ -3,6 +3,7 @@
 
 use super::pair_input_widths;
 use crate::i18n::Language;
+use crate::i18n::dialogs::replay::PairKind;
 use crate::workbench::field::{self as input, Field};
 use eframe::egui;
 use http_inspector_app::exchange::http_semantics::urlencoded::{self, RawPair};
@@ -82,11 +83,18 @@ impl PairTable {
         ui: &mut egui::Ui,
         text: &mut String,
         syntax: PairSyntax,
-        add: &str,
+        kind: PairKind,
         lang: Language,
     ) -> bool {
         self.sync(text, syntax);
-        let changed = pair_rows(ui, &mut self.rows, syntax == PairSyntax::Cookie, add, lang);
+        let text_labels = lang.replay();
+        let add = match kind {
+            PairKind::Header => text_labels.add_header,
+            PairKind::Query => text_labels.add_parameter,
+            PairKind::Cookie => text_labels.add_cookie,
+            PairKind::Form => text_labels.add_field,
+        };
+        let changed = pair_rows(ui, &mut self.rows, kind, add, lang);
         if changed {
             self.apply(text, syntax);
         }
@@ -97,18 +105,19 @@ impl PairTable {
 fn pair_rows(
     ui: &mut egui::Ui,
     rows: &mut Vec<PairRow>,
-    mask: bool,
+    kind: PairKind,
     add: &str,
     lang: Language,
 ) -> bool {
     let text = lang.replay();
+    let mask = kind == PairKind::Cookie;
     let (name_width, value_width) = pair_input_widths(ui);
     let mut changed = false;
     let mut remove = None;
     for (index, row) in rows.iter_mut().enumerate() {
         ui.push_id(index, |ui| {
             ui.horizontal(|ui| {
-                changed |= ui.checkbox(&mut row.enabled, "").changed();
+                changed |= super::row_toggle(ui, &mut row.enabled, kind, &row.name, index, lang);
                 let mut edited = input::single_line(
                     ui,
                     &mut row.name,
@@ -130,7 +139,7 @@ fn pair_rows(
                     row.raw = None;
                     changed = true;
                 }
-                if ui.button("−").clicked() {
+                if super::row_remove(ui, kind, &row.name, index, lang) {
                     remove = Some(index);
                 }
             });
