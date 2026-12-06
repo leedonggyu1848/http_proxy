@@ -536,3 +536,64 @@ pub fn search_coverage_detail(
         }
     })
 }
+
+/// Notice under the empty request list explaining bodies not fully searched,
+/// or `None` when every body was searched in full.
+#[must_use]
+pub fn search_coverage_notice(
+    lang: Language,
+    partial: usize,
+    binary: usize,
+    undecodable: usize,
+    preview_kib: usize,
+) -> Option<String> {
+    if partial == 0 && binary == 0 && undecodable == 0 {
+        return None;
+    }
+    Some(match lang {
+        Language::English => {
+            let mut parts = Vec::new();
+            if partial > 0 {
+                parts.push(if partial == 1 {
+                    format!("1 body was searched only in its first {preview_kib} KiB")
+                } else {
+                    format!("{partial} bodies were searched only in their first {preview_kib} KiB")
+                });
+            }
+            if binary > 0 {
+                parts.push(if binary == 1 {
+                    "1 binary body was skipped".to_owned()
+                } else {
+                    format!("{binary} binary bodies were skipped")
+                });
+            }
+            if undecodable > 0 {
+                parts.push(if undecodable == 1 {
+                    "1 body could not be decoded".to_owned()
+                } else {
+                    format!("{undecodable} bodies could not be decoded")
+                });
+            }
+            format!("{}.", parts.join(", "))
+        }
+        Language::Korean => match (partial, binary, undecodable) {
+            (p, 0, 0) => format!("본문 {p}건은 앞 {preview_kib} KiB만 검색했습니다."),
+            (0, b, 0) => format!("바이너리 {b}건은 건너뛰고 검색했습니다."),
+            (0, 0, u) => format!("디코딩할 수 없는 본문 {u}건은 건너뛰고 검색했습니다."),
+            (p, b, 0) => {
+                format!(
+                    "본문 {p}건은 앞 {preview_kib} KiB만, 바이너리 {b}건은 건너뛰고 검색했습니다."
+                )
+            }
+            (p, 0, u) => format!(
+                "본문 {p}건은 앞 {preview_kib} KiB만, 디코딩할 수 없는 본문 {u}건은 건너뛰고 검색했습니다."
+            ),
+            (0, b, u) => {
+                format!("바이너리 {b}건과 디코딩할 수 없는 본문 {u}건은 건너뛰고 검색했습니다.")
+            }
+            (p, b, u) => format!(
+                "본문 {p}건은 앞 {preview_kib} KiB만, 바이너리 {b}건과 디코딩할 수 없는 본문 {u}건은 건너뛰고 검색했습니다."
+            ),
+        },
+    })
+}

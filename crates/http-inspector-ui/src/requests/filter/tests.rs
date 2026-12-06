@@ -117,3 +117,29 @@ fn empty_list_copy_requires_running_proxy_and_no_captured_records() {
     assert_eq!(empty_list_copy_address(0, None), None);
     assert_eq!(empty_list_copy_address(3, Some(address)), None);
 }
+
+#[test]
+fn empty_list_coverage_notice_requires_captured_records_and_coverage() {
+    let coverage = SearchCoverage {
+        partial: 2,
+        binary: 1,
+        undecodable: 0,
+    };
+    assert_eq!(
+        empty_list_coverage_notice(0, Some(coverage), Language::English),
+        None
+    );
+    assert_eq!(empty_list_coverage_notice(3, None, Language::English), None);
+    assert_eq!(
+        empty_list_coverage_notice(3, Some(SearchCoverage::default()), Language::English),
+        None
+    );
+    assert_eq!(
+        empty_list_coverage_notice(3, Some(coverage), Language::English).as_deref(),
+        Some("2 bodies were searched only in their first 8 KiB, 1 binary body was skipped.")
+    );
+    assert_eq!(
+        empty_list_coverage_notice(3, Some(coverage), Language::Korean).as_deref(),
+        Some("본문 2건은 앞 8 KiB만, 바이너리 1건은 건너뛰고 검색했습니다.")
+    );
+}
