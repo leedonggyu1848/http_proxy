@@ -24,6 +24,7 @@ define_catalog! {
         map_filter,
         clear_map_filter,
         no_requests_match,
+        search_full_bodies,
         copy_proxy_url_action,
         copy_http_proxy_env_action,
         no_requests_stopped,
@@ -44,6 +45,8 @@ define_catalog! {
         shared_host,
         save_body,
         save_body_disabled,
+        search_full_bodies,
+        search_full_bodies_storage_unavailable,
     }
     en = {
         col_method: "Method",
@@ -60,6 +63,7 @@ define_catalog! {
         map_filter: "Map filter",
         clear_map_filter: "Clear map filter",
         no_requests_match: "No requests match the filter",
+        search_full_bodies: "Search full bodies",
         copy_proxy_url_action: "Copy proxy URL",
         copy_http_proxy_env_action: "Copy HTTP_PROXY variables",
         no_requests_stopped: "No requests · proxy stopped",
@@ -80,6 +84,8 @@ define_catalog! {
         shared_host: "Every request in the list goes to this host",
         save_body: "Save the decoded body to the Save directory.",
         save_body_disabled: "Unavailable while another body is being saved, or when the body was not observed.",
+        search_full_bodies: "Search stored full bodies up to the body-view limit for unmatched requests; excluded terms (-token) are not rechecked.",
+        search_full_bodies_storage_unavailable: "Full body search is unavailable because body storage is not active.",
     }
     ko = {
         col_method: "메서드",
@@ -96,6 +102,7 @@ define_catalog! {
         map_filter: "맵 필터",
         clear_map_filter: "맵 필터 해제",
         no_requests_match: "필터와 일치하는 요청이 없습니다",
+        search_full_bodies: "전체 본문 검색",
         copy_proxy_url_action: "프록시 URL 복사",
         copy_http_proxy_env_action: "HTTP_PROXY 환경 변수 복사",
         no_requests_stopped: "요청 없음 · 프록시 중지됨",
@@ -116,6 +123,8 @@ define_catalog! {
         shared_host: "목록의 모든 요청이 이 호스트로 전송되었습니다",
         save_body: "디코딩된 본문을 저장 폴더에 저장합니다.",
         save_body_disabled: "다른 본문을 저장 중이거나 관찰된 본문이 없을 때는 사용할 수 없습니다.",
+        search_full_bodies: "일치하지 않은 요청의 보관된 전체 본문을 본문 보기 한도까지 검색하며, 제외 검색어(-token)는 다시 검사하지 않습니다.",
+        search_full_bodies_storage_unavailable: "본문 저장소가 비활성 상태여서 전체 본문 검색을 사용할 수 없습니다.",
     }
 }
 

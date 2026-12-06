@@ -574,3 +574,55 @@ fn replay_send_tooltips_explain_exclusion_without_deletion() {
         "끄면 삭제하지 않고 전송에서 제외"
     );
 }
+
+#[test]
+fn deep_body_search_copy_is_localized_and_single_sentence() {
+    let en = Language::English;
+    let ko = Language::Korean;
+
+    assert_eq!(en.requests().search_full_bodies, "Search full bodies");
+    assert_eq!(ko.requests().search_full_bodies, "전체 본문 검색");
+
+    for lang in LANGUAGES {
+        assert!(is_single_sentence(
+            lang.requests().tooltips.search_full_bodies
+        ));
+        assert!(is_single_sentence(
+            lang.requests()
+                .tooltips
+                .search_full_bodies_storage_unavailable
+        ));
+    }
+    assert!(en.requests().tooltips.search_full_bodies.contains("-token"));
+    assert!(ko.requests().tooltips.search_full_bodies.contains("-token"));
+
+    assert_eq!(
+        toolbar::deep_search_progress(en, 12, 40),
+        "Searching full bodies… 12/40"
+    );
+    assert_eq!(
+        toolbar::deep_search_progress(ko, 12, 40),
+        "전체 본문 검색 중… 12/40"
+    );
+
+    assert_eq!(
+        toolbar::deep_search_summary(en, 0, 0),
+        "Searched full bodies: 0 more matches"
+    );
+    assert_eq!(
+        toolbar::deep_search_summary(en, 1, 1),
+        "Searched full bodies: 1 more match; 1 body was only partly stored"
+    );
+    assert_eq!(
+        toolbar::deep_search_summary(en, 3, 2),
+        "Searched full bodies: 3 more matches; 2 bodies were only partly stored"
+    );
+    assert_eq!(
+        toolbar::deep_search_summary(ko, 0, 0),
+        "전체 본문 검색 완료: 추가 일치 0건"
+    );
+    assert_eq!(
+        toolbar::deep_search_summary(ko, 3, 2),
+        "전체 본문 검색 완료: 추가 일치 3건, 일부만 보관된 본문 2건"
+    );
+}
