@@ -11,6 +11,7 @@ use eframe::egui;
 use http_inspector_app::exchange::Exchange;
 use http_inspector_app::storage::{BODIES_FOLDER_PREFIX, new_folder_path};
 use http_inspector_app::storage::{BulkBodyFormat, BulkLayout, BulkRun, BulkSides, BulkSummary};
+use http_inspector_ui_model::target_view::middle_ellipsis_path;
 
 use crate::InspectorApp;
 use crate::dialogs::body_saving::privacy_notice;
@@ -326,26 +327,32 @@ fn save_to_row(ui: &mut egui::Ui, target: &SaveTarget, lang: Language) {
                 );
                 if !target.path_display.is_empty() {
                     ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                        ui.add(
-                            egui::Label::new(
-                                egui::RichText::new(&target.path_display)
-                                    .font(fonts::data())
-                                    .color(error_color),
-                            )
-                            .truncate(),
-                        )
-                        .on_hover_text(&target.path_display);
+                        elided_path_label(ui, &target.path_display, Some(error_color));
                     });
                 }
             });
         } else {
-            ui.add(
-                egui::Label::new(egui::RichText::new(&target.path_display).font(fonts::data()))
-                    .truncate(),
-            )
-            .on_hover_text(&target.path_display);
+            elided_path_label(ui, &target.path_display, None);
         }
     });
+}
+
+fn elided_path_label(ui: &mut egui::Ui, full_path: &str, color: Option<egui::Color32>) {
+    let font = fonts::data();
+    let char_width = ui.fonts_mut(|fonts| fonts.glyph_width(&font, 'M')).max(1.0);
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "Available width and glyph width are nonnegative and UI-sized"
+    )]
+    let max_chars = (ui.available_width().max(0.0) / char_width) as usize;
+    let display = middle_ellipsis_path(full_path, max_chars);
+    let mut text = egui::RichText::new(display).font(font);
+    if let Some(color) = color {
+        text = text.color(color);
+    }
+    ui.add(egui::Label::new(text).truncate())
+        .on_hover_text(full_path);
 }
 
 fn confirm_buttons(ui: &mut egui::Ui, can_save: bool, lang: Language) -> Option<bool> {
@@ -567,6 +574,54 @@ mod tests {
                 shapes
                     .iter()
                     .any(|s| has_text(&s.shape, lang.save().directory_invalid_short))
+            );
+        }
+    }
+
+    fn collect_text_bounds(shape: &egui::Shape, min_x: &mut f32, max_x: &mut f32) {
+        match shape {
+            egui::Shape::Text(text) => {
+                let rect = text.visual_bounding_rect();
+                if rect.is_finite() && rect.width() > 0.0 {
+                    *min_x = min_x.min(rect.min.x);
+                    *max_x = max_x.max(rect.max.x);
+                }
+            }
+            egui::Shape::Vec(items) => {
+                for item in items {
+                    collect_text_bounds(item, min_x, max_x);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    #[test]
+    fn long_destination_path_elides_middle_and_keeps_final_folder_within_modal_width() {
+        let long_segments = "nested-save-directory-segment/".repeat(6);
+        let full_path = format!("/very/long/{long_segments}{BODIES_FOLDER_PREFIX}-<time>/");
+        let max_modal_width = Layout::BODY_EXPORT_WIDTH.fit(640.0);
+        for lang in [Language::English, Language::Korean] {
+            let target = SaveTarget {
+                path_display: full_path.clone(),
+                error: None,
+            };
+            let shapes = render_dialog(&target, lang);
+            let tail = format!("{BODIES_FOLDER_PREFIX}-<time>/");
+            assert!(
+                shapes
+                    .iter()
+                    .any(|s| has_text(&s.shape, &tail) && has_text(&s.shape, "…")),
+                "{lang:?}: expected middle-elided path keeping {tail}"
+            );
+            let (mut min_x, mut max_x) = (f32::INFINITY, f32::NEG_INFINITY);
+            for clipped in &shapes {
+                collect_text_bounds(&clipped.shape, &mut min_x, &mut max_x);
+            }
+            assert!(
+                max_x - min_x <= max_modal_width + 2.0,
+                "{lang:?}: rendered dialog text width {} exceeded {max_modal_width}",
+                max_x - min_x
             );
         }
     }
