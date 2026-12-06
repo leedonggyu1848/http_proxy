@@ -9,8 +9,9 @@
    - **All requests in the list**: 마지막 **Clear** 이후 목록에 남아 있는 모든 요청(최대 2,000건)
    - **Requests matching the filter**: 현재 검색어와 종류 필터에 맞는 요청
 3. 필요한 경우에만 **Include**의 항목을 켠다. 창을 열 때마다 두 항목 모두 꺼진 상태로 시작한다.
-4. **File**에 새 파일 경로를 확인하고 **Export N requests**를 누른다. 기본 경로는 **Save** 메뉴의 저장 폴더 안의 새 `.har` 파일이다.
-5. 하단 상태 바의 **Saved:** 경로에서 파일을 확인한다.
+4. URL 쿼리 값을 가리려면 **Hide query values**에 이름을 쉼표로 구분해 입력한다(예: `access_token, sig`). 이름 목록은 앱 세션 동안 유지하며 디스크에 저장하지 않는다.
+5. **File**에 새 파일 경로를 확인하고 **Export N requests**를 누른다. 기본 경로는 **Save** 메뉴의 저장 폴더 안의 새 `.har` 파일이다.
+6. 하단 상태 바의 **Saved:** 경로에서 파일을 확인한다.
 
 기존 파일은 덮어쓰지 않는다. 같은 이름의 파일이 있거나 폴더가 없으면 상태 바에 오류를 표시하며, 경로를 고쳐 다시 내보내면 된다. 파일은 같은 폴더의 임시 파일에 먼저 쓴 뒤 옮기므로 실패해도 불완전한 파일이 남지 않으며, 소유자만 읽고 쓸 수 있는 권한으로 만든다.
 
@@ -20,10 +21,11 @@
 
 ## 기본으로 제외하는 내용
 
-| 항목 | 기본 | 켰을 때 |
+| 항목 | 기본 | 설정했을 때 |
 | --- | --- | --- |
 | `Authorization`, `Proxy-Authorization`, `Cookie`, `Set-Cookie` 헤더 | 헤더 자체를 넣지 않는다 | **Authorization and cookie header names**: 헤더 이름과 `[REDACTED]` 값만 넣는다 |
 | 요청·응답 본문 | 넣지 않는다. 응답 `content.size`와 `bodySize`에는 관찰한 크기를 쓴다 | **Request and response bodies**: 메모리 미리보기를 `postData.text`, `content.text`에 넣는다 |
+| URL 쿼리 값 | 그대로 넣는다 | **Hide query values**: 지정한 이름의 값을 `[REDACTED]`로 바꾼다 |
 | `cookies` 배열 | 항상 빈 배열 | 항상 빈 배열 |
 
 민감 헤더의 원본 값은 앱이 처음부터 보관하지 않으므로 어떤 설정으로도 HAR에 들어가지 않는다. URL의 쿼리 문자열, 다른 헤더, 본문에는 토큰이나 개인정보가 있을 수 있으니 공유하기 전에 확인한다. 지정한 쿼리 값을 가리더라도 요청의 `request.url`과 `request.queryString`만 바뀌며, `Referer`·`Location` 헤더, `application/x-www-form-urlencoded` 요청 본문, 응답 본문, 실패 기록의 항목 `comment`와 `response._error`에 포함된 값은 그대로 나간다.

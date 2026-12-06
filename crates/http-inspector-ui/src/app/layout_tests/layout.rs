@@ -343,36 +343,6 @@ fn dialogs_fit_minimum_window_without_text_overlap() -> Result<(), Box<dyn std::
         egui::vec2(Layout::MIN_WINDOW[0], Layout::MIN_WINDOW[1]),
     );
 
-    // Export HAR dialog at 640x420.
-    let ctx = egui::Context::default();
-    fonts::configure_fonts(&ctx);
-    let mut har = har_dialog::HarDialog::default();
-    har.open("/tmp/example-export-path/session-20261123.har".to_owned());
-    let counts = har_dialog::ScopeCounts {
-        all: 12,
-        filtered: 6,
-    };
-    let mut drawn = Vec::new();
-    for _ in 0..3 {
-        let input = egui::RawInput {
-            screen_rect: Some(viewport),
-            ..Default::default()
-        };
-        let mut output = ctx.run_ui(input, |ui| {
-            let _ = har.show(
-                ui.ctx(),
-                counts,
-                false,
-                true,
-                crate::i18n::Language::English,
-            );
-        });
-        output.textures_delta.clear();
-        drawn = collect_text_shapes(&output.shapes);
-    }
-    assert_no_text_overlap(&drawn, viewport, "har-dialog@640x420");
-    assert!(drawn.iter().any(|item| item.text == "Cancel"));
-
     // Replay editor at 640x420.
     let ctx = egui::Context::default();
     fonts::configure_fonts(&ctx);
@@ -411,5 +381,110 @@ fn dialogs_fit_minimum_window_without_text_overlap() -> Result<(), Box<dyn std::
     assert!(drawn.iter().any(|item| item.text == "Save"));
     assert!(drawn.iter().any(|item| item.text == "Cancel"));
 
+    Ok(())
+}
+
+fn har_frame(
+    ctx: &egui::Context,
+    har: &mut har_dialog::HarDialog,
+    viewport: egui::Rect,
+    lang: crate::i18n::Language,
+    events: Vec<egui::Event>,
+) -> (
+    Vec<super::support::DrawnText>,
+    Option<har_dialog::HarAction>,
+) {
+    let mut action = None;
+    let input = egui::RawInput {
+        screen_rect: Some(viewport),
+        events,
+        ..Default::default()
+    };
+    let mut output = ctx.run_ui(input, |ui| {
+        action = har.show(
+            ui.ctx(),
+            har_dialog::ScopeCounts {
+                all: 12,
+                filtered: 6,
+            },
+            false,
+            true,
+            lang,
+        );
+    });
+    output.textures_delta.clear();
+    (collect_text_shapes(&output.shapes), action)
+}
+
+fn click_at(pos: egui::Pos2) -> Vec<egui::Event> {
+    vec![
+        egui::Event::PointerMoved(pos),
+        egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed: true,
+            modifiers: egui::Modifiers::default(),
+        },
+        egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed: false,
+            modifiers: egui::Modifiers::default(),
+        },
+    ]
+}
+
+#[test]
+fn har_query_keys_fit_minimum_window_and_reach_export() -> Result<(), Box<dyn std::error::Error>> {
+    let viewport = egui::Rect::from_min_size(
+        egui::Pos2::ZERO,
+        egui::vec2(Layout::MIN_WINDOW[0], Layout::MIN_WINDOW[1]),
+    );
+    for lang in [
+        crate::i18n::Language::English,
+        crate::i18n::Language::Korean,
+    ] {
+        let ctx = egui::Context::default();
+        fonts::configure_fonts(&ctx);
+        let mut har = har_dialog::HarDialog::default();
+        har.open("/tmp/example-export-path/session-20261123.har".to_owned());
+        let mut drawn = Vec::new();
+        for _ in 0..3 {
+            (drawn, _) = har_frame(&ctx, &mut har, viewport, lang, Vec::new());
+        }
+        assert_no_text_overlap(&drawn, viewport, "har-dialog@640x420");
+        assert!(
+            drawn
+                .iter()
+                .any(|item| item.text == lang.har().query_keys_label)
+        );
+        let hint = drawn
+            .iter()
+            .find(|item| item.text == lang.har().query_keys_hint)
+            .ok_or("missing query keys hint")?
+            .rect
+            .center();
+        let _ = har_frame(&ctx, &mut har, viewport, lang, click_at(hint));
+        (drawn, _) = har_frame(
+            &ctx,
+            &mut har,
+            viewport,
+            lang,
+            vec![egui::Event::Text("access_token, sig".into())],
+        );
+        assert_no_text_overlap(&drawn, viewport, "har-dialog-with-query-keys@640x420");
+        assert!(drawn.iter().any(|item| item.text == "access_token, sig"));
+        let export_pos = drawn
+            .iter()
+            .find(|item| item.text == crate::i18n::dialogs::har::export_button(lang, 12))
+            .ok_or("missing export button")?
+            .rect
+            .center();
+        let (_, action) = har_frame(&ctx, &mut har, viewport, lang, click_at(export_pos));
+        let Some(har_dialog::HarAction::Export(export)) = action else {
+            return Err("expected export action".into());
+        };
+        assert_eq!(export.options.redacted_query_keys, ["access_token", "sig"]);
+    }
     Ok(())
 }

@@ -47,21 +47,23 @@ impl ScopeCounts {
     }
 }
 
-/// Window state. Options reset to the safe default each time it opens.
+/// Scope and include options reset on open; query keys stay in memory for the app session.
 #[derive(Default)]
 pub(crate) struct HarDialog {
     open: bool,
     path: String,
     scope: HarScope,
     options: HarOptions,
+    query_keys: String,
 }
 
 impl HarDialog {
-    /// Opens the window with `path` as the suggested file and default options.
+    /// Opens with a new path and safe defaults while retaining the query keys.
     pub(crate) fn open(&mut self, path: String) {
         *self = Self {
             open: true,
             path,
+            query_keys: std::mem::take(&mut self.query_keys),
             ..Self::default()
         };
     }
@@ -130,6 +132,15 @@ impl HarDialog {
             text.include_sensitive_headers,
         )
         .on_hover_text(text.tooltips.include_sensitive_headers);
+        ui.label(text.query_keys_label);
+        let query_width = Layout::HAR_PATH_WIDTH.fit(ui.available_width());
+        let _ = field::single_line(
+            ui,
+            &mut self.query_keys,
+            Field::new(query_width).hint(text.query_keys_hint),
+            |_| {},
+        )
+        .on_hover_text(text.tooltips.query_keys);
         ui.separator();
         ui.label(text.file_label);
         let path_width = Layout::HAR_PATH_WIDTH.fit(ui.available_width());
@@ -151,7 +162,10 @@ impl HarDialog {
             if export {
                 Some(HarAction::Export(HarExport {
                     scope: self.scope,
-                    options: self.options.clone(),
+                    options: HarOptions {
+                        redacted_query_keys: parse_query_keys(&self.query_keys),
+                        ..self.options.clone()
+                    },
                     path: PathBuf::from(self.path.trim()),
                 }))
             } else {
@@ -160,6 +174,15 @@ impl HarDialog {
         })
         .inner
     }
+}
+
+fn parse_query_keys(input: &str) -> Vec<String> {
+    input
+        .split(',')
+        .map(str::trim)
+        .filter(|key| !key.is_empty())
+        .map(str::to_owned)
+        .collect()
 }
 
 #[cfg(test)]
@@ -201,16 +224,28 @@ mod tests {
     }
 
     #[test]
+    fn query_keys_trim_and_skip_empty_items() {
+        assert_eq!(parse_query_keys(" , , "), Vec::<String>::new());
+        assert_eq!(
+            parse_query_keys(" access_token, , sig, Token,Token, "),
+            ["access_token", "sig", "Token", "Token"]
+        );
+    }
+
+    #[test]
     fn reopening_restores_the_safe_defaults() {
         let mut dialog = HarDialog::default();
         dialog.open("/tmp/first.har".into());
         dialog.options.include_bodies = true;
         dialog.options.include_sensitive_headers = true;
         dialog.scope = HarScope::Filtered;
+        dialog.query_keys = "access_token, sig".into();
+        dialog.close();
         dialog.open("/tmp/second.har".into());
         assert!(dialog.open);
         assert_eq!(dialog.path, "/tmp/second.har");
         assert_eq!(dialog.scope, HarScope::All);
         assert_eq!(dialog.options, HarOptions::default());
+        assert_eq!(dialog.query_keys, "access_token, sig");
     }
 }
