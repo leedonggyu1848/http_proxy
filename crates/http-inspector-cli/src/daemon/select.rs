@@ -34,7 +34,7 @@ impl Selection {
             let term = spec.text.get(diagnostic.span.clone()).unwrap_or_default();
             return Err(CliError::new(
                 ErrorCode::InvalidFilter,
-                format!("Invalid filter term {term:?}: {}", diagnostic.message),
+                format!("Invalid filter term {term:?}: {}", diagnostic.problem),
             )
             .with_hint("see the filter syntax in docs/cli.md"));
         }

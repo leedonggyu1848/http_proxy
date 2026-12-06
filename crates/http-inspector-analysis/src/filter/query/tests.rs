@@ -4,7 +4,7 @@ use http_inspector_exchange::{
     BodyLifecycle, ExchangeBuilder, FailureStage, ResponseFixture, TunnelState,
 };
 
-use super::{FilterKey, FilterQuery, TextTerm};
+use super::{FilterKey, FilterProblem, FilterQuery, TextTerm};
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
@@ -55,17 +55,32 @@ fn skips_invalid_terms_and_reports_their_spans() -> TestResult {
             "url:\"oops"
         ]
     );
-    for (error, message) in query.diagnostics.iter().zip([
-        "Unknown filter key",
-        "Invalid status",
-        "Invalid size",
-        "Invalid duration",
-        "Missing value",
-        "Reserved filter key",
-        "Unclosed quote",
-    ]) {
-        assert!(error.message.starts_with(message), "{}", error.message);
-    }
+    let problems: Vec<_> = query
+        .diagnostics
+        .iter()
+        .map(|error| &error.problem)
+        .collect();
+    assert_eq!(
+        problems,
+        [
+            &FilterProblem::UnknownKey("methd".into()),
+            &FilterProblem::InvalidValue {
+                key: FilterKey::Status,
+                value: "abc".into()
+            },
+            &FilterProblem::InvalidValue {
+                key: FilterKey::Size,
+                value: ">abc".into()
+            },
+            &FilterProblem::InvalidValue {
+                key: FilterKey::Duration,
+                value: "12m".into()
+            },
+            &FilterProblem::MissingValue(FilterKey::Status),
+            &FilterProblem::ReservedKey("body".into()),
+            &FilterProblem::UnclosedQuote,
+        ]
+    );
     let get = ExchangeBuilder::http(Method::GET, "http://localhost:8080/")?.in_flight()?;
     let post = ExchangeBuilder::http(Method::POST, "http://localhost:8080/")?.in_flight()?;
     assert!(query.matches(&get));
@@ -94,12 +109,13 @@ fn rejects_malformed_status_classes() {
             "status:xx",
         ]
     );
-    assert!(
-        query
-            .diagnostics
-            .iter()
-            .all(|error| error.message.starts_with("Invalid status"))
-    );
+    assert!(query.diagnostics.iter().all(|error| matches!(
+        error.problem,
+        FilterProblem::InvalidValue {
+            key: FilterKey::Status,
+            ..
+        }
+    )));
 }
 
 #[test]
@@ -254,4 +270,44 @@ fn completion_requires_a_whole_unquoted_key() -> TestResult {
         None
     );
     Ok(())
+}
+
+#[test]
+fn diagnostic_display_preserves_parser_messages() {
+    for (input, problem, message) in [
+        ("url:\"oops", FilterProblem::UnclosedQuote, "Unclosed quote"),
+        ("\"\"", FilterProblem::EmptyTerm, "Empty search term"),
+        (
+            "Body:x",
+            FilterProblem::ReservedKey("Body".into()),
+            "Reserved filter key `Body`",
+        ),
+        (
+            "Methd:GET",
+            FilterProblem::UnknownKey("Methd".into()),
+            "Unknown filter key `Methd`",
+        ),
+        (
+            "STATUS:",
+            FilterProblem::MissingValue(FilterKey::Status),
+            "Missing value for `status`",
+        ),
+        (
+            "STATUS:abc",
+            FilterProblem::InvalidValue {
+                key: FilterKey::Status,
+                value: "abc".into(),
+            },
+            "Invalid status value `abc`",
+        ),
+    ] {
+        let query = FilterQuery::parse(input);
+        assert_eq!(query.diagnostics.len(), 1, "{input}");
+        assert_eq!(
+            query.diagnostics.first().map(|d| &d.problem),
+            Some(&problem),
+            "{input}"
+        );
+        assert_eq!(problem.to_string(), message);
+    }
 }

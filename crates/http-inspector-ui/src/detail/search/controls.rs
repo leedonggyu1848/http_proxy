@@ -120,7 +120,7 @@ impl RequestSearch {
                 for diagnostic in diagnostics {
                     ui.label(domain::localize_filter_diagnostic(
                         lang,
-                        &diagnostic.message,
+                        &diagnostic.problem.to_string(),
                     ));
                 }
             });

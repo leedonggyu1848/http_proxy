@@ -1,7 +1,7 @@
 use std::ops::Range;
 
 use super::predicate::Predicate;
-use super::{FieldTerm, FilterDiagnostic, FilterKey, FilterQuery, TextTerm};
+use super::{FieldTerm, FilterDiagnostic, FilterKey, FilterProblem, FilterQuery, TextTerm};
 
 pub(super) fn query(input: &str) -> FilterQuery {
     let mut result = FilterQuery::default();
@@ -13,16 +13,16 @@ pub(super) fn query(input: &str) -> FilterQuery {
             parse_term(&mut result, term)
         } else {
             result.unclosed_term_start = Some(span.start);
-            Err("Unclosed quote".into())
+            Err(FilterProblem::UnclosedQuote)
         };
-        if let Err(message) = parsed {
-            result.diagnostics.push(FilterDiagnostic { span, message });
+        if let Err(problem) = parsed {
+            result.diagnostics.push(FilterDiagnostic { span, problem });
         }
     }
     result
 }
 
-fn parse_term(query: &mut FilterQuery, term: &str) -> Result<(), String> {
+fn parse_term(query: &mut FilterQuery, term: &str) -> Result<(), FilterProblem> {
     let (term, excluded) = split_exclusion(term);
     if let Some((key, values)) = term.split_once(':')
         && key_token(key, values)
@@ -31,10 +31,10 @@ fn parse_term(query: &mut FilterQuery, term: &str) -> Result<(), String> {
             .iter()
             .any(|reserved| reserved.eq_ignore_ascii_case(key))
         {
-            return Err(format!("Reserved filter key `{key}`"));
+            return Err(FilterProblem::ReservedKey(key.to_owned()));
         }
         let Some(field) = FilterKey::from_name(key) else {
-            return Err(format!("Unknown filter key `{key}`"));
+            return Err(FilterProblem::UnknownKey(key.to_owned()));
         };
         let alternatives = spans(values, |c| c == ',')
             .map(|(span, _)| {
@@ -48,7 +48,7 @@ fn parse_term(query: &mut FilterQuery, term: &str) -> Result<(), String> {
     } else {
         let text = unquote(term);
         if text.is_empty() {
-            return Err("Empty search term".into());
+            return Err(FilterProblem::EmptyTerm);
         }
         query.text.push(TextTerm { text, excluded });
     }

@@ -91,13 +91,50 @@ impl FilterKey {
     }
 }
 
+/// Why a filter term could not be used.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum FilterProblem {
+    /// A quoted term has no closing quote.
+    UnclosedQuote,
+    /// A term contains no search text.
+    EmptyTerm,
+    /// The input key is reserved for future filters.
+    ReservedKey(String),
+    /// The input key is not recognized.
+    UnknownKey(String),
+    /// A recognized key has no value.
+    MissingValue(FilterKey),
+    /// A value cannot be parsed for its key.
+    InvalidValue {
+        /// The filter whose value was rejected.
+        key: FilterKey,
+        /// The rejected input value.
+        value: String,
+    },
+}
+
+impl std::fmt::Display for FilterProblem {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::UnclosedQuote => f.write_str("Unclosed quote"),
+            Self::EmptyTerm => f.write_str("Empty search term"),
+            Self::ReservedKey(key) => write!(f, "Reserved filter key `{key}`"),
+            Self::UnknownKey(key) => write!(f, "Unknown filter key `{key}`"),
+            Self::MissingValue(key) => write!(f, "Missing value for `{}`", key.name()),
+            Self::InvalidValue { key, value } => {
+                write!(f, "Invalid {} value `{value}`", key.name())
+            }
+        }
+    }
+}
+
 /// Why a term was skipped and where it occurs in the input.
 #[derive(Debug)]
 pub struct FilterDiagnostic {
     /// UTF-8 byte range of the skipped term.
     pub span: Range<usize>,
     /// Reason the term could not be used.
-    pub message: String,
+    pub problem: FilterProblem,
 }
 
 /// A free-text term to search using the current text search scope.
