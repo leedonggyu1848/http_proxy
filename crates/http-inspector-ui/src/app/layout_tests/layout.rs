@@ -13,6 +13,30 @@ use http_inspector_app::content::format as body_format;
 use std::time::Duration;
 
 #[test]
+fn new_starts_with_a_stopped_proxy_and_start_toolbar() {
+    let mut app = InspectorApp::new(&egui::Context::default());
+    app.layout.language = crate::i18n::LanguageSettings::fixed(crate::i18n::Language::English);
+
+    assert!(!app.session.capture().is_running());
+    assert!(app.session.capture().proxy_addr().is_none());
+    assert!(app.session.capture().notice().is_none());
+
+    let size = Layout::WINDOW;
+    let drawn = render_settled(&mut app, size);
+    for label in ["Stopped", "Start", "Port"] {
+        assert!(
+            drawn.iter().any(|item| item.text == label),
+            "missing {label}"
+        );
+    }
+    assert_no_text_overlap(
+        &drawn,
+        egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(size[0], size[1])),
+        "initial-stopped-toolbar",
+    );
+}
+
+#[test]
 fn eviction_events_clear_only_the_evicted_selection() -> Result<(), Box<dyn std::error::Error>> {
     use http::Method;
     use http_inspector_app::exchange::ExchangeBuilder;

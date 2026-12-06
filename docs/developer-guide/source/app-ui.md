@@ -6,7 +6,7 @@
 
 ## 1. `new`가 앱 전체 상태를 연결한다
 
-`main`은 로깅과 창 옵션을 설정하고 eframe 시작 콜백에서 글꼴과 `InspectorApp`을 초기화한다. `InspectorApp::new`는 먼저 `SessionState`를 만든다. 그 세션의 `BodySource`와 다시 그리기 콜백을 분석 파이프라인에 넘긴 뒤 프록시를 시작한다. [앱 진입점](../../../crates/http-inspector-ui/src/app/mod.rs#L36) · [앱 초기화](../../../crates/http-inspector-ui/src/app/mod.rs#L75)
+`main`은 로깅과 창 옵션을 설정하고 eframe 시작 콜백에서 글꼴과 `InspectorApp`을 초기화한다. `InspectorApp::new`는 `SessionState`를 만들고 프록시를 중지 상태로 둔다. 툴바에서 **Start**를 누르면 프록시가 시작된다. [앱 진입점](../../../crates/http-inspector-ui/src/app/mod.rs#L36) · [앱 초기화](../../../crates/http-inspector-ui/src/app/mod.rs#L75)
 
 `InspectorApp`의 `session`은 프록시와 세션 저장소를, `requests`는 목록·필터·선택을, `detail`은 본문 표시와 재전송을 맡는다. `map`은 분석 파이프라인과 맵 패널을 담는다. 저장 대화상자와 창 배치는 각각 `dialogs`, `layout`을 통해 읽는다. [상태 정의](../../../crates/http-inspector-ui/src/app/state.rs)
 

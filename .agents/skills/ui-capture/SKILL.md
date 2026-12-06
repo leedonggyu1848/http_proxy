@@ -46,16 +46,18 @@ description: "Xvfb에서 앱을 실행해 화면 상태별로 캡처하고 합�
    trap 'kill "$app_pid" "$origin_pid" 2>/dev/null || true; wait "$app_pid" "$origin_pid" 2>/dev/null || true' EXIT
    ```
 
-5. 앱 창을 찾고 프록시에 테스트 요청을 보낸다. 입력과 캡처는 같은 가상 디스플레이 셸에서 실행한다.
+5. 앱 창을 찾고 중지 상태를 먼저 캡처한다. 캡처에서 툴바 오른쪽 **Start** 위치를 확인한 뒤 버튼을 누르고 테스트 요청을 보낸다. 입력과 캡처는 같은 가상 디스플레이 셸에서 실행한다.
 
    ```bash
    window=$(timeout 30s xdotool search --sync --onlyvisible --pid "$app_pid" | head -n 1)
-   curl --fail --noproxy '' --proxy "http://127.0.0.1:$proxy_port" \
+   import -window "$window" "$capture_dir/state-00-stopped.png"
+   xdotool mousemove --window "$window" <x> <y> click 1
+   curl --fail --retry-connrefused --retry 10 --retry-delay 1 --noproxy '' --proxy "http://127.0.0.1:$proxy_port" \
      "http://127.0.0.1:$origin_port/known.json"
    import -window "$window" "$capture_dir/state-requests.png"
    ```
 
-   상태에 맞춰 `xdotool mousemove --window "$window" <x> <y> click 1` 또는 `xdotool key <key>`로 조작한다. 좌표는 앱 창 기준으로 지정한다. 상태마다 파일 이름을 바꿔 캡처한다.
+   `<x>`와 `<y>`에는 중지 상태 캡처에서 확인한 **Start** 버튼의 창 기준 좌표를 넣는다. 버튼은 창 오른쪽 끝에서 약 60px, 위에서 약 20px에 있다. 다른 상태도 `xdotool mousemove --window "$window" <x> <y> click 1` 또는 `xdotool key <key>`로 조작한다. 상태마다 파일 이름을 바꿔 캡처한다.
 
 6. `montage "$capture_dir"/state-*.png -tile 2x -geometry +8+8 "$capture_dir/states.png"`로 시트를 만든다. 상태 시트와 전후 비교 시트를 합해 최대 두 장을 연다. 점검을 마치면 `exit`로 앱, 테스트 서버와 가상 디스플레이를 닫는다.
 7. 시트에 테스트용 값만 들어 있는지 확인한다. PR에 넣을 시트를 보관한 뒤 임시 디렉터리를 정리한다.

@@ -15,7 +15,7 @@
 - `quality` 기본 검사는 포맷, 모든 기능을 활성화한 워크스페이스 Clippy·테스트·문서 빌드를 실행한다. Clippy와 rustdoc 경고는 오류로 처리한다.
 - Linux의 `quality`는 [릴리스 자동화 테스트](code-quality.md#릴리스-자동화)도 실행한다.
 - `quality`는 세 대상에서 데스크톱 앱과 CLI 전용 바이너리를 빌드한다. CLI 전용 의존성 트리에 GUI·오디오 라이브러리가 없는지 검사한다. 두 바이너리를 각각 `.tar.gz`로 압축하고 Linux에서는 `cargo deb --no-build`로 데스크톱 바이너리를 담은 `.deb`도 만든다. 모든 패키지에 SHA-256 체크섬을 생성한다.
-- `package-smoke`는 별도 러너에서 패키지를 내려받아 체크섬과 실행 권한을 확인한다. CLI 전용 바이너리에서 인자 없이 실행했을 때의 안내와 `schema` 결과를 검사한다. 데스크톱 앱으로 로컬 HTTP 요청 한 건을 전달한다. Linux에서는 Xvfb로 데스크톱 앱을 실행하며 `.deb` 설치, 메뉴 항목, 아이콘과 설치된 바이너리도 확인한다.
+- `package-smoke`는 별도 러너에서 패키지를 내려받아 체크섬과 실행 권한을 확인한다. CLI 전용 바이너리에서 인자 없이 실행했을 때의 안내와 `schema` 결과를 검사한다. 데스크톱 앱이 실행되는 동안 프록시 포트가 닫혀 있는지 확인하고, 같은 바이너리의 `proxy start` 명령으로 로컬 HTTP 요청 한 건을 전달한다. Linux에서는 Xvfb로 데스크톱 앱을 실행하며 `.deb` 설치, 메뉴 항목, 아이콘과 설치된 바이너리도 확인한다.
 - PR에서 `pr-platform`은 [`scripts/ci-scope.rs`](../scripts/ci-scope.rs)의 단위 테스트를 실행하고 무거운 job 실행 여부(`code`)를 정한다. 변경 파일이 모두 `.agents/`, `AGENTS.md`, `docs/`, `graphify-out/` 안이면 `quality`와 `dependencies`를 건너뛴다. 단 `docs/cli.md`는 CLI 코드가 `include_str!`로 읽으므로 실행한다. 목록 밖 파일이 하나라도 있거나 변경이 없으면 두 작업을 실행한다. 태그·일정·수동 실행에서 `code`는 항상 `true`다. `README.md`, `CHANGELOG.md`, `LICENSE`는 패키지 검사가 읽으므로 목록에 없다. 모듈 의존 방향은 `dependencies`의 `cargo deny check`가 `deny.toml` `[bans]`로 검사한다.
 - 일정·수동·태그 실행에서 `cli-only`는 `ubuntu-24.04`에서 기본 기능을 끈 Clippy와 UI 크레이트를 제외한 워크스페이스 테스트를 실행한다. PR에서는 실행하지 않는다. `dependencies`는 PR·일정·수동·태그 실행에서 `cargo deny check`를 실행한다. 보안 권고는 코드 변경 없이도 바뀌므로 일정 실행에서도 `dependencies`를 유지한다.
 
