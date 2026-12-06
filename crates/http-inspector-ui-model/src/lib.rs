@@ -1,5 +1,6 @@
 //! UI-framework-agnostic translation catalogs and view models for HTTP Inspector.
 
+pub mod endpoint_view;
 pub mod i18n;
 pub mod outcome_view;
 pub mod replay;
