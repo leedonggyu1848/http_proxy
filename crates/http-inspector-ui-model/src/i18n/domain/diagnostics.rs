@@ -2,6 +2,8 @@
 
 use std::io;
 
+use http_inspector_app::analysis::filter::FilterProblem;
+
 use crate::i18n::Language;
 
 /// Translates full session log initialization errors.
@@ -46,38 +48,18 @@ pub fn localize_full_log_runtime_error(lang: Language, raw: &str) -> String {
 
 /// Translates structured request filter diagnostics from `http-inspector-analysis`.
 #[must_use]
-pub fn localize_filter_diagnostic(lang: Language, message: &str) -> String {
+pub fn localize_filter_diagnostic(lang: Language, problem: &FilterProblem) -> String {
     match lang {
-        Language::English => message.to_owned(),
-        Language::Korean => {
-            if message == "Unclosed quote" {
-                return "닫히지 않은 따옴표".to_owned();
+        Language::English => problem.to_string(),
+        Language::Korean => match problem {
+            FilterProblem::UnclosedQuote => "닫히지 않은 따옴표".to_owned(),
+            FilterProblem::EmptyTerm => "비어 있는 검색어".to_owned(),
+            FilterProblem::ReservedKey(key) => format!("예약된 필터 키 `{key}`"),
+            FilterProblem::UnknownKey(key) => format!("알 수 없는 필터 키 `{key}`"),
+            FilterProblem::MissingValue(key) => format!("`{}` 필터 값이 비어 있습니다", key.name()),
+            FilterProblem::InvalidValue { key, value } => {
+                format!("잘못된 {} 값 `{value}`", key.name())
             }
-            if message == "Empty search term" {
-                return "비어 있는 검색어".to_owned();
-            }
-            if let Some(rest) = message.strip_prefix("Reserved filter key `")
-                && let Some(key) = rest.strip_suffix('`')
-            {
-                return format!("예약된 필터 키 `{key}`");
-            }
-            if let Some(rest) = message.strip_prefix("Unknown filter key `")
-                && let Some(key) = rest.strip_suffix('`')
-            {
-                return format!("알 수 없는 필터 키 `{key}`");
-            }
-            if let Some(rest) = message.strip_prefix("Missing value for `")
-                && let Some(key) = rest.strip_suffix('`')
-            {
-                return format!("`{key}` 필터 값이 비어 있습니다");
-            }
-            if let Some(rest) = message.strip_prefix("Invalid ")
-                && let Some((key, value)) = rest.split_once(" value `")
-                && let Some(value) = value.strip_suffix('`')
-            {
-                return format!("잘못된 {key} 값 `{value}`");
-            }
-            message.to_owned()
-        }
+        },
     }
 }
