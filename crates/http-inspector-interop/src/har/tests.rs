@@ -135,7 +135,7 @@ fn upgraded_response_exports_connection_note_and_failure() -> TestResult {
     tunnel.close();
     let har = document(
         std::slice::from_ref(&record),
-        HarOptions::default(),
+        &HarOptions::default(),
         SystemTime::now(),
     );
     let entry = entries(&har).first().ok_or("missing entry")?;
@@ -160,7 +160,7 @@ fn upgraded_response_exports_connection_note_and_failure() -> TestResult {
     let failed_record = upgraded_record(&failed_tunnel);
     let failed_har = document(
         std::slice::from_ref(&failed_record),
-        HarOptions::default(),
+        &HarOptions::default(),
         SystemTime::now(),
     );
     let failed = entries(&failed_har).first().ok_or("missing failed entry")?;
@@ -188,7 +188,7 @@ fn exports_recorded_client_and_upstream_http_versions() -> TestResult {
 
     let har = document(
         &[http2, mixed, default, http10],
-        HarOptions::default(),
+        &HarOptions::default(),
         SystemTime::now(),
     );
     let [http2, mixed, default, http10] = entries(&har) else {
@@ -226,7 +226,7 @@ fn header_value<'a>(headers: &'a Value, name: &str) -> Option<&'a str> {
 fn default_export_leaves_out_sensitive_headers_and_bodies() -> TestResult {
     let record = sensitive_exchange()?;
 
-    let har = document(&[record], HarOptions::default(), SystemTime::now());
+    let har = document(&[record], &HarOptions::default(), SystemTime::now());
     let text = serde_json::to_string(&har)?;
     for secret in SECRETS {
         assert!(!text.contains(secret), "{secret} leaked");
@@ -261,8 +261,9 @@ fn opt_in_adds_bodies_and_redacted_header_names_only() -> TestResult {
     let options = HarOptions {
         include_bodies: true,
         include_sensitive_headers: true,
+        ..HarOptions::default()
     };
-    let har = document(&[record], options, SystemTime::now());
+    let har = document(&[record], &options, SystemTime::now());
     let text = serde_json::to_string(&har)?;
     for secret in SECRETS {
         assert!(!text.contains(secret), "{secret} leaked");
@@ -359,7 +360,7 @@ fn truncated_url_adds_entry_note_and_marks_last_query_pair() -> TestResult {
             target_exchange("/p?a=1&b=va…", true),
             target_exchange("/p?a=1&b=2", false),
         ],
-        HarOptions::default(),
+        &HarOptions::default(),
         SystemTime::now(),
     );
     assert_har_1_2(&har);
@@ -411,7 +412,7 @@ fn multibyte_over_limit_url_exports_truncation_notes() -> TestResult {
 
     let har = document(
         &[exchange_with_request(request)],
-        HarOptions::default(),
+        &HarOptions::default(),
         SystemTime::now(),
     );
     assert_har_1_2(&har);
@@ -454,7 +455,7 @@ fn omits_complete_bodies_with_unknown_or_invalid_encoding() -> TestResult {
             include_bodies: true,
             ..HarOptions::default()
         };
-        let har = document(&[record], options, SystemTime::now());
+        let har = document(&[record], &options, SystemTime::now());
         let [entry] = entries(&har) else {
             return Err("expected one entry".into());
         };
@@ -514,8 +515,13 @@ fn truncated_binary_and_compressed_bodies_are_marked() -> TestResult {
     let options = HarOptions {
         include_bodies: true,
         include_sensitive_headers: false,
+        ..HarOptions::default()
     };
-    let har = document(&[truncated, binary, compressed], options, SystemTime::now());
+    let har = document(
+        &[truncated, binary, compressed],
+        &options,
+        SystemTime::now(),
+    );
     let [truncated, binary, compressed] = entries(&har) else {
         return Err("expected three entries".into());
     };
@@ -554,8 +560,9 @@ fn an_interrupted_compressed_body_is_omitted_even_if_its_bytes_decode() -> TestR
     let options = HarOptions {
         include_bodies: true,
         include_sensitive_headers: false,
+        ..HarOptions::default()
     };
-    let har = document(&[record], options, SystemTime::now());
+    let har = document(&[record], &options, SystemTime::now());
     let [entry] = entries(&har) else {
         return Err("expected one entry".into());
     };
@@ -586,7 +593,7 @@ fn failures_tunnels_and_pending_requests_follow_the_documented_mapping() -> Test
 
     let har = document(
         &[tunnel, pending, failed],
-        HarOptions::default(),
+        &HarOptions::default(),
         SystemTime::now(),
     );
     assert_har_1_2(&har);
@@ -623,7 +630,7 @@ fn failures_tunnels_and_pending_requests_follow_the_documented_mapping() -> Test
 fn write_creates_a_private_file_and_never_replaces_one() -> TestResult {
     let directory = tempfile::tempdir()?;
     let path = directory.path().join("export.har");
-    let har = document(&[], HarOptions::default(), SystemTime::now());
+    let har = document(&[], &HarOptions::default(), SystemTime::now());
     assert_eq!(write(&path, &har)?, path);
     let written: Value = serde_json::from_slice(&std::fs::read(&path)?)?;
     assert_eq!(written, har);
@@ -654,6 +661,7 @@ fn empty_complete_request_differs_from_unavailable_and_incomplete_requests() -> 
     let options = HarOptions {
         include_bodies: true,
         include_sensitive_headers: false,
+        ..HarOptions::default()
     };
     for (lifecycle, expected) in [
         (BodyLifecycle::Complete, None),
@@ -664,7 +672,7 @@ fn empty_complete_request_differs_from_unavailable_and_incomplete_requests() -> 
         let record = ExchangeBuilder::http(Method::POST, format!("http://{TEST_HOST}/"))?
             .request_body(Vec::new(), lifecycle)
             .in_flight()?;
-        let har = document(&[record], options, SystemTime::now());
+        let har = document(&[record], &options, SystemTime::now());
         let request = &entries(&har)[0]["request"];
         assert_eq!(request["bodySize"], 0);
         match expected {
@@ -686,7 +694,7 @@ fn empty_complete_request_differs_from_unavailable_and_incomplete_requests() -> 
         .ok_or("missing request body")?
         .clone();
     preview.with_locked_prefix_for_test(|| {
-        let har = document(&[record], options, SystemTime::now());
+        let har = document(&[record], &options, SystemTime::now());
         let request = &entries(&har)[0]["request"];
         assert!(
             request["postData"]["comment"]
@@ -778,12 +786,177 @@ fn reused_connection_exports_connection_id_and_unobserved_connect_timing() -> Te
     let record = ExchangeBuilder::http(Method::GET, format!("http://{TEST_HOST}/reused"))?
         .reused_connection(conn_id)
         .respond(ResponseFixture::new(StatusCode::OK).body("ok", BodyLifecycle::Complete))?;
-    let har = document(&[record], HarOptions::default(), SystemTime::now());
+    let har = document(&[record], &HarOptions::default(), SystemTime::now());
     assert_har_1_2(&har);
     let [entry] = entries(&har) else {
         return Err("expected one entry".into());
     };
     assert_eq!(entry["connection"], "42");
     assert_eq!(entry["timings"]["connect"], -1);
+    Ok(())
+}
+
+#[test]
+fn redacts_named_query_values_in_url_and_query_string() -> TestResult {
+    let record = target_exchange(
+        "/p?a=1&token=secret-one&b=2&token=secret-two&flag&empty=#frag?token=infrag",
+        false,
+    );
+    let options = HarOptions {
+        redacted_query_keys: vec!["token".into(), "empty".into(), "flag".into()],
+        ..HarOptions::default()
+    };
+
+    let har = document(&[record], &options, SystemTime::now());
+    assert_har_1_2(&har);
+    let text = serde_json::to_string(&har)?;
+    assert!(!text.contains("secret-one"));
+    assert!(!text.contains("secret-two"));
+    assert!(!text.contains("token=secret"));
+
+    let [entry] = entries(&har) else {
+        return Err("expected one entry".into());
+    };
+    assert_eq!(
+        entry["request"]["url"],
+        format!(
+            "http://{TEST_HOST}/p?a=1&token=[REDACTED]&b=2&token=[REDACTED]&flag&empty=[REDACTED]#frag?token=infrag"
+        )
+    );
+    assert_eq!(
+        entry["request"]["queryString"],
+        serde_json::json!([
+            {"name": "a", "value": "1"},
+            {"name": "token", "value": "[REDACTED]"},
+            {"name": "b", "value": "2"},
+            {"name": "token", "value": "[REDACTED]"},
+            {"name": "flag", "value": ""},
+            {"name": "empty", "value": "[REDACTED]"},
+        ])
+    );
+    assert!(har["log"]["comment"].as_str().is_some_and(|comment| {
+        comment.ends_with(" Query values for: token, empty were replaced with [REDACTED].")
+    }));
+    Ok(())
+}
+
+#[test]
+fn query_redaction_matches_case_and_percent_encoded_names_and_preserves_wire_bytes() -> TestResult {
+    let record = target_exchange(
+        "/p?a=1&&Token=secA&to%6Ben=secB&access%5Ftoken=secC&a+b=secD&other=keep&",
+        false,
+    );
+    let options = HarOptions {
+        redacted_query_keys: vec![
+            " Access_Token ".into(),
+            "token".into(),
+            "TOKEN".into(),
+            "a b".into(),
+            "unused".into(),
+            "   ".into(),
+        ],
+        ..HarOptions::default()
+    };
+
+    let har = document(&[record], &options, SystemTime::now());
+    assert_har_1_2(&har);
+    let text = serde_json::to_string(&har)?;
+    for secret in ["secA", "secB", "secC", "secD"] {
+        assert!(!text.contains(secret), "{secret} leaked");
+    }
+
+    let [entry] = entries(&har) else {
+        return Err("expected one entry".into());
+    };
+    assert_eq!(
+        entry["request"]["url"],
+        format!(
+            "http://{TEST_HOST}/p?a=1&&Token=[REDACTED]&to%6Ben=[REDACTED]&access%5Ftoken=[REDACTED]&a+b=[REDACTED]&other=keep&"
+        )
+    );
+    assert_eq!(
+        entry["request"]["queryString"],
+        serde_json::json!([
+            {"name": "a", "value": "1"},
+            {"name": "Token", "value": "[REDACTED]"},
+            {"name": "to%6Ben", "value": "[REDACTED]"},
+            {"name": "access%5Ftoken", "value": "[REDACTED]"},
+            {"name": "a+b", "value": "[REDACTED]"},
+            {"name": "other", "value": "keep"},
+        ])
+    );
+    assert!(har["log"]["comment"].as_str().is_some_and(|comment| {
+        comment
+            .ends_with(" Query values for: Access_Token, token, a b were replaced with [REDACTED].")
+    }));
+    Ok(())
+}
+
+#[test]
+fn query_redaction_covers_truncated_urls() -> TestResult {
+    let truncated_value = target_exchange("/p?a=1&token=secret-prefix…", true);
+    let truncated_name = target_exchange("/p?a=1&toke…", true);
+    let options = HarOptions {
+        redacted_query_keys: vec!["token".into()],
+        ..HarOptions::default()
+    };
+
+    let har = document(
+        &[truncated_value, truncated_name],
+        &options,
+        SystemTime::now(),
+    );
+    assert_har_1_2(&har);
+    let text = serde_json::to_string(&har)?;
+    assert!(!text.contains("secret-prefix"));
+
+    let [value_entry, name_entry] = entries(&har) else {
+        return Err("expected two entries".into());
+    };
+    assert_eq!(
+        value_entry["request"]["url"],
+        format!("http://{TEST_HOST}/p?a=1&token=[REDACTED]")
+    );
+    assert_eq!(value_entry["comment"], TRUNCATED_URL_NOTE);
+    assert_eq!(
+        value_entry["request"]["queryString"],
+        serde_json::json!([
+            {"name": "a", "value": "1"},
+            {"name": "token", "value": "[REDACTED]", "comment": "Value truncated."},
+        ])
+    );
+    assert_eq!(
+        name_entry["request"]["url"],
+        format!("http://{TEST_HOST}/p?a=1&toke…")
+    );
+    assert_eq!(
+        name_entry["request"]["queryString"],
+        serde_json::json!([
+            {"name": "a", "value": "1"},
+            {"name": "toke…", "value": "", "comment": "Value truncated."},
+        ])
+    );
+    assert!(har["log"]["comment"].as_str().is_some_and(|comment| {
+        comment.ends_with(" Query values for: token were replaced with [REDACTED].")
+    }));
+    Ok(())
+}
+
+#[test]
+fn query_redaction_leaves_connect_and_unmatched_entries_unchanged() -> TestResult {
+    let connect = ExchangeBuilder::connect(TEST_HOST).tunnel(4, 5, TunnelState::Closed)?;
+    let unmatched = target_exchange("/p?other=1&flag#frag", false);
+    let empty_query = target_exchange("/p?#frag", false);
+    let options = HarOptions {
+        redacted_query_keys: vec!["token".into()],
+        ..HarOptions::default()
+    };
+
+    let now = SystemTime::now();
+    let records = [connect, unmatched, empty_query];
+    let baseline = document(&records, &HarOptions::default(), now);
+    let redacted = document(&records, &options, now);
+    assert_har_1_2(&redacted);
+    assert_eq!(redacted, baseline);
     Ok(())
 }
