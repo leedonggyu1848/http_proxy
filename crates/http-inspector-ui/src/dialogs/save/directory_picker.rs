@@ -42,7 +42,7 @@ pub(super) fn linux_available(
 }
 
 impl SaveControls {
-    pub(crate) fn start_browse(&mut self, context: &egui::Context) {
+    pub(crate) fn start_browse(&mut self, context: &egui::Context, frame: &eframe::Frame) {
         if !self.picker_available || self.picker.is_some() || self.pending.is_some() {
             return;
         }
@@ -51,19 +51,17 @@ impl SaveControls {
                 .filter(|value| !value.is_empty())
                 .map(PathBuf::from)
         });
-        self.picker = Some(BackgroundTask::start(
-            "pick-save-directory",
-            context,
-            move || {
-                let dialog = rfd::FileDialog::new();
-                let dialog = if let Some(path) = start {
-                    dialog.set_directory(path)
-                } else {
-                    dialog
-                };
-                Ok(dialog.pick_folder())
-            },
-        ));
+        #[cfg(target_os = "macos")]
+        let picker = start_picker(context, frame, start);
+        #[cfg(not(target_os = "macos"))]
+        let picker = Some(start_picker(context, start));
+        #[cfg(not(target_os = "macos"))]
+        let _ = frame;
+
+        match picker {
+            Some(picker) => self.picker = Some(picker),
+            None => self.status = Some(Err(SaveFailure::PickerStopped)),
+        }
     }
 
     pub(super) fn finish_browse(&mut self, result: io::Result<Option<PathBuf>>) {
@@ -83,4 +81,41 @@ impl SaveControls {
         }
         self.picker = None;
     }
+}
+
+#[cfg(target_os = "macos")]
+fn start_picker(
+    context: &egui::Context,
+    frame: &eframe::Frame,
+    start: Option<PathBuf>,
+) -> Option<BackgroundTask<Option<PathBuf>>> {
+    use raw_window_handle::HasWindowHandle as _;
+
+    frame.window_handle().ok()?;
+    let mut dialog = rfd::AsyncFileDialog::new().set_parent(frame);
+    if let Some(path) = start {
+        dialog = dialog.set_directory(path);
+    }
+
+    // rfd resolves the AppKit parent and opens the sheet when it creates the future.
+    let selection = dialog.pick_folder();
+    Some(BackgroundTask::start(
+        "pick-save-directory",
+        context,
+        move || Ok(pollster::block_on(selection).map(|folder| folder.path().to_path_buf())),
+    ))
+}
+
+#[cfg(not(target_os = "macos"))]
+fn start_picker(
+    context: &egui::Context,
+    start: Option<PathBuf>,
+) -> BackgroundTask<Option<PathBuf>> {
+    BackgroundTask::start("pick-save-directory", context, move || {
+        let mut dialog = rfd::FileDialog::new();
+        if let Some(path) = start {
+            dialog = dialog.set_directory(path);
+        }
+        Ok(dialog.pick_folder())
+    })
 }

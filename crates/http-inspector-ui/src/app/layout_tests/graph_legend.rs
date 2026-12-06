@@ -443,7 +443,8 @@ fn graph_legend_toggle_and_labels_are_accessible() -> Result<(), Box<dyn std::er
                 ..Default::default()
             };
             let mut out = app.context.clone().run_ui(input, |ui| {
-                egui::CentralPanel::default().show(ui, |ui| app.render_ui(ui));
+                egui::CentralPanel::default()
+                    .show(ui, |ui| app.render_ui(ui, &eframe::Frame::_new_kittest()));
             });
             out.textures_delta.clear();
             update = out.platform_output.accesskit_update;

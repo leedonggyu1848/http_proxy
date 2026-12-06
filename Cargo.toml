@@ -59,9 +59,11 @@ image-webp = "0.2"
 jpeg-decoder = { version = "0.3", default-features = false }
 memchr = "2.8"
 png = "0.18"
+pollster = "1"
 portable-pty = "0.9"
 psl = "2"
 quick-xml = { version = "0.41", default-features = false }
+raw-window-handle = "0.6"
 rcgen = { version = "0.14", features = ["x509-parser"] }
 regex-automata = "0.4"
 resvg = { version = "0.50", default-features = false }

@@ -156,8 +156,17 @@ fn browse_is_disabled_while_pending_or_unavailable() {
         assert!(!save.browse_button(ui, Language::English).enabled());
     });
     output.textures_delta.clear();
-    save.start_browse(&context);
+    save.start_browse(&context, &eframe::Frame::_new_kittest());
     drop(starter);
     save.poll();
+    assert!(matches!(save.status, Some(Err(SaveFailure::PickerStopped))));
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn browse_without_a_parent_reports_failure_instead_of_opening_a_modal_dialog() {
+    let mut save = SaveControls::new();
+    save.start_browse(&egui::Context::default(), &eframe::Frame::_new_kittest());
+    assert!(save.picker.is_none());
     assert!(matches!(save.status, Some(Err(SaveFailure::PickerStopped))));
 }

@@ -120,7 +120,8 @@ pub(super) fn render_frame(
         ..Default::default()
     };
     let mut output = app.context.clone().run_ui(input, |ui| {
-        egui::CentralPanel::default().show(ui, |ui| app.render_ui(ui));
+        egui::CentralPanel::default()
+            .show(ui, |ui| app.render_ui(ui, &eframe::Frame::_new_kittest()));
     });
     output.textures_delta.clear();
     let repaint_delay = output
@@ -161,7 +162,8 @@ pub(super) fn run_app_frame(
         ..Default::default()
     };
     let mut output = app.context.clone().run_ui(input, |ui| {
-        egui::CentralPanel::default().show(ui, |ui| app.render_ui(ui));
+        egui::CentralPanel::default()
+            .show(ui, |ui| app.render_ui(ui, &eframe::Frame::_new_kittest()));
     });
     output.textures_delta.clear();
     output

@@ -2144,6 +2144,8 @@ dependencies = [
  "http",
  "http-inspector-app",
  "http-inspector-ui-model",
+ "pollster",
+ "raw-window-handle",
  "rfd",
  "rodio",
  "serde_json",

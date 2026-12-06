@@ -101,16 +101,21 @@ impl InspectorApp {
         }
     }
 
-    pub(super) fn dispatch(&mut self, context: &egui::Context, actions: Vec<AppAction>) {
+    pub(super) fn dispatch(
+        &mut self,
+        context: &egui::Context,
+        frame: &eframe::Frame,
+        actions: Vec<AppAction>,
+    ) {
         if !actions.is_empty() {
             context.request_repaint();
         }
         for action in actions {
-            self.apply_action(context, action);
+            self.apply_action(context, frame, action);
         }
     }
 
-    fn apply_action(&mut self, context: &egui::Context, action: AppAction) {
+    fn apply_action(&mut self, context: &egui::Context, frame: &eframe::Frame, action: AppAction) {
         match action {
             AppAction::StartProxy => self.start_proxy(),
             AppAction::StopProxy => self.stop_proxy(),
@@ -121,7 +126,7 @@ impl InspectorApp {
                 self.session.capture_mut().set_https_inspection(enabled);
             }
             AppAction::DismissCaNotice => self.dialogs.ca_panel.dismiss_notice(),
-            AppAction::SaveMenu(action) => self.apply_save_menu(context, action),
+            AppAction::SaveMenu(action) => self.apply_save_menu(context, frame, action),
             AppAction::SetTheme(preference) => {
                 self.layout.theme.set_preference(context, preference);
             }
@@ -226,9 +231,14 @@ impl InspectorApp {
         })
     }
 
-    fn apply_save_menu(&mut self, context: &egui::Context, action: SaveMenuAction) {
+    fn apply_save_menu(
+        &mut self,
+        context: &egui::Context,
+        frame: &eframe::Frame,
+        action: SaveMenuAction,
+    ) {
         match action {
-            SaveMenuAction::Browse => self.dialogs.save.start_browse(context),
+            SaveMenuAction::Browse => self.dialogs.save.start_browse(context, frame),
             SaveMenuAction::Directory(directory) => self.dialogs.save.set_directory(directory),
             SaveMenuAction::SavePng => self.dialogs.save.start_screenshot(context),
             SaveMenuAction::SaveLogs => {
