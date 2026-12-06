@@ -148,7 +148,7 @@ async fn parent_node_shows_endpoint_table_and_leaf_hides_it() -> TestResult {
         "/cart/items",
         "/cart/items/42",
         "GET /api/v1/orders",
-        "Show GET in Requests",
+        "Show in Requests",
     ] {
         assert!(
             texts.contains(&expected),
@@ -192,7 +192,7 @@ async fn parent_node_shows_endpoint_table_and_leaf_hides_it() -> TestResult {
         "single-endpoint leaf should hide endpoint table: {leaf_texts:?}"
     );
     assert!(leaf_texts.contains(&"GET /api/v1/orders"));
-    assert!(leaf_texts.contains(&"Show GET in Requests"));
+    assert!(leaf_texts.contains(&"Show in Requests"));
     Ok(())
 }
 
@@ -213,21 +213,18 @@ async fn arrow_keys_switch_endpoint_doc_and_show_in_requests_scopes_child() -> T
     let mut time = app.context.input(|input| input.time) + 0.05;
     press_key(&mut app, tall, &mut time, egui::Key::ArrowDown);
     let after_down = render_settled(&mut app, tall);
-    let after_texts: Vec<&str> = detail_items(&after_down, tall[0])
-        .into_iter()
-        .map(|item| item.text.as_str())
-        .collect();
     assert_eq!(app.map.panel.selected.as_ref(), Some(&api_v1));
-    assert!(
-        after_texts.contains(&"POST /api/v1/cart/items"),
-        "expected POST doc after ArrowDown, got {after_texts:?}"
-    );
-    assert!(after_texts.contains(&"Show POST in Requests"));
-
+    let post_heading = detail_items(&after_down, tall[0])
+        .into_iter()
+        .find(|item| item.text == "POST /api/v1/cart/items")
+        .ok_or("expected POST doc after ArrowDown")?;
     let show_btn = detail_items(&after_down, tall[0])
         .into_iter()
-        .find(|item| item.text == "Show POST in Requests")
-        .ok_or("missing Show POST in Requests")?;
+        .find(|item| {
+            item.text == "Show in Requests"
+                && (item.rect.center().y - post_heading.rect.center().y).abs() < 8.0
+        })
+        .ok_or("missing endpoint document Show in Requests button")?;
     click(&mut app, tall, show_btn.rect.center());
     assert_eq!(app.layout.main_view, MainView::Requests);
     assert_eq!(app.filtered_records().len(), 1);

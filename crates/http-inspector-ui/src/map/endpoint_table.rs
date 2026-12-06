@@ -111,7 +111,7 @@ pub(super) fn show(
             let Some(row) = ctx.rows.get(index) else {
                 continue;
             };
-            let id = row_id(ctx.node_key, index);
+            let id = row_id(ctx.node_key, row);
             let outcome = paint_row(ui, id, ctx.node_key, row, &cols, active == Some(index));
             if outcome.clicked {
                 next_selection = Some(index);
@@ -141,8 +141,10 @@ fn apply_keyboard(
 ) -> (Option<usize>, Option<usize>) {
     if ctx.shortcuts_allowed && state.has_focus(ui.ctx()) {
         let page = state.page_rows.max(1);
-        if let Some(next) = take_keyboard_selection(ui, ctx.selected, ctx.rows.len(), page) {
-            let id = row_id(ctx.node_key, next);
+        if let Some(next) = take_keyboard_selection(ui, ctx.selected, ctx.rows.len(), page)
+            && let Some(row) = ctx.rows.get(next)
+        {
+            let id = row_id(ctx.node_key, row);
             ui.memory_mut(|memory| memory.request_focus(id));
             state.focused_row = Some(id);
             ui.ctx().request_repaint();
@@ -154,8 +156,8 @@ fn apply_keyboard(
     (None, None)
 }
 
-fn row_id(node_key: &ViewNodeKey, index: usize) -> egui::Id {
-    egui::Id::unique(("map-endpoint-row", node_key, index))
+fn row_id(node_key: &ViewNodeKey, row: &EndpointRow) -> egui::Id {
+    egui::Id::unique(("map-endpoint-row", node_key, &row.key, &row.method))
 }
 
 fn target_scroll_offset(

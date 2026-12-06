@@ -5,58 +5,72 @@ use std::collections::BTreeMap;
 use http_inspector_app::analysis::endpoint_schema::{
     BodySchema, EndpointSchema, FieldShape, TypeCounts, ValueKind,
 };
-use http_inspector_app::analysis::url::PathSegmentPattern;
+use http_inspector_app::analysis::url::{PathSegmentPattern, percent_decode_display};
 use http_inspector_app::analysis::url_map::ViewNodeKey;
+use http_inspector_app::exchange::AuthScheme;
 
-use crate::i18n::Language;
+use crate::i18n::map::{ParamLocation, endpoint_items, endpoint_optional, endpoint_param_location};
+use crate::i18n::{Language, domain};
 
 /// Presence of a field in its parent object, or array item observations.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Presence {
-    Always,
     Some { seen: u64, total: u64 },
     Items(u64),
 }
 
-#[must_use]
-pub fn presence_label(lang: Language, seen: u64, total: u64, types: &TypeCounts) -> String {
-    let base = if total == 0 || seen >= total {
-        String::new()
-    } else {
-        match lang {
-            Language::English => format!("{seen}/{total} optional"),
-            Language::Korean => format!("{seen}/{total} 선택"),
-        }
-    };
-    let mut parts = Vec::new();
-    if types.count(ValueKind::Null) > 0 {
-        parts.push("null");
-    }
-    if types.is_mixed() {
-        parts.push(match lang {
-            Language::English => "mixed",
-            Language::Korean => "혼합",
-        });
-    }
-    if parts.is_empty() {
-        base
-    } else if base.is_empty() {
-        parts.join(" · ")
-    } else {
-        format!("{base} · {}", parts.join(" · "))
-    }
+/// Extra type information shown in the presence column.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum TypeTag {
+    Null,
+    Mixed,
 }
 
-#[must_use]
-pub fn presence_text(lang: Language, presence: Presence, types: &TypeCounts) -> String {
-    match presence {
-        Presence::Always => presence_label(lang, 1, 1, types),
-        Presence::Some { seen, total } => presence_label(lang, seen, total, types),
-        Presence::Items(count) => match lang {
-            Language::English => format!("{count} items"),
-            Language::Korean => format!("{count}개"),
-        },
+fn type_tags(types: &TypeCounts) -> Vec<TypeTag> {
+    let mut tags = Vec::new();
+    if types.count(ValueKind::Null) > 0 {
+        tags.push(TypeTag::Null);
     }
+    if types.is_mixed() {
+        tags.push(TypeTag::Mixed);
+    }
+    tags
+}
+
+/// Formats presence counts and optional type tags for the presence column.
+#[must_use]
+pub fn format_presence(lang: Language, presence: Presence, tags: &[TypeTag]) -> String {
+    let base = match presence {
+        Presence::Some { seen, total } if total > 0 && seen < total => {
+            endpoint_optional(lang, seen, total)
+        }
+        Presence::Some { .. } => String::new(),
+        Presence::Items(count) => return endpoint_items(lang, count),
+    };
+    let mut parts: Vec<&str> = Vec::with_capacity(tags.len() + 1);
+    if !base.is_empty() {
+        parts.push(base.as_str());
+    }
+    let mixed = lang.map().endpoint_mixed;
+    for tag in tags {
+        parts.push(match tag {
+            TypeTag::Null => "null",
+            TypeTag::Mixed => mixed,
+        });
+    }
+    parts.join(" · ")
+}
+
+/// Localized presence label for a field or parameter with observed types.
+#[must_use]
+pub fn presence_label(lang: Language, seen: u64, total: u64, types: &TypeCounts) -> String {
+    format_presence(lang, Presence::Some { seen, total }, &type_tags(types))
+}
+
+/// Localized optional presence label for an item without value type tags.
+#[must_use]
+pub fn ratio_label(lang: Language, seen: u64, total: u64) -> String {
+    format_presence(lang, Presence::Some { seen, total }, &[])
 }
 
 /// One response status, combining all content types for its count.
@@ -109,56 +123,62 @@ pub struct FieldRow {
     pub default_open: bool,
 }
 
-/// Extra type information shown in the presence column.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum TypeTag {
-    Null,
-    Mixed,
-}
-
 impl FieldRow {
     /// Localized presence text for this row.
     #[must_use]
     pub fn presence_label(&self, lang: Language) -> String {
-        let base = match self.presence {
-            Presence::Some { seen, total } if total > 0 && seen < total => match lang {
-                Language::English => format!("{seen}/{total} optional"),
-                Language::Korean => format!("{seen}/{total} 선택"),
-            },
-            Presence::Always | Presence::Some { .. } => String::new(),
-            Presence::Items(count) => {
-                return match lang {
-                    Language::English => format!("{count} items"),
-                    Language::Korean => format!("{count}개"),
-                };
-            }
-        };
-        let tags: Vec<&str> = self
-            .tags
-            .iter()
-            .map(|tag| match tag {
-                TypeTag::Null => "null",
-                TypeTag::Mixed => match lang {
-                    Language::English => "mixed",
-                    Language::Korean => "혼합",
-                },
-            })
-            .collect();
-        if tags.is_empty() {
-            base
-        } else if base.is_empty() {
-            tags.join(" · ")
-        } else {
-            format!("{base} · {}", tags.join(" · "))
-        }
+        format_presence(lang, self.presence, &self.tags)
     }
 }
 
+/// Flattens structured body fields in pre-order for the field table.
+/// When the root value includes any non-object type, emits a `$` root row first.
 #[must_use]
 pub fn field_rows(group: &BodySchema, collapse_below_depth: usize) -> Vec<FieldRow> {
+    let root = group.fields();
+    if root.seen() == 0 {
+        return Vec::new();
+    }
     let mut rows = Vec::new();
-    push_fields(group.fields(), 0, collapse_below_depth, &mut rows);
+    let root_is_non_object = root
+        .types()
+        .kinds()
+        .keys()
+        .any(|kind| *kind != ValueKind::Object);
+    if root_is_non_object {
+        push_field(
+            "$",
+            root,
+            0,
+            Presence::Some {
+                seen: root.seen(),
+                total: root.seen(),
+            },
+            collapse_below_depth,
+            &mut rows,
+        );
+    } else {
+        push_fields(root, 0, collapse_below_depth, &mut rows);
+    }
     rows
+}
+
+/// Returns `(total_omitted_fields, any_depth_limited)` across a field tree.
+#[must_use]
+pub fn field_limits(shape: &FieldShape) -> (u64, bool) {
+    let mut omitted = shape.omitted_fields();
+    let mut depth_limited = shape.depth_limited();
+    for child in shape.fields().values() {
+        let (child_omitted, child_limited) = field_limits(child);
+        omitted = omitted.saturating_add(child_omitted);
+        depth_limited |= child_limited;
+    }
+    if let Some(items) = shape.items() {
+        let (item_omitted, item_limited) = field_limits(items);
+        omitted = omitted.saturating_add(item_omitted);
+        depth_limited |= item_limited;
+    }
+    (omitted, depth_limited)
 }
 
 fn push_fields(
@@ -195,13 +215,7 @@ fn push_field(
         name: name.to_owned(),
         type_text: shape.types().summary(),
         presence,
-        tags: [
-            (shape.types().count(ValueKind::Null) > 0).then_some(TypeTag::Null),
-            shape.types().is_mixed().then_some(TypeTag::Mixed),
-        ]
-        .into_iter()
-        .flatten()
-        .collect(),
+        tags: type_tags(shape.types()),
         expandable: !shape.fields().is_empty() || shape.items().is_some(),
         default_open: depth < collapse_below_depth,
     });
@@ -230,6 +244,9 @@ pub struct ParamRow {
 #[must_use]
 pub fn param_rows(schema: &EndpointSchema, key: &ViewNodeKey, lang: Language) -> Vec<ParamRow> {
     let mut rows = Vec::new();
+    let path_loc = endpoint_param_location(lang, ParamLocation::Path);
+    let query_loc = endpoint_param_location(lang, ParamLocation::Query);
+    let header_loc = endpoint_param_location(lang, ParamLocation::Header);
     for (position, part) in key.path.iter().enumerate() {
         if !matches!(part, PathSegmentPattern::FoldedId) {
             continue;
@@ -240,7 +257,7 @@ pub fn param_rows(schema: &EndpointSchema, key: &ViewNodeKey, lang: Language) ->
             |items| {
                 items
                     .keys()
-                    .map(|kind| kind.label())
+                    .map(|kind| domain::id_kind(lang, *kind))
                     .collect::<Vec<_>>()
                     .join(" | ")
             },
@@ -248,15 +265,15 @@ pub fn param_rows(schema: &EndpointSchema, key: &ViewNodeKey, lang: Language) ->
         let seen = kinds.map_or(0, |items| items.values().copied().sum());
         rows.push(ParamRow {
             name: "{id}".to_owned(),
-            location: location(lang, "path"),
+            location: path_loc.to_owned(),
             type_text,
             presence: ratio_label(lang, seen, schema.requests()),
         });
     }
     for (name, stats) in schema.query() {
         rows.push(ParamRow {
-            name: name.clone(),
-            location: location(lang, "query"),
+            name: percent_decode_display(name),
+            location: query_loc.to_owned(),
             type_text: stats.types().summary(),
             presence: presence_label(lang, stats.seen(), schema.requests(), stats.types()),
         });
@@ -264,41 +281,24 @@ pub fn param_rows(schema: &EndpointSchema, key: &ViewNodeKey, lang: Language) ->
     for (name, &seen) in schema.headers() {
         rows.push(ParamRow {
             name: name.clone(),
-            location: location(lang, "header"),
+            location: header_loc.to_owned(),
             type_text: "—".to_owned(),
             presence: ratio_label(lang, seen, schema.requests()),
         });
     }
-    for (scheme, &seen) in schema.auth() {
+    for (&scheme, &seen) in schema.auth() {
+        let name = match scheme {
+            AuthScheme::Cookie => "Cookie",
+            AuthScheme::ProxyAuthorization => "Proxy-Authorization",
+            AuthScheme::ApiKey => "API Key",
+            _ => "Authorization",
+        };
         rows.push(ParamRow {
-            name: "Authorization".to_owned(),
-            location: location(lang, "header"),
+            name: name.to_owned(),
+            location: header_loc.to_owned(),
             type_text: scheme.label().to_owned(),
             presence: ratio_label(lang, seen, schema.requests()),
         });
     }
     rows
-}
-
-fn ratio_label(lang: Language, seen: u64, total: u64) -> String {
-    if total == 0 || seen >= total {
-        String::new()
-    } else {
-        match lang {
-            Language::English => format!("{seen}/{total} optional"),
-            Language::Korean => format!("{seen}/{total} 선택"),
-        }
-    }
-}
-
-fn location(lang: Language, kind: &str) -> String {
-    match (lang, kind) {
-        (Language::Korean, "path") => "경로",
-        (Language::Korean, "query") => "쿼리",
-        (Language::Korean, _) => "헤더",
-        (_, "path") => "Path",
-        (_, "query") => "Query",
-        _ => "Header",
-    }
-    .to_owned()
 }

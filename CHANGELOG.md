@@ -16,6 +16,7 @@
 
 ### 변경
 
+- URL 맵 오른쪽 상세 패널을 노드 요약 표(넓으면 두 열, 좁으면 한 열), 하위 엔드포인트 표(상위 노드에서 하위 `(메서드, 경로)`를 비교하고 `↑`/`↓`로 탐색하며 1건이면 숨김), 선택한 엔드포인트 문서(제목과 Ghost **Show in Requests**, 근거 한 줄, 통합 매개변수 표, 요청 본문, 상태 코드별 세그먼트와 Content-Type 메뉴, 100% 출현을 비워 예외만 드러내는 들여쓰기 필드 표), 접힌 **Recent requests**(**최근 요청**) 묶음 구조로 개편했다. 중복되던 **Query names** 묶음과 `request(s)`·`(names only)`·`Evidence: … described` 같은 번잡한 문구를 정리했다. [URL 맵](docs/guide/url-map.md)
 - URL 맵의 호스트 필터를 Tree 필터 줄에서 Requests 필터와 같은 툴바 자리로 옮겼다. Tree는 일치하는 origin만 보여 주고 Graph는 일치하지 않는 노드와 그 노드끼리만 잇는 선을 흐리게 표시한다. 두 보기의 검색어는 별도로 유지한다. [URL 맵](docs/guide/url-map.md)
 - URL 맵 Graph에서 노드를 클릭하면 보기와 Tree 필터를 유지하며 오른쪽 상세 패널에 호스트 정보를 표시한다. 빈 곳을 클릭하면 선택을 해제한다. Tree로 전환하면 선택한 행을 보여 주며, **Show in Tree**를 누르면 필요한 필터를 풀고 해당 행으로 이동한다.
 - URL 맵 관계 그래프(Graph)의 도킹 범례 패널이 열린 상태로 시작한다. [관계 그래프](docs/guide/url-map.md#관계-그래프-graph)

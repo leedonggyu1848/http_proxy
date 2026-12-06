@@ -82,6 +82,25 @@ pub(crate) struct EndpointColumns {
     pub(crate) errors: f32,
 }
 
+/// Column sizing bounds for the endpoint document parameter table.
+pub(crate) struct EndpointParamColumns {
+    pub(crate) name_min: f32,
+    pub(crate) location: f32,
+    pub(crate) type_min: f32,
+    pub(crate) type_max: f32,
+    pub(crate) presence_min: f32,
+    pub(crate) presence_max: f32,
+}
+
+/// Column sizing bounds for the endpoint document field and multipart part tables.
+pub(crate) struct EndpointFieldColumns {
+    pub(crate) field_min: f32,
+    pub(crate) type_min: f32,
+    pub(crate) type_max: f32,
+    pub(crate) presence_min: f32,
+    pub(crate) presence_max: f32,
+}
+
 /// Fixed sizes of the workbench layout in points.
 pub(crate) struct Layout;
 
@@ -300,6 +319,28 @@ impl Layout {
         endpoint_min: 72.0,
         requests: 54.0,
         errors: 44.0,
+    };
+    /// Horizontal padding for endpoint document headings, notices, and controls.
+    pub(crate) const DOC_HORIZONTAL_MARGIN: egui::Margin = egui::Margin::symmetric(12, 0);
+    /// Minimum heading width reserved before the endpoint document's action
+    /// button switches to its compact label.
+    pub(crate) const ENDPOINT_DOC_TITLE_MIN_WIDTH: f32 = 100.0;
+    /// Column sizing bounds of the endpoint document parameter table.
+    pub(crate) const ENDPOINT_PARAM_COLUMNS: EndpointParamColumns = EndpointParamColumns {
+        name_min: 60.0,
+        location: 48.0,
+        type_min: 52.0,
+        type_max: 112.0,
+        presence_min: 60.0,
+        presence_max: 148.0,
+    };
+    /// Column sizing bounds of the endpoint document field and part tables.
+    pub(crate) const ENDPOINT_FIELD_COLUMNS: EndpointFieldColumns = EndpointFieldColumns {
+        field_min: 80.0,
+        type_min: 56.0,
+        type_max: 116.0,
+        presence_min: 64.0,
+        presence_max: 156.0,
     };
     /// Narrowest value column of a key-value row before it wraps under a
     /// very long key.

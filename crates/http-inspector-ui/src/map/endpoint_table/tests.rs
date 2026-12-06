@@ -101,9 +101,12 @@ fn arrow_navigation_keeps_focus_on_selected_rendered_row() {
     };
 
     render(Vec::new(), &mut selected, &mut state);
-    ctx.memory_mut(|memory| memory.request_focus(row_id(&node_key, 0)));
+    let Some(first_row) = rows.first() else {
+        return;
+    };
+    ctx.memory_mut(|memory| memory.request_focus(row_id(&node_key, first_row)));
     render(Vec::new(), &mut selected, &mut state);
-    assert!(ctx.memory(|memory| memory.has_focus(row_id(&node_key, 0))));
+    assert!(ctx.memory(|memory| memory.has_focus(row_id(&node_key, first_row))));
     for (key, expected) in [(Key::ArrowDown, 1), (Key::ArrowUp, 0)] {
         render(
             vec![egui::Event::Key {
@@ -117,8 +120,11 @@ fn arrow_navigation_keeps_focus_on_selected_rendered_row() {
             &mut state,
         );
         assert_eq!(selected, Some(expected));
+        let Some(expected_row) = rows.get(expected) else {
+            return;
+        };
         assert!(
-            ctx.memory(|memory| memory.has_focus(row_id(&node_key, expected))),
+            ctx.memory(|memory| memory.has_focus(row_id(&node_key, expected_row))),
             "focus moved away from selected row after {key:?}"
         );
     }
