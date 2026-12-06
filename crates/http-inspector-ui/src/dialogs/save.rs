@@ -102,7 +102,7 @@ impl SaveControls {
         let actions = ui
             .add_enabled_ui(self.pending.is_none(), |ui| {
                 let label = crate::workbench::text::menu_label(lang.shared().save);
-                controls::ghost_menu(ui, label, Layout::TOOLBAR_BUTTON_HEIGHT, |ui| {
+                controls::ghost_settings_menu(ui, label, Layout::TOOLBAR_BUTTON_HEIGHT, |ui| {
                     self.menu_items(ui, log_available, lang)
                 })
                 .inner

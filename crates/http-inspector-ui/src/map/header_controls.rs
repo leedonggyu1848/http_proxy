@@ -116,7 +116,7 @@ impl MapPanel {
             },
         );
         self.layout.set_max_domains(limit);
-        let _ = controls::ghost_menu(
+        let _ = controls::ghost_settings_menu(
             ui,
             text::menu_label(map.edges),
             Layout::PANE_BUTTON_HEIGHT,

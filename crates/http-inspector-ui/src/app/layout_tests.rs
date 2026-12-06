@@ -43,6 +43,7 @@ mod map_endpoint_doc;
 )]
 mod map_endpoints;
 mod map_host_filter;
+mod menu_stays_open;
 mod perf;
 mod shell;
 mod shortcuts;
