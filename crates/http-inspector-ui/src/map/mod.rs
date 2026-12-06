@@ -1,5 +1,6 @@
 //! URL Map panel: Tree view (host -> path hierarchy) and Relationship Graph view.
 
+mod detail_header;
 mod detail_pane;
 mod endpoint_view;
 mod graph_pane;
@@ -339,17 +340,27 @@ impl MapPanel {
             merged: selected_node.map_or(&[], |node| self.endpoint_cache.sync(node, schemas)),
             skipped: schemas.skipped_requests(),
         };
-        detail_pane::show(
+        let (action, show_in_tree_clicked) = detail_pane::show(
             ui,
             &detail_pane::DetailSelection {
                 node: selected_node,
                 show_empty_selection: self.sub_view == MapSubView::Graph,
+                show_in_tree: self.sub_view == MapSubView::Graph,
             },
             records,
             &mut self.detail_match_cache,
             &endpoints,
             lang,
-        )
+        );
+        if show_in_tree_clicked
+            && let Some(host) = self
+                .selected
+                .as_ref()
+                .map(|key| key.origin.host().to_owned())
+        {
+            self.jump_to_host(map, &host);
+        }
+        action
     }
 
     /// Renders the interactive domain relationship graph.
@@ -439,10 +450,6 @@ impl MapPanel {
     /// content-type, and party filters; if still hidden, clears the remaining
     /// blocking filters. If `host` is absent from `map`, leaves active filters
     /// unchanged.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "used by Show in Tree in issue #450 Part 3")
-    )]
     pub(super) fn jump_to_host(&mut self, map: &UrlMap, host: &str) {
         self.sub_view = MapSubView::Tree;
         self.ensure_projection(map);
@@ -484,10 +491,6 @@ impl MapPanel {
         }
     }
 
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "used by Show in Tree in issue #450 Part 3")
-    )]
     fn first_root_for_host(&self, host: &str) -> Option<ViewNodeKey> {
         self.cached_roots
             .iter()
