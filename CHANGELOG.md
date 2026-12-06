@@ -4,6 +4,10 @@
 
 ## [Unreleased]
 
+### 수정
+
+- 상태 클래스 필터가 `status:04xx`, `status:004xx`, `status:+4xx`를 `4xx`로 받아들이던 문제를 수정한다. `1xx`~`5xx`만 허용하고 그 밖의 형식은 `Invalid status value` 오류로 표시한다. CLI `--filter`는 `invalid_filter`로 실패한다.
+
 ## [0.1.0] - 2026-12-06
 
 ### 추가

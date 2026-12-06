@@ -187,11 +187,10 @@ pub(super) enum Status {
 impl Status {
     fn parse(value: &str) -> Option<Self> {
         if let Some(class) = value.to_ascii_lowercase().strip_suffix("xx") {
-            let class = class
-                .parse()
-                .ok()
-                .filter(|number| (1..=5).contains(number))?;
-            return Some(Self::Class(class));
+            let [digit @ b'1'..=b'5'] = class.as_bytes() else {
+                return None;
+            };
+            return Some(Self::Class(u16::from(digit - b'0')));
         }
         Comparison::parse(value, |code| {
             http::StatusCode::from_bytes(code.as_bytes())
