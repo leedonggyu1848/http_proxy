@@ -267,12 +267,12 @@ pub(crate) fn visible_records<'a>(
     analysis_filter::visible_records(records, filter, scope, |record| search.matches(record))
 }
 
-/// One line for a list without rows: why it is empty and, while capturing,
-/// the proxy address to point a client at.
 fn empty_list_copy_address(captured: usize, proxy: Option<SocketAddr>) -> Option<SocketAddr> {
     proxy.filter(|_| captured == 0)
 }
 
+/// One line for a list without rows: why it is empty and, while capturing,
+/// the proxy address to point a client at.
 fn empty_list_text(captured: usize, proxy: Option<std::net::SocketAddr>, lang: Language) -> String {
     let text = lang.requests();
     match proxy {
