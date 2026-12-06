@@ -252,6 +252,10 @@ fn check_exit_codes(sandbox: &Sandbox) -> TestResult {
     assert_eq!(missing_record.status.code(), Some(4));
     let bad_filter = sandbox.run(&["records", "list", "--filter", "status:abc", "--json"])?;
     assert_eq!(bad_filter.status.code(), Some(2));
+    let bad_filter = sandbox.run(&["records", "list", "--filter", "status:04xx", "--json"])?;
+    assert_eq!(bad_filter.status.code(), Some(2));
+    let error: Value = serde_json::from_slice(&bad_filter.stdout)?;
+    assert_eq!(error["error"]["code"], "invalid_filter");
     let timeout = sandbox.run(&[
         "records",
         "wait",

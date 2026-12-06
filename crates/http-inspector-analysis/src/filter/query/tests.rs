@@ -74,6 +74,56 @@ fn skips_invalid_terms_and_reports_their_spans() -> TestResult {
 }
 
 #[test]
+fn rejects_malformed_status_classes() {
+    let input = "status:04xx status:004xx status:+4xx -status:04xx status:0xx status:6xx status:xx";
+    let query = FilterQuery::parse(input);
+    let terms: Vec<_> = query
+        .diagnostics
+        .iter()
+        .filter_map(|error| input.get(error.span.clone()))
+        .collect();
+    assert_eq!(
+        terms,
+        [
+            "status:04xx",
+            "status:004xx",
+            "status:+4xx",
+            "-status:04xx",
+            "status:0xx",
+            "status:6xx",
+            "status:xx",
+        ]
+    );
+    assert!(
+        query
+            .diagnostics
+            .iter()
+            .all(|error| error.message.starts_with("Invalid status"))
+    );
+}
+
+#[test]
+fn matches_status_classes() -> TestResult {
+    let record = ExchangeBuilder::http(Method::GET, "http://example.test/")?
+        .respond(ResponseFixture::new(StatusCode::NOT_FOUND))?;
+    for (input, expected) in [
+        ("status:1xx", false),
+        ("status:2xx", false),
+        ("status:3xx", false),
+        ("status:4xx", true),
+        ("status:5xx", false),
+        ("status:4xx,5xx", true),
+        ("-status:4xx", false),
+        ("status:4XX", true),
+    ] {
+        let query = FilterQuery::parse(input);
+        assert!(query.diagnostics.is_empty(), "{input}");
+        assert_eq!(query.matches(&record), expected, "{input}");
+    }
+    Ok(())
+}
+
+#[test]
 fn matches_fields_and_combinations_against_captured_values() -> TestResult {
     let record = ExchangeBuilder::http(
         Method::POST,
