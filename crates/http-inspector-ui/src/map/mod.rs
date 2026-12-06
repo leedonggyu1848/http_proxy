@@ -6,6 +6,8 @@ mod endpoint_view;
 mod graph_pane;
 mod header_controls;
 mod legend_pane;
+mod node_summary;
+mod recent_requests;
 mod tree_pane;
 
 pub(crate) use detail_pane::RecordMatchCache;

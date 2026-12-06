@@ -11,7 +11,7 @@ use crate::style::tokens::{Category, ThemeTokens};
 /// stay reserved for errors and exceptions (D2). Other methods keep the
 /// default primary text color.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(super) enum MethodTone {
+pub(crate) enum MethodTone {
     Get,
     Post,
     Put,
@@ -31,7 +31,7 @@ impl MethodTone {
         Self::Other,
     ];
 
-    pub(super) const fn of(method: &Method) -> Self {
+    pub(crate) const fn of(method: &Method) -> Self {
         match *method {
             Method::GET => Self::Get,
             Method::POST => Self::Post,
@@ -42,7 +42,7 @@ impl MethodTone {
         }
     }
 
-    pub(super) const fn color(self, theme: Theme) -> Color32 {
+    pub(crate) const fn color(self, theme: Theme) -> Color32 {
         let tokens = ThemeTokens::for_theme(theme);
         match self {
             Self::Get => tokens.category(Category::BlueSlate),
