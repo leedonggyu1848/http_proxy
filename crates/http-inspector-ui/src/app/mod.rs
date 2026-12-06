@@ -97,8 +97,8 @@ impl eframe::App for InspectorApp {
         theme::clear_color(visuals)
     }
 
-    fn ui(&mut self, ui: &mut eframe::egui::Ui, _frame: &mut eframe::Frame) {
-        self.render_ui(ui);
+    fn ui(&mut self, ui: &mut eframe::egui::Ui, frame: &mut eframe::Frame) {
+        self.render_ui(ui, frame);
     }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
@@ -109,7 +109,7 @@ impl eframe::App for InspectorApp {
 
 impl InspectorApp {
     /// Renders one frame of the inspector inside `ui`.
-    pub(super) fn render_ui(&mut self, ui: &mut egui::Ui) {
+    pub(super) fn render_ui(&mut self, ui: &mut egui::Ui, frame: &eframe::Frame) {
         // The closing frame still belongs to the dialog that received the input.
         let body_dialog_open = self.session.body_saving.dialog_is_open();
         let dialog_open = body_dialog_open
@@ -120,7 +120,7 @@ impl InspectorApp {
         self.update(ui.ctx());
         let actions = self.view(ui, body_dialog_open, dialog_open);
         self.detail.widgets.finish_frame();
-        self.dispatch(ui.ctx(), actions);
+        self.dispatch(ui.ctx(), frame, actions);
     }
 
     /// Retained records that pass the list's filters, in arrival order.

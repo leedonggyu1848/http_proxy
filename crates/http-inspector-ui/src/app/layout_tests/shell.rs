@@ -97,7 +97,8 @@ fn shell_tabs_are_announced_as_tab_lists() -> Result<(), Box<dyn std::error::Err
             ..Default::default()
         };
         let mut output = app.context.clone().run_ui(input, |ui| {
-            egui::CentralPanel::default().show(ui, |ui| app.render_ui(ui));
+            egui::CentralPanel::default()
+                .show(ui, |ui| app.render_ui(ui, &eframe::Frame::_new_kittest()));
         });
         output.textures_delta.clear();
         tree = output.platform_output.accesskit_update;

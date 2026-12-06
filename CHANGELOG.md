@@ -8,6 +8,7 @@
 
 - 프록시가 실행 중이고 기록이 없을 때 빈 목록에 **Copy proxy URL**(**프록시 URL 복사**)과 **Copy HTTP_PROXY variables**(**HTTP_PROXY 환경 변수 복사**) 버튼을 표시한다. 기록이 없는 Requests와 Map의 상세 패널은 선택 안내 없이 비워 둔다.
 - `install.sh` 한 줄 명령으로 최신 정식 릴리스(또는 `--version`·`--nightly`)의 GUI·CLI(`--cli`) 판을 체크섬 확인 후 `~/.local/bin`에 설치·업데이트·제거(`--uninstall`)할 수 있다.
+- **Save** 메뉴의 **Save directory** 오른쪽 **Browse…**(**찾아보기…**) 버튼으로 운영체제 폴더 선택 창에서 저장 폴더를 고른다. 취소하면 입력을 유지하고, 존재하지 않는 폴더를 입력하면 입력란을 오류로 표시한다. 선택 창을 띄울 수 없는 Linux 환경에서는 버튼을 비활성화한다. `.deb` 패키지는 `libdbus-1-3`, `xdg-desktop-portal`, `zenity`를 권장 패키지로 둔다. [창, 로그와 본문 저장](docs/guide/logs.md)
 
 ### 변경
 

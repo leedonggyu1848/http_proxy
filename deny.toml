@@ -104,6 +104,10 @@ name = "hyper-util"
 wrappers = ["http-inspector-core", "http-inspector-hls", "http-proxy"]
 
 [[bans.deny]]
+name = "rfd"
+wrappers = ["http-inspector-ui"]
+
+[[bans.deny]]
 name = "tokio"
 wrappers = [
 	"http-inspector-app",
