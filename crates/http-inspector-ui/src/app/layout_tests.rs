@@ -11,6 +11,7 @@ use super::{MapAction, MapSubView, RequestTable, request_shortcuts_allowed};
     reason = "render tests serve requests from a loopback HTTP fixture"
 )]
 mod detail;
+mod detail_header;
 mod empty_state;
 mod filter;
 mod graph_legend;

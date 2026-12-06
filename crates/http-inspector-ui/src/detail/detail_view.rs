@@ -9,7 +9,7 @@ use crate::detail::{
     audio_view, headers_tab, hex_view, image_view, process_tab, timing_tab, websocket_tab,
 };
 use crate::dialogs::{body_saving::BodySaving, copy_curl};
-use crate::i18n::{self, Language};
+use crate::i18n::{self, Language, domain};
 use crate::requests::outcome_view;
 use crate::style::fonts;
 use crate::style::theme::{MatchColors, Palette};
@@ -18,6 +18,7 @@ use crate::workbench::{chrome, controls};
 use eframe::egui;
 use http_inspector_app::content::format::ViewMode;
 use http_inspector_app::exchange::{CaptureSource, Exchange, RecordId};
+use http_inspector_app::replay::ReplayError;
 
 #[derive(Default)]
 pub(crate) struct DetailWidgets {
@@ -209,13 +210,24 @@ impl DetailView<'_> {
                 });
             }
             detail_tabs::show(ui, tab, lang, has_websocket);
-            let fits = ui.available_width() >= header_actions_width(ui, record, lang) + Space::LG;
-            if fits {
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    header_actions(ui, record, lang, actions);
-                });
+            let full_width = header_actions_width(ui, record, lang, false);
+            let compact_width = header_actions_width(ui, record, lang, true);
+            let placement = decide_header_actions_layout(
+                ui.available_width(),
+                full_width,
+                compact_width,
+                Space::LG,
+            );
+            match placement {
+                HeaderActionsLayout::HeaderFull | HeaderActionsLayout::HeaderCompact => {
+                    let compact = placement == HeaderActionsLayout::HeaderCompact;
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        header_actions(ui, record, lang, compact, actions);
+                    });
+                    true
+                }
+                HeaderActionsLayout::BelowHeader => false,
             }
-            fits
         });
         let title = egui::Frame::new()
             .inner_margin(Layout::REQUEST_LINE_MARGIN)
@@ -233,27 +245,80 @@ impl DetailView<'_> {
     }
 }
 
+/// How the detail action buttons are placed relative to the pane header.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum HeaderActionsLayout {
+    /// Full labels fit in the pane header.
+    HeaderFull,
+    /// Short labels fit in the pane header while full labels do not.
+    HeaderCompact,
+    /// Neither full nor short labels fit in the pane header; place under the request line.
+    BelowHeader,
+}
+
+/// Decides whether the detail action buttons fit in the pane header with full
+/// labels, fit with short labels, or must move below the request line.
+fn decide_header_actions_layout(
+    available_width: f32,
+    full_width: f32,
+    compact_width: f32,
+    margin: f32,
+) -> HeaderActionsLayout {
+    if available_width >= full_width + margin {
+        HeaderActionsLayout::HeaderFull
+    } else if available_width >= compact_width + margin {
+        HeaderActionsLayout::HeaderCompact
+    } else {
+        HeaderActionsLayout::BelowHeader
+    }
+}
+
+/// Decides whether action buttons placed below the request line should use
+/// short labels to stay on one row.
+fn use_compact_action_labels(available_width: f32, full_width: f32) -> bool {
+    available_width < full_width
+}
+
 /// Edit and Resend, Copy as cURL, and (for HLS playlists) HLS media, laid out
 /// right to left in the pane header, or left to right under the request line
-/// when the header is too narrow.
+/// when the header is too narrow. When `compact` is true, short labels are
+/// shown while tooltips and accessibility names keep the full labels.
 fn header_actions(
     ui: &mut egui::Ui,
     record: &Exchange,
     lang: Language,
+    compact: bool,
     actions: &mut Vec<AppAction>,
 ) {
     controls::ghost_style(ui);
     let resend = |ui: &mut egui::Ui, actions: &mut Vec<AppAction>| {
-        let button = controls::ghost(lang.shared().edit_and_resend, Layout::PANE_BUTTON_HEIGHT);
-        if ui
-            .add_enabled(record.source() != CaptureSource::Connect, button)
-            .clicked()
-        {
+        let full_label = lang.shared().edit_and_resend;
+        let visible_label = if compact {
+            lang.shared().edit_and_resend_compact
+        } else {
+            full_label
+        };
+        let button = controls::ghost(visible_label, Layout::PANE_BUTTON_HEIGHT);
+        let enabled = record.source() != CaptureSource::Connect;
+        let response = ui.add_enabled(enabled, button);
+        if compact {
+            ui.ctx().accesskit_node_builder(response.id, |node| {
+                node.set_label(full_label);
+            });
+        }
+        let response = response
+            .on_disabled_hover_text(domain::replay_error(lang, &ReplayError::ConnectTunnel));
+        let response = if compact {
+            response.on_hover_text(full_label)
+        } else {
+            response
+        };
+        if response.clicked() {
             actions.push(AppAction::OpenReplay(record.id()));
         }
     };
     let copy = |ui: &mut egui::Ui, actions: &mut Vec<AppAction>| {
-        if copy_curl::copy_button(ui, record, lang).clicked() {
+        if copy_curl::copy_button_labeled(ui, record, lang, compact).clicked() {
             actions.push(AppAction::CopyCurl(record.id()));
         }
     };
@@ -280,9 +345,20 @@ fn header_actions(
     }
 }
 
-/// Width the header actions need, so the header can tell whether they fit.
-fn header_actions_width(ui: &egui::Ui, record: &Exchange, lang: Language) -> f32 {
-    let mut width: f32 = [lang.shared().edit_and_resend, copy_curl::copy_label(lang)]
+/// Width the header actions need, so the header and summary row can tell
+/// whether full or short labels fit.
+fn header_actions_width(ui: &egui::Ui, record: &Exchange, lang: Language, compact: bool) -> f32 {
+    let resend_label = if compact {
+        lang.shared().edit_and_resend_compact
+    } else {
+        lang.shared().edit_and_resend
+    };
+    let copy_label = if compact {
+        copy_curl::copy_label_compact(lang)
+    } else {
+        copy_curl::copy_label(lang)
+    };
+    let mut width: f32 = [resend_label, copy_label]
         .iter()
         .map(|label| controls::button_width(ui, label) + ui.spacing().item_spacing.x)
         .sum();
@@ -309,7 +385,9 @@ fn summary_row(
                 .color(Palette::of(ui).status(tone)),
         );
         if !actions_in_header {
-            header_actions(ui, record, lang, actions);
+            let full_width = header_actions_width(ui, record, lang, false);
+            let compact = use_compact_action_labels(ui.available_width(), full_width);
+            header_actions(ui, record, lang, compact, actions);
         }
         if let Some(original) = record.replay_of()
             && ui.link(replay_link(original, lang)).clicked()
@@ -363,4 +441,43 @@ fn request_line(ui: &mut egui::Ui, record: &Exchange, search: Option<&Query>) {
 /// and are told apart by their underline.
 fn replay_link(original: RecordId, lang: Language) -> egui::RichText {
     egui::RichText::new(i18n::detail::replay_of(lang, original.value())).underline()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn header_actions_layout_boundary_values() {
+        let full = 200.0;
+        let compact = 120.0;
+        let margin = 16.0;
+
+        assert_eq!(
+            decide_header_actions_layout(full + margin, full, compact, margin),
+            HeaderActionsLayout::HeaderFull
+        );
+        assert_eq!(
+            decide_header_actions_layout(full + margin - 0.5, full, compact, margin),
+            HeaderActionsLayout::HeaderCompact
+        );
+        assert_eq!(
+            decide_header_actions_layout(compact + margin, full, compact, margin),
+            HeaderActionsLayout::HeaderCompact
+        );
+        assert_eq!(
+            decide_header_actions_layout(compact + margin - 0.5, full, compact, margin),
+            HeaderActionsLayout::BelowHeader
+        );
+    }
+
+    #[test]
+    fn summary_row_compact_boundary_values() {
+        let full = 200.0;
+
+        assert!(!use_compact_action_labels(full, full));
+        assert!(!use_compact_action_labels(full + 1.0, full));
+        assert!(use_compact_action_labels(full - 0.5, full));
+        assert!(use_compact_action_labels(0.0, full));
+    }
 }

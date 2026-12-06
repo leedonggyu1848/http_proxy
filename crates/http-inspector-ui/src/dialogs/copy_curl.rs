@@ -19,6 +19,11 @@ pub(crate) const fn copy_label(lang: Language) -> &'static str {
     lang.copy_curl().copy_as_curl
 }
 
+/// Short label used in narrow detail panes when the full label does not fit.
+pub(crate) const fn copy_label_compact(lang: Language) -> &'static str {
+    lang.copy_curl().copy_as_curl_compact
+}
+
 /// How long a plain success notice stays before it hides itself.
 const SUCCESS_NOTICE: Duration = Duration::from_secs(4);
 
@@ -160,14 +165,37 @@ impl CurlCopy {
 /// Shows the copy button, disabled with the reason for records that have
 /// no request to copy. Other problems are reported when it is pressed.
 pub(crate) fn copy_button(ui: &mut egui::Ui, record: &Exchange, lang: Language) -> egui::Response {
+    copy_button_labeled(ui, record, lang, false)
+}
+
+/// Shows the copy button with either the full or short label. When `compact`
+/// is true, the tooltip and accessibility name keep the full label.
+pub(crate) fn copy_button_labeled(
+    ui: &mut egui::Ui,
+    record: &Exchange,
+    lang: Language,
+    compact: bool,
+) -> egui::Response {
     let unavailable = curl_unavailable_reason(record);
+    let full_label = copy_label(lang);
+    let visible_label = if compact {
+        copy_label_compact(lang)
+    } else {
+        full_label
+    };
     let button = crate::workbench::controls::ghost(
-        copy_label(lang),
+        visible_label,
         crate::style::tokens::Layout::PANE_BUTTON_HEIGHT,
     );
     let response = ui.add_enabled(unavailable.is_none(), button);
+    if compact {
+        ui.ctx().accesskit_node_builder(response.id, |node| {
+            node.set_label(full_label);
+        });
+    }
     match unavailable {
         Some(reason) => response.on_disabled_hover_text(domain::curl_unavailable(lang, &reason)),
+        None if compact => response.on_hover_text(full_label),
         None => response.on_hover_text(lang.copy_curl().tooltips.copy_button_hint),
     }
 }

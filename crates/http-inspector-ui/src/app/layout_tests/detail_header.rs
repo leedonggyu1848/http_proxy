@@ -1,0 +1,223 @@
+//! Rendered-layout tests for detail header action buttons: short labels in
+//! narrow panes, full labels in wide panes, accessibility names, and tooltips.
+
+use super::support::{
+    DrawnText, collect_text_shapes, render_frame, render_settled, run_app_frame, test_app,
+    text_center_y,
+};
+use crate::app::{InspectorApp, Layout};
+use crate::i18n::{Language, LanguageSettings, domain};
+use eframe::egui::{self, Event, Modifiers, PointerButton, Pos2};
+use http::{Method, StatusCode};
+use http_inspector_app::exchange::{Exchange, ExchangeBuilder, ResponseFixture};
+use http_inspector_app::replay::ReplayError;
+
+type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
+
+/// Narrowest window width that keeps the split (list + detail) layout.
+/// The test's `CentralPanel` adds an 8pt margin on either side of the request area.
+const NARROWEST_SPLIT: [f32; 2] = [Layout::STACKED_LAYOUT_MAX_WIDTH + 17.0, 600.0];
+
+fn sample_http_record() -> Result<Exchange, Box<dyn std::error::Error>> {
+    Ok(
+        ExchangeBuilder::http(Method::GET, "http://fixture.test/items")?
+            .respond(ResponseFixture::new(StatusCode::OK))?,
+    )
+}
+
+fn click(app: &mut InspectorApp, size: [f32; 2], pos: Pos2) {
+    let _ = render_frame(app, size, vec![Event::PointerMoved(pos)]);
+    let _ = render_frame(
+        app,
+        size,
+        vec![Event::PointerButton {
+            pos,
+            button: PointerButton::Primary,
+            pressed: true,
+            modifiers: Modifiers::NONE,
+        }],
+    );
+    let _ = render_frame(
+        app,
+        size,
+        vec![Event::PointerButton {
+            pos,
+            button: PointerButton::Primary,
+            pressed: false,
+            modifiers: Modifiers::NONE,
+        }],
+    );
+}
+
+fn find_center(drawn: &[DrawnText], label: &str) -> Result<Pos2, String> {
+    drawn
+        .iter()
+        .find(|item| item.text == label)
+        .map(|item| item.rect.center())
+        .ok_or_else(|| format!("missing {label:?}"))
+}
+
+fn hover_text(app: &mut InspectorApp, size: [f32; 2], pos: Pos2) -> Vec<DrawnText> {
+    let mut time = app.context.input(|input| input.time);
+    time += 0.05;
+    let _ = run_app_frame(app, size, time, vec![Event::PointerMoved(pos)]);
+    time += 1.0;
+    let _ = run_app_frame(app, size, time, Vec::new());
+    time += 0.05;
+    let output = run_app_frame(app, size, time, Vec::new());
+    collect_text_shapes(&output.shapes)
+}
+
+fn collect_accesskit_button_labels(
+    app: &mut InspectorApp,
+    size: [f32; 2],
+) -> Result<Vec<String>, String> {
+    app.context.enable_accesskit();
+    let mut time = app.context.input(|input| input.time);
+    let mut update = None;
+    for _ in 0..4 {
+        time += 0.05;
+        let output = run_app_frame(app, size, time, Vec::new());
+        if output.platform_output.accesskit_update.is_some() {
+            update = output.platform_output.accesskit_update;
+        }
+    }
+    let tree = update.ok_or_else(|| "missing accesskit update".to_owned())?;
+    Ok(tree
+        .nodes
+        .iter()
+        .filter(|(_, node)| node.role() == egui::accesskit::Role::Button)
+        .filter_map(|(_, node)| node.label().map(str::to_owned))
+        .collect())
+}
+
+#[test]
+fn narrow_640x420_keeps_detail_action_buttons_on_one_row() -> TestResult {
+    for language in [Language::English, Language::Korean] {
+        let mut app = test_app(egui::Context::default());
+        app.layout.language = LanguageSettings::fixed(language);
+        let record = sample_http_record()?;
+        let _evicted = app.session.service.records_mut().push(record);
+
+        let list = render_settled(&mut app, Layout::MIN_WINDOW);
+        click(&mut app, Layout::MIN_WINDOW, find_center(&list, "/items")?);
+        let detail = render_settled(&mut app, Layout::MIN_WINDOW);
+
+        let resend_y = text_center_y(&detail, language.shared().edit_and_resend)
+            .or_else(|_| text_center_y(&detail, language.shared().edit_and_resend_compact))?;
+        let copy_y = text_center_y(&detail, language.copy_curl().copy_as_curl)
+            .or_else(|_| text_center_y(&detail, language.copy_curl().copy_as_curl_compact))?;
+        assert!(
+            (resend_y - copy_y).abs() < 4.0,
+            "{language:?}: expected action buttons on one row, got resend_y={resend_y} copy_y={copy_y}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn narrowest_split_uses_short_labels_with_full_accessibility_names_and_tooltips() -> TestResult {
+    for language in [Language::English, Language::Korean] {
+        let mut app = test_app(egui::Context::default());
+        app.layout.language = LanguageSettings::fixed(language);
+        let record = sample_http_record()?;
+        app.requests.selected = Some(record.id());
+        let _evicted = app.session.service.records_mut().push(record);
+
+        let drawn = render_settled(&mut app, NARROWEST_SPLIT);
+        let short_resend = language.shared().edit_and_resend_compact;
+        let short_copy = language.copy_curl().copy_as_curl_compact;
+        let full_resend = language.shared().edit_and_resend;
+        let full_copy = language.copy_curl().copy_as_curl;
+
+        let resend_y = text_center_y(&drawn, short_resend)?;
+        let copy_y = text_center_y(&drawn, short_copy)?;
+        assert!(
+            (resend_y - copy_y).abs() < 4.0,
+            "{language:?}: expected short action buttons on one row, got resend_y={resend_y} copy_y={copy_y}"
+        );
+        assert!(text_center_y(&drawn, full_resend).is_err());
+        assert!(text_center_y(&drawn, full_copy).is_err());
+
+        let button_labels = collect_accesskit_button_labels(&mut app, NARROWEST_SPLIT)?;
+        assert!(
+            button_labels.iter().any(|label| label == full_resend),
+            "{language:?}: missing full accessibility name {full_resend:?} in {button_labels:?}"
+        );
+        assert!(
+            button_labels.iter().any(|label| label == full_copy),
+            "{language:?}: missing full accessibility name {full_copy:?} in {button_labels:?}"
+        );
+
+        let resend_hover = hover_text(
+            &mut app,
+            NARROWEST_SPLIT,
+            find_center(&drawn, short_resend)?,
+        );
+        assert!(
+            resend_hover.iter().any(|item| item.text == full_resend),
+            "{language:?}: hovering short resend button did not show full label tooltip"
+        );
+        let copy_hover = hover_text(&mut app, NARROWEST_SPLIT, find_center(&drawn, short_copy)?);
+        assert!(
+            copy_hover.iter().any(|item| item.text == full_copy),
+            "{language:?}: hovering short copy button did not show full label tooltip"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn wide_window_keeps_full_detail_action_labels() -> TestResult {
+    for language in [Language::English, Language::Korean] {
+        let mut app = test_app(egui::Context::default());
+        app.layout.language = LanguageSettings::fixed(language);
+        let record = sample_http_record()?;
+        app.requests.selected = Some(record.id());
+        let _evicted = app.session.service.records_mut().push(record);
+
+        let drawn = render_settled(&mut app, Layout::WINDOW);
+        let resend_y = text_center_y(&drawn, language.shared().edit_and_resend)?;
+        let copy_y = text_center_y(&drawn, language.copy_curl().copy_as_curl)?;
+        let headers_y = text_center_y(&drawn, language.detail().headers)?;
+        assert!((resend_y - headers_y).abs() < 2.0);
+        assert!((copy_y - headers_y).abs() < 2.0);
+    }
+    Ok(())
+}
+
+#[test]
+fn connect_record_disables_resend_with_reason_tooltip() -> TestResult {
+    for language in [Language::English, Language::Korean] {
+        let expected_reason = domain::replay_error(language, &ReplayError::ConnectTunnel);
+        for (size, label) in [
+            (Layout::WINDOW, language.shared().edit_and_resend),
+            (NARROWEST_SPLIT, language.shared().edit_and_resend_compact),
+        ] {
+            let mut app = test_app(egui::Context::default());
+            app.layout.language = LanguageSettings::fixed(language);
+            let record =
+                ExchangeBuilder::connect("secure.example.test:443").inspection_established()?;
+            app.requests.selected = Some(record.id());
+            let _evicted = app.session.service.records_mut().push(record);
+
+            let drawn = render_settled(&mut app, size);
+            let pos = find_center(&drawn, label)?;
+            let hovered = hover_text(&mut app, size, pos);
+            assert!(
+                hovered.iter().any(|item| item.text == expected_reason),
+                "{language:?} at {size:?}: missing disabled tooltip {expected_reason:?}"
+            );
+
+            click(&mut app, size, pos);
+            let after_click = render_settled(&mut app, size);
+            assert!(
+                !after_click
+                    .iter()
+                    .any(|item| item.text == language.replay().send),
+                "{language:?} at {size:?}: clicking disabled resend button should not open replay"
+            );
+        }
+    }
+    Ok(())
+}

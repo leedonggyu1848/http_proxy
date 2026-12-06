@@ -7,6 +7,7 @@ use crate::i18n::Language;
 define_catalog! {
     pub struct CopyCurlText {
         copy_as_curl,
+        copy_as_curl_compact,
         copied,
         redacted_placeholders,
     }
@@ -15,6 +16,7 @@ define_catalog! {
     }
     en = {
         copy_as_curl: "Copy as cURL",
+        copy_as_curl_compact: "cURL",
         copied: "Copied as cURL.",
         redacted_placeholders: "Redacted placeholders",
     }
@@ -23,6 +25,7 @@ define_catalog! {
     }
     ko = {
         copy_as_curl: "cURL로 복사",
+        copy_as_curl_compact: "cURL 복사",
         copied: "cURL로 복사했습니다.",
         redacted_placeholders: "가려진 헤더 자리표시자",
     }
