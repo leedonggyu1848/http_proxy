@@ -1,6 +1,10 @@
 //! Interactive force-directed domain relationship graph rendered directly with
 //! [`egui::Painter`].
 
+mod viewport;
+
+pub(super) use viewport::GraphViewport;
+
 use super::EdgeVisibility;
 use crate::i18n::{self, Language};
 use crate::style::tokens::{Layout, Radius, Space, StrokeWidth, ThemeTokens};
@@ -9,6 +13,8 @@ use eframe::egui::{self, Align2, Color32, Pos2, Rect, Sense, Stroke, Vec2};
 use http_inspector_app::analysis::url_map::{
     EdgeKind, ForceLayout, GraphEdge, GraphNode, RelationshipGraph, STEPS_PER_FRAME,
 };
+
+const WHEEL_ZOOM_RATE: f32 = 0.0015;
 
 /// Inputs describing how to render the relationship graph.
 pub(super) struct GraphView<'a> {
@@ -26,6 +32,7 @@ pub(super) fn show(
     view: &GraphView<'_>,
     layout: &mut ForceLayout,
     dragged_node: &mut Option<usize>,
+    viewport: &mut GraphViewport,
 ) -> Option<String> {
     let GraphView {
         graph,
@@ -53,30 +60,23 @@ pub(super) fn show(
         .max(Vec2::splat(Layout::GRAPH_CANVAS_MIN));
     let (rect, response) = ui.allocate_exact_size(available, Sense::click_and_drag());
     let painter = ui.painter().with_clip_rect(rect);
+    handle_zoom(ui, rect, &response, viewport);
 
-    let max_requests = layout
-        .nodes()
-        .iter()
-        .map(|node| node.request_count)
-        .max()
-        .unwrap_or(1)
-        .max(1);
-    let positions: Vec<(Pos2, f32)> = layout
-        .nodes()
-        .iter()
-        .map(|node| {
-            (
-                to_screen(rect, node.x, node.y),
-                node_radius(node, max_requests),
-            )
-        })
-        .collect();
+    let mut positions = node_positions(layout, rect, *viewport);
 
+    handle_drag(layout, rect, &response, &positions, dragged_node, viewport);
+    if response.double_clicked()
+        && let Some(pos) = response.interact_pointer_pos()
+        && hit_test(&positions, pos).is_none()
+    {
+        viewport.reset();
+    }
+    for (position, node) in positions.iter_mut().zip(layout.nodes()) {
+        position.0 = viewport.to_screen(rect, node.x, node.y);
+    }
     let hovered = response
         .hover_pos()
         .and_then(|pos| hit_test(&positions, pos));
-
-    handle_drag(layout, rect, &response, &positions, dragged_node);
 
     let clicked_host = if response.clicked()
         && let Some(pos) = response.interact_pointer_pos()
@@ -114,6 +114,44 @@ pub(super) fn show(
     }
 
     clicked_host
+}
+
+fn handle_zoom(ui: &egui::Ui, rect: Rect, response: &egui::Response, viewport: &mut GraphViewport) {
+    if let Some(pointer) = response.hover_pos() {
+        let (scroll_y, pinch) = ui.input(|input| (input.smooth_scroll_delta.y, input.zoom_delta()));
+        if (pinch - 1.0).abs() > f32::EPSILON {
+            viewport.zoom_at(rect, pointer, pinch);
+        } else if scroll_y != 0.0 {
+            viewport.zoom_at(
+                rect,
+                pointer,
+                (scroll_y.clamp(-1000.0, 1000.0) * WHEEL_ZOOM_RATE).exp(),
+            );
+        }
+        if scroll_y != 0.0 {
+            ui.input_mut(|input| input.smooth_scroll_delta.y = 0.0);
+        }
+    }
+}
+
+fn node_positions(layout: &ForceLayout, rect: Rect, viewport: GraphViewport) -> Vec<(Pos2, f32)> {
+    let max_requests = layout
+        .nodes()
+        .iter()
+        .map(|node| node.request_count)
+        .max()
+        .unwrap_or(1)
+        .max(1);
+    layout
+        .nodes()
+        .iter()
+        .map(|node| {
+            (
+                viewport.to_screen(rect, node.x, node.y),
+                node_radius(node, max_requests),
+            )
+        })
+        .collect()
 }
 
 /// Domains shown, edges shown, and whether the domain limit hid some, for
@@ -192,18 +230,23 @@ fn handle_drag(
     response: &egui::Response,
     positions: &[(Pos2, f32)],
     dragged_node: &mut Option<usize>,
+    viewport: &mut GraphViewport,
 ) {
     if response.drag_started()
         && let Some(pos) = response.interact_pointer_pos()
     {
-        *dragged_node = hit_test(positions, pos);
+        let start = pos - response.total_drag_delta().unwrap_or_default();
+        *dragged_node = hit_test(positions, start);
     }
-    if response.dragged()
-        && let Some(idx) = *dragged_node
-        && let Some(pos) = response.interact_pointer_pos()
-    {
-        let (nx, ny) = from_screen(rect, pos);
-        layout.move_node(idx, nx, ny);
+    if response.dragged() {
+        if let Some(idx) = *dragged_node {
+            if let Some(pos) = response.interact_pointer_pos() {
+                let (nx, ny) = viewport.to_graph(rect, pos);
+                layout.move_node(idx, nx, ny);
+            }
+        } else {
+            viewport.pan_by(rect, response.drag_delta());
+        }
     }
     if response.drag_stopped() {
         *dragged_node = None;
@@ -445,32 +488,6 @@ pub(super) fn paint_dashed_circle(
         );
         painter.line_segment([p0, p1], stroke);
     }
-}
-
-fn to_screen(rect: Rect, nx: f32, ny: f32) -> Pos2 {
-    let half_w = rect
-        .width()
-        .mul_add(0.5, -Layout::GRAPH_CANVAS_PADDING)
-        .max(Layout::GRAPH_AXIS_MIN);
-    let half_h = rect
-        .height()
-        .mul_add(0.5, -Layout::GRAPH_CANVAS_PADDING)
-        .max(Layout::GRAPH_AXIS_MIN);
-    let center = rect.center();
-    Pos2::new(nx.mul_add(half_w, center.x), ny.mul_add(half_h, center.y))
-}
-
-fn from_screen(rect: Rect, pos: Pos2) -> (f32, f32) {
-    let half_w = rect
-        .width()
-        .mul_add(0.5, -Layout::GRAPH_CANVAS_PADDING)
-        .max(Layout::GRAPH_AXIS_MIN);
-    let half_h = rect
-        .height()
-        .mul_add(0.5, -Layout::GRAPH_CANVAS_PADDING)
-        .max(Layout::GRAPH_AXIS_MIN);
-    let center = rect.center();
-    ((pos.x - center.x) / half_w, (pos.y - center.y) / half_h)
 }
 
 #[allow(

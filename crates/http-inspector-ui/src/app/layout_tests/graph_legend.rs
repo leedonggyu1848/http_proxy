@@ -224,6 +224,213 @@ fn settle_graph_frames(
     out
 }
 
+fn graph_label(out: &egui::FullOutput, host: &str) -> Option<egui::Pos2> {
+    collect_text_shapes(&out.shapes)
+        .into_iter()
+        .find(|item| item.text == host)
+        .map(|item| item.rect.center())
+}
+
+fn graph_node_radii(out: &egui::FullOutput, canvas: egui::Rect) -> Vec<f32> {
+    fn visit(shape: &egui::Shape, radii: &mut Vec<f32>) {
+        match shape {
+            egui::Shape::Circle(circle) => radii.push(circle.radius),
+            egui::Shape::Vec(shapes) => {
+                for shape in shapes {
+                    visit(shape, radii);
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut radii = Vec::new();
+    for shape in &out.shapes {
+        if shape.clip_rect == canvas {
+            visit(&shape.shape, &mut radii);
+        }
+    }
+    radii.sort_by(f32::total_cmp);
+    radii
+}
+
+#[test]
+fn graph_wheel_zoom_changes_spacing_without_scaling_nodes() -> Result<(), Box<dyn std::error::Error>>
+{
+    let mut app = seeded_graph_app()?;
+    let size = Layout::WINDOW;
+    let mut time = 1.0;
+    let before = settle_graph_frames(&mut app, size, &mut time, 40);
+    let canvas =
+        clip_rect_for_text(&before.shapes, "app.example.test").ok_or("missing graph canvas")?;
+    let first = graph_label(&before, "app.example.test").ok_or("missing app label")?;
+    let second = graph_label(&before, "api.example.test").ok_or("missing api label")?;
+    let baseline_distance = first.distance(second);
+    let baseline_radii = graph_node_radii(&before, canvas);
+    assert_ne!(baseline_radii.len(), 0);
+
+    time += 0.05;
+    let _ = run_app_frame(
+        &mut app,
+        size,
+        time,
+        vec![
+            egui::Event::PointerMoved(canvas.center()),
+            egui::Event::MouseWheel {
+                unit: egui::MouseWheelUnit::Point,
+                delta: egui::vec2(0.0, 450.0),
+                modifiers: egui::Modifiers::NONE,
+                phase: egui::TouchPhase::Move,
+                source: egui::MouseWheelSource::Unknown,
+            },
+        ],
+    );
+    let after = settle_graph_frames(&mut app, size, &mut time, 5);
+    let first = graph_label(&after, "app.example.test").ok_or("missing zoomed app label")?;
+    let second = graph_label(&after, "api.example.test").ok_or("missing zoomed api label")?;
+    assert!(first.distance(second) > baseline_distance * 1.5);
+    assert_eq!(graph_node_radii(&after, canvas), baseline_radii);
+    assert!(app.map.panel.viewport().0 > 1.5);
+    let zoom = app.map.panel.viewport().0;
+    time += 0.05;
+    let _ = run_app_frame(
+        &mut app,
+        size,
+        time,
+        vec![
+            egui::Event::PointerMoved(egui::pos2(20.0, 20.0)),
+            egui::Event::MouseWheel {
+                unit: egui::MouseWheelUnit::Point,
+                delta: egui::vec2(0.0, -450.0),
+                modifiers: egui::Modifiers::NONE,
+                phase: egui::TouchPhase::Move,
+                source: egui::MouseWheelSource::Unknown,
+            },
+        ],
+    );
+    assert_eq!(app.map.panel.viewport().0, zoom);
+    Ok(())
+}
+
+#[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "one egui interaction sequence checks state across zoom, pan, drag, click, and reset"
+)]
+fn graph_pan_node_drag_click_and_resets() -> Result<(), Box<dyn std::error::Error>> {
+    let mut app = seeded_graph_app()?;
+    let size = Layout::WINDOW;
+    let mut time = 1.0;
+    let out = settle_graph_frames(&mut app, size, &mut time, 40);
+    let canvas =
+        clip_rect_for_text(&out.shapes, "app.example.test").ok_or("missing graph canvas")?;
+    time += 0.05;
+    let _ = run_app_frame(
+        &mut app,
+        size,
+        time,
+        vec![
+            egui::Event::PointerMoved(canvas.center()),
+            egui::Event::Zoom(2.0),
+        ],
+    );
+    assert!(app.map.panel.viewport().0 > 1.5);
+    let zoomed = settle_graph_frames(&mut app, size, &mut time, 1);
+    let first_before = graph_label(&zoomed, "app.example.test").ok_or("missing app label")?;
+    let second_before = graph_label(&zoomed, "api.example.test").ok_or("missing api label")?;
+    let before = app.map.panel.graph_node_coords();
+    let blank = egui::pos2(canvas.left() + 20.0, canvas.top() + 20.0);
+    drag_point(
+        &mut app,
+        size,
+        &mut time,
+        blank,
+        blank + egui::vec2(50.0, 30.0),
+    );
+    assert_eq!(app.map.panel.graph_node_coords(), before);
+    assert!(app.map.panel.viewport().1.length() > 0.0);
+    time += 0.05;
+    let panned = run_app_frame(&mut app, size, time, Vec::new());
+    let first_after = graph_label(&panned, "app.example.test").ok_or("missing panned app label")?;
+    let second_after =
+        graph_label(&panned, "api.example.test").ok_or("missing panned api label")?;
+    let first_shift = first_after - first_before;
+    let second_shift = second_after - second_before;
+    assert!((first_shift.x - 50.0).abs() < 1.0);
+    assert!((first_shift.y - 30.0).abs() < 1.0);
+    assert!((first_shift.x - second_shift.x).abs() < 1.0);
+    assert!((first_shift.y - second_shift.y).abs() < 1.0);
+
+    let node = app
+        .map
+        .panel
+        .graph_node_screen_pos(canvas, "app.example.test")
+        .ok_or("missing app node")?;
+    drag_point(
+        &mut app,
+        size,
+        &mut time,
+        node,
+        node + egui::vec2(30.0, 15.0),
+    );
+    assert_ne!(app.map.panel.graph_node_coords(), before);
+    let pan = app.map.panel.viewport();
+    assert!(pan.1.length() > 0.0);
+
+    app.map.panel.sub_view = super::MapSubView::Tree;
+    app.map.panel.sub_view = super::MapSubView::Graph;
+    assert_eq!(app.map.panel.viewport(), pan);
+    let node = app
+        .map
+        .panel
+        .graph_node_screen_pos(canvas, "app.example.test")
+        .ok_or("missing panned app node")?;
+    click_point(&mut app, size, &mut time, node);
+    assert_eq!(app.map.panel.sub_view, super::MapSubView::Tree);
+    assert_eq!(
+        app.map.panel.selected.as_ref().map(|key| key.origin.host()),
+        Some("app.example.test")
+    );
+    app.map.panel.sub_view = super::MapSubView::Graph;
+    time += 0.4;
+    let _ = run_app_frame(&mut app, size, time, Vec::new());
+    click_point(&mut app, size, &mut time, blank);
+    click_point(&mut app, size, &mut time, blank);
+    assert_eq!(app.map.panel.viewport(), (1.0, egui::Vec2::ZERO));
+
+    time += 0.05;
+    let _ = run_app_frame(
+        &mut app,
+        size,
+        time,
+        vec![
+            egui::Event::PointerMoved(canvas.center()),
+            egui::Event::Zoom(2.0),
+        ],
+    );
+    let relayout_out = settle_graph_frames(&mut app, size, &mut time, 1);
+    let relayout = collect_text_shapes(&relayout_out.shapes)
+        .into_iter()
+        .find(|item| item.text == "Relayout")
+        .ok_or("missing Relayout button")?
+        .rect
+        .center();
+    click_point(&mut app, size, &mut time, relayout);
+    assert_eq!(app.map.panel.viewport(), (1.0, egui::Vec2::ZERO));
+    time += 0.05;
+    let _ = run_app_frame(
+        &mut app,
+        size,
+        time,
+        vec![
+            egui::Event::PointerMoved(canvas.center()),
+            egui::Event::Zoom(2.0),
+        ],
+    );
+    app.map.panel.clear();
+    assert_eq!(app.map.panel.viewport(), (1.0, egui::Vec2::ZERO));
+    Ok(())
+}
+
 const REQUIRED_LEGEND_LABELS: &[&str] = &[
     "Node",
     "One domain (host)",
@@ -339,7 +546,20 @@ fn graph_legend_resize_and_toggle_preserve_graph_state() -> Result<(), Box<dyn s
         .rect
         .center();
 
+    time += 0.05;
+    let _ = run_app_frame(
+        &mut app,
+        size,
+        time,
+        vec![
+            egui::Event::PointerMoved(closed_canvas.center()),
+            egui::Event::Zoom(1.5),
+        ],
+    );
+
     let baseline_coords = app.map.panel.graph_node_coords();
+    let baseline_viewport = app.map.panel.viewport();
+    assert!(baseline_viewport.0 > 1.0);
     assert_ne!(baseline_coords.len(), 0);
     app.map.panel.set_dragged_node(Some(0));
 
@@ -383,6 +603,7 @@ fn graph_legend_resize_and_toggle_preserve_graph_state() -> Result<(), Box<dyn s
     assert_eq!(app.map.panel.selected, Some(selected));
     assert_eq!(app.map.panel.edge_visibility(), custom_visibility);
     assert_eq!(app.map.panel.dragged_node(), Some(0));
+    assert_eq!(app.map.panel.viewport(), baseline_viewport);
     Ok(())
 }
 

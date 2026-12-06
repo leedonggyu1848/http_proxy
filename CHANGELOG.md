@@ -6,6 +6,7 @@
 
 ### 추가
 
+- URL 맵 관계 그래프에서 휠·트랙패드 핀치로 포인터를 중심으로 확대·축소하고 빈 곳 드래그로 보기를 이동할 수 있다. **Relayout**이나 빈 곳 더블클릭으로 보기를 초기화한다.
 - 요청 목록의 **Search full bodies**(**전체 본문 검색**)로 미리보기에서 찾지 못한 보관 본문을 백그라운드에서 검색하고, 진행률·취소·추가 일치·일부 보관 건수를 확인할 수 있다. [검색 범위와 한도](docs/guide/search.md#전체-본문-검색)
 - HAR 내보내기에서 지정한 URL 쿼리 이름의 값을 `[REDACTED]`로 바꿀 수 있다. 앱의 **Export HAR** 창은 **Hide query values** 입력, CLI는 `records export --redact-query KEY`를 쓴다.
 - 프록시가 실행 중이고 기록이 없을 때 빈 목록에 **Copy proxy URL**(**프록시 URL 복사**)과 **Copy HTTP_PROXY variables**(**HTTP_PROXY 환경 변수 복사**) 버튼을 표시한다. 기록이 없는 Requests와 Map의 상세 패널은 선택 안내 없이 비워 둔다.
