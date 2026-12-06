@@ -65,6 +65,7 @@ pub fn captured_request(method: &Method, target: &str, headers: &HeaderMap) -> C
         capture_headers(headers),
         capture_auth_schemes(headers),
     )
+    .with_target_truncated(target.len() > TARGET_BYTES)
 }
 
 /// Captures the response head received from the upstream server.

@@ -48,9 +48,17 @@ fn redacts_and_bounds_request_heads_like_the_capture_path() -> TestResult {
         [crate::exchange::AuthScheme::Bearer]
     );
     assert!(request.target().ends_with('…'));
+    assert!(request.target_truncated());
     assert!(exchange.outcome().is_in_flight());
     assert!(request.body().is_none());
     assert_eq!(exchange.timing(), Timing::default());
+    Ok(())
+}
+
+#[test]
+fn keeps_short_request_targets_unmarked() -> TestResult {
+    let exchange = get()?.in_flight()?;
+    assert!(!exchange.request().target_truncated());
     Ok(())
 }
 
