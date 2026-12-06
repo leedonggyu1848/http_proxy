@@ -106,6 +106,7 @@ impl MapPanel {
             .clicked()
         {
             self.layout = ForceLayout::new(self.layout.max_domains());
+            self.viewport.reset();
         }
         let mut limit = self.layout.max_domains();
         let _ = controls::ghost_menu(

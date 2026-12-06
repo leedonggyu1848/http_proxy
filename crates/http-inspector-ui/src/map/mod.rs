@@ -12,6 +12,7 @@ pub(crate) use detail_pane::RecordMatchCache;
 use crate::i18n::Language;
 use crate::style::theme::Palette;
 use crate::style::tokens::{Layout, Space, StrokeWidth};
+use graph_pane::GraphViewport;
 
 use crate::workbench::{chrome, controls};
 use std::collections::{HashMap, HashSet};
@@ -98,6 +99,7 @@ pub(super) struct MapPanel {
     keyboard_scroll_to: Option<usize>,
     page_rows: usize,
     layout: ForceLayout,
+    viewport: GraphViewport,
     edge_visibility: EdgeVisibility,
     dragged_node: Option<usize>,
     pub(super) legend_open: bool,
@@ -131,6 +133,7 @@ impl MapPanel {
             keyboard_scroll_to: None,
             page_rows: 10,
             layout: ForceLayout::new(DEFAULT_MAX_GRAPH_DOMAINS),
+            viewport: GraphViewport::default(),
             edge_visibility: EdgeVisibility::default(),
             dragged_node: None,
             legend_open: false,
@@ -153,6 +156,7 @@ impl MapPanel {
         self.keyboard_scroll_to = None;
         self.dragged_node = None;
         self.layout = ForceLayout::new(self.layout.max_domains());
+        self.viewport.reset();
     }
 
     /// Returns the currently configured top-N domain limit for graph exports.
@@ -292,7 +296,13 @@ impl MapPanel {
             selected_host: selected_host.as_deref(),
             lang,
         };
-        if let Some(host) = graph_pane::show(ui, &view, &mut self.layout, &mut self.dragged_node) {
+        if let Some(host) = graph_pane::show(
+            ui,
+            &view,
+            &mut self.layout,
+            &mut self.dragged_node,
+            &mut self.viewport,
+        ) {
             self.jump_to_host(map, &host);
         }
     }
@@ -309,6 +319,20 @@ impl MapPanel {
             .iter()
             .map(|node| (node.host.clone(), node.x, node.y))
             .collect()
+    }
+
+    #[cfg(test)]
+    pub(super) const fn viewport(&self) -> (f32, egui::Vec2) {
+        (self.viewport.zoom, self.viewport.pan)
+    }
+
+    #[cfg(test)]
+    pub(super) fn graph_node_screen_pos(&self, rect: egui::Rect, host: &str) -> Option<egui::Pos2> {
+        self.layout
+            .nodes()
+            .iter()
+            .find(|node| node.host == host)
+            .map(|node| self.viewport.to_screen(rect, node.x, node.y))
     }
 
     #[cfg(test)]
