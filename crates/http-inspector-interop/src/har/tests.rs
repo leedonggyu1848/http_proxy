@@ -18,7 +18,7 @@ use http::{HeaderName, HeaderValue, Method, StatusCode, Version};
 use serde_json::Value;
 
 use super::{HarOptions, document, write};
-use http_inspector_exchange::capture::BODY_PREVIEW_BYTES;
+use http_inspector_exchange::capture::{BODY_PREVIEW_BYTES, captured_request};
 use http_inspector_exchange::{
     BodyLifecycle, BodyPreviewWriter, CaptureSource, CapturedRequest, CapturedResponse, Exchange,
     ExchangeWriter, FailureStage, HeaderPreview, Outcome, RecordId, SessionId, TunnelState,
@@ -299,9 +299,12 @@ fn opt_in_adds_bodies_and_redacted_header_names_only() -> TestResult {
 
 #[test]
 fn query_string_exports_raw_ordered_pairs_before_the_fragment() {
-    assert_eq!(super::query_string("/p#frag?x=1"), serde_json::json!([]));
     assert_eq!(
-        super::query_string("/p?a=1&a=2&flag&empty=&q=a+b%2Bc&bad=%ZZ#frag?x=1"),
+        super::query_string("/p#frag?x=1", false),
+        serde_json::json!([])
+    );
+    assert_eq!(
+        super::query_string("/p?a=1&a=2&flag&empty=&q=a+b%2Bc&bad=%ZZ#frag?x=1", false),
         serde_json::json!([
             {"name": "a", "value": "1"},
             {"name": "a", "value": "2"},
@@ -311,6 +314,129 @@ fn query_string_exports_raw_ordered_pairs_before_the_fragment() {
             {"name": "bad", "value": "%ZZ"}
         ])
     );
+}
+
+const TRUNCATED_URL_NOTE: &str = "URL truncated: only the first 4096 bytes were kept; request.url and queryString are incomplete.";
+
+fn exchange_with_request(request: CapturedRequest) -> Exchange {
+    let writer = ExchangeWriter::start(
+        RecordId::new(1),
+        SessionId::next(),
+        CaptureSource::HttpProxy,
+        request,
+    );
+    let record = writer.exchange().clone();
+    let body = BodyPreviewWriter::new(8);
+    assert!(writer.settle(Outcome::Response(CapturedResponse::new(
+        StatusCode::OK,
+        Version::HTTP_11,
+        "OK".into(),
+        HeaderPreview::default(),
+        body.preview(),
+    ))));
+    body.complete();
+    record
+}
+
+fn target_exchange(path: &str, truncated: bool) -> Exchange {
+    exchange_with_request(
+        CapturedRequest::new(
+            Method::GET,
+            format!("http://{TEST_HOST}{path}"),
+            HeaderPreview::default(),
+            Vec::new(),
+        )
+        .with_target_truncated(truncated),
+    )
+}
+
+#[test]
+fn truncated_url_adds_entry_note_and_marks_last_query_pair() -> TestResult {
+    let har = document(
+        &[
+            target_exchange("/very/long/path…", true),
+            target_exchange("/p?a=1&lon…", true),
+            target_exchange("/p?a=1&b=va…", true),
+            target_exchange("/p?a=1&b=2", false),
+        ],
+        HarOptions::default(),
+        SystemTime::now(),
+    );
+    assert_har_1_2(&har);
+    let [path_entry, name_entry, value_entry, normal_entry] = entries(&har) else {
+        return Err("expected four entries".into());
+    };
+
+    for entry in [path_entry, name_entry, value_entry] {
+        assert_eq!(entry["comment"], TRUNCATED_URL_NOTE);
+        assert!(
+            entry["request"]["url"]
+                .as_str()
+                .is_some_and(|url| url.ends_with('…'))
+        );
+    }
+
+    assert_eq!(path_entry["request"]["queryString"], serde_json::json!([]));
+    assert_eq!(
+        name_entry["request"]["queryString"],
+        serde_json::json!([
+            {"name": "a", "value": "1"},
+            {"name": "lon…", "value": "", "comment": "Value truncated."},
+        ])
+    );
+    assert_eq!(
+        value_entry["request"]["queryString"],
+        serde_json::json!([
+            {"name": "a", "value": "1"},
+            {"name": "b", "value": "va…", "comment": "Value truncated."},
+        ])
+    );
+
+    assert!(normal_entry.get("comment").is_none());
+    assert_eq!(
+        normal_entry["request"]["queryString"],
+        serde_json::json!([
+            {"name": "a", "value": "1"},
+            {"name": "b", "value": "2"},
+        ])
+    );
+    Ok(())
+}
+
+#[test]
+fn multibyte_over_limit_url_exports_truncation_notes() -> TestResult {
+    let target = format!("http://{TEST_HOST}/p?q={}", "가".repeat(2000));
+    let request = captured_request(&Method::GET, &target, &http::HeaderMap::new());
+    assert!(request.target_truncated());
+
+    let har = document(
+        &[exchange_with_request(request)],
+        HarOptions::default(),
+        SystemTime::now(),
+    );
+    assert_har_1_2(&har);
+    let [entry] = entries(&har) else {
+        return Err("expected one entry".into());
+    };
+
+    assert_eq!(entry["comment"], TRUNCATED_URL_NOTE);
+    assert!(
+        entry["request"]["url"]
+            .as_str()
+            .is_some_and(|url| url.ends_with('…'))
+    );
+    let query = entry["request"]["queryString"]
+        .as_array()
+        .ok_or("missing queryString")?;
+    assert_eq!(query.len(), 1);
+    assert_eq!(query[0]["name"], "q");
+    assert!(
+        query[0]["value"]
+            .as_str()
+            .is_some_and(|value| value.ends_with('…'))
+    );
+    assert_eq!(query[0]["comment"], "Value truncated.");
+    Ok(())
 }
 
 #[test]
