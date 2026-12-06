@@ -6,7 +6,7 @@ use http_inspector_exchange::{CaptureSource, Exchange, HeaderPreview, Outcome};
 use crate::filter::{TargetParts, content_type};
 use crate::search::{MatchOptions, Matcher};
 
-use super::FilterKey;
+use super::{FilterKey, FilterProblem};
 
 #[derive(Debug)]
 pub(super) enum Predicate {
@@ -23,11 +23,14 @@ pub(super) enum Predicate {
 }
 
 impl Predicate {
-    pub(super) fn parse(key: FilterKey, value: &str) -> Result<Self, String> {
+    pub(super) fn parse(key: FilterKey, value: &str) -> Result<Self, FilterProblem> {
         if value.is_empty() {
-            return Err(format!("Missing value for `{}`", key.name()));
+            return Err(FilterProblem::MissingValue(key));
         }
-        let invalid = || format!("Invalid {} value `{value}`", key.name());
+        let invalid = || FilterProblem::InvalidValue {
+            key,
+            value: value.to_owned(),
+        };
         let literal = || {
             Matcher::new(value, MatchOptions::default())
                 .map(Box::new)

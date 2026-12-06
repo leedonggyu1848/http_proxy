@@ -151,8 +151,8 @@ fn localize_filter_diagnostic_translates_parser_messages() {
         let diag = parsed
             .diagnostics
             .first()
-            .map_or_default(|d| d.message.as_str());
-        let ko = localize_filter_diagnostic(Language::Korean, diag);
+            .map_or_default(|d| d.problem.to_string());
+        let ko = localize_filter_diagnostic(Language::Korean, &diag);
         assert!(
             ko.contains(expected_substring),
             "input={input:?}, diag={diag:?}, ko={ko:?}"
