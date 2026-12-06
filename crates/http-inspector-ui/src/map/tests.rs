@@ -76,6 +76,54 @@ fn observe_url(map: &mut UrlMap, url: &str, status: StatusBucket, content_type: 
 }
 
 #[test]
+fn graph_host_matches_tree_origins_for_scheme_port_and_case() {
+    let mut map = UrlMap::new();
+    observe_url(
+        &mut map,
+        "http://api.example.test/plain",
+        StatusBucket::S2xx,
+        None,
+    );
+    observe_url(
+        &mut map,
+        "https://api.example.test:8443/secure",
+        StatusBucket::S2xx,
+        None,
+    );
+    observe_url(
+        &mut map,
+        "https://other.test/page",
+        StatusBucket::S2xx,
+        None,
+    );
+
+    let mut panel = MapPanel::new();
+    for query in [":8443", " HTTPS://API ", "other.test", "absent"] {
+        panel.set_host_query(query.to_owned());
+        panel.ensure_graph_matches(&map);
+        let tree_hosts: HashSet<_> =
+            build_view_roots(&map, &panel.filter, TreeSortField::Name, SortDirection::Asc)
+                .into_iter()
+                .map(|root| root.key.origin.host().to_owned())
+                .collect();
+        assert_eq!(panel.graph_matching_hosts, tree_hosts, "query: {query}");
+    }
+
+    panel.set_host_query(":8443".to_owned());
+    panel.ensure_graph_matches(&map);
+    assert_eq!(panel.graph_matching_hosts.len(), 1);
+    observe_url(
+        &mut map,
+        "https://other.test:8443/new",
+        StatusBucket::S2xx,
+        None,
+    );
+    panel.ensure_graph_matches(&map);
+    assert_eq!(panel.graph_matching_hosts.len(), 2);
+    assert_eq!(panel.graph_match_version, map.version());
+}
+
+#[test]
 fn graph_select_uses_first_unfiltered_root_without_changing_tree_filters() {
     let mut map = UrlMap::new();
     observe_url(

@@ -23,6 +23,108 @@ fn seeded_graph_app(language: Language) -> TestResultApp {
     Ok(app)
 }
 
+fn port_graph_app() -> TestResultApp {
+    let mut app = test_app(egui::Context::default());
+    let mut map = UrlMap::new();
+    seed_synthetic_map_data(&mut map)?;
+    let target =
+        http_inspector_app::analysis::url::parse_url("https://api.example.test:8443/secure")
+            .ok_or("valid port URL")?;
+    let _ = map.observe(http_inspector_app::analysis::url_map::ObservedInput {
+        target,
+        method: http::Method::GET,
+        status: http_inspector_app::analysis::url_map::StatusBucket::S2xx,
+        content_type: None,
+        bytes: 128,
+        duration: None,
+        started_at: std::time::SystemTime::UNIX_EPOCH,
+        referer: None,
+        origin_header: None,
+        redirect_location: None,
+    });
+    app.session
+        .service
+        .set_analysis(AnalysisPipeline::seeded(map));
+    app.layout.main_view = MainView::Map;
+    app.map.panel.sub_view = super::MapSubView::Graph;
+    Ok(app)
+}
+
+fn graph_circle_color(out: &egui::FullOutput, center: Pos2) -> Option<egui::Color32> {
+    fn visit(shape: &egui::Shape, center: Pos2) -> Option<egui::Color32> {
+        match shape {
+            egui::Shape::Circle(circle)
+                if circle.center.distance(center) < 0.5
+                    && circle.stroke.color != egui::Color32::TRANSPARENT =>
+            {
+                Some(circle.stroke.color)
+            }
+            egui::Shape::Vec(shapes) => shapes.iter().find_map(|shape| visit(shape, center)),
+            _ => None,
+        }
+    }
+    out.shapes
+        .iter()
+        .find_map(|item| visit(&item.shape, center))
+}
+
+#[test]
+fn graph_port_filter_dims_other_hosts_without_moving_nodes() -> TestResult {
+    let mut app = port_graph_app()?;
+    let size = Layout::WINDOW;
+    for frame in 0..40 {
+        let _ = run_app_frame(&mut app, size, f64::from(frame) * 0.05, Vec::new());
+    }
+    let before = run_app_frame(&mut app, size, 2.1, Vec::new());
+    let canvas = before
+        .shapes
+        .iter()
+        .find(|item| {
+            collect_text_shapes(std::slice::from_ref(item))
+                .iter()
+                .any(|text| text.text == "app.example.test")
+        })
+        .ok_or("missing graph canvas")?
+        .clip_rect;
+    let api = app
+        .map
+        .panel
+        .graph_node_screen_pos(canvas, "api.example.test")
+        .ok_or("missing API node")?;
+    let other = app
+        .map
+        .panel
+        .graph_node_screen_pos(canvas, "app.example.test")
+        .ok_or("missing app node")?;
+    let api_color = graph_circle_color(&before, api).ok_or("missing API circle")?;
+    let other_color = graph_circle_color(&before, other).ok_or("missing app circle")?;
+    let coords = app.map.panel.graph_node_coords();
+
+    app.map.panel.set_host_query(":8443".to_owned());
+    let filtered = run_app_frame(&mut app, size, 2.2, Vec::new());
+    assert_eq!(app.map.panel.graph_node_coords(), coords);
+    assert_eq!(graph_circle_color(&filtered, api), Some(api_color));
+    assert_ne!(graph_circle_color(&filtered, other), Some(other_color));
+    assert!(
+        collect_text_shapes(&filtered.shapes)
+            .iter()
+            .any(|text| text.text == "app.example.test")
+    );
+
+    app.map.panel.sub_view = super::MapSubView::Tree;
+    let tree = render_settled(&mut app, size);
+    assert!(
+        tree.iter()
+            .any(|text| text.text == "https://api.example.test:8443")
+    );
+    assert!(
+        !tree
+            .iter()
+            .any(|text| text.text == "https://app.example.test")
+    );
+    Ok(())
+}
+
 type TestResultApp = Result<InspectorApp, Box<dyn std::error::Error>>;
 
 fn click(app: &mut InspectorApp, size: [f32; 2], pos: Pos2) {
