@@ -11,7 +11,7 @@
 use std::time::SystemTime;
 
 use eframe::egui::{self, RichText};
-use http_inspector_app::analysis::url_map::{NodeStats, ViewNode};
+use http_inspector_app::analysis::url_map::{NodeStats, StatusBucket, ViewNode};
 use http_inspector_app::exchange::ByteSize;
 
 use crate::i18n::{self, Language, domain};
@@ -28,7 +28,8 @@ struct SummaryEntry<'a> {
 
 enum SummaryValue<'a> {
     Text(RichText),
-    Status(&'a NodeStats),
+    ErrorTotal(u64, Option<Tone>),
+    Status(&'a NodeStats, Option<StatusBucket>),
 }
 
 /// Renders the node summary table directly under the detail pane header.
@@ -59,6 +60,7 @@ pub(super) fn show_multi(
     lang: Language,
 ) {
     let palette = Palette::of(ui);
+    let redundant_error = status.and_then(|stats| redundant_error_bucket(stats, metrics.errors));
     let data = |value: String| {
         SummaryValue::Text(RichText::new(value).font(fonts::data()).color(palette.text))
     };
@@ -69,7 +71,13 @@ pub(super) fn show_multi(
         },
         SummaryEntry {
             key: lang.map().endpoint_col_errors,
-            value: data(metrics.errors.to_string()),
+            value: SummaryValue::ErrorTotal(
+                metrics.errors,
+                redundant_error.map(|bucket| match bucket {
+                    StatusBucket::S4xx => Tone::Warning,
+                    _ => Tone::Danger,
+                }),
+            ),
         },
         SummaryEntry {
             key: lang.map().transferred,
@@ -84,29 +92,33 @@ pub(super) fn show_multi(
             value: data(metrics.third_party.to_string()),
         },
     ];
-    if let Some(stats) = status.filter(|stats| adds_status_detail(stats, metrics)) {
+    if let Some(stats) = status.filter(|stats| has_status_after(stats, redundant_error)) {
         entries.push(SummaryEntry {
             key: lang.shared().status,
-            value: SummaryValue::Status(stats),
+            value: SummaryValue::Status(stats, redundant_error),
         });
     }
     paint_entries(ui, entries, lang);
 }
 
-fn adds_status_detail(stats: &NodeStats, metrics: &MultiMetrics) -> bool {
-    let counts = [
-        stats.status.s2xx,
-        stats.status.s3xx,
-        stats.status.s4xx,
-        stats.status.s5xx,
-        stats.status.failed,
-        stats.status.tunnel,
-        stats.status.pending,
+fn redundant_error_bucket(stats: &NodeStats, errors: u64) -> Option<StatusBucket> {
+    if errors == 0 {
+        return None;
+    }
+    let buckets = [
+        (StatusBucket::S4xx, stats.status.s4xx),
+        (StatusBucket::S5xx, stats.status.s5xx),
+        (StatusBucket::Failed, stats.status.failed),
     ];
-    counts.iter().filter(|&&count| count > 0).count() > 1
-        && counts
-            .iter()
-            .all(|&count| count == 0 || (count != metrics.requests && count != metrics.errors))
+    let mut nonzero = buckets.into_iter().filter(|(_, count)| *count > 0);
+    let (kind, count) = nonzero.next()?;
+    (count == errors && nonzero.next().is_none()).then_some(kind)
+}
+
+fn has_status_after(stats: &NodeStats, excluded: Option<StatusBucket>) -> bool {
+    status_buckets(stats, Language::English)
+        .into_iter()
+        .any(|(_, count, _, kind)| count > 0 && Some(kind) != excluded)
 }
 
 fn paint_entries(ui: &mut egui::Ui, entries: Vec<SummaryEntry<'_>>, lang: Language) {
@@ -186,7 +198,7 @@ fn collect_entries<'a>(
         },
         SummaryEntry {
             key: shared.status,
-            value: SummaryValue::Status(stats),
+            value: SummaryValue::Status(stats, None),
         },
         SummaryEntry {
             key: map_text.content_type,
@@ -368,7 +380,12 @@ fn render_cell(
         SummaryValue::Text(rich) => {
             value_ui.add(egui::Label::new(rich).wrap());
         }
-        SummaryValue::Status(stats) => render_status_buckets(&mut value_ui, stats, lang),
+        SummaryValue::ErrorTotal(count, tone) => {
+            paint_status_bucket(&mut value_ui, &count.to_string(), tone);
+        }
+        SummaryValue::Status(stats, excluded) => {
+            render_status_buckets(&mut value_ui, stats, excluded, lang);
+        }
     }
 
     key_ui.min_rect().height().max(value_ui.min_rect().height())
@@ -376,21 +393,18 @@ fn render_cell(
 
 /// Renders non-zero status buckets. Normal buckets keep default text color;
 /// 4xx, 5xx, and failures show a left tick beside default text (D1, D2, D4).
-fn render_status_buckets(ui: &mut egui::Ui, stats: &NodeStats, lang: Language) {
+fn render_status_buckets(
+    ui: &mut egui::Ui,
+    stats: &NodeStats,
+    excluded: Option<StatusBucket>,
+    lang: Language,
+) {
     let shared = lang.shared();
     let palette = Palette::of(ui);
-    let buckets = [
-        ("2xx", stats.status.s2xx, None),
-        ("3xx", stats.status.s3xx, None),
-        ("4xx", stats.status.s4xx, Some(Tone::Warning)),
-        ("5xx", stats.status.s5xx, Some(Tone::Danger)),
-        (shared.failed, stats.status.failed, Some(Tone::Danger)),
-        (shared.tunnel, stats.status.tunnel, None),
-        (shared.pending, stats.status.pending, None),
-    ];
-    let non_zero: Vec<(&str, u64, Option<Tone>)> = buckets
+    let non_zero: Vec<(&str, u64, Option<Tone>)> = status_buckets(stats, lang)
         .into_iter()
-        .filter(|(_, count, _)| *count > 0)
+        .filter(|(_, count, _, kind)| *count > 0 && Some(*kind) != excluded)
+        .map(|(label, count, tone, _)| (label, count, tone))
         .collect();
     if non_zero.is_empty() {
         ui.add(
@@ -409,6 +423,47 @@ fn render_status_buckets(ui: &mut egui::Ui, stats: &NodeStats, lang: Language) {
             paint_status_bucket(ui, &format!("{label} {count}"), tone);
         }
     });
+}
+
+const fn status_buckets(
+    stats: &NodeStats,
+    lang: Language,
+) -> [(&str, u64, Option<Tone>, StatusBucket); 7] {
+    let shared = lang.shared();
+    [
+        ("2xx", stats.status.s2xx, None, StatusBucket::S2xx),
+        ("3xx", stats.status.s3xx, None, StatusBucket::S3xx),
+        (
+            "4xx",
+            stats.status.s4xx,
+            Some(Tone::Warning),
+            StatusBucket::S4xx,
+        ),
+        (
+            "5xx",
+            stats.status.s5xx,
+            Some(Tone::Danger),
+            StatusBucket::S5xx,
+        ),
+        (
+            shared.failed,
+            stats.status.failed,
+            Some(Tone::Danger),
+            StatusBucket::Failed,
+        ),
+        (
+            shared.tunnel,
+            stats.status.tunnel,
+            None,
+            StatusBucket::Tunnel,
+        ),
+        (
+            shared.pending,
+            stats.status.pending,
+            None,
+            StatusBucket::Pending,
+        ),
+    ]
 }
 
 fn paint_status_bucket(ui: &mut egui::Ui, text: &str, tone: Option<Tone>) {

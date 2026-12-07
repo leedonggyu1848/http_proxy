@@ -47,6 +47,78 @@ fn assert_key_change_and_clear_invalidate(
 }
 
 #[test]
+fn empty_detail_title_stays_left_of_selection_menu() {
+    let context = egui::Context::default();
+    let records = RecordList::<Exchange>::new(1);
+    let schemas = EndpointSchemas::new();
+    let mut record_cache = RecordMatchCache::default();
+    let mut endpoint_cache = EndpointCache::default();
+    let mut table = EndpointTableState::default();
+    let mut output = context.run_ui(
+        egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(600.0, 200.0),
+            )),
+            ..Default::default()
+        },
+        |ui| {
+            egui::CentralPanel::default().show(ui, |ui| {
+                let mut endpoints = Endpoints {
+                    cache: &mut endpoint_cache,
+                    table: &mut table,
+                    schemas: &schemas,
+                    stamp: ProjectionStamp::default(),
+                    shortcuts_allowed: true,
+                };
+                let _ = show(
+                    ui,
+                    &DetailSelection {
+                        node: None,
+                        show_empty_selection: true,
+                        show_in_tree: false,
+                        show_selection: true,
+                    },
+                    &records,
+                    &mut record_cache,
+                    &mut endpoints,
+                    Language::English,
+                );
+            });
+        },
+    );
+    let mut labels = Vec::new();
+    for clipped in &output.shapes {
+        collect_header_labels(&clipped.shape, &mut labels);
+    }
+    output.textures_delta.clear();
+    let title = labels
+        .iter()
+        .find(|(text, _)| text == "Node")
+        .map(|(_, rect)| *rect);
+    let menu = labels
+        .iter()
+        .find(|(text, _)| text.starts_with("Selection"))
+        .map(|(_, rect)| *rect);
+    assert!(title.is_some_and(|rect| rect.left() < 100.0));
+    assert!(menu.is_some_and(|rect| title.is_some_and(|title| rect.left() > title.right())));
+}
+
+fn collect_header_labels(shape: &egui::Shape, labels: &mut Vec<(String, egui::Rect)>) {
+    match shape {
+        egui::Shape::Text(item) => {
+            labels.push((item.galley.text().to_owned(), item.visual_bounding_rect()));
+        }
+        egui::Shape::Vec(items) => {
+            for item in items {
+                collect_header_labels(item, labels);
+            }
+        }
+        _ => {}
+    }
+}
+
+#[test]
 fn record_match_cache_invalidates_on_push_eviction_clear_key_and_preview_changes()
 -> Result<(), Box<dyn std::error::Error>> {
     let (exchanges, origin) = capture_paths([

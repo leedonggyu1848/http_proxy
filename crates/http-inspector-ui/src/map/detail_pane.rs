@@ -20,7 +20,7 @@ use super::{MapAction, endpoint_view, node_summary, recent_requests};
 use crate::i18n::Language;
 use crate::style::fonts;
 use crate::style::theme::Palette;
-use crate::workbench::chrome;
+use crate::workbench::{chrome, controls};
 
 /// Caches which retained [`Exchange`]s in [`RecordList`] fall in a
 /// [`RequestScope`] so steady UI frames never re-parse up to 2,000 request URLs.
@@ -128,26 +128,12 @@ pub(super) fn show(
     endpoints: &mut Endpoints<'_>,
     lang: Language,
 ) -> (Option<MapAction>, bool, Option<GraphCommand>) {
-    let map_text = lang.map();
     let Some(node) = selection.node else {
-        endpoints.table.clear_focus(ui.ctx());
-        let command = chrome::pane_header(ui, "map-detail-header", |ui| {
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let command = selection
-                    .show_selection
-                    .then(|| super::MapPanel::graph_selection_actions(ui, lang))
-                    .flatten();
-                pane_title(ui, map_text.node);
-                command
-            })
-            .inner
-        });
-        if selection.show_empty_selection || !records.is_empty() {
-            ui.centered_and_justified(|ui| {
-                ui.add(egui::Label::new(RichText::new(map_text.no_node_selected).weak()).wrap());
-            });
-        }
-        return (None, false, command);
+        return (
+            None,
+            false,
+            show_empty(ui, selection, records, endpoints, lang),
+        );
     };
 
     cache.sync(&RequestScope::subtree(node.key.clone()), records, true);
@@ -208,6 +194,37 @@ pub(super) fn show(
             }
         });
     (action, show_in_tree_clicked, command)
+}
+
+fn show_empty(
+    ui: &mut egui::Ui,
+    selection: &DetailSelection<'_>,
+    records: &RecordList<Exchange>,
+    endpoints: &mut Endpoints<'_>,
+    lang: Language,
+) -> Option<GraphCommand> {
+    let map_text = lang.map();
+    endpoints.table.clear_focus(ui.ctx());
+    let command = chrome::pane_header(ui, "map-detail-header", |ui| {
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            controls::ghost_style(ui);
+            let command = selection
+                .show_selection
+                .then(|| super::MapPanel::graph_selection_actions(ui, lang))
+                .flatten();
+            ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                pane_title(ui, map_text.node);
+            });
+            command
+        })
+        .inner
+    });
+    if selection.show_empty_selection || !records.is_empty() {
+        ui.centered_and_justified(|ui| {
+            ui.add(egui::Label::new(RichText::new(map_text.no_node_selected).weak()).wrap());
+        });
+    }
+    command
 }
 
 fn pane_title(ui: &mut egui::Ui, title: &str) {

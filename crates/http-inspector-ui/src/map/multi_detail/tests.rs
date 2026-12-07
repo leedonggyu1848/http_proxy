@@ -86,6 +86,77 @@ fn totals_count_each_host_once_and_classify_directed_edges() {
 }
 
 #[test]
+fn edge_rows_stay_below_heading_and_use_mono_counts() {
+    let mut graph = RelationshipGraph::default();
+    graph.record_edge(
+        "a.test",
+        "b.test",
+        "http://a.test/".to_owned(),
+        "http://b.test/".to_owned(),
+        EdgeKind::Referer,
+    );
+    let hosts = BTreeSet::from(["a.test".to_owned(), "b.test".to_owned()]);
+    let aggregate = aggregate(&graph, &hosts);
+    let context = egui::Context::default();
+    let mut output = context.run_ui(
+        egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(700.0, 400.0),
+            )),
+            ..Default::default()
+        },
+        |ui| {
+            egui::CentralPanel::default().show(ui, |ui| {
+                edge_section(ui, &aggregate, EdgeGroup::Internal, Language::English);
+            });
+        },
+    );
+    let mut labels = Vec::new();
+    for clipped in &output.shapes {
+        collect_edge_labels(&clipped.shape, &mut labels);
+    }
+    output.textures_delta.clear();
+    let heading = labels
+        .iter()
+        .find(|(text, _, _)| text == "Within selection");
+    let relation = labels.iter().find(|(text, _, _)| text == "a.test → b.test");
+    let count = labels.iter().find(|(text, _, _)| text == "1");
+    assert!(
+        heading
+            .zip(relation)
+            .is_some_and(|((_, heading, _), (_, relation, _))| {
+                relation.top() - heading.bottom() < Layout::TREE_ROW_HEIGHT * 2.0
+            })
+    );
+    assert!(count.is_some_and(|(_, _, font)| *font == fonts::data()));
+}
+
+fn collect_edge_labels(shape: &egui::Shape, labels: &mut Vec<(String, egui::Rect, egui::FontId)>) {
+    match shape {
+        egui::Shape::Text(item) => {
+            let font = item
+                .galley
+                .job
+                .sections
+                .first()
+                .map_or_else(fonts::data, |section| section.format.font_id.clone());
+            labels.push((
+                item.galley.text().to_owned(),
+                item.visual_bounding_rect(),
+                font,
+            ));
+        }
+        egui::Shape::Vec(items) => {
+            for item in items {
+                collect_edge_labels(item, labels);
+            }
+        }
+        _ => {}
+    }
+}
+
+#[test]
 fn multi_endpoint_cache_respects_origins_and_fold_ids() -> TestResult {
     let mut map = UrlMap::new();
     let mut schemas = EndpointSchemas::new();

@@ -173,19 +173,24 @@ fn edge_section(ui: &mut egui::Ui, aggregate: &Aggregate<'_>, group: EdgeGroup, 
             .color(Palette::of(ui).secondary),
     );
     for (_, edge, stats) in matching {
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            ui.label(stats.count.to_string());
-            ui.label(match edge.kind {
-                EdgeKind::Referer => lang.map().referer,
-                EdgeKind::Origin => lang.map().origin_cors,
-                EdgeKind::Redirect => lang.map().redirect,
-            });
-            ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                ui.add(
-                    egui::Label::new(format!("{} → {}", edge.from_host, edge.to_host)).truncate(),
-                );
-            });
-        });
+        ui.allocate_ui_with_layout(
+            egui::vec2(ui.available_width(), Layout::TREE_ROW_HEIGHT),
+            egui::Layout::right_to_left(egui::Align::Center),
+            |ui| {
+                ui.label(RichText::new(stats.count.to_string()).font(fonts::data()));
+                ui.label(match edge.kind {
+                    EdgeKind::Referer => lang.map().referer,
+                    EdgeKind::Origin => lang.map().origin_cors,
+                    EdgeKind::Redirect => lang.map().redirect,
+                });
+                ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                    ui.add(
+                        egui::Label::new(format!("{} → {}", edge.from_host, edge.to_host))
+                            .truncate(),
+                    );
+                });
+            },
+        );
         ui.separator();
     }
 }
