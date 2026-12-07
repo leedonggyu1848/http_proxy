@@ -2,102 +2,21 @@
 //! default and keyboard selection, single-endpoint hiding, Fold IDs,
 //! virtualization, Graph host view, and narrow-window column integrity.
 
-use std::time::Duration;
-
-use eframe::egui::{self, Event, Modifiers, PointerButton, Pos2};
+use eframe::egui::{self, Pos2};
 use http::{Method, StatusCode};
-use http_inspector_app::analysis::pipeline::AnalysisPipeline;
-use http_inspector_app::analysis::url::{OriginKey, PathSegmentPattern};
 use http_inspector_app::analysis::url_map::ViewNodeKey;
-use http_inspector_app::exchange::{Exchange, ExchangeBuilder, ResponseFixture};
-use http_inspector_app::storage::Storage;
+use http_inspector_app::exchange::{ExchangeBuilder, ResponseFixture};
 use http_inspector_app::test_support::{FIXTURE_HOST, FIXTURE_PORT, endpoint_doc_exchanges};
-use tokio::time::timeout;
 
 use super::support::{
-    DrawnText, assert_no_text_overlap, press_key, render_settled, run_app_frame, test_app,
+    DrawnText, analyzed_app, assert_no_text_overlap, click, detail_items, fixture_origin,
+    literal_key, press_key, render_settled, run_app_frame,
 };
-use crate::app::{InspectorApp, Layout, MainView};
+use crate::app::{Layout, MainView};
 use crate::i18n::{Language, LanguageSettings};
 use crate::style::tokens::ThemeTokens;
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
-
-fn click(app: &mut InspectorApp, size: [f32; 2], pos: Pos2) {
-    let mut time = app.context.input(|input| input.time);
-    for events in [
-        vec![Event::PointerMoved(pos)],
-        vec![Event::PointerButton {
-            pos,
-            button: PointerButton::Primary,
-            pressed: true,
-            modifiers: Modifiers::NONE,
-        }],
-        vec![Event::PointerButton {
-            pos,
-            button: PointerButton::Primary,
-            pressed: false,
-            modifiers: Modifiers::NONE,
-        }],
-        Vec::new(),
-    ] {
-        time += 0.05;
-        let _ = run_app_frame(app, size, time, events);
-    }
-}
-
-fn fixture_origin() -> OriginKey {
-    OriginKey::new("http", FIXTURE_HOST, Some(FIXTURE_PORT))
-}
-
-fn literal_key(segments: &[&str]) -> ViewNodeKey {
-    ViewNodeKey {
-        origin: fixture_origin(),
-        path: segments
-            .iter()
-            .map(|seg| PathSegmentPattern::Literal((*seg).to_owned()))
-            .collect(),
-    }
-}
-
-#[expect(
-    clippy::future_not_send,
-    reason = "test helper runs on the current tokio::test task without spawning"
-)]
-async fn analyzed_app(
-    exchanges: Vec<Exchange>,
-) -> Result<InspectorApp, Box<dyn std::error::Error>> {
-    let expected = u64::try_from(exchanges.len())?;
-    let context = egui::Context::default();
-    let mut app = test_app(context.clone());
-    let wake_context = context.clone();
-    app.session.service.set_analysis(AnalysisPipeline::start(
-        Storage::unavailable().body_source(),
-        move || {
-            wake_context.request_repaint();
-        },
-    ));
-    for exchange in exchanges {
-        let _events = app.session.service.push_record(exchange);
-    }
-    timeout(Duration::from_secs(5), async {
-        while app.session.analysis().endpoint_schemas().version() < expected {
-            let _events = app.session.service.poll();
-            tokio::time::sleep(Duration::from_millis(5)).await;
-        }
-    })
-    .await?;
-    app.layout.main_view = MainView::Map;
-    app.map.panel.sub_view = super::MapSubView::Tree;
-    Ok(app)
-}
-
-fn detail_items(drawn: &[DrawnText], window_width: f32) -> Vec<&DrawnText> {
-    drawn
-        .iter()
-        .filter(|item| item.rect.left() > window_width * 0.45)
-        .collect()
-}
 
 fn collect_filled_rects(
     shapes: &[egui::epaint::ClippedShape],
@@ -123,7 +42,7 @@ fn collect_filled_rects(
 
 #[tokio::test]
 async fn parent_node_shows_endpoint_table_and_leaf_hides_it() -> TestResult {
-    let mut app = analyzed_app(endpoint_doc_exchanges()?).await?;
+    let mut app = analyzed_app(endpoint_doc_exchanges()?, Language::English).await?;
     app.map.panel.selected = Some(literal_key(&["api", "v1"]));
 
     let tall = [Layout::WINDOW[0], 1_200.0];
@@ -198,7 +117,7 @@ async fn parent_node_shows_endpoint_table_and_leaf_hides_it() -> TestResult {
 
 #[tokio::test]
 async fn arrow_keys_switch_endpoint_doc_and_show_in_requests_scopes_child() -> TestResult {
-    let mut app = analyzed_app(endpoint_doc_exchanges()?).await?;
+    let mut app = analyzed_app(endpoint_doc_exchanges()?, Language::English).await?;
     let api_v1 = literal_key(&["api", "v1"]);
     app.map.panel.selected = Some(api_v1.clone());
 
@@ -241,7 +160,7 @@ async fn fold_ids_off_updates_endpoint_table_and_min_window_preserves_columns() 
         )?
         .respond(ResponseFixture::new(StatusCode::NO_CONTENT))?,
     );
-    let mut app = analyzed_app(exchanges).await?;
+    let mut app = analyzed_app(exchanges, Language::English).await?;
     app.map.panel.selected = Some(literal_key(&["api", "v1"]));
 
     // Minimum window width keeps all four column headers intact without detail-pane text overlap.
@@ -315,7 +234,7 @@ async fn endpoint_table_virtualizes_many_endpoints_in_tree_and_graph() -> TestRe
                 .respond(ResponseFixture::new(StatusCode::OK))?,
         );
     }
-    let mut app = analyzed_app(exchanges).await?;
+    let mut app = analyzed_app(exchanges, Language::English).await?;
     app.map.panel.selected = Some(ViewNodeKey {
         origin: fixture_origin(),
         path: Vec::new(),

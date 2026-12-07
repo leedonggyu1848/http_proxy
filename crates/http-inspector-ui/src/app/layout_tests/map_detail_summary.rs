@@ -3,42 +3,21 @@
 
 use std::time::{Duration, SystemTime};
 
-use eframe::egui::{self, Event, Modifiers, PointerButton, Pos2};
+use eframe::egui::{self, Pos2};
 use http::{Method, StatusCode};
 use http_inspector_app::analysis::pipeline::AnalysisPipeline;
 use http_inspector_app::analysis::url::{OriginKey, parse_url};
 use http_inspector_app::analysis::url_map::{ObservedInput, StatusBucket, UrlMap, ViewNodeKey};
 use http_inspector_app::exchange::{Exchange, ExchangeBuilder, ResponseFixture};
 
-use super::support::{DrawnText, assert_no_text_overlap, render_settled, run_app_frame, test_app};
+use super::support::{
+    DrawnText, assert_no_text_overlap, click, detail_items, render_settled, run_app_frame, test_app,
+};
 use crate::app::{InspectorApp, Layout, MainView};
 use crate::i18n::{Language, LanguageSettings};
 use crate::style::tokens::ThemeTokens;
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
-
-fn click(app: &mut InspectorApp, size: [f32; 2], pos: Pos2) {
-    let mut time = app.context.input(|input| input.time);
-    for events in [
-        vec![Event::PointerMoved(pos)],
-        vec![Event::PointerButton {
-            pos,
-            button: PointerButton::Primary,
-            pressed: true,
-            modifiers: Modifiers::NONE,
-        }],
-        vec![Event::PointerButton {
-            pos,
-            button: PointerButton::Primary,
-            pressed: false,
-            modifiers: Modifiers::NONE,
-        }],
-        Vec::new(),
-    ] {
-        time += 0.05;
-        let _ = run_app_frame(app, size, time, events);
-    }
-}
 
 fn build_exchange(
     method: Method,
@@ -121,13 +100,6 @@ fn distinct_row_count(items: &[&DrawnText]) -> usize {
         }
     }
     ys.len()
-}
-
-fn detail_items(drawn: &[DrawnText], window_width: f32) -> Vec<&DrawnText> {
-    drawn
-        .iter()
-        .filter(|item| item.rect.left() > window_width * 0.45)
-        .collect()
 }
 
 fn collect_filled_rects(
