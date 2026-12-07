@@ -1910,7 +1910,7 @@ dependencies = [
 
 [[package]]
 name = "http-inspector-analysis"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "flate2",
  "http",
@@ -1927,7 +1927,7 @@ dependencies = [
 
 [[package]]
 name = "http-inspector-app"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "http",
  "http-inspector-analysis",
@@ -1950,7 +1950,7 @@ dependencies = [
 
 [[package]]
 name = "http-inspector-cli"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "clap",
  "http",
@@ -1967,7 +1967,7 @@ dependencies = [
 
 [[package]]
 name = "http-inspector-content"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "cssparser",
  "flate2",
@@ -1987,7 +1987,7 @@ dependencies = [
 
 [[package]]
 name = "http-inspector-core"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "bytes",
  "http",
@@ -2012,7 +2012,7 @@ dependencies = [
 
 [[package]]
 name = "http-inspector-encoding"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "brotli-decompressor",
  "flate2",
@@ -2022,7 +2022,7 @@ dependencies = [
 
 [[package]]
 name = "http-inspector-exchange"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "http",
  "http-inspector-exchange",
@@ -2031,7 +2031,7 @@ dependencies = [
 
 [[package]]
 name = "http-inspector-file"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "png",
  "tempfile",
@@ -2039,7 +2039,7 @@ dependencies = [
 
 [[package]]
 name = "http-inspector-hls"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "bytes",
  "http",
@@ -2061,7 +2061,7 @@ dependencies = [
 
 [[package]]
 name = "http-inspector-host"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "http-inspector-settings",
  "http-inspector-trust",
@@ -2074,7 +2074,7 @@ dependencies = [
 
 [[package]]
 name = "http-inspector-interop"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "flate2",
  "http",
@@ -2090,7 +2090,7 @@ dependencies = [
 
 [[package]]
 name = "http-inspector-settings"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "http-inspector-file",
  "tempfile",
@@ -2099,7 +2099,7 @@ dependencies = [
 
 [[package]]
 name = "http-inspector-store"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "flate2",
  "fs2",
@@ -2117,7 +2117,7 @@ dependencies = [
 
 [[package]]
 name = "http-inspector-trust"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "fs2",
  "http",
@@ -2136,7 +2136,7 @@ dependencies = [
 
 [[package]]
 name = "http-inspector-ui"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "eframe",
  "egui_extras",
@@ -2160,7 +2160,7 @@ dependencies = [
 
 [[package]]
 name = "http-inspector-ui-model"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "http",
  "http-inspector-app",
@@ -2169,7 +2169,7 @@ dependencies = [
 
 [[package]]
 name = "http-proxy"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "aho-corasick",
  "criterion",
