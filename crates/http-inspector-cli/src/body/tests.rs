@@ -190,3 +190,56 @@ fn refuses_binary_text_and_prints_hex() -> Result<(), Box<dyn Error>> {
     );
     Ok(())
 }
+
+#[test]
+fn preserves_request_and_response_body_errors() -> Result<(), Box<dyn Error>> {
+    let record = ExchangeBuilder::http(Method::GET, "http://api.example.test/down")?
+        .fail(http_inspector_exchange::FailureStage::Connect, "refused")?;
+    let absent_request = render(
+        &record,
+        &BodyRequest {
+            side: BodySide::Request,
+            ..request(record.id())
+        },
+    )
+    .err()
+    .ok_or("request preview is absent")?;
+    assert_eq!(absent_request.code, ErrorCode::BodyUnavailable);
+    assert_eq!(absent_request.message, "The request has no body");
+
+    let pending =
+        ExchangeBuilder::http(Method::GET, "http://api.example.test/down")?.in_flight()?;
+    let absent_response = render(&pending, &request(pending.id()))
+        .err()
+        .ok_or("response message is absent")?;
+    assert_eq!(absent_response.code, ErrorCode::BodyUnavailable);
+    assert_eq!(
+        absent_response.message,
+        format!("The record has no response ({})", pending.outcome())
+    );
+    Ok(())
+}
+
+#[test]
+fn renders_captured_request_body_fields() -> Result<(), Box<dyn Error>> {
+    let record = ExchangeBuilder::http(Method::POST, "http://api.example.test/upload")?
+        .header(CONTENT_TYPE, HeaderValue::from_static("application/json"))
+        .request_body(br#"{"ok":true}"#, BodyLifecycle::Complete)
+        .respond(ResponseFixture::new(StatusCode::OK))?;
+    let document = render(
+        &record,
+        &BodyRequest {
+            side: BodySide::Request,
+            view: Some(BodyView::Raw),
+            ..request(record.id())
+        },
+    )?;
+    assert_eq!(document["side"], "request");
+    assert_eq!(document["media_type"], "application/json");
+    assert_eq!(document["content_encoding"], json!([]));
+    assert_eq!(document["observed_bytes"], 11);
+    assert_eq!(document["retained_bytes"], 11);
+    assert_eq!(document["capture"], "whole");
+    assert_eq!(document["text"], r#"{"ok":true}"#);
+    Ok(())
+}
