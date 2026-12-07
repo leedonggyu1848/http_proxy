@@ -6,11 +6,12 @@ use std::path::Path;
 
 use bytes::Bytes;
 use http::header::HOST;
-use http::{HeaderMap, Method, Request, Uri};
+use http::{Method, Request, Uri};
 use http_body_util::Full;
 
 use http_inspector_exchange::http_semantics::{
-    REDACTED_VALUE, is_sensitive_header, remove_hop_by_hop_headers,
+    REDACTED_VALUE, captured_end_to_end_header_names, is_sensitive_header,
+    remove_hop_by_hop_headers,
 };
 use http_inspector_exchange::{BodyPreview, BodySnapshot, CaptureSource, Exchange};
 
@@ -281,20 +282,15 @@ fn header_pair(
 
 /// Lowercase names that the proxy regenerates or must not forward.
 fn framing_header_names<'a>(fields: impl Iterator<Item = (&'a str, &'a str)>) -> Vec<String> {
-    let mut headers = HeaderMap::new();
-    for (name, value) in fields {
-        if let (Ok(name), Ok(value)) = (
-            http::HeaderName::from_bytes(name.as_bytes()),
-            http::HeaderValue::from_str(value),
-        ) {
-            headers.append(name, value);
-        }
-    }
-    let before: Vec<_> = headers.keys().map(ToString::to_string).collect();
-    remove_hop_by_hop_headers(&mut headers);
-    let mut removed: Vec<_> = before
+    let fields: Vec<_> = fields.collect();
+    let kept = captured_end_to_end_header_names(fields.iter().copied());
+    let mut removed: Vec<_> = fields
         .into_iter()
-        .filter(|name| !headers.contains_key(name.as_str()))
+        .filter_map(|(name, value)| {
+            let name = http::HeaderName::from_bytes(name.as_bytes()).ok()?;
+            http::HeaderValue::from_str(value).ok()?;
+            (!kept.contains(&name)).then(|| name.as_str().to_owned())
+        })
         .collect();
     removed.push(http::header::CONTENT_LENGTH.as_str().to_owned());
     removed
