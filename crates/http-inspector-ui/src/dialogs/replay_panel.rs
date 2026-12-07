@@ -8,7 +8,7 @@ use http_inspector_app::replay::{
     ReplayBodyFileError, ReplayDraft, ReplayError, ReplayField, ReplayTask,
 };
 
-use http_inspector_app::exchange::{Exchange, RecordId};
+use http_inspector_app::exchange::{Exchange, RecordId, http_semantics::is_sensitive_header};
 
 use std::path::Path;
 
@@ -434,10 +434,6 @@ fn fields(ui: &mut egui::Ui, fields: &mut Vec<ReplayField>, lang: Language) {
                     index,
                     lang,
                 );
-                let masked = matches!(
-                    field.name.to_lowercase().as_str(),
-                    "authorization" | "cookie" | "proxy-authorization" | "set-cookie"
-                );
                 let _ = input::single_line(
                     ui,
                     &mut field.name,
@@ -450,7 +446,7 @@ fn fields(ui: &mut egui::Ui, fields: &mut Vec<ReplayField>, lang: Language) {
                     Field::new(value_width)
                         .hint(text.value_hint)
                         .monospace()
-                        .password(masked),
+                        .password(is_sensitive_header(&field.name)),
                     |_| {},
                 );
                 if row_remove(ui, PairKind::Header, &field.name, index, lang) {
