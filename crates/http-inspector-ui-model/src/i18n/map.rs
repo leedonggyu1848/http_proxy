@@ -15,6 +15,14 @@ define_catalog! {
         filter_hosts,
         fold_ids,
         relayout,
+        selection_actions,
+        fit_selection,
+        expand_neighbors,
+        add_callers,
+        add_targets,
+        isolate,
+        hide_selected,
+        show_all,
         edges,
         legend,
         legend_node_desc,
@@ -114,6 +122,14 @@ define_catalog! {
         filter_hosts: "Filter hosts",
         fold_ids: "Fold IDs",
         relayout: "Relayout",
+        selection_actions: "Selection",
+        fit_selection: "Fit selection",
+        expand_neighbors: "Add neighbors",
+        add_callers: "Add callers",
+        add_targets: "Add targets",
+        isolate: "Isolate",
+        hide_selected: "Hide selected",
+        show_all: "Show all",
         edges: "Edges",
         legend: "Legend",
         legend_node_desc: "One domain (host)",
@@ -213,6 +229,14 @@ define_catalog! {
         filter_hosts: "호스트 필터",
         fold_ids: "ID 접기",
         relayout: "다시 배치",
+        selection_actions: "선택",
+        fit_selection: "선택 영역 확대",
+        expand_neighbors: "이웃 추가",
+        add_callers: "호출자 추가",
+        add_targets: "호출 대상 추가",
+        isolate: "선택만 보기",
+        hide_selected: "선택 숨기기",
+        show_all: "모두 표시",
         edges: "연결선",
         legend: "범례",
         legend_node_desc: "도메인(호스트) 하나",
@@ -323,6 +347,15 @@ pub fn top_domains(lang: Language, count: usize) -> String {
     match lang {
         Language::English => format!("Top {count} domains"),
         Language::Korean => format!("상위 도메인 {count}개"),
+    }
+}
+
+/// Count of domains hidden temporarily in the graph.
+#[must_use]
+pub fn hidden_domains(lang: Language, count: usize) -> String {
+    match lang {
+        Language::English => format!("{count} hidden"),
+        Language::Korean => format!("숨김 {count}개"),
     }
 }
 

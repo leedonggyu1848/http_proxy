@@ -130,6 +130,7 @@ pub(super) struct MapPanel {
     graph_selection: graph_selection::GraphSelection,
     drag_mode: Option<graph_pane::DragMode>,
     space_pan: graph_pane::SpacePanState,
+    fit_selection: graph_pane::FitRequest,
     pub(super) legend_open: bool,
     pub(super) legend_width: f32,
     detail_match_cache: RecordMatchCache,
@@ -184,6 +185,7 @@ impl MapPanel {
             graph_selection: graph_selection::GraphSelection::default(),
             drag_mode: None,
             space_pan: graph_pane::SpacePanState::default(),
+            fit_selection: graph_pane::FitRequest::None,
             legend_open: true,
             legend_width: Layout::GRAPH_LEGEND_DEFAULT_WIDTH,
             detail_match_cache: RecordMatchCache::default(),
@@ -214,6 +216,7 @@ impl MapPanel {
         self.graph_selection.clear();
         self.drag_mode = None;
         self.space_pan = graph_pane::SpacePanState::default();
+        self.fit_selection = graph_pane::FitRequest::None;
         self.layout = ForceLayout::new(self.layout.max_domains());
         self.viewport.reset();
     }
@@ -284,14 +287,30 @@ impl MapPanel {
     ) -> Option<MapAction> {
         chrome::pane_header(ui, "map-header", |ui| {
             self.sub_view_tabs(ui, lang);
+            if self.sub_view == MapSubView::Graph {
+                self.sync_graph_header(map);
+            }
+            let graph_action_width = 520.0
+                + if self.graph_selection.hosts.is_empty() {
+                    0.0
+                } else {
+                    120.0
+                }
+                + if self.graph_selection.hidden_hosts.is_empty() {
+                    0.0
+                } else {
+                    130.0
+                };
             let compact_graph_actions =
-                self.sub_view == MapSubView::Graph && ui.available_width() < 520.0;
+                self.sub_view == MapSubView::Graph && ui.available_width() < graph_action_width;
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 controls::ghost_style(ui);
                 if compact_graph_actions {
+                    self.graph_selection_actions(ui, map, lang);
+                    self.graph_hidden_status(ui, lang);
                     let menu =
                         controls::ghost_menu(ui, "☰ ▼", Layout::PANE_BUTTON_HEIGHT, |ui| {
-                            self.graph_actions(ui, lang);
+                            self.graph_actions(ui, map, lang, false);
                             let export = Self::export_menu(ui, map, save_busy, lang);
                             let clear = ui
                                 .button(lang.shared().clear)
@@ -314,7 +333,8 @@ impl MapPanel {
                     .then_some(MapAction::ClearAll);
                 let action = Self::export_menu(ui, map, save_busy, lang).or(clear);
                 if self.sub_view == MapSubView::Graph {
-                    self.graph_actions(ui, lang);
+                    self.graph_actions(ui, map, lang, true);
+                    self.graph_hidden_status(ui, lang);
                 }
                 action
             })
@@ -431,15 +451,20 @@ impl MapPanel {
                 mode: &mut self.drag_mode,
                 space_pan: &mut self.space_pan,
                 viewport: &mut self.viewport,
+                fit_selection: &mut self.fit_selection,
             },
         ) {
-            let host = self.graph_selection.hosts.iter().next().cloned();
-            self.selected = None;
-            if self.graph_selection.hosts.len() == 1
-                && let Some(host) = host
-            {
-                self.select_host(map, &host);
-            }
+            self.sync_graph_detail(map);
+        }
+    }
+
+    fn sync_graph_detail(&mut self, map: &UrlMap) {
+        let host = self.graph_selection.hosts.iter().next().cloned();
+        self.selected = None;
+        if self.graph_selection.hosts.len() == 1
+            && let Some(host) = host
+        {
+            self.select_host(map, &host);
         }
     }
 
@@ -471,6 +496,11 @@ impl MapPanel {
     #[cfg(test)]
     pub(super) const fn graph_selected_hosts(&self) -> &std::collections::BTreeSet<String> {
         &self.graph_selection.hosts
+    }
+
+    #[cfg(test)]
+    pub(super) const fn graph_hidden_hosts(&self) -> &std::collections::BTreeSet<String> {
+        &self.graph_selection.hidden_hosts
     }
 
     #[cfg(test)]
@@ -525,7 +555,12 @@ impl MapPanel {
     /// Domains and edges the graph shows, and whether the domain limit hid
     /// some, for the status bar.
     pub(super) fn graph_summary(&self, lang: Language) -> (String, bool) {
-        graph_pane::summary_text(&self.layout, self.edge_visibility, lang)
+        graph_pane::summary_text(
+            &self.layout,
+            self.edge_visibility,
+            &self.graph_selection,
+            lang,
+        )
     }
 
     /// Jumps from the relationship graph to the first origin matching `host` in Tree view.

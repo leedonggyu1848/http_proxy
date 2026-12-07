@@ -28,6 +28,22 @@ fn clip_rect_for_text(shapes: &[egui::epaint::ClippedShape], needle: &str) -> Op
         .map(|clipped| clipped.clip_rect)
 }
 
+fn text_fits_clip(shapes: &[egui::epaint::ClippedShape], needle: &str) -> bool {
+    fn check(shape: &egui::Shape, clip: egui::Rect, needle: &str) -> Option<bool> {
+        match shape {
+            egui::Shape::Text(text) if text.galley.text().trim() == needle => {
+                let rect = text.visual_bounding_rect();
+                Some(rect.left() >= clip.left() && rect.right() <= clip.right())
+            }
+            egui::Shape::Vec(items) => items.iter().find_map(|item| check(item, clip, needle)),
+            _ => None,
+        }
+    }
+    shapes
+        .iter()
+        .any(|item| check(&item.shape, item.clip_rect, needle) == Some(true))
+}
+
 fn click_point(app: &mut InspectorApp, size: [f32; 2], time: &mut f64, pos: egui::Pos2) {
     click_point_with_modifiers(app, size, time, pos, egui::Modifiers::NONE);
 }
@@ -766,6 +782,130 @@ fn graph_multi_selection_stays_cleared_after_tree_round_trip()
         assert_eq!(app.map.panel.sub_view, expected_view);
         assert!(app.map.panel.selected.is_none());
         assert!(app.map.panel.graph_selected_hosts().is_empty());
+    }
+    Ok(())
+}
+
+#[test]
+fn graph_selection_menu_hides_isolates_and_restores_domains()
+-> Result<(), Box<dyn std::error::Error>> {
+    let mut app = seeded_graph_app()?;
+    let size = Layout::WINDOW;
+    let mut time = 1.0;
+    let out = settle_graph_frames(&mut app, size, &mut time, 40);
+    let canvas = clip_rect_for_text(&out.shapes, "app.example.test").ok_or("graph canvas")?;
+    let first = app
+        .map
+        .panel
+        .graph_node_screen_pos(canvas, "app.example.test")
+        .ok_or("first node")?;
+    let second = app
+        .map
+        .panel
+        .graph_node_screen_pos(canvas, "api.example.test")
+        .ok_or("second node")?;
+    let click_label = |app: &mut InspectorApp,
+                       time: &mut f64,
+                       label: &str|
+     -> Result<(), Box<dyn std::error::Error>> {
+        *time += 0.05;
+        let out = run_app_frame(app, size, *time, Vec::new());
+        let pos = collect_text_shapes(&out.shapes)
+            .into_iter()
+            .find(|item| item.text == label)
+            .ok_or_else(|| format!("missing {label}"))?
+            .rect
+            .center();
+        click_point(app, size, time, pos);
+        Ok(())
+    };
+    click_point(&mut app, size, &mut time, first);
+    click_point_with_modifiers(&mut app, size, &mut time, second, egui::Modifiers::SHIFT);
+    click_label(&mut app, &mut time, "Selection ▼")?;
+    click_label(&mut app, &mut time, "Hide selected")?;
+    assert!(app.map.panel.graph_selected_hosts().is_empty());
+    assert_eq!(app.map.panel.graph_hidden_hosts().len(), 2);
+    time += 0.05;
+    let out = run_app_frame(&mut app, size, time, Vec::new());
+    assert!(
+        collect_text_shapes(&out.shapes)
+            .iter()
+            .any(|item| item.text == "2 hidden")
+    );
+    click_label(&mut app, &mut time, "Show all")?;
+    assert!(app.map.panel.graph_hidden_hosts().is_empty());
+
+    click_point(&mut app, size, &mut time, first);
+    click_label(&mut app, &mut time, "Selection ▼")?;
+    click_label(&mut app, &mut time, "Isolate")?;
+    assert!(
+        app.map
+            .panel
+            .graph_selected_hosts()
+            .contains("app.example.test")
+    );
+    assert!(!app.map.panel.graph_hidden_hosts().is_empty());
+    click_label(&mut app, &mut time, "Show all")?;
+    assert!(app.map.panel.graph_hidden_hosts().is_empty());
+    assert!(
+        app.map
+            .panel
+            .graph_selected_hosts()
+            .contains("app.example.test")
+    );
+    click_label(&mut app, &mut time, "Selection ▼")?;
+    click_label(&mut app, &mut time, "Fit selection")?;
+    time += 0.05;
+    let _ = run_app_frame(&mut app, size, time, Vec::new());
+    assert!(app.map.panel.viewport().0 > 1.0);
+    click_label(&mut app, &mut time, "Selection ▼")?;
+    click_label(&mut app, &mut time, "Add neighbors")?;
+    assert!(app.map.panel.graph_selected_hosts().len() > 1);
+    Ok(())
+}
+
+#[test]
+fn isolated_graph_keeps_selection_label_visible_with_hidden_status()
+-> Result<(), Box<dyn std::error::Error>> {
+    let mut app = seeded_graph_app()?;
+    let size = [1400.0, 900.0];
+    let mut time = 1.0;
+    let out = settle_graph_frames(&mut app, size, &mut time, 40);
+    let canvas = clip_rect_for_text(&out.shapes, "app.example.test").ok_or("graph canvas")?;
+    let node = app
+        .map
+        .panel
+        .graph_node_screen_pos(canvas, "app.example.test")
+        .ok_or("node")?;
+    click_point(&mut app, size, &mut time, node);
+    let click_label = |app: &mut InspectorApp,
+                       time: &mut f64,
+                       label: &str|
+     -> Result<(), Box<dyn std::error::Error>> {
+        *time += 0.05;
+        let out = run_app_frame(app, size, *time, Vec::new());
+        let pos = collect_text_shapes(&out.shapes)
+            .into_iter()
+            .find(|item| item.text == label)
+            .ok_or_else(|| format!("missing {label}"))?
+            .rect
+            .center();
+        click_point(app, size, time, pos);
+        Ok(())
+    };
+    click_label(&mut app, &mut time, "Selection ▼")?;
+    click_label(&mut app, &mut time, "Isolate")?;
+    assert!(!app.map.panel.graph_hidden_hosts().is_empty());
+    for viewport in [size, Layout::MIN_WINDOW] {
+        time += 0.05;
+        let out = run_app_frame(&mut app, viewport, time, Vec::new());
+        let drawn = collect_text_shapes(&out.shapes);
+        assert!(drawn.iter().any(|item| item.text == "Show all"));
+        assert!(drawn.iter().any(|item| item.text.ends_with(" hidden")));
+        assert!(
+            text_fits_clip(&out.shapes, "Selection ▼"),
+            "Selection label clipped at {viewport:?}"
+        );
     }
     Ok(())
 }

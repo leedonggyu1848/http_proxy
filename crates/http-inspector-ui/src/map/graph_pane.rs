@@ -46,14 +46,38 @@ pub(super) enum SpacePanState {
     Blocked,
 }
 
+#[derive(Clone, Copy, Default)]
+pub(super) enum FitRequest {
+    #[default]
+    None,
+    Selection,
+}
+
 pub(super) struct GraphInteraction<'a> {
     pub(super) selection: &'a mut GraphSelection,
     pub(super) mode: &'a mut Option<DragMode>,
     pub(super) space_pan: &'a mut SpacePanState,
     pub(super) viewport: &'a mut GraphViewport,
+    pub(super) fit_selection: &'a mut FitRequest,
+}
+
+#[derive(Clone, Copy)]
+struct VisiblePositions<'a> {
+    positions: &'a [(Pos2, f32)],
+    shown: &'a [bool],
+}
+
+struct GraphMasks<'a> {
+    active: &'a [bool],
+    dimmed: &'a [bool],
+    shown: &'a [bool],
 }
 
 /// Renders the relationship graph and reports whether its selection changed.
+#[allow(
+    clippy::too_many_lines,
+    reason = "one graph frame keeps input and painting in order"
+)]
 pub(super) fn show(
     ui: &mut egui::Ui,
     view: &GraphView<'_>,
@@ -88,9 +112,14 @@ pub(super) fn show(
         .max(Vec2::splat(Layout::GRAPH_CANVAS_MIN));
     let (rect, response) = ui.allocate_exact_size(available, Sense::click_and_drag());
     let painter = ui.painter().with_clip_rect(rect);
+    if matches!(*interaction.fit_selection, FitRequest::Selection) {
+        fit_selection(layout, &selection.hosts, rect, viewport);
+        *interaction.fit_selection = FitRequest::None;
+    }
     handle_zoom(ui, rect, &response, viewport);
 
     let mut positions = node_positions(layout, rect, *viewport);
+    let visible = visible_nodes(layout.nodes(), &selection.hidden_hosts);
 
     let drag_finished = response.drag_stopped();
     handle_drag(
@@ -98,6 +127,7 @@ pub(super) fn show(
         rect,
         &response,
         &positions,
+        &visible,
         &mut DragInteraction {
             layout,
             selection,
@@ -108,7 +138,7 @@ pub(super) fn show(
     );
     if response.double_clicked()
         && let Some(pos) = response.interact_pointer_pos()
-        && hit_test(&positions, pos).is_none()
+        && hit_test(&positions, &visible, pos).is_none()
     {
         viewport.reset();
     }
@@ -117,20 +147,29 @@ pub(super) fn show(
     }
     let hovered = response
         .hover_pos()
-        .and_then(|pos| hit_test(&positions, pos));
+        .and_then(|pos| hit_test(&positions, &visible, pos));
 
-    handle_selection_click(ui, &response, layout, &positions, selection, drag_finished);
+    let canvas_nodes = VisiblePositions {
+        positions: &positions,
+        shown: &visible,
+    };
+    handle_selection_click(
+        ui,
+        &response,
+        layout,
+        canvas_nodes,
+        selection,
+        drag_finished,
+    );
 
     let active = active_nodes(layout.nodes(), hovered, &selection.hosts);
     let dimmed = dimmed_nodes(layout.nodes(), matching_hosts);
-    paint_edges(
-        &painter,
-        layout.edges(),
-        &positions,
-        visibility,
-        &active,
-        &dimmed,
-    );
+    let masks = GraphMasks {
+        active: &active,
+        dimmed: &dimmed,
+        shown: &visible,
+    };
+    paint_edges(&painter, layout.edges(), &positions, visibility, &masks);
     paint_nodes(
         &NodeCanvas {
             painter: &painter,
@@ -139,8 +178,7 @@ pub(super) fn show(
         },
         layout.nodes(),
         &positions,
-        &active,
-        &dimmed,
+        &masks,
     );
     paint_marquee(&painter, rect, &response, drag_mode.as_ref());
 
@@ -198,14 +236,14 @@ fn handle_selection_click(
     ui: &egui::Ui,
     response: &egui::Response,
     layout: &ForceLayout,
-    positions: &[(Pos2, f32)],
+    canvas: VisiblePositions<'_>,
     selection: &mut GraphSelection,
     drag_finished: bool,
 ) {
     if response.clicked() && !drag_finished {
         let host = response
             .interact_pointer_pos()
-            .and_then(|pos| hit_test(positions, pos))
+            .and_then(|pos| hit_test(canvas.positions, canvas.shown, pos))
             .and_then(|idx| layout.nodes().get(idx))
             .map(|node| node.host.clone());
         match host {
@@ -276,6 +314,43 @@ fn active_nodes(
         .collect()
 }
 
+fn visible_nodes(nodes: &[GraphNode], hidden_hosts: &BTreeSet<String>) -> Vec<bool> {
+    nodes
+        .iter()
+        .map(|node| !hidden_hosts.contains(&node.host))
+        .collect()
+}
+
+fn fit_selection(
+    layout: &ForceLayout,
+    selected: &BTreeSet<String>,
+    rect: Rect,
+    viewport: &mut GraphViewport,
+) {
+    let mut points = layout
+        .nodes()
+        .iter()
+        .filter(|node| selected.contains(&node.host));
+    let Some(first) = points.next() else { return };
+    let mut bounds = Rect::from_min_max(Pos2::new(first.x, first.y), Pos2::new(first.x, first.y));
+    for node in points {
+        bounds.extend_with(Pos2::new(node.x, node.y));
+    }
+    let max_requests = layout
+        .nodes()
+        .iter()
+        .map(|node| node.request_count)
+        .max()
+        .unwrap_or(1);
+    let radius = layout
+        .nodes()
+        .iter()
+        .filter(|node| selected.contains(&node.host))
+        .map(|node| node_radius(node, max_requests))
+        .fold(0.0, f32::max);
+    viewport.fit_bounds(rect, bounds, radius + Space::MD);
+}
+
 fn dimmed_nodes(nodes: &[GraphNode], matching_hosts: Option<&HashSet<String>>) -> Vec<bool> {
     nodes
         .iter()
@@ -326,19 +401,26 @@ fn node_positions(layout: &ForceLayout, rect: Rect, viewport: GraphViewport) -> 
 pub(super) fn summary_text(
     layout: &ForceLayout,
     visibility: EdgeVisibility,
+    selection: &GraphSelection,
     lang: Language,
 ) -> (String, bool) {
-    let shown = layout.nodes().len();
+    let visible = visible_nodes(layout.nodes(), &selection.hidden_hosts);
+    let shown = visible.iter().filter(|&&shown| shown).count();
     let total = layout.total_domains();
+    let status_total = if total > layout.nodes().len() {
+        total
+    } else {
+        shown
+    };
     let total_edges = layout.edges().len();
     let visible_edges = layout
         .edges()
         .iter()
-        .filter(|edge| visibility.allows(edge.kind))
+        .filter(|edge| edge_is_visible(edge, visibility, &visible))
         .count();
     (
-        i18n::toolbar::graph_count(lang, shown, total, visible_edges, total_edges),
-        total > shown,
+        i18n::toolbar::graph_count(lang, shown, status_total, visible_edges, total_edges),
+        total > layout.nodes().len(),
     )
 }
 
@@ -418,6 +500,7 @@ fn handle_drag(
     rect: Rect,
     response: &egui::Response,
     positions: &[(Pos2, f32)],
+    visible: &[bool],
     drag: &mut DragInteraction<'_>,
 ) {
     let DragInteraction {
@@ -437,7 +520,7 @@ fn handle_drag(
             && crate::app::request_shortcuts_allowed(ui.ctx())
         {
             Some(DragMode::Pan)
-        } else if let Some(index) = hit_test(positions, start)
+        } else if let Some(index) = hit_test(positions, visible, start)
             && let Some(node) = layout.nodes().get(index)
         {
             let host = &node.host;
@@ -487,7 +570,17 @@ fn handle_drag(
     {
         ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
     }
-    finish_drag(rect, response, positions, layout, selection, drag_mode);
+    finish_drag(
+        rect,
+        response,
+        VisiblePositions {
+            positions,
+            shown: visible,
+        },
+        layout,
+        selection,
+        drag_mode,
+    );
 }
 
 fn move_group(
@@ -519,7 +612,7 @@ fn move_group(
 fn finish_drag(
     rect: Rect,
     response: &egui::Response,
-    positions: &[(Pos2, f32)],
+    canvas: VisiblePositions<'_>,
     layout: &ForceLayout,
     selection: &mut GraphSelection,
     drag_mode: &mut Option<DragMode>,
@@ -539,8 +632,10 @@ fn finish_drag(
             layout
                 .nodes()
                 .iter()
-                .zip(positions)
-                .map(|(node, &(center, radius))| (node.host.clone(), center, radius)),
+                .zip(canvas.positions)
+                .zip(canvas.shown)
+                .filter(|(_, shown)| **shown)
+                .map(|((node, &(center, radius)), _)| (node.host.clone(), center, radius)),
             marquee,
             *additive,
             initial,
@@ -577,17 +672,16 @@ fn paint_edges(
     edges: &[GraphEdge],
     positions: &[(Pos2, f32)],
     visibility: EdgeVisibility,
-    active: &[bool],
-    dimmed: &[bool],
+    masks: &GraphMasks<'_>,
 ) {
     let tokens = ThemeTokens::for_theme(painter.ctx().theme());
     let visible: Vec<&GraphEdge> = edges
         .iter()
-        .filter(|edge| visibility.allows(edge.kind))
+        .filter(|edge| edge_is_visible(edge, visibility, masks.shown))
         .collect();
     let is_active = |edge: &GraphEdge| {
-        active.get(edge.from).copied().unwrap_or_default()
-            || active.get(edge.to).copied().unwrap_or_default()
+        masks.active.get(edge.from).copied().unwrap_or_default()
+            || masks.active.get(edge.to).copied().unwrap_or_default()
     };
     // Active edges are drawn last so that they stay on top.
     let mut order: Vec<usize> = (0..visible.len()).collect();
@@ -601,8 +695,8 @@ fn paint_edges(
         else {
             continue;
         };
-        let only_dimmed = dimmed.get(edge.from).copied().unwrap_or_default()
-            && dimmed.get(edge.to).copied().unwrap_or_default();
+        let only_dimmed = masks.dimmed.get(edge.from).copied().unwrap_or_default()
+            && masks.dimmed.get(edge.to).copied().unwrap_or_default();
         let (stroke, dash) = if is_active(edge) {
             (active_stroke(&tokens), None)
         } else if only_dimmed {
@@ -652,6 +746,12 @@ fn paint_edges(
         }
         paint_arrowhead(painter, end, dir, stroke.color);
     }
+}
+
+fn edge_is_visible(edge: &GraphEdge, visibility: EdgeVisibility, shown: &[bool]) -> bool {
+    visibility.allows(edge.kind)
+        && shown.get(edge.from).copied().unwrap_or_default()
+        && shown.get(edge.to).copied().unwrap_or_default()
 }
 
 pub(super) fn paint_dashed_line(
@@ -712,8 +812,7 @@ fn paint_nodes(
     canvas: &NodeCanvas<'_>,
     nodes: &[GraphNode],
     positions: &[(Pos2, f32)],
-    active: &[bool],
-    dimmed: &[bool],
+    masks: &GraphMasks<'_>,
 ) {
     let painter = canvas.painter;
     let palette = canvas.palette;
@@ -722,15 +821,17 @@ fn paint_nodes(
     let (label_font, count_font) = fonts::graph_fonts();
     let mut placed_labels: Vec<Rect> = Vec::with_capacity(nodes.len());
     // Active nodes are drawn last so that their labels win overlaps.
-    let mut order: Vec<usize> = (0..nodes.len()).collect();
-    order.sort_by_key(|&index| active.get(index).copied().unwrap_or_default());
+    let mut order: Vec<usize> = (0..nodes.len())
+        .filter(|&index| masks.shown.get(index).copied().unwrap_or_default())
+        .collect();
+    order.sort_by_key(|&index| masks.active.get(index).copied().unwrap_or_default());
     for index in order.into_iter().rev() {
         let (Some(node), Some(&(center, radius))) = (nodes.get(index), positions.get(index)) else {
             continue;
         };
-        let is_active = active.get(index).copied().unwrap_or_default();
+        let is_active = masks.active.get(index).copied().unwrap_or_default();
         painter.circle_filled(center, radius, fill);
-        let is_dimmed = dimmed.get(index).copied().unwrap_or_default() && !is_active;
+        let is_dimmed = masks.dimmed.get(index).copied().unwrap_or_default() && !is_active;
         let stroke = if is_active {
             active_stroke(&tokens)
         } else if is_dimmed {
@@ -829,12 +930,15 @@ fn node_radius(node: &GraphNode, max_requests: u64) -> f32 {
     )
 }
 
-fn hit_test(positions: &[(Pos2, f32)], pointer: Pos2) -> Option<usize> {
+fn hit_test(positions: &[(Pos2, f32)], shown: &[bool], pointer: Pos2) -> Option<usize> {
     positions
         .iter()
         .enumerate()
         .rev()
-        .find(|(_, (center, radius))| center.distance(pointer) <= radius + Space::XS)
+        .find(|(index, (center, radius))| {
+            shown.get(*index).copied().unwrap_or_default()
+                && center.distance(pointer) <= radius + Space::XS
+        })
         .map(|(index, _)| index)
 }
 
