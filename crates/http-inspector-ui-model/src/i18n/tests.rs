@@ -316,6 +316,14 @@ fn dynamic_tooltip_samples(lang: Language) -> Vec<(&'static str, String)> {
             detail::search_coverage_notice(lang, 2, 1, 1, 8).unwrap_or_default(),
         ),
         (
+            "toolbar::switch_to_requests",
+            toolbar::switch_to_requests(lang, "Ctrl+1"),
+        ),
+        (
+            "toolbar::switch_to_map",
+            toolbar::switch_to_map(lang, "Ctrl+2"),
+        ),
+        (
             "toolbar::older_removed_hint",
             toolbar::older_removed_hint(lang, 5000),
         ),

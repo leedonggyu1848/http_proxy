@@ -134,3 +134,16 @@ fn released_keys_and_pointer_events_send_nothing() {
     assert_eq!(bytes(&pointer), None);
     assert!(!is_keyboard(&pointer));
 }
+
+#[test]
+fn mac_cmd_keys_stay_available_for_app_shortcuts_while_ctrl_goes_to_shell() {
+    let mac_cmd = Modifiers::MAC_CMD | Modifiers::COMMAND;
+    let ctrl_cmd = Modifiers::CTRL | Modifiers::COMMAND;
+
+    assert!(!is_keyboard(&key(Key::Num1, mac_cmd)));
+    assert!(!is_keyboard(&key(Key::Num2, mac_cmd)));
+    assert!(is_keyboard(&key(Key::Num3, mac_cmd)));
+    assert!(is_keyboard(&key(Key::Num1, ctrl_cmd)));
+    assert!(is_keyboard(&key(Key::Num2, ctrl_cmd)));
+    assert_eq!(bytes(&key(Key::Num2, ctrl_cmd)), Some(vec![0x00]));
+}

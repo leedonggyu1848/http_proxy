@@ -40,6 +40,8 @@ pub(crate) fn encode(event: &egui::Event, modes: InputModes) -> Option<Vec<u8>> 
 }
 
 /// Whether the terminal takes `event` instead of the rest of the app.
+///
+/// macOS Command+1/2 stay available for the view shortcuts.
 pub(crate) const fn is_keyboard(event: &egui::Event) -> bool {
     matches!(
         event,
@@ -47,9 +49,16 @@ pub(crate) const fn is_keyboard(event: &egui::Event) -> bool {
             | egui::Event::Copy
             | egui::Event::Cut
             | egui::Event::Paste(_)
-            | egui::Event::Key { .. }
             | egui::Event::Ime(_)
-    )
+    ) || (matches!(event, egui::Event::Key { .. })
+        && !matches!(
+            event,
+            egui::Event::Key {
+                key: egui::Key::Num1 | egui::Key::Num2,
+                modifiers,
+                ..
+            } if modifiers.mac_cmd
+        ))
 }
 
 /// Pasted text with line ends as typed Enter keys.

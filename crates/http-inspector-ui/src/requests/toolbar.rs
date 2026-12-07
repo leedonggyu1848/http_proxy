@@ -149,12 +149,25 @@ impl InspectorApp {
     /// Requests and Map. The counts live in the status bar (S16).
     fn view_switch(&self, ui: &mut egui::Ui, actions: &mut Vec<AppAction>) {
         let lang = self.language();
+        let [requests_tip, map_tip] = VIEWS.map(|view| view_tooltip(ui.ctx(), view, lang));
+        let options = [
+            (
+                MainView::Requests,
+                view_label(MainView::Requests, lang),
+                requests_tip.as_str(),
+            ),
+            (
+                MainView::Map,
+                view_label(MainView::Map, lang),
+                map_tip.as_str(),
+            ),
+        ];
         actions.extend(
             controls::segmented(
                 ui,
                 lang.toolbar().view_switch,
                 self.layout.main_view,
-                &VIEWS.map(|view| (view, view_label(view, lang))),
+                &options,
             )
             .map(AppAction::SwitchView),
         );
@@ -467,6 +480,14 @@ const fn view_label(view: MainView, lang: Language) -> &'static str {
     match view {
         MainView::Requests => lang.shared().requests,
         MainView::Map => lang.toolbar().map,
+    }
+}
+
+fn view_tooltip(ctx: &egui::Context, view: MainView, lang: Language) -> String {
+    let shortcut = ctx.format_shortcut(&crate::app::view_shortcut(view));
+    match view {
+        MainView::Requests => toolbar::switch_to_requests(lang, &shortcut),
+        MainView::Map => toolbar::switch_to_map(lang, &shortcut),
     }
 }
 

@@ -1,13 +1,15 @@
 //! Keyboard shortcut and dialog focus tests, including body-tab copy.
 
 use super::support::{
-    assert_no_text_overlap, collect_text_shapes, json_body_exchanges, press_key, run_app_frame,
-    test_app,
+    assert_no_text_overlap, collect_text_shapes, json_body_exchanges, press_key, render_settled,
+    run_app_frame, test_app,
 };
+use crate::app::state::MainView;
 use crate::app::{DetailState, InspectorApp, Layout};
 use crate::detail::detail_tabs::DetailTab;
 use eframe::egui;
 use http_inspector_app::content::format as body_format;
+use http_inspector_app::host::ShellTarget;
 
 fn find_galley(
     shapes: &[egui::epaint::ClippedShape],
@@ -256,5 +258,314 @@ fn body_tab_copy_and_focus_shortcuts_do_not_conflict() -> Result<(), Box<dyn std
         Some(first_id),
         "ArrowUp after Escape must resume navigating the request list"
     );
+    Ok(())
+}
+
+fn press_shortcut(
+    app: &mut InspectorApp,
+    size: [f32; 2],
+    time: &mut f64,
+    modifiers: egui::Modifiers,
+    key: egui::Key,
+) {
+    *time += 0.05;
+    let _ = run_app_frame(
+        app,
+        size,
+        *time,
+        vec![egui::Event::Key {
+            key,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers,
+        }],
+    );
+}
+
+#[test]
+fn view_shortcuts_switch_between_requests_and_map_preserving_state()
+-> Result<(), Box<dyn std::error::Error>> {
+    use http::Method;
+    use http_inspector_app::exchange::ExchangeBuilder;
+
+    let mut app = test_app(egui::Context::default());
+    let first = ExchangeBuilder::http(Method::GET, "http://fixture.test/first")?.in_flight()?;
+    let second = ExchangeBuilder::http(Method::GET, "http://fixture.test/second")?.in_flight()?;
+    let second_id = second.id();
+    let _ = app.session.service.push_record(first);
+    let _ = app.session.service.push_record(second);
+    app.requests.selected = Some(second_id);
+
+    let size = Layout::WINDOW;
+    let mut time = 0.05;
+    let _ = run_app_frame(&mut app, size, time, Vec::new());
+    let ctrl = egui::Modifiers::CTRL | egui::Modifiers::COMMAND;
+
+    // Already on Requests: pressing Ctrl+1 is a no-op.
+    assert_eq!(app.layout.main_view, MainView::Requests);
+    press_shortcut(&mut app, size, &mut time, ctrl, egui::Key::Num1);
+    assert_eq!(app.layout.main_view, MainView::Requests);
+    assert_eq!(app.requests.selected, Some(second_id));
+
+    // Ctrl+2 switches to Map; pressing Ctrl+2 again stays on Map.
+    press_shortcut(&mut app, size, &mut time, ctrl, egui::Key::Num2);
+    assert_eq!(app.layout.main_view, MainView::Map);
+    press_shortcut(&mut app, size, &mut time, ctrl, egui::Key::Num2);
+    assert_eq!(app.layout.main_view, MainView::Map);
+
+    // Ctrl+1 returns to Requests with selection intact.
+    press_shortcut(&mut app, size, &mut time, ctrl, egui::Key::Num1);
+    assert_eq!(app.layout.main_view, MainView::Requests);
+    assert_eq!(app.requests.selected, Some(second_id));
+
+    // Still works while the filter TextEdit has focus.
+    press_shortcut(&mut app, size, &mut time, ctrl, egui::Key::F);
+    time += 0.05;
+    let _ = run_app_frame(&mut app, size, time, Vec::new());
+    assert!(
+        !super::request_shortcuts_allowed(&app.context),
+        "Ctrl+F must focus the filter input"
+    );
+    press_shortcut(&mut app, size, &mut time, ctrl, egui::Key::Num2);
+    assert_eq!(
+        app.layout.main_view,
+        MainView::Map,
+        "Ctrl+2 must switch views even while a toolbar input is focused"
+    );
+    press_shortcut(&mut app, size, &mut time, ctrl, egui::Key::Num1);
+    assert_eq!(app.layout.main_view, MainView::Requests);
+    Ok(())
+}
+
+fn seed_scrollable_views(app: &mut InspectorApp) -> Result<(), Box<dyn std::error::Error>> {
+    use http::Method;
+    use http_inspector_app::analysis::search::{MatchOptions, SearchScope};
+    use http_inspector_app::exchange::ExchangeBuilder;
+
+    for index in 0..60 {
+        let record = ExchangeBuilder::http(
+            Method::GET,
+            format!("http://h{index:02}.fixture.test/row-{index:02}"),
+        )?
+        .in_flight()?;
+        let _ = app.session.service.push_record(record);
+    }
+    let decoy = ExchangeBuilder::http(Method::GET, "http://other.test/decoy")?.in_flight()?;
+    let _ = app.session.service.push_record(decoy);
+    let context = app.context.clone();
+    app.requests.search.search_now(
+        ("fixture.test", SearchScope::All, MatchOptions::default()),
+        app.session.records(),
+        &context,
+    );
+    assert_eq!(app.filtered_records().len(), 60);
+    Ok(())
+}
+
+fn scroll_requests(app: &mut InspectorApp, size: [f32; 2]) -> Result<f32, &'static str> {
+    let drawn = render_settled(app, size);
+    let follow = drawn
+        .iter()
+        .find(|item| item.text == "Follow newest")
+        .ok_or("missing Follow newest")?
+        .rect
+        .center();
+    let mut time = app.context.input(|input| input.time);
+    for pressed in [true, false] {
+        time += 0.05;
+        let _ = run_app_frame(
+            app,
+            size,
+            time,
+            vec![egui::Event::PointerButton {
+                pos: follow,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            }],
+        );
+    }
+    app.request_table.restore_scroll(400.0);
+    let _ = render_settled(app, size);
+    let requests_scroll = app.request_table.scroll_offset();
+    assert!(requests_scroll > 0.0);
+    Ok(requests_scroll)
+}
+
+fn scroll_map(app: &mut InspectorApp, size: [f32; 2]) -> Result<(), &'static str> {
+    let drawn = render_settled(app, size);
+    let mut time = app.context.input(|input| input.time);
+    let first_host = drawn
+        .iter()
+        .find(|item| item.rect.left() < 300.0 && item.text.contains("h00.fixture.test"))
+        .ok_or("missing first Map host")?
+        .rect
+        .center();
+    time += 0.05;
+    let _ = run_app_frame(
+        app,
+        size,
+        time,
+        vec![
+            egui::Event::PointerMoved(first_host),
+            egui::Event::MouseWheel {
+                unit: egui::MouseWheelUnit::Point,
+                delta: egui::vec2(0.0, -500.0),
+                modifiers: egui::Modifiers::NONE,
+                phase: egui::TouchPhase::Move,
+                source: egui::MouseWheelSource::Trackpad,
+            },
+        ],
+    );
+    let map_scrolled = render_settled(app, size);
+    assert!(
+        !map_scrolled
+            .iter()
+            .any(|item| item.rect.left() < 300.0 && item.text.contains("h00.fixture.test"))
+    );
+    let _ = map_scrolled
+        .iter()
+        .find(|item| item.rect.left() < 300.0 && item.text.contains(".fixture.test"))
+        .ok_or("missing Map row after scrolling")?;
+    Ok(())
+}
+
+#[test]
+fn view_shortcuts_preserve_filters_map_selection_and_scroll()
+-> Result<(), Box<dyn std::error::Error>> {
+    use http_inspector_app::analysis::url_map::ViewNodeKey;
+
+    let mut app = test_app(egui::Context::default());
+    seed_scrollable_views(&mut app)?;
+    let size = Layout::WINDOW;
+    let requests_scroll = scroll_requests(&mut app, size)?;
+    let ctrl = egui::Modifiers::CTRL | egui::Modifiers::COMMAND;
+    let mut time = app.context.input(|input| input.time);
+    press_shortcut(&mut app, size, &mut time, ctrl, egui::Key::Num2);
+    assert_eq!(app.layout.main_view, MainView::Map);
+    app.map.panel.set_host_query("fixture.test".to_owned());
+    let origin = app
+        .session
+        .analysis()
+        .url_map()
+        .origins()
+        .keys()
+        .find(|origin| origin.host() == "h00.fixture.test")
+        .cloned()
+        .ok_or("missing Map host")?;
+    let selected = ViewNodeKey {
+        origin,
+        path: Vec::new(),
+    };
+    app.map.panel.selected = Some(selected.clone());
+    scroll_map(&mut app, size)?;
+
+    time = app.context.input(|input| input.time);
+    press_shortcut(&mut app, size, &mut time, ctrl, egui::Key::Num1);
+    let _ = render_settled(&mut app, size);
+    assert!(app.requests.search.active_query().is_some());
+    assert_eq!(app.filtered_records().len(), 60);
+    assert!(
+        (app.request_table.scroll_offset() - requests_scroll).abs() < Layout::TABLE_ROW_HEIGHT,
+        "Requests scroll moved from {requests_scroll} to {}",
+        app.request_table.scroll_offset()
+    );
+
+    time = app.context.input(|input| input.time);
+    press_shortcut(&mut app, size, &mut time, ctrl, egui::Key::Num2);
+    let returned = render_settled(&mut app, size);
+    assert_eq!(app.map.panel.host_query(), "fixture.test");
+    assert_eq!(app.map.panel.selected.as_ref(), Some(&selected));
+    assert!(
+        !returned
+            .iter()
+            .any(|item| item.rect.left() < 300.0 && item.text.contains("h00.fixture.test"))
+    );
+    Ok(())
+}
+
+#[test]
+fn view_shortcuts_are_ignored_while_dialog_or_popup_is_open() {
+    let mut app = test_app(egui::Context::default());
+    let size = Layout::WINDOW;
+    let mut time = 0.05;
+    let ctrl = egui::Modifiers::CTRL | egui::Modifiers::COMMAND;
+    let _ = run_app_frame(&mut app, size, time, Vec::new());
+
+    // Open modal dialog: Ctrl+2 must be ignored.
+    app.dialogs.har.open("fixture.har".to_owned());
+    time += 0.05;
+    let _ = run_app_frame(&mut app, size, time, Vec::new());
+    press_shortcut(&mut app, size, &mut time, ctrl, egui::Key::Num2);
+    assert_eq!(app.layout.main_view, MainView::Requests);
+    press_key(&mut app, size, &mut time, egui::Key::Escape);
+    assert!(!app.dialogs.har.is_open());
+
+    // Open toolbar popup menu: Ctrl+2 must be ignored.
+    let drawn = render_settled(&mut app, size);
+    let settings = drawn
+        .iter()
+        .find(|item| item.text == "Settings")
+        .map(|item| item.rect.center());
+    assert!(settings.is_some(), "missing Settings button");
+    if let Some(pos) = settings {
+        for pressed in [true, false] {
+            time += 0.05;
+            let _ = run_app_frame(
+                &mut app,
+                size,
+                time,
+                vec![
+                    egui::Event::PointerMoved(pos),
+                    egui::Event::PointerButton {
+                        pos,
+                        button: egui::PointerButton::Primary,
+                        pressed,
+                        modifiers: egui::Modifiers::NONE,
+                    },
+                ],
+            );
+        }
+    }
+    time += 0.05;
+    let _ = run_app_frame(&mut app, size, time, Vec::new());
+    assert!(egui::Popup::is_any_open(&app.context));
+    press_shortcut(&mut app, size, &mut time, ctrl, egui::Key::Num2);
+    assert_eq!(
+        app.layout.main_view,
+        MainView::Requests,
+        "Ctrl+2 must be ignored while a popup menu is open"
+    );
+}
+
+#[test]
+fn terminal_focus_keeps_ctrl_for_shell_but_allows_macos_cmd_view_switch()
+-> Result<(), Box<dyn std::error::Error>> {
+    let context = egui::Context::default();
+    let mut app = test_app(context.clone());
+    let target = ShellTarget::new("127.0.0.1:18080".parse()?, None);
+    app.terminal.toggle(Some(target), &context);
+    let _ = render_settled(&mut app, Layout::WINDOW);
+    assert!(app.terminal.has_focus(&context));
+
+    let size = Layout::WINDOW;
+    let mut time = 1.0;
+    let ctrl = egui::Modifiers::CTRL | egui::Modifiers::COMMAND;
+    let mac_cmd = egui::Modifiers::MAC_CMD | egui::Modifiers::COMMAND;
+
+    // Linux/Windows Ctrl+2 stays with the focused terminal.
+    press_shortcut(&mut app, size, &mut time, ctrl, egui::Key::Num2);
+    assert_eq!(
+        app.layout.main_view,
+        MainView::Requests,
+        "Ctrl+2 must go to the shell while the terminal has focus"
+    );
+
+    // macOS Cmd+2 / Cmd+1 switch views even while the terminal has focus.
+    press_shortcut(&mut app, size, &mut time, mac_cmd, egui::Key::Num2);
+    assert_eq!(app.layout.main_view, MainView::Map);
+    press_shortcut(&mut app, size, &mut time, mac_cmd, egui::Key::Num1);
+    assert_eq!(app.layout.main_view, MainView::Requests);
     Ok(())
 }
