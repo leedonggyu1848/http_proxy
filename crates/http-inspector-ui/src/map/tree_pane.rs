@@ -87,6 +87,9 @@ pub(super) fn show(
         ui.ctx().request_repaint();
     }
     if let Some(key) = select_key {
+        panel
+            .graph_selection
+            .replace([key.origin.host().to_owned()]);
         panel.selected = Some(key);
         panel.endpoint_table.clear_focus(ui.ctx());
     }
@@ -399,6 +402,9 @@ fn handle_keyboard(panel: &mut MapPanel, ui: &egui::Ui) {
     if let Some(idx) = current
         && let Some(row) = panel.cached_rows.get(idx)
     {
+        panel
+            .graph_selection
+            .replace([row.key.origin.host().to_owned()]);
         panel.selected = Some(row.key.clone());
         panel.keyboard_scroll_to = Some(idx);
     }

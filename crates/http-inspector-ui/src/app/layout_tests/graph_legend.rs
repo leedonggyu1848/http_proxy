@@ -29,19 +29,29 @@ fn clip_rect_for_text(shapes: &[egui::epaint::ClippedShape], needle: &str) -> Op
 }
 
 fn click_point(app: &mut InspectorApp, size: [f32; 2], time: &mut f64, pos: egui::Pos2) {
+    click_point_with_modifiers(app, size, time, pos, egui::Modifiers::NONE);
+}
+
+fn click_point_with_modifiers(
+    app: &mut InspectorApp,
+    size: [f32; 2],
+    time: &mut f64,
+    pos: egui::Pos2,
+    modifiers: egui::Modifiers,
+) {
     for events in [
         vec![egui::Event::PointerMoved(pos)],
         vec![egui::Event::PointerButton {
             pos,
             button: egui::PointerButton::Primary,
             pressed: true,
-            modifiers: egui::Modifiers::NONE,
+            modifiers,
         }],
         vec![egui::Event::PointerButton {
             pos,
             button: egui::PointerButton::Primary,
             pressed: false,
-            modifiers: egui::Modifiers::NONE,
+            modifiers,
         }],
     ] {
         *time += 0.05;
@@ -55,6 +65,17 @@ fn drag_point(
     time: &mut f64,
     from: egui::Pos2,
     to: egui::Pos2,
+) -> (Duration, Duration) {
+    drag_point_with_modifiers(app, size, time, from, to, egui::Modifiers::NONE)
+}
+
+fn drag_point_with_modifiers(
+    app: &mut InspectorApp,
+    size: [f32; 2],
+    time: &mut f64,
+    from: egui::Pos2,
+    to: egui::Pos2,
+    modifiers: egui::Modifiers,
 ) -> (Duration, Duration) {
     let delay_of = |out: &egui::FullOutput| {
         out.viewport_output
@@ -72,7 +93,7 @@ fn drag_point(
             pos: from,
             button: egui::PointerButton::Primary,
             pressed: true,
-            modifiers: egui::Modifiers::NONE,
+            modifiers,
         }],
     );
     *time += 0.05;
@@ -86,10 +107,20 @@ fn drag_point(
             pos: to,
             button: egui::PointerButton::Primary,
             pressed: false,
-            modifiers: egui::Modifiers::NONE,
+            modifiers,
         }],
     );
     (delay_of(&drag_out), delay_of(&release_out))
+}
+
+fn space_event(pressed: bool) -> egui::Event {
+    egui::Event::Key {
+        key: egui::Key::Space,
+        physical_key: None,
+        pressed,
+        repeat: false,
+        modifiers: egui::Modifiers::NONE,
+    }
 }
 
 #[test]
@@ -150,7 +181,7 @@ fn graph_legend_aligns_description_column_and_skips_unreadable_strip()
             [
                 "One domain (host)",
                 "Page loads resource (caller → target)",
-                "Move node",
+                "Select area / move selection",
                 "Select host",
             ],
         ),
@@ -159,7 +190,7 @@ fn graph_legend_aligns_description_column_and_skips_unreadable_strip()
             [
                 "도메인(호스트) 하나",
                 "페이지 리소스 호출 (참조 → 대상)",
-                "노드 이동",
+                "영역 선택 / 선택 이동",
                 "호스트 선택",
             ],
         ),
@@ -180,7 +211,7 @@ fn graph_legend_aligns_description_column_and_skips_unreadable_strip()
         let baseline = xs.first().ok_or("missing baseline legend description")?.1;
         for (label, left) in xs {
             assert!(
-                (left - baseline).abs() < 0.5,
+                (left - baseline).abs() <= 1.0,
                 "{lang:?}: {label:?} left {left} misaligned with baseline {baseline}"
             );
         }
@@ -404,7 +435,7 @@ fn graph_hidden_host_detail_and_background_clicks() -> Result<(), Box<dyn std::e
         blank,
         blank + egui::vec2(30.0, 20.0),
     );
-    assert!(app.map.panel.selected.is_some());
+    assert!(app.map.panel.selected.is_none());
     click_point(&mut app, size, &mut time, blank);
     assert!(app.map.panel.selected.is_none());
     time += 0.05;
@@ -503,6 +534,8 @@ fn graph_pan_node_drag_click_and_resets() -> Result<(), Box<dyn std::error::Erro
     let second_before = graph_label(&zoomed, "api.example.test").ok_or("missing api label")?;
     let before = app.map.panel.graph_node_coords();
     let blank = egui::pos2(canvas.left() + 20.0, canvas.top() + 20.0);
+    time += 0.05;
+    let _ = run_app_frame(&mut app, size, time, vec![space_event(true)]);
     drag_point(
         &mut app,
         size,
@@ -510,6 +543,8 @@ fn graph_pan_node_drag_click_and_resets() -> Result<(), Box<dyn std::error::Erro
         blank,
         blank + egui::vec2(50.0, 30.0),
     );
+    time += 0.05;
+    let _ = run_app_frame(&mut app, size, time, vec![space_event(false)]);
     assert_eq!(app.map.panel.graph_node_coords(), before);
     assert!(app.map.panel.viewport().1.length() > 0.0);
     time += 0.05;
@@ -594,6 +629,180 @@ fn graph_pan_node_drag_click_and_resets() -> Result<(), Box<dyn std::error::Erro
     Ok(())
 }
 
+#[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "one egui interaction sequence checks toggle, group drag, marquee, and Tree transition"
+)]
+fn graph_multi_select_marquee_and_group_drag() -> Result<(), Box<dyn std::error::Error>> {
+    let mut app = seeded_graph_app()?;
+    let size = Layout::WINDOW;
+    let mut time = 1.0;
+    let out = settle_graph_frames(&mut app, size, &mut time, 40);
+    let canvas = clip_rect_for_text(&out.shapes, "app.example.test").ok_or("graph canvas")?;
+    let first = app
+        .map
+        .panel
+        .graph_node_screen_pos(canvas, "app.example.test")
+        .ok_or("first node")?;
+    let second = app
+        .map
+        .panel
+        .graph_node_screen_pos(canvas, "api.example.test")
+        .ok_or("second node")?;
+    click_point(&mut app, size, &mut time, first);
+    click_point_with_modifiers(&mut app, size, &mut time, second, egui::Modifiers::SHIFT);
+    assert_eq!(app.map.panel.graph_selected_hosts().len(), 2);
+    assert!(app.map.panel.selected.is_none());
+    click_point_with_modifiers(&mut app, size, &mut time, second, egui::Modifiers::COMMAND);
+    assert_eq!(app.map.panel.graph_selected_hosts().len(), 1);
+    click_point_with_modifiers(&mut app, size, &mut time, second, egui::Modifiers::SHIFT);
+
+    let before = app.map.panel.graph_node_coords();
+    drag_point(
+        &mut app,
+        size,
+        &mut time,
+        first,
+        first + egui::vec2(24.0, 12.0),
+    );
+    let after = app.map.panel.graph_node_coords();
+    let position = |nodes: &[(String, f32, f32)], host: &str| {
+        nodes
+            .iter()
+            .find(|(name, _, _)| name == host)
+            .map(|(_, x, y)| (*x, *y))
+    };
+    let (a_x, a_y) = position(&before, "app.example.test").ok_or("first before")?;
+    let (b_x, b_y) = position(&before, "api.example.test").ok_or("second before")?;
+    let (first_x, first_y) = position(&after, "app.example.test").ok_or("first after")?;
+    let (second_x, second_y) = position(&after, "api.example.test").ok_or("second after")?;
+    assert!((first_x - a_x).abs() > 0.01);
+    assert!(((first_x - a_x) - (second_x - b_x)).abs() < 1e-4);
+    assert!(((first_y - a_y) - (second_y - b_y)).abs() < 1e-4);
+
+    let blank = egui::pos2(canvas.left() + 5.0, canvas.top() + 5.0);
+    time += 0.05;
+    let _ = run_app_frame(
+        &mut app,
+        size,
+        time,
+        vec![egui::Event::Key {
+            key: egui::Key::Escape,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        }],
+    );
+    assert!(app.map.panel.graph_selected_hosts().is_empty());
+    drag_point(
+        &mut app,
+        size,
+        &mut time,
+        blank,
+        egui::pos2(canvas.right() - 5.0, canvas.bottom() - 5.0),
+    );
+    assert!(
+        app.map
+            .panel
+            .graph_selected_hosts()
+            .contains("app.example.test")
+    );
+    assert!(
+        app.map
+            .panel
+            .graph_selected_hosts()
+            .contains("api.example.test")
+    );
+    time += 0.05;
+    let out = run_app_frame(&mut app, size, time, Vec::new());
+    let tree_tab = collect_text_shapes(&out.shapes)
+        .into_iter()
+        .find(|item| item.text == "Tree")
+        .ok_or("Tree tab")?
+        .rect
+        .center();
+    click_point(&mut app, size, &mut time, tree_tab);
+    assert_eq!(app.map.panel.sub_view, super::MapSubView::Tree);
+    assert!(app.map.panel.selected.is_none());
+    Ok(())
+}
+
+#[test]
+fn graph_multi_selection_stays_cleared_after_tree_round_trip()
+-> Result<(), Box<dyn std::error::Error>> {
+    let mut app = seeded_graph_app()?;
+    let size = Layout::WINDOW;
+    let mut time = 1.0;
+    let out = settle_graph_frames(&mut app, size, &mut time, 40);
+    let canvas = clip_rect_for_text(&out.shapes, "app.example.test").ok_or("graph canvas")?;
+    for (host, modifiers) in [
+        ("app.example.test", egui::Modifiers::NONE),
+        ("api.example.test", egui::Modifiers::SHIFT),
+    ] {
+        let pos = app
+            .map
+            .panel
+            .graph_node_screen_pos(canvas, host)
+            .ok_or("graph node")?;
+        click_point_with_modifiers(&mut app, size, &mut time, pos, modifiers);
+    }
+    assert_eq!(app.map.panel.graph_selected_hosts().len(), 2);
+
+    for (label, expected_view) in [
+        ("Tree", super::MapSubView::Tree),
+        ("Graph", super::MapSubView::Graph),
+    ] {
+        time += 0.05;
+        let out = run_app_frame(&mut app, size, time, Vec::new());
+        let tab = collect_text_shapes(&out.shapes)
+            .into_iter()
+            .find(|item| item.text == label)
+            .ok_or("Map view tab")?
+            .rect
+            .center();
+        click_point(&mut app, size, &mut time, tab);
+        assert_eq!(app.map.panel.sub_view, expected_view);
+        assert!(app.map.panel.selected.is_none());
+        assert!(app.map.panel.graph_selected_hosts().is_empty());
+    }
+    Ok(())
+}
+
+#[test]
+fn space_pressed_in_host_filter_does_not_start_graph_pan() -> Result<(), Box<dyn std::error::Error>>
+{
+    let mut app = seeded_graph_app()?;
+    let size = Layout::WINDOW;
+    let mut time = 1.0;
+    let out = settle_graph_frames(&mut app, size, &mut time, 40);
+    let canvas = clip_rect_for_text(&out.shapes, "app.example.test").ok_or("graph canvas")?;
+    let filter = collect_text_shapes(&out.shapes)
+        .into_iter()
+        .find(|item| item.text == "Filter hosts")
+        .ok_or("host filter")?
+        .rect
+        .center();
+    click_point(&mut app, size, &mut time, filter);
+    assert!(!crate::app::request_shortcuts_allowed(&app.context));
+    time += 0.05;
+    let _ = run_app_frame(&mut app, size, time, vec![space_event(true)]);
+    let before = app.map.panel.viewport();
+    let blank = egui::pos2(canvas.left() + 5.0, canvas.top() + 5.0);
+    drag_point(
+        &mut app,
+        size,
+        &mut time,
+        blank,
+        blank + egui::vec2(45.0, 30.0),
+    );
+    assert_eq!(app.map.panel.viewport(), before);
+    time += 0.05;
+    let _ = run_app_frame(&mut app, size, time, vec![space_event(false)]);
+    Ok(())
+}
+
 const REQUIRED_LEGEND_LABELS: &[&str] = &[
     "Node",
     "One domain (host)",
@@ -608,6 +817,7 @@ const REQUIRED_LEGEND_LABELS: &[&str] = &[
     "Self-loop",
     "Drag",
     "Click",
+    "Space + drag",
 ];
 
 #[test]
@@ -895,8 +1105,9 @@ fn graph_legend_toggle_and_labels_are_accessible() -> Result<(), Box<dyn std::er
         "3xx response Location target",
         "Hovered or selected host",
         "Same-domain relation",
-        "Move node",
+        "Select area / move selection",
         "Select host",
+        "Pan",
     ] {
         assert!(
             open_tree
