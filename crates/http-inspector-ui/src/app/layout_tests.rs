@@ -31,15 +31,13 @@ mod layout;
 mod map;
 mod map_detail_summary;
 #[expect(
-    clippy::disallowed_methods,
     clippy::disallowed_types,
-    reason = "render tests wait on the async endpoint analysis pipeline with a timeout"
+    reason = "Tokio test macros create runtimes for async layout assertions"
 )]
 mod map_endpoint_doc;
 #[expect(
-    clippy::disallowed_methods,
     clippy::disallowed_types,
-    reason = "render tests wait on the async endpoint analysis pipeline with a timeout"
+    reason = "Tokio test macros create runtimes for async layout assertions"
 )]
 mod map_endpoints;
 mod map_host_filter;

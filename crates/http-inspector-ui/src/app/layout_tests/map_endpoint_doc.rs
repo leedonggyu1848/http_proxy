@@ -3,103 +3,21 @@
 //! response status segments (including 502 click and left ticks), presence
 //! omission for 100% fields, deep collapsing, narrow window, and light theme.
 
-use std::time::Duration;
-
-use eframe::egui::{self, Event, Modifiers, PointerButton, Pos2};
+use eframe::egui::{self, Pos2};
 use http::header::CONTENT_TYPE;
 use http::{HeaderValue, Method, StatusCode};
-use http_inspector_app::analysis::pipeline::AnalysisPipeline;
-use http_inspector_app::analysis::url::{OriginKey, PathSegmentPattern};
-use http_inspector_app::analysis::url_map::ViewNodeKey;
-use http_inspector_app::exchange::{BodyLifecycle, Exchange, ExchangeBuilder, ResponseFixture};
-use http_inspector_app::storage::Storage;
+use http_inspector_app::exchange::{BodyLifecycle, ExchangeBuilder, ResponseFixture};
 use http_inspector_app::test_support::{FIXTURE_HOST, FIXTURE_PORT, endpoint_doc_exchanges};
-use tokio::time::timeout;
 
-use super::support::{DrawnText, assert_no_text_overlap, render_settled, run_app_frame, test_app};
-use crate::app::{InspectorApp, Layout, MainView};
-use crate::i18n::{Language, LanguageSettings};
+use super::support::{
+    DrawnText, analyzed_app, assert_no_text_overlap, click, detail_items, literal_key,
+    render_settled, run_app_frame,
+};
+use crate::app::{Layout, MainView};
+use crate::i18n::Language;
 use crate::style::tokens::ThemeTokens;
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
-
-fn click(app: &mut InspectorApp, size: [f32; 2], pos: Pos2) {
-    let mut time = app.context.input(|input| input.time);
-    for events in [
-        vec![Event::PointerMoved(pos)],
-        vec![Event::PointerButton {
-            pos,
-            button: PointerButton::Primary,
-            pressed: true,
-            modifiers: Modifiers::NONE,
-        }],
-        vec![Event::PointerButton {
-            pos,
-            button: PointerButton::Primary,
-            pressed: false,
-            modifiers: Modifiers::NONE,
-        }],
-        Vec::new(),
-    ] {
-        time += 0.05;
-        let _ = run_app_frame(app, size, time, events);
-    }
-}
-
-fn fixture_origin() -> OriginKey {
-    OriginKey::new("http", FIXTURE_HOST, Some(FIXTURE_PORT))
-}
-
-fn literal_key(segments: &[&str]) -> ViewNodeKey {
-    ViewNodeKey {
-        origin: fixture_origin(),
-        path: segments
-            .iter()
-            .map(|seg| PathSegmentPattern::Literal((*seg).to_owned()))
-            .collect(),
-    }
-}
-
-#[expect(
-    clippy::future_not_send,
-    reason = "test helper runs on the current tokio::test task without spawning"
-)]
-async fn analyzed_app(
-    exchanges: Vec<Exchange>,
-    language: Language,
-) -> Result<InspectorApp, Box<dyn std::error::Error>> {
-    let expected = u64::try_from(exchanges.len())?;
-    let context = egui::Context::default();
-    let mut app = test_app(context.clone());
-    let wake_context = context.clone();
-    app.session.service.set_analysis(AnalysisPipeline::start(
-        Storage::unavailable().body_source(),
-        move || {
-            wake_context.request_repaint();
-        },
-    ));
-    for exchange in exchanges {
-        let _events = app.session.service.push_record(exchange);
-    }
-    timeout(Duration::from_secs(5), async {
-        while app.session.analysis().endpoint_schemas().version() < expected {
-            let _events = app.session.service.poll();
-            tokio::time::sleep(Duration::from_millis(5)).await;
-        }
-    })
-    .await?;
-    app.layout.main_view = MainView::Map;
-    app.layout.language = LanguageSettings::fixed(language);
-    app.map.panel.sub_view = super::MapSubView::Tree;
-    Ok(app)
-}
-
-fn detail_items(drawn: &[DrawnText], window_width: f32) -> Vec<&DrawnText> {
-    drawn
-        .iter()
-        .filter(|item| item.rect.left() > window_width * 0.45)
-        .collect()
-}
 
 fn collect_filled_rects(
     shapes: &[egui::epaint::ClippedShape],

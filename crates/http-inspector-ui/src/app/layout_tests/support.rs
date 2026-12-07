@@ -6,8 +6,97 @@ use crate::app::{
 };
 use crate::dialogs::body_saving::BodySaving;
 use eframe::egui;
+use http_inspector_app::analysis::pipeline::AnalysisPipeline;
+use http_inspector_app::analysis::url::{OriginKey, PathSegmentPattern};
+use http_inspector_app::analysis::url_map::ViewNodeKey;
+use http_inspector_app::exchange::Exchange;
+use http_inspector_app::storage::Storage;
+use http_inspector_app::test_support::{FIXTURE_HOST, FIXTURE_PORT};
 pub(super) use http_inspector_app::test_support::{json_body_exchanges, sample_exchanges};
 use std::time::Duration;
+use tokio::time::timeout;
+
+pub(super) fn click(app: &mut InspectorApp, size: [f32; 2], pos: egui::Pos2) {
+    let mut time = app.context.input(|input| input.time);
+    for events in [
+        vec![egui::Event::PointerMoved(pos)],
+        vec![egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed: true,
+            modifiers: egui::Modifiers::NONE,
+        }],
+        vec![egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed: false,
+            modifiers: egui::Modifiers::NONE,
+        }],
+        Vec::new(),
+    ] {
+        time += 0.05;
+        let _ = run_app_frame(app, size, time, events);
+    }
+}
+
+pub(super) fn fixture_origin() -> OriginKey {
+    OriginKey::new("http", FIXTURE_HOST, Some(FIXTURE_PORT))
+}
+
+pub(super) fn literal_key(segments: &[&str]) -> ViewNodeKey {
+    ViewNodeKey {
+        origin: fixture_origin(),
+        path: segments
+            .iter()
+            .map(|seg| PathSegmentPattern::Literal((*seg).to_owned()))
+            .collect(),
+    }
+}
+
+#[expect(
+    clippy::future_not_send,
+    reason = "test helper runs on the current tokio::test task without spawning"
+)]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "layout tests wait for endpoint analysis with a bounded timeout"
+)]
+pub(super) async fn analyzed_app(
+    exchanges: Vec<Exchange>,
+    language: crate::i18n::Language,
+) -> Result<InspectorApp, Box<dyn std::error::Error>> {
+    let expected = u64::try_from(exchanges.len())?;
+    let context = egui::Context::default();
+    let mut app = test_app(context.clone());
+    let wake_context = context.clone();
+    app.session.service.set_analysis(AnalysisPipeline::start(
+        Storage::unavailable().body_source(),
+        move || {
+            wake_context.request_repaint();
+        },
+    ));
+    for exchange in exchanges {
+        let _events = app.session.service.push_record(exchange);
+    }
+    timeout(Duration::from_secs(5), async {
+        while app.session.analysis().endpoint_schemas().version() < expected {
+            let _events = app.session.service.poll();
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await?;
+    app.layout.main_view = crate::app::MainView::Map;
+    app.layout.language = crate::i18n::LanguageSettings::fixed(language);
+    app.map.panel.sub_view = super::MapSubView::Tree;
+    Ok(app)
+}
+
+pub(super) fn detail_items(drawn: &[DrawnText], window_width: f32) -> Vec<&DrawnText> {
+    drawn
+        .iter()
+        .filter(|item| item.rect.left() > window_width * 0.45)
+        .collect()
+}
 
 pub(super) fn test_app(context: egui::Context) -> InspectorApp {
     test_app_with_storage(context, http_inspector_app::storage::Storage::unavailable())
