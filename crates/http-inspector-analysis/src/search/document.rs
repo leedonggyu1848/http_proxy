@@ -209,25 +209,18 @@ fn body_text(
     if let Some(body) = cache.bodies.get(&key) {
         return Ok(Some(Arc::clone(body)));
     }
-    let (body, headers, media_type) = match (side, record.outcome()) {
-        (BodySide::Request, _) => {
-            let request = record.request();
-            let Some(body) = request.body() else {
-                return Ok(None);
-            };
-            (body, request.headers(), request.media_type())
-        }
-        (BodySide::Response, Outcome::Response(response)) => {
-            (response.body(), response.headers(), response.media_type())
-        }
-        (BodySide::Response, _) => return Ok(None),
+    let Some(message) = record.message(side) else {
+        return Ok(None);
+    };
+    let Some(body) = message.body() else {
+        return Ok(None);
     };
     let snapshot = body.snapshot().ok_or(())?;
-    let encodings: Vec<&str> = headers.get("content-encoding").collect();
+    let encodings: Vec<&str> = message.headers().get("content-encoding").collect();
     let text = Arc::new(searchable(
         snapshot.bytes(),
         &encodings,
-        media_type,
+        message.media_type(),
         !snapshot.is_complete(),
     ));
     if settled {
