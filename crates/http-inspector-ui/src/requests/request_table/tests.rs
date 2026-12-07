@@ -21,7 +21,6 @@ use super::*;
 use crate::requests::outcome_view::status_rank;
 use eframe::egui::Key;
 use http_inspector_app::exchange::Outcome;
-use std::time::Duration;
 
 #[test]
 fn moves_within_the_visible_row_order() {
@@ -135,7 +134,7 @@ fn assert_accessible_requests(output: &egui::FullOutput) -> Result<(), Box<dyn s
         node.role() == egui::Role::ListBoxOption && node.is_selected() == Some(true)
     }));
     // Every column drag handle is a named separator, not an unknown node.
-    for column in ["Method", "Path", "Waterfall"] {
+    for column in ["Method", "Path", "Duration"] {
         let name = format!("Resize {column} column");
         assert!(
             tree.nodes.iter().any(|(_, node)| {
@@ -184,50 +183,20 @@ fn column_widths_adapt_between_narrow_and_wide_viewports() {
     let medium = column_widths(415.0, spacing, gutter);
     assert!(spacing.mul_add(3.0, medium[0] + medium[1] + medium[2] + medium[3]) <= 415.0);
 
-    // Wide table pane (~740px): all 7 columns (including Waterfall) fit cleanly.
+    // Wide table pane (~740px): all six columns fit cleanly.
     let wide = column_widths(740.0, spacing, gutter);
-    let wide_total = spacing.mul_add(6.0, wide.iter().sum::<f32>()) + gutter;
+    let wide_total = spacing.mul_add(5.0, wide.iter().sum::<f32>()) + gutter;
     assert!(wide_total <= 740.0);
+    assert_eq!(wide.len(), 6);
     assert!(wide[1] > narrow[1]);
     assert!(wide[1] >= Layout::REQUEST_COLUMNS.path_min);
-    assert!(wide[6] >= Field::Waterfall.min_width());
+    assert!(wide[5] >= Field::Duration.min_width());
 
     // Extra-wide table pane (~860px): Path expands to take spare space.
     let extra_wide = column_widths(860.0, spacing, gutter);
-    let extra_total = spacing.mul_add(6.0, extra_wide.iter().sum::<f32>()) + gutter;
+    let extra_total = spacing.mul_add(5.0, extra_wide.iter().sum::<f32>()) + gutter;
     assert!(extra_total <= 860.0);
     assert!(extra_wide[1] >= 250.0);
-}
-
-#[test]
-fn waterfall_sort_orders_by_start_time_and_arrival_id() -> Result<(), Box<dyn std::error::Error>> {
-    use http::{Method, StatusCode};
-    use http_inspector_app::exchange::{ExchangeBuilder, ResponseFixture};
-
-    let first = ExchangeBuilder::http(Method::GET, "http://fixture.test/first")?
-        .respond(ResponseFixture::new(StatusCode::OK))?;
-    let second = ExchangeBuilder::http(Method::GET, "http://fixture.test/second")?
-        .respond(ResponseFixture::new(StatusCode::OK))?;
-
-    let mut table = RequestTable::new();
-    table.sort = table.sort.toggled(Field::Waterfall);
-    assert_eq!(table.sort.field, Some(Field::Waterfall));
-    assert!(!table.sort.descending);
-
-    let mut rows = vec![&second, &first];
-    table.sort_rows(&mut rows);
-    assert_eq!(
-        rows.iter().map(|record| record.id()).collect::<Vec<_>>(),
-        vec![first.id(), second.id()]
-    );
-
-    table.sort = table.sort.toggled(Field::Waterfall);
-    table.sort_rows(&mut rows);
-    assert_eq!(
-        rows.iter().map(|record| record.id()).collect::<Vec<_>>(),
-        vec![second.id(), first.id()]
-    );
-    Ok(())
 }
 
 fn header_left(shapes: &[egui::epaint::ClippedShape], label: &str) -> Option<f32> {
@@ -277,6 +246,8 @@ fn manual_column_resize_expands_column_and_persists() -> Result<(), Box<dyn std:
     for _ in 0..3 {
         shapes = run(Vec::new());
     }
+    assert!(header_left(&shapes, "Duration").is_some());
+    assert!(header_left(&shapes, "Waterfall").is_none());
     let before_target = header_left(&shapes, "Path").ok_or("missing Path header")?;
     let before_size = header_left(&shapes, "Size").ok_or("missing Size header")?;
 
@@ -320,144 +291,6 @@ fn manual_column_resize_expands_column_and_persists() -> Result<(), Box<dyn std:
     let next_target =
         header_left(&next, "Path").ok_or("missing Path header on subsequent frame")?;
     assert!((next_target - after_target).abs() < 1.0);
-    Ok(())
-}
-
-fn has_text(shapes: &[egui::epaint::ClippedShape], needle: &str) -> bool {
-    fn find(shape: &egui::Shape, needle: &str) -> bool {
-        match shape {
-            egui::Shape::Text(text) => text.galley.text().contains(needle),
-            egui::Shape::Vec(items) => items.iter().any(|item| find(item, needle)),
-            _ => false,
-        }
-    }
-    shapes.iter().any(|clipped| find(&clipped.shape, needle))
-}
-
-#[test]
-fn waterfall_cell_hover_shows_timing_breakdown_and_click_selects_row()
--> Result<(), Box<dyn std::error::Error>> {
-    use http::{Method, StatusCode};
-    use http_inspector_app::exchange::{ExchangeBuilder, ResponseFixture};
-
-    let record = ExchangeBuilder::http(Method::GET, "http://fixture.test/waterfall")?
-        .connect_time(Duration::from_millis(12))
-        .respond(ResponseFixture::new(StatusCode::OK))?;
-
-    let ctx = egui::Context::default();
-    let mut table = RequestTable::new();
-    let viewport = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(780.0, 200.0));
-    let mut run = |time: f64, events: Vec<egui::Event>| {
-        let input = egui::RawInput {
-            screen_rect: Some(viewport),
-            time: Some(time),
-            events,
-            ..Default::default()
-        };
-        let mut selected = None;
-        let mut output = ctx.run_ui(input, |ui| {
-            egui::CentralPanel::default()
-                .frame(egui::Frame::NONE)
-                .show(ui, |ui| {
-                    selected = table
-                        .show(
-                            ui,
-                            vec![&record],
-                            None,
-                            TableKeys::Disabled,
-                            TableMenus::default(),
-                        )
-                        .selected;
-                });
-        });
-        output.textures_delta.clear();
-        (output.shapes, selected)
-    };
-
-    let mut shapes = Vec::new();
-    for step in 0..3 {
-        shapes = run(f64::from(step) * 0.1, Vec::new()).0;
-    }
-    let waterfall_x = header_left(&shapes, "Waterfall").ok_or("missing Waterfall header")? + 24.0;
-    let row_y = Layout::TABLE_ROW_HEIGHT.mul_add(0.5, Layout::TABLE_HEADER_HEIGHT);
-    let pointer = egui::pos2(waterfall_x, row_y);
-
-    // Hover across egui's tooltip delay and run the repaint frame after sizing.
-    let _ = run(1.0, vec![egui::Event::PointerMoved(pointer)]);
-    let _ = run(2.0, Vec::new());
-    let (hovered_shapes, _) = run(2.05, Vec::new());
-    assert!(has_text(&hovered_shapes, "Started"));
-    assert!(has_text(&hovered_shapes, "Connect"));
-    assert!(has_text(&hovered_shapes, "Wait (TTFB)"));
-    assert!(has_text(&hovered_shapes, "Total"));
-
-    // Clicking inside the Waterfall cell selects the row.
-    let _ = run(
-        2.1,
-        vec![egui::Event::PointerButton {
-            pos: pointer,
-            button: egui::PointerButton::Primary,
-            pressed: true,
-            modifiers: egui::Modifiers::NONE,
-        }],
-    );
-    let (_, selected) = run(
-        2.2,
-        vec![egui::Event::PointerButton {
-            pos: pointer,
-            button: egui::PointerButton::Primary,
-            pressed: false,
-            modifiers: egui::Modifiers::NONE,
-        }],
-    );
-    assert_eq!(selected, Some(record.id()));
-    Ok(())
-}
-
-#[test]
-fn waterfall_header_keeps_scale_when_sorted_at_default_width()
--> Result<(), Box<dyn std::error::Error>> {
-    use http::{Method, StatusCode};
-    use http_inspector_app::exchange::{ExchangeBuilder, ResponseFixture};
-
-    let record = ExchangeBuilder::http(Method::GET, "http://fixture.test/sorted-scale")?
-        .connect_time(Duration::from_millis(120))
-        .respond(ResponseFixture::new(StatusCode::OK))?;
-
-    let ctx = egui::Context::default();
-    let mut table = RequestTable::new();
-    table.sort = table.sort.toggled(Field::Waterfall);
-    let viewport = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(780.0, 200.0));
-    let mut shapes = Vec::new();
-    for _ in 0..3 {
-        let mut output = ctx.run_ui(
-            egui::RawInput {
-                screen_rect: Some(viewport),
-                ..Default::default()
-            },
-            |ui| {
-                egui::CentralPanel::default()
-                    .frame(egui::Frame::NONE)
-                    .show(ui, |ui| {
-                        let _ = table.show(
-                            ui,
-                            vec![&record],
-                            None,
-                            TableKeys::Disabled,
-                            TableMenus::default(),
-                        );
-                    });
-            },
-        );
-        output.textures_delta.clear();
-        shapes = output.shapes;
-    }
-
-    assert!(has_text(&shapes, "Waterfall ▲"));
-    assert!(
-        has_text(&shapes, "120 ms") || has_text(&shapes, " ms"),
-        "expected Waterfall scale label to remain visible beside sorted title at default 120pt width"
-    );
     Ok(())
 }
 

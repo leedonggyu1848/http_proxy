@@ -1,6 +1,4 @@
-//! Shared timing view model used by both the inspector's Timing tab and the
-//! request list's Waterfall column so both views report identical phase spans
-//! and durations.
+//! Timing snapshots for the inspector's Timing tab and the overview timeline.
 
 use std::time::{Duration, Instant};
 
@@ -10,8 +8,7 @@ use crate::i18n::Language;
 use crate::outcome_view;
 use crate::text;
 
-/// One sequential timing phase that can appear in the Timing tab and on a
-/// Waterfall bar.
+/// One sequential timing phase shown in the Timing tab.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum TimingPhase {
     Connect,
@@ -24,7 +21,7 @@ impl TimingPhase {
     /// Phases in chronological request lifecycle order.
     pub const ALL: [Self; 4] = [Self::Connect, Self::Send, Self::Wait, Self::Receive];
 
-    /// Localized phase label shared by the Timing tab and Waterfall hover table.
+    /// Localized phase label for the Timing tab.
     #[must_use]
     pub const fn label(self, lang: Language) -> &'static str {
         let requests = lang.requests();
@@ -67,8 +64,8 @@ impl TimingEntry {
 
 /// Consistent timing snapshot of one exchange at a frame timestamp.
 ///
-/// Unobserved phases stay `None` rather than zero so both the Timing tab and
-/// the Waterfall column render them as missing/blank intervals.
+/// Unobserved phases stay `None` rather than zero. The Timing tab displays
+/// them as missing; `observed_end` includes completed and live elapsed time.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct ExchangeTiming {
     connect: Option<PhaseSpan>,
@@ -154,8 +151,8 @@ impl ExchangeTiming {
         self.live_elapsed.is_some()
     }
 
-    /// Returns the furthest observed offset from request start for timeline
-    /// scaling and waterfall bar bounds.
+    /// Returns the furthest observed offset from request start for the
+    /// overview timeline's request interval.
     pub fn observed_end(&self) -> Duration {
         let phase_end = TimingPhase::ALL
             .into_iter()
@@ -169,8 +166,7 @@ impl ExchangeTiming {
             .fold(phase_end, Duration::max)
     }
 
-    /// Builds the six display rows shared by the Timing tab and Waterfall
-    /// hover tooltip.
+    /// Builds the six display rows of the Timing tab.
     #[must_use]
     pub fn entries(&self, outcome: &Outcome, lang: Language) -> [TimingEntry; 6] {
         let millis = |duration: Option<Duration>| duration.map(outcome_view::elapsed_millis);

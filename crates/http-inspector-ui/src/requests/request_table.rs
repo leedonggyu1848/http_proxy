@@ -1,7 +1,5 @@
 //! Network-panel style request list that lays out only the visible rows.
 
-use std::time::Instant;
-
 use eframe::egui::{self, RichText};
 use egui_extras::TableBuilder;
 use http_inspector_app::analysis::filter::FilterKey;
@@ -11,8 +9,7 @@ use crate::AppAction;
 use crate::i18n::Language;
 use crate::requests::filter_menu;
 use crate::requests::target_view::shared_host;
-use crate::requests::waterfall::TimelineWindow;
-use crate::style::tokens::{Layout, Space, ThemeTokens, TypeScale};
+use crate::style::tokens::{Layout, ThemeTokens, TypeScale};
 
 mod cells;
 mod columns;
@@ -211,7 +208,7 @@ impl RequestTable {
         let spacing_x = ui.spacing().item_spacing.x;
         let scroll_gutter = ui.spacing().scroll.allocated_width();
         let widths = column_widths(viewport_width, spacing_x, scroll_gutter);
-        let total_width = spacing_x.mul_add(6.0, widths.iter().sum::<f32>()) + scroll_gutter;
+        let total_width = spacing_x.mul_add(5.0, widths.iter().sum::<f32>()) + scroll_gutter;
         let width_changed = (viewport_width - self.last_viewport_width).abs() > 1.0;
         self.last_viewport_width = viewport_width;
 
@@ -253,7 +250,7 @@ impl RequestTable {
         rows: &[&Exchange],
         selected: Option<RecordId>,
         scroll_to: Option<usize>,
-        widths: [f32; 7],
+        widths: [f32; 6],
         width_changed: bool,
         open_on_enter: bool,
         result: &mut TableResult,
@@ -287,21 +284,18 @@ impl RequestTable {
         let table = self.apply_scroll(table, rows.len(), scroll_to);
         // One shared host moves from every row to the column header.
         let shared_host = shared_host(rows.iter().map(|record| record.request().target()));
-        let now = Instant::now();
-        let timeline = TimelineWindow::from_exchanges(rows, now);
-        let scale_label = timeline.and_then(TimelineWindow::scale_label);
         let body = table
             .header(Layout::TABLE_HEADER_HEIGHT, |mut header| {
                 for field in Field::ALL {
                     header.col(|ui| {
-                        paint_header_cell(ui, field == Field::Waterfall);
-                        let meta = HeaderMeta {
-                            shared_host: shared_host.filter(|_| field == Field::Target),
-                            waterfall_scale: scale_label
-                                .as_deref()
-                                .filter(|_| field == Field::Waterfall),
-                        };
-                        if self.header_cell(ui, field, meta, menus, result) {
+                        paint_header_cell(ui, field == Field::Duration);
+                        if self.header_cell(
+                            ui,
+                            field,
+                            shared_host.filter(|_| field == Field::Target),
+                            menus,
+                            result,
+                        ) {
                             self.sort = self.sort.toggled(field);
                         }
                     });
@@ -319,8 +313,6 @@ impl RequestTable {
                         selected: selected == Some(record.id()),
                         focus: scroll_to == Some(row.index()),
                         show_host: shared_host.is_none(),
-                        timeline,
-                        now,
                         menus,
                     };
                     let (method, action) = show_cells(&mut row, record, context);
@@ -369,13 +361,13 @@ impl RequestTable {
     }
 
     /// The column title, which sorts by the column when clicked, and optional
-    /// header metadata (shared host on Path, timeline scale on Waterfall).
+    /// shared host on Path.
     /// Returns whether the title was clicked.
     fn header_cell(
         &self,
         ui: &mut egui::Ui,
         field: Field,
-        meta: HeaderMeta<'_>,
+        shared_host: Option<&str>,
         menus: TableMenus,
         result: &mut TableResult,
     ) -> bool {
@@ -394,7 +386,7 @@ impl RequestTable {
         }
         ui.add_space(field.lead());
         let clicked = ui.add(button).clicked();
-        if let Some(host) = meta.shared_host {
+        if let Some(host) = shared_host {
             let label = egui::Label::new(RichText::new(host).monospace().weak())
                 .truncate()
                 .sense(egui::Sense::click());
@@ -408,32 +400,8 @@ impl RequestTable {
                     }
                 });
         }
-        if let Some(scale) = meta.waterfall_scale {
-            let scale_text = RichText::new(scale)
-                .monospace()
-                .size(TypeScale::STATUS)
-                .color(secondary);
-            let galley = egui::WidgetText::from(scale_text.clone()).into_galley(
-                ui,
-                Some(egui::TextWrapMode::Extend),
-                f32::INFINITY,
-                egui::TextStyle::Monospace,
-            );
-            if ui.available_width() >= galley.size().x + Space::XS {
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.add_space(Space::XS);
-                    ui.add(egui::Label::new(scale_text).truncate());
-                });
-            }
-        }
         clicked
     }
-}
-
-#[derive(Clone, Copy)]
-struct HeaderMeta<'a> {
-    shared_host: Option<&'a str>,
-    waterfall_scale: Option<&'a str>,
 }
 
 /// Names the drag handle on the right edge of each column header so
