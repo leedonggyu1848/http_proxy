@@ -7,7 +7,9 @@ use http_inspector_app::content::format::{
     BodyFormat, Notice, NoticeLevel, ViewMode, tree::TreeModel,
 };
 use http_inspector_app::content::hex::{self, HEX_VIEW_BYTES};
-use http_inspector_app::content::view::{self, BodyCapture, BodyInput, BodyView as Prepared};
+use http_inspector_app::content::view::{
+    self, BodyCapture, BodyInput, BodyView as Prepared, CheckedBodyView,
+};
 use http_inspector_app::exchange::{
     BodyPreview, BodyRetention, BodySide, BodySnapshot, Exchange, HeaderPreview, MediaType,
 };
@@ -15,9 +17,6 @@ use serde_json::{Map, Value, json};
 
 use crate::error::{CliError, ErrorCode};
 use crate::protocol::{BodyRequest, BodyView, TreePath, side_name, view_name};
-
-/// Leading decoded bytes checked for NUL, as list search does.
-const SNIFF_BYTES: usize = 1024;
 
 /// The selected body of one record.
 struct Selected<'a> {
@@ -146,20 +145,15 @@ fn text_view(
         BodyView::Tree => ViewMode::Tree,
         _ => ViewMode::Pretty,
     };
-    let prepared = view::prepare(input, mode);
+    let prepared = match view::prepare_checked(input, mode) {
+        CheckedBodyView::Binary => return Err(binary()),
+        CheckedBodyView::View(prepared) => prepared,
+    };
     let (format, notice_list, content) = match prepared {
         Prepared::Unavailable(message) => {
             return Err(CliError::new(ErrorCode::ViewUnavailable, message));
         }
         Prepared::Text(text) => {
-            let sniffed = text
-                .styled
-                .text()
-                .get(..SNIFF_BYTES)
-                .unwrap_or_else(|| text.styled.text());
-            if sniffed.contains('\0') {
-                return Err(binary());
-            }
             if request.path.is_some() {
                 return Err(CliError::new(
                     ErrorCode::ViewUnavailable,

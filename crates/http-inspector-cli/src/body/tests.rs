@@ -192,6 +192,67 @@ fn refuses_binary_text_and_prints_hex() -> Result<(), Box<dyn Error>> {
 }
 
 #[test]
+fn sniffs_decoded_bytes_before_utf8_replacement() -> Result<(), Box<dyn Error>> {
+    let mut at_boundary = vec![b'a'; 1023];
+    at_boundary.extend_from_slice("한".as_bytes());
+    at_boundary.push(0);
+    let record = response("text/plain", &at_boundary)?;
+    let raw = render(
+        &record,
+        &BodyRequest {
+            view: Some(BodyView::Raw),
+            ..request(record.id())
+        },
+    )?;
+    assert!(
+        raw["text"]
+            .as_str()
+            .is_some_and(|text| text.ends_with('\0'))
+    );
+
+    at_boundary.truncate(1023);
+    at_boundary.push(0);
+    let binary_record = response("text/plain", &at_boundary)?;
+    for view in [BodyView::Raw, BodyView::Pretty, BodyView::Tree] {
+        let result = render(
+            &binary_record,
+            &BodyRequest {
+                view: Some(view),
+                ..request(binary_record.id())
+            },
+        );
+        assert_eq!(
+            result.err().map(|error| error.code),
+            Some(ErrorCode::BinaryBody)
+        );
+    }
+
+    let mut invalid_utf8 = vec![b'a'];
+    invalid_utf8.extend([0xff; 600]);
+    invalid_utf8.push(0);
+    let invalid_record = response("text/plain", &invalid_utf8)?;
+    assert_eq!(
+        render(&invalid_record, &request(invalid_record.id()))
+            .err()
+            .map(|error| error.code),
+        Some(ErrorCode::BinaryBody)
+    );
+    let hex = render(
+        &invalid_record,
+        &BodyRequest {
+            view: Some(BodyView::Hex),
+            ..request(invalid_record.id())
+        },
+    )?;
+    assert!(
+        hex["text"]
+            .as_str()
+            .is_some_and(|text| text.starts_with("00000000  61 ff"))
+    );
+    Ok(())
+}
+
+#[test]
 fn preserves_request_and_response_body_errors() -> Result<(), Box<dyn Error>> {
     let record = ExchangeBuilder::http(Method::GET, "http://api.example.test/down")?
         .fail(http_inspector_exchange::FailureStage::Connect, "refused")?;
