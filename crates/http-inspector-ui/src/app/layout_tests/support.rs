@@ -28,6 +28,8 @@ pub(super) fn test_app_with_storage(
         },
         requests: RequestsState::new(&context),
         request_table: super::RequestTable::new(),
+        timeline: crate::requests::timeline::OverviewTimelineWidget::default(),
+        timeline_cache: crate::requests::timeline::TimelineCache::default(),
         detail: DetailState::default(),
         map: MapState::new(),
         dialogs: Dialogs::new(),

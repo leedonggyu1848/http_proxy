@@ -16,6 +16,7 @@ use crate::map::MapAction;
 #[cfg(test)]
 use crate::map::MapSubView;
 use crate::requests::request_table::RequestTable;
+use crate::requests::timeline::{OverviewTimelineWidget, TimelineCache};
 use crate::style::fonts;
 use crate::style::theme::{self, Palette};
 use crate::style::tokens::{Layout, Radius, Space, StrokeWidth};
@@ -57,6 +58,8 @@ pub(super) struct InspectorApp {
     pub(super) session: SessionState,
     pub(super) requests: RequestsState,
     request_table: RequestTable,
+    timeline: OverviewTimelineWidget,
+    timeline_cache: TimelineCache,
     pub(super) detail: DetailState,
     pub(super) map: MapState,
     pub(super) dialogs: Dialogs,
@@ -75,6 +78,8 @@ impl InspectorApp {
             session,
             requests: RequestsState::new(context),
             request_table: RequestTable::new(),
+            timeline: OverviewTimelineWidget::default(),
+            timeline_cache: TimelineCache::default(),
             detail: DetailState::default(),
             map: MapState::new(),
             dialogs: Dialogs::new(),

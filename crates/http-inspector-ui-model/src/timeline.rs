@@ -1,6 +1,8 @@
 //! Overview timeline model: absolute time ranges, interval lane packing,
 //! ruler ticks, and selection hit-testing.
 
+use std::cmp::Reverse;
+use std::collections::BinaryHeap;
 use std::time::{Duration, Instant};
 
 use http_inspector_app::exchange::{Exchange, RecordId};
@@ -307,31 +309,22 @@ impl OverviewTimeline {
         records: impl IntoIterator<Item = &'a Exchange>,
         now: Instant,
     ) -> Option<Self> {
-        let raw: Vec<_> = records
+        let records: Vec<_> = records.into_iter().collect();
+        let origin = records.iter().map(|record| record.started()).min()?;
+        let spans = records
             .into_iter()
             .map(|record| {
                 let timing = ExchangeTiming::from_exchange(record, now);
-                (
-                    record.id(),
-                    record.started(),
-                    timing.observed_end(),
-                    outcome_view::outcome_tone(record.outcome()),
-                    timing.is_running(),
-                )
+                TimelineSpan {
+                    id: record.id(),
+                    start_offset: record.started().saturating_duration_since(origin),
+                    duration: timing.observed_end(),
+                    tone: outcome_view::outcome_tone(record.outcome()),
+                    running: timing.is_running(),
+                }
             })
             .collect();
-        let origin = raw.iter().map(|(_, started, ..)| *started).min()?;
-        let spans: Vec<TimelineSpan> = raw
-            .into_iter()
-            .map(|(id, started, duration, tone, running)| TimelineSpan {
-                id,
-                start_offset: started.saturating_duration_since(origin),
-                duration,
-                tone,
-                running,
-            })
-            .collect();
-        Self::from_spans(origin, &spans)
+        Self::from_owned_spans(origin, spans)
     }
 
     /// Builds an overview timeline from deterministic offsets relative to
@@ -340,35 +333,43 @@ impl OverviewTimeline {
     /// Returns `None` when `spans` is empty.
     #[must_use]
     pub fn from_spans(origin: Instant, spans: &[TimelineSpan]) -> Option<Self> {
-        if spans.is_empty() {
+        Self::from_owned_spans(origin, spans.to_vec())
+    }
+
+    fn from_owned_spans(origin: Instant, mut sorted: Vec<TimelineSpan>) -> Option<Self> {
+        if sorted.is_empty() {
             return None;
         }
-        let total = spans
+        let total = sorted
             .iter()
             .map(TimelineSpan::end_offset)
             .max()
             .unwrap_or_default();
-
-        let mut sorted: Vec<TimelineSpan> = spans.to_vec();
         sorted.sort_by_key(|span| (span.start_offset, span.id.value()));
 
-        let mut lane_ends: Vec<Duration> = Vec::new();
+        let mut busy: BinaryHeap<Reverse<(Duration, usize)>> = BinaryHeap::new();
+        let mut free: BinaryHeap<Reverse<usize>> = BinaryHeap::new();
+        let mut lane_count = 0;
         let mut bars = Vec::with_capacity(sorted.len());
 
         for span in sorted {
             let end_offset = span.end_offset();
-            let lane = if let Some((index, lane_end)) = lane_ends
-                .iter_mut()
-                .enumerate()
-                .find(|(_, lane_end)| **lane_end <= span.start_offset)
+            while busy
+                .peek()
+                .is_some_and(|Reverse((end, _))| *end <= span.start_offset)
             {
-                *lane_end = end_offset;
-                index
+                if let Some(Reverse((_, lane))) = busy.pop() {
+                    free.push(Reverse(lane));
+                }
+            }
+            let lane = if let Some(Reverse(lane)) = free.pop() {
+                lane
             } else {
-                let index = lane_ends.len();
-                lane_ends.push(end_offset);
-                index
+                let lane = lane_count;
+                lane_count += 1;
+                lane
             };
+            busy.push(Reverse((end_offset, lane)));
 
             bars.push(OverviewBar {
                 id: span.id,
@@ -385,7 +386,7 @@ impl OverviewTimeline {
         Some(Self {
             origin,
             total,
-            lane_count: lane_ends.len(),
+            lane_count,
             bars,
         })
     }

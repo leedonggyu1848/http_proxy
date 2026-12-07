@@ -2,6 +2,7 @@
 
 use super::support::{render_settled, run_app_frame, test_app};
 use crate::app::{InspectorApp, Layout, MAX_RECORDS, MainView};
+use crate::requests::timeline::TimelineCache;
 use eframe::egui;
 use http_inspector_app::analysis::pipeline::AnalysisPipeline;
 use http_inspector_app::analysis::url_map::UrlMap;
@@ -87,6 +88,69 @@ fn measure_frames(app: &mut InspectorApp, time: &mut f64, frames: usize) -> Vec<
     }
     samples.sort();
     samples
+}
+
+#[test]
+#[ignore = "manual 2,000-record release measurement; run with --ignored --nocapture"]
+#[allow(clippy::print_stderr, reason = "manual performance measurement output")]
+fn measure_overview_timeline_at_capacity() -> Result<(), Box<dyn std::error::Error>> {
+    use std::hint::black_box;
+    use std::time::Instant;
+
+    let mut app = test_app(egui::Context::default());
+    let (exchanges, _) = bulk_fixture(MAX_RECORDS)?;
+    for record in exchanges {
+        let _ = app.session.service.records_mut().push(record);
+    }
+    assert_eq!(app.session.records().len(), 2_000);
+    let mut cold = Vec::new();
+    for _ in 0..10 {
+        let mut cache = TimelineCache::default();
+        let start = Instant::now();
+        let (timeline, bars) = cache
+            .get(app.session.records(), Instant::now(), Layout::WINDOW[0])
+            .ok_or("2,000-record timeline was missing")?;
+        black_box((timeline.bars().len(), bars.len()));
+        cold.push(start.elapsed());
+        assert_eq!(timeline.bars().len(), 2_000);
+        assert_eq!(cache.rebuilds, 1);
+    }
+    cold.sort_unstable();
+    let mut cache = TimelineCache::default();
+    let _ = cache.get(app.session.records(), Instant::now(), Layout::WINDOW[0]);
+    let mut reused = Vec::new();
+    for _ in 0..60 {
+        let start = Instant::now();
+        let (timeline, bars) = cache
+            .get(app.session.records(), Instant::now(), Layout::WINDOW[0])
+            .ok_or("cached timeline was missing")?;
+        black_box((timeline.bars().len(), bars.len()));
+        reused.push(start.elapsed());
+    }
+    assert_eq!(cache.rebuilds, 1);
+    reused.sort_unstable();
+    let mut time = 0.0;
+    let _ = measure_frames(&mut app, &mut time, 1);
+    let frames = measure_frames(&mut app, &mut time, 60);
+    assert_eq!(app.timeline_cache.rebuilds, 1);
+    let ms = |samples: &[Duration], index: usize| {
+        samples
+            .get(index)
+            .map_or(f64::NAN, |duration| duration.as_secs_f64() * 1_000.0)
+    };
+    eprintln!(
+        "overview 2,000 records: cold calculation 10 samples median={:.3}ms range={:.3}..{:.3}ms; reused calculation 60 samples median={:.3}ms range={:.3}..{:.3}ms; full request frame 60 samples median={:.3}ms range={:.3}..{:.3}ms",
+        ms(&cold, 5),
+        ms(&cold, 0),
+        ms(&cold, 9),
+        ms(&reused, 30),
+        ms(&reused, 0),
+        ms(&reused, 59),
+        ms(&frames, 30),
+        ms(&frames, 0),
+        ms(&frames, 59),
+    );
+    Ok(())
 }
 
 #[test]

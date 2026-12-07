@@ -117,7 +117,11 @@ fn back_restores_the_offset_or_follows_the_latest_request() -> TestResult {
         if !follow {
             click(&mut app, NARROW, position(&drawn, "Follow newest")?);
         }
-        let pointer = position(&drawn, "/row-35")?;
+        let pointer = drawn
+            .iter()
+            .find(|item| item.text.starts_with("/row-"))
+            .map(|item| item.rect.center())
+            .ok_or("no visible request row")?;
         for (phase, delta) in [
             (egui::TouchPhase::Start, 0.0),
             (egui::TouchPhase::Move, 320.0),

@@ -5,6 +5,7 @@ use super::state::{DetailState, SessionState};
 use super::{AppAction, InspectorApp, paint_pane_surfaces, request_shortcuts_allowed, split_panes};
 use crate::detail::detail_tabs::DetailTab;
 use crate::detail::detail_view::DetailView;
+use crate::i18n::Language;
 use crate::requests::{
     filter::ListView,
     request_table::{RequestTable, TableKeys, TableResult},
@@ -13,6 +14,7 @@ use crate::style::tokens::Space;
 
 use eframe::egui;
 use http_inspector_app::exchange::{Exchange, RecordId};
+use std::time::Instant;
 
 const AREA_ID: &str = "main-area";
 const LIST_PANE_ID: &str = "requests-pane";
@@ -52,7 +54,12 @@ impl InspectorApp {
         }
 
         let lang = self.language();
-        let rows = self.requests.filtered_records(self.session.records());
+        let now = Instant::now();
+        let timeline_height = self.timeline_strip(ui, layout, now, lang);
+        let pane_height = (height - timeline_height).max(0.0);
+        let rows = self
+            .requests
+            .filtered_records_at(self.session.records(), now);
         let shown = rows.len();
         let requests = ListView {
             requests: &self.requests,
@@ -72,7 +79,7 @@ impl InspectorApp {
         match layout {
             MainLayout::Split => split_panes(
                 ui,
-                height,
+                pane_height,
                 &mut self.layout.detail_share,
                 (AREA_ID, "main-split", LIST_PANE_ID, DETAIL_PANE_ID),
                 lang,
@@ -85,11 +92,37 @@ impl InspectorApp {
             ),
             MainLayout::Stacked => {
                 let stacked = &mut self.layout.stacked;
-                let mut pane_ui = full_width_pane(ui, height, stacked.pane());
+                let mut pane_ui = full_width_pane(ui, pane_height, stacked.pane());
                 area.show_stacked(&mut pane_ui, rows, shortcuts_allowed, stacked, actions);
             }
         }
         shown
+    }
+
+    fn timeline_strip(
+        &mut self,
+        ui: &mut egui::Ui,
+        layout: MainLayout,
+        now: Instant,
+        lang: Language,
+    ) -> f32 {
+        if layout == MainLayout::Stacked && self.layout.stacked.pane() == Pane::Detail {
+            return 0.0;
+        }
+        let Some((timeline, bars)) =
+            self.timeline_cache
+                .get(self.session.records(), now, ui.available_width())
+        else {
+            return 0.0;
+        };
+        if let Some(change) = self
+            .timeline
+            .show(ui, timeline, bars, self.requests.time_range, lang)
+        {
+            self.requests.time_range = change.value();
+            ui.ctx().request_repaint();
+        }
+        crate::style::tokens::Layout::TIMELINE_HEIGHT
     }
 
     pub(super) fn back_to_request_list(&mut self, ctx: &egui::Context) {

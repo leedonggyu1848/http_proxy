@@ -71,13 +71,6 @@ impl MatchColors {
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Surfaces {
     /// The lowest canvas and inactive areas.
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "The base canvas shows only between docked panes, which the shell step adds"
-        )
-    )]
     pub(crate) base: Color32,
     /// Main work panes: the request table, details, raw viewers, graphs.
     pub(crate) pane: Color32,
