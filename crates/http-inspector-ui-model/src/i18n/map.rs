@@ -16,6 +16,9 @@ define_catalog! {
         fold_ids,
         relayout,
         selection_actions,
+        internal_edges,
+        incoming_edges,
+        outgoing_edges,
         fit_selection,
         expand_neighbors,
         add_callers,
@@ -123,6 +126,9 @@ define_catalog! {
         fold_ids: "Fold IDs",
         relayout: "Relayout",
         selection_actions: "Selection",
+        internal_edges: "Within selection",
+        incoming_edges: "Incoming",
+        outgoing_edges: "Outgoing",
         fit_selection: "Fit selection",
         expand_neighbors: "Add neighbors",
         add_callers: "Add callers",
@@ -230,6 +236,9 @@ define_catalog! {
         fold_ids: "ID 접기",
         relayout: "다시 배치",
         selection_actions: "선택",
+        internal_edges: "선택 내부",
+        incoming_edges: "외부 유입",
+        outgoing_edges: "외부 유출",
         fit_selection: "선택 영역 확대",
         expand_neighbors: "이웃 추가",
         add_callers: "호출자 추가",
@@ -426,6 +435,14 @@ pub fn third_party_hits(lang: Language, hits: u64) -> String {
     match lang {
         Language::English => format!("3rd-party · {hits} hits"),
         Language::Korean => format!("서드파티 · {hits}건"),
+    }
+}
+
+#[must_use]
+pub fn selected_domains(lang: Language, count: usize) -> String {
+    match lang {
+        Language::English => format!("{count} domains selected"),
+        Language::Korean => format!("도메인 {count}개 선택"),
     }
 }
 

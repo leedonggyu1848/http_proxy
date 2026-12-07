@@ -3,7 +3,7 @@
 use eframe::egui::{self, RichText};
 use http_inspector_app::analysis::url_map::{RequestScope, ViewNode};
 
-use super::MapAction;
+use super::{MapAction, header_controls::GraphCommand};
 use crate::i18n::Language;
 use crate::style::{fonts, theme::Palette, tokens::Layout};
 use crate::workbench::{chrome, controls};
@@ -13,9 +13,10 @@ pub(super) fn show(
     ui: &mut egui::Ui,
     node: &ViewNode,
     show_in_tree: bool,
+    show_selection: bool,
     lang: Language,
     show_in_tree_clicked: &mut bool,
-) -> Option<MapAction> {
+) -> (Option<MapAction>, Option<GraphCommand>) {
     let map_text = lang.map();
     chrome::pane_header(ui, "map-detail-header", |ui| {
         let action = ui
@@ -59,6 +60,9 @@ pub(super) fn show(
                         .on_hover_text(map_text.tooltips.show_in_tree_hint)
                         .clicked();
                 }
+                let command = show_selection
+                    .then(|| super::MapPanel::graph_selection_actions(ui, lang))
+                    .flatten();
                 let url = node.key.display_url();
                 ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
                     ui.add(
@@ -71,9 +75,14 @@ pub(super) fn show(
                     )
                     .on_hover_text(url);
                 });
-                clicked
+                (clicked, command)
             })
             .inner;
-        action.then(|| MapAction::ShowInRequests(RequestScope::subtree(node.key.clone())))
+        (
+            action
+                .0
+                .then(|| MapAction::ShowInRequests(RequestScope::subtree(node.key.clone()))),
+            action.1,
+        )
     })
 }

@@ -50,11 +50,32 @@ impl EndpointTableState {
 
 /// Frame-local inputs for rendering the endpoint table.
 pub(super) struct TableContext<'a> {
-    pub(super) node_key: &'a ViewNodeKey,
+    pub(super) scope: TableScope<'a>,
     pub(super) rows: &'a [EndpointRow],
     pub(super) selected: Option<usize>,
     pub(super) shortcuts_allowed: bool,
     pub(super) lang: Language,
+}
+
+pub(super) enum TableScope<'a> {
+    Node(&'a ViewNodeKey),
+    Hosts(&'a std::collections::BTreeSet<String>),
+}
+
+impl TableScope<'_> {
+    fn id(&self) -> egui::Id {
+        match self {
+            Self::Node(key) => egui::Id::unique(("map-endpoint-node", key)),
+            Self::Hosts(hosts) => egui::Id::unique(("map-endpoint-hosts", hosts)),
+        }
+    }
+
+    fn display(&self, row: &EndpointRow) -> String {
+        match self {
+            Self::Node(key) => relative_path(key, &row.key),
+            Self::Hosts(_) => row.key.display_url(),
+        }
+    }
 }
 
 /// Renders the virtualized endpoint table when `ctx.rows.len() > 1`.
@@ -64,7 +85,7 @@ pub(super) fn show(
     ctx: &TableContext<'_>,
     state: &mut EndpointTableState,
 ) -> Option<usize> {
-    if ctx.rows.len() <= 1 {
+    if ctx.rows.is_empty() || (ctx.rows.len() == 1 && matches!(ctx.scope, TableScope::Node(_))) {
         state.clear_focus(ui.ctx());
         return None;
     }
@@ -87,7 +108,7 @@ pub(super) fn show(
         reason = "ENDPOINT_TABLE_MAX_ROWS is a small constant (8)"
     )]
     let max_height = Layout::ENDPOINT_TABLE_MAX_ROWS as f32 * Layout::TABLE_ROW_HEIGHT;
-    let scroll_salt = ("map-endpoint-table-scroll", ctx.node_key);
+    let scroll_salt = ("map-endpoint-table-scroll", ctx.scope.id());
     let scroll_id = ui.make_persistent_id(scroll_salt);
     let mut scroll = egui::ScrollArea::vertical()
         .id_salt(scroll_salt)
@@ -111,8 +132,8 @@ pub(super) fn show(
             let Some(row) = ctx.rows.get(index) else {
                 continue;
             };
-            let id = row_id(ctx.node_key, row);
-            let outcome = paint_row(ui, id, ctx.node_key, row, &cols, active == Some(index));
+            let id = row_id(&ctx.scope, row);
+            let outcome = paint_row(ui, id, &ctx.scope, row, &cols, active == Some(index));
             if outcome.clicked {
                 next_selection = Some(index);
                 state.focused_row = Some(id);
@@ -144,7 +165,7 @@ fn apply_keyboard(
         if let Some(next) = take_keyboard_selection(ui, ctx.selected, ctx.rows.len(), page)
             && let Some(row) = ctx.rows.get(next)
         {
-            let id = row_id(ctx.node_key, row);
+            let id = row_id(&ctx.scope, row);
             ui.memory_mut(|memory| memory.request_focus(id));
             state.focused_row = Some(id);
             ui.ctx().request_repaint();
@@ -156,8 +177,8 @@ fn apply_keyboard(
     (None, None)
 }
 
-fn row_id(node_key: &ViewNodeKey, row: &EndpointRow) -> egui::Id {
-    egui::Id::unique(("map-endpoint-row", node_key, &row.key, &row.method))
+fn row_id(scope: &TableScope<'_>, row: &EndpointRow) -> egui::Id {
+    egui::Id::unique(("map-endpoint-row", scope.id(), &row.key, &row.method))
 }
 
 fn target_scroll_offset(
@@ -321,7 +342,7 @@ struct RowOutcome {
 fn paint_row(
     ui: &mut egui::Ui,
     id: egui::Id,
-    node_key: &ViewNodeKey,
+    scope: &TableScope<'_>,
     row: &EndpointRow,
     cols: &ColumnGeometry,
     selected: bool,
@@ -333,7 +354,7 @@ fn paint_row(
         response.request_focus();
     }
 
-    let rel_path = relative_path(node_key, &row.key);
+    let rel_path = scope.display(row);
     let accessible = format!(
         "{} {} · {} · {}",
         row.method, rel_path, row.requests, row.errors

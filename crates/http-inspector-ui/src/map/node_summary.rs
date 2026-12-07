@@ -40,6 +40,60 @@ pub(super) fn show(
     lang: Language,
 ) {
     let entries = collect_entries(ui, node, retained, evicted, lang);
+    paint_entries(ui, entries, lang);
+}
+
+#[derive(Default, Debug, Eq, PartialEq)]
+pub(super) struct MultiMetrics {
+    pub(super) requests: u64,
+    pub(super) errors: u64,
+    pub(super) bytes: u64,
+    pub(super) first_party: u64,
+    pub(super) third_party: u64,
+}
+
+pub(super) fn show_multi(
+    ui: &mut egui::Ui,
+    metrics: &MultiMetrics,
+    status: Option<&NodeStats>,
+    lang: Language,
+) {
+    let palette = Palette::of(ui);
+    let data = |value: String| {
+        SummaryValue::Text(RichText::new(value).font(fonts::data()).color(palette.text))
+    };
+    let mut entries = vec![
+        SummaryEntry {
+            key: lang.shared().requests,
+            value: data(metrics.requests.to_string()),
+        },
+        SummaryEntry {
+            key: lang.map().endpoint_col_errors,
+            value: data(metrics.errors.to_string()),
+        },
+        SummaryEntry {
+            key: lang.map().transferred,
+            value: data(ByteSize::new(metrics.bytes).to_string()),
+        },
+        SummaryEntry {
+            key: lang.shared().first_party,
+            value: data(metrics.first_party.to_string()),
+        },
+        SummaryEntry {
+            key: lang.shared().third_party,
+            value: data(metrics.third_party.to_string()),
+        },
+    ];
+    if let Some(stats) = status {
+        entries.push(SummaryEntry {
+            key: lang.shared().status,
+            value: SummaryValue::Status(stats),
+        });
+    }
+    paint_entries(ui, entries, lang);
+}
+
+fn paint_entries(ui: &mut egui::Ui, entries: Vec<SummaryEntry<'_>>, lang: Language) {
     let row_width = ui.available_width();
     let two_columns = row_width >= Layout::SUMMARY_TWO_COLUMN_MIN_WIDTH;
     let total_rows = if two_columns {
