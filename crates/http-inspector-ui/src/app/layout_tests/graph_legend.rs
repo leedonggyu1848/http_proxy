@@ -181,8 +181,8 @@ fn graph_legend_aligns_description_column_and_skips_unreadable_strip()
             [
                 "One domain (host)",
                 "Page loads resource (caller → target)",
-                "Select with an empty-space drag; move selected hosts from a node",
-                "Select host; Shift or Command/Ctrl toggles",
+                "Select area / move selection",
+                "Select host",
             ],
         ),
         (
@@ -190,8 +190,8 @@ fn graph_legend_aligns_description_column_and_skips_unreadable_strip()
             [
                 "도메인(호스트) 하나",
                 "페이지 리소스 호출 (참조 → 대상)",
-                "빈 곳에서 선택, 노드에서 선택한 호스트 이동",
-                "호스트 선택, Shift 또는 Command/Ctrl로 선택 전환",
+                "영역 선택 / 선택 이동",
+                "호스트 선택",
             ],
         ),
     ] {
@@ -1064,9 +1064,9 @@ fn graph_legend_toggle_and_labels_are_accessible() -> Result<(), Box<dyn std::er
         "3xx response Location target",
         "Hovered or selected host",
         "Same-domain relation",
-        "Select with an empty-space drag; move selected hosts from a node",
-        "Select host; Shift or Command/Ctrl toggles",
-        "Pan graph, even from a node",
+        "Select area / move selection",
+        "Select host",
+        "Pan",
     ] {
         assert!(
             open_tree
