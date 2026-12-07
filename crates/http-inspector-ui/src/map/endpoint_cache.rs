@@ -7,6 +7,7 @@
 use http_inspector_app::analysis::endpoint_schema::{EndpointSchema, EndpointSchemas};
 use http_inspector_app::analysis::url_map::{NodeId, ViewNode, ViewNodeKey};
 use http_inspector_ui_model::endpoint_view::{EndpointRow, collect, default_selection};
+use std::collections::BTreeSet;
 
 /// Identifies which projected tree snapshot the cached endpoint list came from.
 #[derive(Clone, Copy, Default, Eq, PartialEq)]
@@ -27,6 +28,7 @@ pub(super) struct SelectedEndpoint<'a> {
 #[derive(Default)]
 pub(super) struct EndpointCache {
     node_key: Option<ViewNodeKey>,
+    hosts: Option<BTreeSet<String>>,
     stamp: ProjectionStamp,
     version: Option<u64>,
     rows: Vec<EndpointRow>,
@@ -54,10 +56,11 @@ impl EndpointCache {
         schemas: &EndpointSchemas,
         stamp: ProjectionStamp,
     ) -> (bool, Option<usize>) {
-        let node_changed = self.node_key.as_ref() != Some(&node.key);
+        let node_changed = self.hosts.is_some() || self.node_key.as_ref() != Some(&node.key);
         let fresh = !node_changed && self.stamp == stamp && self.version == Some(schemas.version());
         if !fresh {
             self.node_key = Some(node.key.clone());
+            self.hosts = None;
             self.stamp = stamp;
             self.version = Some(schemas.version());
             self.rows = collect(node, schemas);
@@ -65,6 +68,65 @@ impl EndpointCache {
         let selected_idx =
             resolve_selection(&self.rows, node_changed, self.selected_endpoint.as_ref());
         (node_changed, selected_idx)
+    }
+
+    pub(super) fn sync_multi(
+        &mut self,
+        roots: &[ViewNode],
+        hosts: &BTreeSet<String>,
+        schemas: &EndpointSchemas,
+        stamp: ProjectionStamp,
+    ) -> (bool, Option<usize>) {
+        let changed = self.hosts.as_ref() != Some(hosts);
+        if changed || self.stamp != stamp || self.version != Some(schemas.version()) {
+            self.hosts = Some(hosts.clone());
+            self.node_key = None;
+            self.stamp = stamp;
+            self.version = Some(schemas.version());
+            self.rows = roots
+                .iter()
+                .filter(|root| hosts.contains(root.key.origin.host()))
+                .flat_map(|root| collect(root, schemas))
+                .collect();
+            self.rows.sort_by(|a, b| {
+                b.requests
+                    .cmp(&a.requests)
+                    .then_with(|| a.key.cmp(&b.key))
+                    .then_with(|| a.method.cmp(&b.method))
+            });
+        }
+        let selected = resolve_selection(&self.rows, changed, self.selected_endpoint.as_ref());
+        (changed, selected)
+    }
+
+    pub(super) fn sync_selected_multi(
+        &mut self,
+        roots: &[ViewNode],
+        selected_idx: Option<usize>,
+        schemas: &EndpointSchemas,
+        stamp: ProjectionStamp,
+    ) -> Option<SelectedEndpoint<'_>> {
+        let row = self.rows.get(selected_idx?)?;
+        self.selected_endpoint = Some((row.key.clone(), row.method.clone()));
+        let needs_merge = self.merged_key.as_ref() != self.selected_endpoint.as_ref()
+            || self.merged_stamp != stamp
+            || self.merged_version != Some(schemas.version());
+        if needs_merge {
+            self.merged_key = self.selected_endpoint.clone();
+            self.merged_stamp = stamp;
+            self.merged_version = Some(schemas.version());
+            self.merged_schema = roots
+                .iter()
+                .find(|root| root.key.origin == row.key.origin)
+                .and_then(|root| find_descendant(root, &row.key))
+                .and_then(|node| merge_method(&node.raw_node_ids, &row.method, schemas));
+        }
+        let row = self.rows.get(selected_idx?)?;
+        Some(SelectedEndpoint {
+            key: &row.key,
+            method: &row.method,
+            schema: self.merged_schema.as_ref()?,
+        })
     }
 
     /// Persists the active `(ViewNodeKey, method)` for `selected_idx` and merges

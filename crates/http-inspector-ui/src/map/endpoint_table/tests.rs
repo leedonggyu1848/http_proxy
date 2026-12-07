@@ -3,7 +3,7 @@ use http_inspector_app::analysis::url::{OriginKey, PathSegmentPattern};
 use http_inspector_app::analysis::url_map::ViewNodeKey;
 use http_inspector_ui_model::endpoint_view::EndpointRow;
 
-use super::{EndpointTableState, TableContext, move_selection, row_id, show};
+use super::{EndpointTableState, TableContext, TableScope, move_selection, row_id, show};
 use crate::i18n::Language;
 use crate::map::endpoint_cache::resolve_selection;
 
@@ -88,7 +88,7 @@ fn arrow_navigation_keeps_focus_on_selected_rendered_row() {
         let mut output = ctx.run_ui(input(events), |ui| {
             egui::CentralPanel::default().show(ui, |ui| {
                 let table = TableContext {
-                    node_key: &node_key,
+                    scope: TableScope::Node(&node_key),
                     rows: &rows,
                     selected: *selected,
                     shortcuts_allowed: true,
@@ -104,9 +104,9 @@ fn arrow_navigation_keeps_focus_on_selected_rendered_row() {
     let Some(first_row) = rows.first() else {
         return;
     };
-    ctx.memory_mut(|memory| memory.request_focus(row_id(&node_key, first_row)));
+    ctx.memory_mut(|memory| memory.request_focus(row_id(&TableScope::Node(&node_key), first_row)));
     render(Vec::new(), &mut selected, &mut state);
-    assert!(ctx.memory(|memory| memory.has_focus(row_id(&node_key, first_row))));
+    assert!(ctx.memory(|memory| memory.has_focus(row_id(&TableScope::Node(&node_key), first_row))));
     for (key, expected) in [(Key::ArrowDown, 1), (Key::ArrowUp, 0)] {
         render(
             vec![egui::Event::Key {
@@ -124,7 +124,9 @@ fn arrow_navigation_keeps_focus_on_selected_rendered_row() {
             return;
         };
         assert!(
-            ctx.memory(|memory| memory.has_focus(row_id(&node_key, expected_row))),
+            ctx.memory(
+                |memory| memory.has_focus(row_id(&TableScope::Node(&node_key), expected_row))
+            ),
             "focus moved away from selected row after {key:?}"
         );
     }

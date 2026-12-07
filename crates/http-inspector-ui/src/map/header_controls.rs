@@ -113,15 +113,8 @@ impl MapPanel {
         }
     }
 
-    /// Relayout and display controls; the selection menu may stay visible
-    /// while these controls move into the compact menu.
-    pub(super) fn graph_actions(
-        &mut self,
-        ui: &mut egui::Ui,
-        graph_map: &UrlMap,
-        lang: Language,
-        show_selection: bool,
-    ) {
+    /// Relayout and display controls for the graph pane.
+    pub(super) fn graph_actions(&mut self, ui: &mut egui::Ui, lang: Language) {
         let map = lang.map();
         if ui
             .add(controls::ghost(map.relayout, Layout::PANE_BUTTON_HEIGHT))
@@ -143,9 +136,6 @@ impl MapPanel {
             },
         );
         self.layout.set_max_domains(limit);
-        if show_selection {
-            self.graph_selection_actions(ui, graph_map, lang);
-        }
         let _ = controls::ghost_settings_menu(
             ui,
             text::menu_label(map.edges),
@@ -161,16 +151,11 @@ impl MapPanel {
     }
 
     pub(super) fn graph_selection_actions(
-        &mut self,
         ui: &mut egui::Ui,
-        graph_map: &UrlMap,
         lang: Language,
-    ) {
-        if self.graph_selection.hosts.is_empty() {
-            return;
-        }
+    ) -> Option<GraphCommand> {
         let map = lang.map();
-        let command = controls::ghost_menu(
+        controls::ghost_menu(
             ui,
             text::menu_label(map.selection_actions),
             Layout::PANE_BUTTON_HEIGHT,
@@ -198,10 +183,7 @@ impl MapPanel {
             },
         )
         .inner
-        .flatten();
-        if let Some(command) = command {
-            self.apply_graph_command(graph_map, command);
-        }
+        .flatten()
     }
 
     pub(super) fn graph_hidden_status(&mut self, ui: &mut egui::Ui, lang: Language) {
@@ -221,7 +203,7 @@ impl MapPanel {
         ui.label(i18n::map::hidden_domains(lang, hidden));
     }
 
-    fn apply_graph_command(&mut self, map: &UrlMap, command: GraphCommand) {
+    pub(super) fn apply_graph_command(&mut self, map: &UrlMap, command: GraphCommand) {
         match command {
             GraphCommand::Fit => self.fit_selection = graph_pane::FitRequest::Selection,
             GraphCommand::Expand(direction) => self.graph_selection.expand_neighbors(
@@ -304,7 +286,7 @@ impl MapPanel {
 }
 
 #[derive(Clone, Copy)]
-enum GraphCommand {
+pub(super) enum GraphCommand {
     Fit,
     Expand(NeighborDirection),
     Isolate,

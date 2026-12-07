@@ -9,6 +9,7 @@ mod graph_pane;
 mod graph_selection;
 mod header_controls;
 mod legend_pane;
+mod multi_detail;
 mod node_summary;
 mod recent_requests;
 mod tree_pane;
@@ -291,11 +292,6 @@ impl MapPanel {
                 self.sync_graph_header(map);
             }
             let graph_action_width = 520.0
-                + if self.graph_selection.hosts.is_empty() {
-                    0.0
-                } else {
-                    120.0
-                }
                 + if self.graph_selection.hidden_hosts.is_empty() {
                     0.0
                 } else {
@@ -306,11 +302,10 @@ impl MapPanel {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 controls::ghost_style(ui);
                 if compact_graph_actions {
-                    self.graph_selection_actions(ui, map, lang);
                     self.graph_hidden_status(ui, lang);
                     let menu =
                         controls::ghost_menu(ui, "☰ ▼", Layout::PANE_BUTTON_HEIGHT, |ui| {
-                            self.graph_actions(ui, map, lang, false);
+                            self.graph_actions(ui, lang);
                             let export = Self::export_menu(ui, map, save_busy, lang);
                             let clear = ui
                                 .button(lang.shared().clear)
@@ -333,7 +328,7 @@ impl MapPanel {
                     .then_some(MapAction::ClearAll);
                 let action = Self::export_menu(ui, map, save_busy, lang).or(clear);
                 if self.sub_view == MapSubView::Graph {
-                    self.graph_actions(ui, map, lang, true);
+                    self.graph_actions(ui, lang);
                     self.graph_hidden_status(ui, lang);
                 }
                 action
@@ -387,6 +382,9 @@ impl MapPanel {
         ui: &mut egui::Ui,
         input: &DetailInput<'_>,
     ) -> Option<MapAction> {
+        if self.sub_view == MapSubView::Graph && self.graph_selection.hosts.len() >= 2 {
+            return self.show_multi_detail_pane(ui, input);
+        }
         self.ensure_projection(input.map);
         let hidden = self
             .selected
@@ -409,18 +407,23 @@ impl MapPanel {
             },
             shortcuts_allowed: input.shortcuts_allowed,
         };
-        let (action, show_in_tree_clicked) = detail_pane::show(
+        let (action, show_in_tree_clicked, command) = detail_pane::show(
             ui,
             &detail_pane::DetailSelection {
                 node: selected_node,
                 show_empty_selection: self.sub_view == MapSubView::Graph,
                 show_in_tree: self.sub_view == MapSubView::Graph,
+                show_selection: self.sub_view == MapSubView::Graph
+                    && !self.graph_selection.hosts.is_empty(),
             },
             input.records,
             &mut self.detail_match_cache,
             &mut endpoints,
             input.lang,
         );
+        if let Some(command) = command {
+            self.apply_graph_command(input.map, command);
+        }
         if show_in_tree_clicked
             && let Some(host) = self
                 .selected
@@ -428,6 +431,45 @@ impl MapPanel {
                 .map(|key| key.origin.host().to_owned())
         {
             self.jump_to_host(input.map, &host);
+        }
+        action
+    }
+
+    fn show_multi_detail_pane(
+        &mut self,
+        ui: &mut egui::Ui,
+        input: &DetailInput<'_>,
+    ) -> Option<MapAction> {
+        self.ensure_unfiltered_projection(input.map);
+        let command = multi_detail::header(ui, &self.graph_selection.hosts, input.lang);
+        if let Some(command) = command {
+            self.apply_graph_command(input.map, command);
+        }
+        if self.graph_selection.hosts.len() < 2 {
+            ui.ctx().request_repaint();
+            return None;
+        }
+        let (action, clicked_host) = multi_detail::show(
+            ui,
+            &multi_detail::MultiInput {
+                graph: input.map.graph(),
+                hosts: &self.graph_selection.hosts,
+                roots: &self.unfiltered_roots,
+                schemas: input.schemas,
+                stamp: endpoint_cache::ProjectionStamp {
+                    generation: self.projection_generation,
+                    unfiltered: true,
+                },
+                shortcuts_allowed: input.shortcuts_allowed,
+                lang: input.lang,
+            },
+            &mut self.endpoint_cache,
+            &mut self.endpoint_table,
+        );
+        if let Some(host) = clicked_host {
+            self.graph_selection.replace([host]);
+            self.sync_graph_detail(input.map);
+            ui.ctx().request_repaint();
         }
         action
     }
@@ -496,6 +538,17 @@ impl MapPanel {
     #[cfg(test)]
     pub(super) const fn graph_selected_hosts(&self) -> &std::collections::BTreeSet<String> {
         &self.graph_selection.hosts
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_graph_selected_hosts(
+        &mut self,
+        map: &UrlMap,
+        hosts: impl IntoIterator<Item = String>,
+    ) {
+        self.sub_view = MapSubView::Graph;
+        self.graph_selection.replace(hosts);
+        self.sync_graph_detail(map);
     }
 
     #[cfg(test)]

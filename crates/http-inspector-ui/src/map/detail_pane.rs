@@ -13,13 +13,14 @@ use http_inspector_app::analysis::url_map::{RequestScope, ViewNode};
 use http_inspector_app::exchange::{Exchange, RecordId};
 
 use super::endpoint_cache::{EndpointCache, ProjectionStamp};
-use super::endpoint_table::{self, EndpointTableState, TableContext};
+use super::endpoint_table::{self, EndpointTableState, TableContext, TableScope};
+use super::header_controls::GraphCommand;
 use super::recent_requests::{MAX_INLINE_REQUESTS, TargetPreview, safe_display_target};
 use super::{MapAction, endpoint_view, node_summary, recent_requests};
 use crate::i18n::Language;
 use crate::style::fonts;
 use crate::style::theme::Palette;
-use crate::workbench::chrome;
+use crate::workbench::{chrome, controls};
 
 /// Caches which retained [`Exchange`]s in [`RecordList`] fall in a
 /// [`RequestScope`] so steady UI frames never re-parse up to 2,000 request URLs.
@@ -116,6 +117,7 @@ pub(super) struct DetailSelection<'a> {
     pub(super) node: Option<&'a ViewNode>,
     pub(super) show_empty_selection: bool,
     pub(super) show_in_tree: bool,
+    pub(super) show_selection: bool,
 }
 
 pub(super) fn show(
@@ -125,19 +127,13 @@ pub(super) fn show(
     cache: &mut RecordMatchCache,
     endpoints: &mut Endpoints<'_>,
     lang: Language,
-) -> (Option<MapAction>, bool) {
-    let map_text = lang.map();
+) -> (Option<MapAction>, bool, Option<GraphCommand>) {
     let Some(node) = selection.node else {
-        endpoints.table.clear_focus(ui.ctx());
-        chrome::pane_header(ui, "map-detail-header", |ui| {
-            pane_title(ui, map_text.node);
-        });
-        if selection.show_empty_selection || !records.is_empty() {
-            ui.centered_and_justified(|ui| {
-                ui.add(egui::Label::new(RichText::new(map_text.no_node_selected).weak()).wrap());
-            });
-        }
-        return (None, false);
+        return (
+            None,
+            false,
+            show_empty(ui, selection, records, endpoints, lang),
+        );
     };
 
     cache.sync(&RequestScope::subtree(node.key.clone()), records, true);
@@ -150,10 +146,11 @@ pub(super) fn show(
     }
 
     let mut show_in_tree_clicked = false;
-    let mut action = super::detail_header::show(
+    let (mut action, command) = super::detail_header::show(
         ui,
         node,
         selection.show_in_tree,
+        selection.show_selection,
         lang,
         &mut show_in_tree_clicked,
     );
@@ -171,7 +168,7 @@ pub(super) fn show(
             if let Some(next) = endpoint_table::show(
                 ui,
                 &TableContext {
-                    node_key: &node.key,
+                    scope: TableScope::Node(&node.key),
                     rows: endpoints.cache.rows(),
                     selected: selected_idx,
                     shortcuts_allowed: endpoints.shortcuts_allowed,
@@ -196,7 +193,38 @@ pub(super) fn show(
                 action = Some(req_action);
             }
         });
-    (action, show_in_tree_clicked)
+    (action, show_in_tree_clicked, command)
+}
+
+fn show_empty(
+    ui: &mut egui::Ui,
+    selection: &DetailSelection<'_>,
+    records: &RecordList<Exchange>,
+    endpoints: &mut Endpoints<'_>,
+    lang: Language,
+) -> Option<GraphCommand> {
+    let map_text = lang.map();
+    endpoints.table.clear_focus(ui.ctx());
+    let command = chrome::pane_header(ui, "map-detail-header", |ui| {
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            controls::ghost_style(ui);
+            let command = selection
+                .show_selection
+                .then(|| super::MapPanel::graph_selection_actions(ui, lang))
+                .flatten();
+            ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                pane_title(ui, map_text.node);
+            });
+            command
+        })
+        .inner
+    });
+    if selection.show_empty_selection || !records.is_empty() {
+        ui.centered_and_justified(|ui| {
+            ui.add(egui::Label::new(RichText::new(map_text.no_node_selected).weak()).wrap());
+        });
+    }
+    command
 }
 
 fn pane_title(ui: &mut egui::Ui, title: &str) {
