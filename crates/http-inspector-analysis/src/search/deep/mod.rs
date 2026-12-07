@@ -1,7 +1,7 @@
 //! Explicit full-body searches. Body bytes never leave the worker thread.
 
 use http_inspector_content::{binary, view::VIEW_BODY_LIMIT_BYTES};
-use http_inspector_exchange::{BodySide, BodySource, Exchange, Outcome, ReadBodyOutcome, RecordId};
+use http_inspector_exchange::{BodySide, BodySource, Exchange, ReadBodyOutcome, RecordId};
 
 use super::{BodyCache, Query, document};
 
@@ -92,13 +92,9 @@ fn read(
     source: &dyn BodySource,
     search: impl FnOnce(&[u8]),
 ) -> DeepOutcome {
-    let media = match side {
-        BodySide::Request => record.request().media_type(),
-        BodySide::Response => match record.outcome() {
-            Outcome::Response(response) => response.media_type(),
-            _ => None,
-        },
-    };
+    let media = record
+        .message(side)
+        .and_then(|message| message.media_type());
     if media.is_some_and(binary::is_binary_media_type) {
         return DeepOutcome::Binary;
     }
