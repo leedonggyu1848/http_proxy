@@ -287,6 +287,9 @@ impl MapPanel {
     ) -> Option<MapAction> {
         chrome::pane_header(ui, "map-header", |ui| {
             self.sub_view_tabs(ui, lang);
+            if self.sub_view == MapSubView::Graph {
+                self.sync_graph_header(map);
+            }
             let graph_action_width = 520.0
                 + if self.graph_selection.hosts.is_empty() {
                     0.0
@@ -303,10 +306,11 @@ impl MapPanel {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 controls::ghost_style(ui);
                 if compact_graph_actions {
+                    self.graph_selection_actions(ui, map, lang);
                     self.graph_hidden_status(ui, lang);
                     let menu =
                         controls::ghost_menu(ui, "☰ ▼", Layout::PANE_BUTTON_HEIGHT, |ui| {
-                            self.graph_actions(ui, map, lang);
+                            self.graph_actions(ui, map, lang, false);
                             let export = Self::export_menu(ui, map, save_busy, lang);
                             let clear = ui
                                 .button(lang.shared().clear)
@@ -329,7 +333,7 @@ impl MapPanel {
                     .then_some(MapAction::ClearAll);
                 let action = Self::export_menu(ui, map, save_busy, lang).or(clear);
                 if self.sub_view == MapSubView::Graph {
-                    self.graph_actions(ui, map, lang);
+                    self.graph_actions(ui, map, lang, true);
                     self.graph_hidden_status(ui, lang);
                 }
                 action

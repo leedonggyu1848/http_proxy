@@ -103,9 +103,7 @@ impl MapPanel {
         }
     }
 
-    /// Legend toggle, edge kind toggles, the domain limit, and Relayout,
-    /// laid out right to left in the graph's pane header.
-    pub(super) fn graph_actions(&mut self, ui: &mut egui::Ui, graph_map: &UrlMap, lang: Language) {
+    pub(super) fn sync_graph_header(&mut self, graph_map: &UrlMap) {
         self.layout.sync(graph_map.graph());
         let before = self.graph_selection.hosts.clone();
         self.graph_selection
@@ -113,6 +111,17 @@ impl MapPanel {
         if self.graph_selection.hosts != before {
             self.sync_graph_detail(graph_map);
         }
+    }
+
+    /// Relayout and display controls; the selection menu may stay visible
+    /// while these controls move into the compact menu.
+    pub(super) fn graph_actions(
+        &mut self,
+        ui: &mut egui::Ui,
+        graph_map: &UrlMap,
+        lang: Language,
+        show_selection: bool,
+    ) {
         let map = lang.map();
         if ui
             .add(controls::ghost(map.relayout, Layout::PANE_BUTTON_HEIGHT))
@@ -134,39 +143,8 @@ impl MapPanel {
             },
         );
         self.layout.set_max_domains(limit);
-        if !self.graph_selection.hosts.is_empty() {
-            let command = controls::ghost_menu(
-                ui,
-                text::menu_label(map.selection_actions),
-                Layout::PANE_BUTTON_HEIGHT,
-                |ui| {
-                    if ui.button(map.fit_selection).clicked() {
-                        return Some(GraphCommand::Fit);
-                    }
-                    if ui.button(map.expand_neighbors).clicked() {
-                        return Some(GraphCommand::Expand(NeighborDirection::All));
-                    }
-                    if ui.button(map.add_callers).clicked() {
-                        return Some(GraphCommand::Expand(NeighborDirection::Callers));
-                    }
-                    if ui.button(map.add_targets).clicked() {
-                        return Some(GraphCommand::Expand(NeighborDirection::Targets));
-                    }
-                    ui.separator();
-                    if ui.button(map.isolate).clicked() {
-                        return Some(GraphCommand::Isolate);
-                    }
-                    if ui.button(map.hide_selected).clicked() {
-                        return Some(GraphCommand::Hide);
-                    }
-                    None
-                },
-            )
-            .inner
-            .flatten();
-            if let Some(command) = command {
-                self.apply_graph_command(graph_map, command);
-            }
+        if show_selection {
+            self.graph_selection_actions(ui, graph_map, lang);
         }
         let _ = controls::ghost_settings_menu(
             ui,
@@ -179,6 +157,50 @@ impl MapPanel {
                 .on_hover_text(map.tooltips.legend_hint);
         if legend.clicked() {
             self.legend_open = !self.legend_open;
+        }
+    }
+
+    pub(super) fn graph_selection_actions(
+        &mut self,
+        ui: &mut egui::Ui,
+        graph_map: &UrlMap,
+        lang: Language,
+    ) {
+        if self.graph_selection.hosts.is_empty() {
+            return;
+        }
+        let map = lang.map();
+        let command = controls::ghost_menu(
+            ui,
+            text::menu_label(map.selection_actions),
+            Layout::PANE_BUTTON_HEIGHT,
+            |ui| {
+                if ui.button(map.fit_selection).clicked() {
+                    return Some(GraphCommand::Fit);
+                }
+                if ui.button(map.expand_neighbors).clicked() {
+                    return Some(GraphCommand::Expand(NeighborDirection::All));
+                }
+                if ui.button(map.add_callers).clicked() {
+                    return Some(GraphCommand::Expand(NeighborDirection::Callers));
+                }
+                if ui.button(map.add_targets).clicked() {
+                    return Some(GraphCommand::Expand(NeighborDirection::Targets));
+                }
+                ui.separator();
+                if ui.button(map.isolate).clicked() {
+                    return Some(GraphCommand::Isolate);
+                }
+                if ui.button(map.hide_selected).clicked() {
+                    return Some(GraphCommand::Hide);
+                }
+                None
+            },
+        )
+        .inner
+        .flatten();
+        if let Some(command) = command {
+            self.apply_graph_command(graph_map, command);
         }
     }
 
