@@ -21,6 +21,20 @@ fn start() -> ExchangeWriter {
     )
 }
 
+fn start_connect() -> ExchangeWriter {
+    ExchangeWriter::start(
+        RecordId::new(1),
+        SessionId::next(),
+        CaptureSource::Connect,
+        CapturedRequest::new(
+            Method::CONNECT,
+            "example.invalid:443".to_owned(),
+            HeaderPreview::default(),
+            Vec::new(),
+        ),
+    )
+}
+
 #[test]
 fn request_version_defaults_to_http_11_and_can_be_set() {
     let request = CapturedRequest::new(
@@ -88,6 +102,124 @@ fn request_media_type_is_parsed_from_captured_headers() {
         Some("application/x-www-form-urlencoded")
     );
     assert_eq!(request("not a media type").media_type(), None);
+}
+
+#[test]
+fn borrows_request_and_response_message_metadata() {
+    let request_headers = HeaderPreview::new(
+        vec![crate::exchange::CapturedHeader::new(
+            "content-type".into(),
+            "application/json".into(),
+        )],
+        false,
+    );
+    let writer = ExchangeWriter::start(
+        RecordId::new(1),
+        SessionId::next(),
+        CaptureSource::HttpProxy,
+        CapturedRequest::new(
+            Method::POST,
+            "http://example.invalid/".into(),
+            request_headers,
+            Vec::new(),
+        ),
+    );
+    let exchange = writer.exchange().clone();
+    let request = exchange.message(crate::exchange::BodySide::Request);
+    assert!(request.is_some_and(|message| message.body().is_none()));
+    assert!(
+        request
+            .is_some_and(|message| std::ptr::eq(message.headers(), exchange.request().headers()))
+    );
+    assert_eq!(
+        request.and_then(|message| message.media_type().map(MediaType::essence)),
+        Some("application/json")
+    );
+    assert!(
+        exchange
+            .message(crate::exchange::BodySide::Response)
+            .is_none()
+    );
+
+    let request_body = BodyPreviewWriter::new(8);
+    writer.attach_request_body(request_body.preview());
+    let request = exchange.message(crate::exchange::BodySide::Request);
+    assert!(request.is_some_and(|message| {
+        message
+            .body()
+            .zip(exchange.request().body())
+            .is_some_and(|(view, original)| std::ptr::eq(view, original))
+    }));
+
+    let response_headers = HeaderPreview::new(
+        vec![crate::exchange::CapturedHeader::new(
+            "content-type".into(),
+            "text/plain".into(),
+        )],
+        false,
+    );
+    let response_body = BodyPreviewWriter::new(8);
+    writer.settle(Outcome::Response(CapturedResponse::new(
+        StatusCode::OK,
+        Version::HTTP_11,
+        "OK".into(),
+        response_headers,
+        response_body.preview(),
+    )));
+    let response = exchange.message(crate::exchange::BodySide::Response);
+    assert!(matches!(exchange.outcome(), Outcome::Response(_)));
+    if let Outcome::Response(captured_response) = exchange.outcome() {
+        assert!(response.is_some_and(|message| {
+            message
+                .body()
+                .is_some_and(|body| std::ptr::eq(body, captured_response.body()))
+        }));
+        assert!(
+            response.is_some_and(|message| std::ptr::eq(
+                message.headers(),
+                captured_response.headers()
+            ))
+        );
+    }
+    assert_eq!(
+        response.and_then(|message| message.media_type().map(MediaType::essence)),
+        Some("text/plain")
+    );
+}
+
+#[test]
+fn omits_response_message_for_non_response_outcomes() {
+    for outcome in [
+        Outcome::Failed {
+            stage: FailureStage::Connect,
+            message: String::new(),
+        },
+        Outcome::Cancelled,
+        Outcome::Incomplete,
+        Outcome::InspectionEstablished,
+        Outcome::Tunnel(TunnelWriter::new().preview()),
+    ] {
+        let writer = if matches!(
+            &outcome,
+            Outcome::Tunnel(_) | Outcome::InspectionEstablished
+        ) {
+            start_connect()
+        } else {
+            start()
+        };
+        let exchange = writer.exchange().clone();
+        writer.settle(outcome);
+        assert!(
+            exchange
+                .message(crate::exchange::BodySide::Response)
+                .is_none()
+        );
+        assert!(
+            exchange
+                .message(crate::exchange::BodySide::Request)
+                .is_some()
+        );
+    }
 }
 
 #[test]
