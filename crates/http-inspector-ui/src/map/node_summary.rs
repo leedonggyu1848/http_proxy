@@ -84,13 +84,29 @@ pub(super) fn show_multi(
             value: data(metrics.third_party.to_string()),
         },
     ];
-    if let Some(stats) = status {
+    if let Some(stats) = status.filter(|stats| adds_status_detail(stats, metrics)) {
         entries.push(SummaryEntry {
             key: lang.shared().status,
             value: SummaryValue::Status(stats),
         });
     }
     paint_entries(ui, entries, lang);
+}
+
+fn adds_status_detail(stats: &NodeStats, metrics: &MultiMetrics) -> bool {
+    let counts = [
+        stats.status.s2xx,
+        stats.status.s3xx,
+        stats.status.s4xx,
+        stats.status.s5xx,
+        stats.status.failed,
+        stats.status.tunnel,
+        stats.status.pending,
+    ];
+    counts.iter().filter(|&&count| count > 0).count() > 1
+        && counts
+            .iter()
+            .all(|&count| count == 0 || (count != metrics.requests && count != metrics.errors))
 }
 
 fn paint_entries(ui: &mut egui::Ui, entries: Vec<SummaryEntry<'_>>, lang: Language) {
@@ -457,3 +473,6 @@ pub(super) fn format_wall_time(time: Option<SystemTime>) -> String {
     let seconds = secs % 60;
     format!("{hours:02}:{minutes:02}:{seconds:02} UTC")
 }
+
+#[cfg(test)]
+mod tests;
