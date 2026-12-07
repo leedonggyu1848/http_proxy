@@ -8,8 +8,8 @@ use http_inspector_ui_model::websocket_view::{FrameData, FrameRow, WebSocketView
 use crate::i18n::Language;
 use crate::style::fonts;
 use crate::style::theme::Palette;
-use crate::style::tokens::{Layout, Radius, Space, StrokeWidth, ThemeTokens};
-use crate::workbench::table_rows;
+use crate::style::tokens::{Layout, Radius, Space, StrokeWidth};
+use crate::workbench::table_rows::{self, CellStyle, ColumnSpan, paint_left, paint_right};
 
 const ROW_LEAD: f32 = Layout::SELECTION_BAR_WIDTH + Space::S;
 
@@ -146,8 +146,12 @@ impl WebSocketPanel {
                     .auto_shrink([false, false])
                     .stick_to_bottom(view.live && self.selected_row.is_none());
                 if let Some(index) = scroll_to
-                    && let Some(offset) =
-                        target_scroll_offset(ui.ctx(), vscroll_id, index, viewport_height)
+                    && let Some(offset) = table_rows::target_scroll_offset(
+                        ui.ctx(),
+                        vscroll_id,
+                        index,
+                        viewport_height,
+                    )
                 {
                     scroll = scroll.vertical_scroll_offset(offset).animated(false);
                 }
@@ -192,30 +196,6 @@ fn row_id(record: RecordId, index: usize) -> egui::Id {
     egui::Id::unique(("ws-frame-row", record, index))
 }
 
-/// Computes the new vertical scroll offset if `index` lies outside the current viewport.
-fn target_scroll_offset(
-    ctx: &egui::Context,
-    scroll_id: egui::Id,
-    index: usize,
-    viewport_height: f32,
-) -> Option<f32> {
-    #[expect(
-        clippy::cast_precision_loss,
-        reason = "Frame count is capped at 10,000, well within exact f32 integer range"
-    )]
-    let row_top = index as f32 * Layout::TABLE_ROW_HEIGHT;
-    let row_bottom = row_top + Layout::TABLE_ROW_HEIGHT;
-    let current =
-        egui::scroll_area::State::load(ctx, scroll_id).map_or(0.0, |s| s.clamped_offset().y);
-    if row_top < current {
-        Some(row_top)
-    } else if row_bottom > current + viewport_height {
-        Some((row_bottom - viewport_height).max(0.0))
-    } else {
-        None
-    }
-}
-
 /// One-line notice strip painted directly on the pane surface with a subtle
 /// bottom hairline (S1 exception, D8).
 fn notice_row(ui: &mut egui::Ui, message: &str, color: egui::Color32) {
@@ -241,18 +221,6 @@ fn notice_row(ui: &mut egui::Ui, message: &str, color: egui::Color32) {
         response.rect.bottom() - StrokeWidth::STRUCTURAL / 2.0,
         egui::Stroke::new(StrokeWidth::STRUCTURAL, palette.borders.subtle),
     );
-}
-
-#[derive(Clone, Copy)]
-struct ColumnSpan {
-    left: f32,
-    right: f32,
-}
-
-impl ColumnSpan {
-    const fn width(self) -> f32 {
-        self.right - self.left
-    }
 }
 
 /// Horizontal column spans shared by the sticky header and every data row.
@@ -385,7 +353,7 @@ fn paint_row(
     }
 
     if ui.is_rect_visible(rect) {
-        paint_row_background(ui, rect, &response, selected);
+        table_rows::paint_row_background(ui, rect, &response, selected);
         let elided = paint_row_cells(ui, rect, row, cols, direction, &data_text);
         if elided {
             response.on_hover_text(&data_text);
@@ -393,43 +361,6 @@ fn paint_row(
     }
 
     RowAction { clicked, copied }
-}
-
-fn paint_row_background(
-    ui: &egui::Ui,
-    rect: egui::Rect,
-    response: &egui::Response,
-    selected: bool,
-) {
-    let tokens = ThemeTokens::for_theme(ui.ctx().theme());
-    let palette = Palette::of(ui);
-    let painter = ui.painter();
-
-    if selected {
-        painter.rect_filled(rect, Radius::PANE, palette.surfaces.selected);
-        let bar = egui::Rect::from_min_size(
-            rect.left_top(),
-            egui::vec2(Layout::SELECTION_BAR_WIDTH, rect.height()),
-        );
-        painter.rect_filled(bar, Radius::PANE, tokens.accent.primary);
-    } else if response.hovered() {
-        painter.rect_filled(rect, Radius::PANE, palette.surfaces.hover);
-    }
-
-    painter.hline(
-        rect.x_range(),
-        rect.bottom() - StrokeWidth::STRUCTURAL / 2.0,
-        egui::Stroke::new(StrokeWidth::STRUCTURAL, palette.borders.subtle),
-    );
-
-    if response.has_focus() {
-        painter.rect_stroke(
-            rect.shrink(StrokeWidth::FOCUS_RING / 2.0),
-            Radius::PANE,
-            egui::Stroke::new(StrokeWidth::FOCUS_RING, tokens.accent.secondary),
-            egui::StrokeKind::Inside,
-        );
-    }
 }
 
 fn paint_row_cells(
@@ -480,65 +411,6 @@ fn copyable_payload(data: &FrameData) -> Option<String> {
         },
         FrameData::BinarySummary | FrameData::Compressed | FrameData::Empty => None,
     }
-}
-
-struct CellStyle {
-    font: egui::FontId,
-    color: egui::Color32,
-}
-
-fn paint_left(
-    ui: &egui::Ui,
-    row_rect: egui::Rect,
-    span: ColumnSpan,
-    text: &str,
-    style: &CellStyle,
-) -> bool {
-    let mut job = egui::text::LayoutJob::single_section(
-        text.to_owned(),
-        egui::TextFormat::simple(style.font.clone(), style.color),
-    );
-    job.wrap = egui::text::TextWrapping::truncate_at_width(span.width().max(1.0));
-    let galley = ui.painter().layout_job(job);
-    let elided = galley.elided;
-    let pos = egui::pos2(
-        row_rect.left() + span.left,
-        row_rect.center().y - galley.size().y / 2.0,
-    );
-    let clip = egui::Rect::from_min_max(
-        egui::pos2(row_rect.left() + span.left, row_rect.top()),
-        egui::pos2(row_rect.left() + span.right, row_rect.bottom()),
-    );
-    ui.painter()
-        .with_clip_rect(ui.clip_rect().intersect(clip))
-        .galley(pos, galley, style.color);
-    elided
-}
-
-fn paint_right(
-    ui: &egui::Ui,
-    row_rect: egui::Rect,
-    span: ColumnSpan,
-    text: &str,
-    style: &CellStyle,
-) {
-    let mut job = egui::text::LayoutJob::single_section(
-        text.to_owned(),
-        egui::TextFormat::simple(style.font.clone(), style.color),
-    );
-    job.wrap = egui::text::TextWrapping::truncate_at_width(span.width().max(1.0));
-    let galley = ui.painter().layout_job(job);
-    let pos = egui::pos2(
-        row_rect.left() + span.right - galley.size().x,
-        row_rect.center().y - galley.size().y / 2.0,
-    );
-    let clip = egui::Rect::from_min_max(
-        egui::pos2(row_rect.left() + span.left, row_rect.top()),
-        egui::pos2(row_rect.left() + span.right, row_rect.bottom()),
-    );
-    ui.painter()
-        .with_clip_rect(ui.clip_rect().intersect(clip))
-        .galley(pos, galley, style.color);
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
