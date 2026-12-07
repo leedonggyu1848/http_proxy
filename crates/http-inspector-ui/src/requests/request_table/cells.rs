@@ -1,6 +1,6 @@
 //! Row cells and cell painting of the request list.
 
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use eframe::egui::{self, RichText};
 use http_inspector_app::analysis::filter::{TargetParts, content_type};
@@ -14,7 +14,6 @@ use crate::AppAction;
 use crate::i18n::Language;
 use crate::requests::outcome_view::{outcome_summary, outcome_text};
 use crate::requests::target_view::{host_fits, middle_ellipsis};
-use crate::requests::waterfall::{self, TimelineWindow};
 use crate::style::indicator;
 use crate::style::tokens::{Layout, Radius, Space, StrokeWidth, ThemeTokens};
 
@@ -23,8 +22,6 @@ pub(super) struct RowContext {
     pub(super) selected: bool,
     pub(super) focus: bool,
     pub(super) show_host: bool,
-    pub(super) timeline: Option<TimelineWindow>,
-    pub(super) now: Instant,
     pub(super) menus: TableMenus,
 }
 
@@ -89,7 +86,7 @@ pub(super) fn show_cells(
             paint_row_cell(
                 ui,
                 context.selected && field == Field::Method,
-                field == Field::Waterfall,
+                field == Field::Duration,
             );
             match field {
                 Field::Method => {
@@ -106,14 +103,9 @@ pub(super) fn show_cells(
                 Field::Type => data_cell(ui, content_type(record).unwrap_or("—")),
                 Field::Size => numeric_cell(ui, &size_text(record)),
                 Field::Duration => numeric_cell(ui, &duration_text(record)),
-                Field::Waterfall => {
-                    waterfall::paint_cell_ui(ui, record, context.timeline, context.now);
-                }
             }
         });
-        let cell = if field == Field::Waterfall {
-            waterfall::attach_hover(cell, record, context.timeline, context.now, lang)
-        } else if let Some(response) = method_response {
+        let cell = if let Some(response) = method_response {
             method = Some(response.clone());
             cell.union(response)
         } else {

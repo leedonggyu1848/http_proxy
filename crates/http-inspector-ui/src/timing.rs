@@ -1,4 +1,3 @@
-//! Shared timing view model used by both the inspector's Timing tab and the
-//! request list's Waterfall column.
+//! Timing view model used by the inspector's Timing tab.
 
-pub(crate) use http_inspector_ui_model::timing::{ExchangeTiming, TimingEntry, TimingPhase};
+pub(crate) use http_inspector_ui_model::timing::{ExchangeTiming, TimingEntry};

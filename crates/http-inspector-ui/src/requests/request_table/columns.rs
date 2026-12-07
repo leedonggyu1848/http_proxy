@@ -26,18 +26,16 @@ pub(super) enum Field {
     Type,
     Size,
     Duration,
-    Waterfall,
 }
 
 impl Field {
-    pub(super) const ALL: [Self; 7] = [
+    pub(super) const ALL: [Self; 6] = [
         Self::Method,
         Self::Target,
         Self::Status,
         Self::Type,
         Self::Size,
         Self::Duration,
-        Self::Waterfall,
     ];
 
     pub(super) const fn title(self, lang: Language) -> &'static str {
@@ -49,7 +47,6 @@ impl Field {
             Self::Type => text.col_type,
             Self::Size => text.col_size,
             Self::Duration => text.col_duration,
-            Self::Waterfall => text.col_waterfall,
         }
     }
 
@@ -63,7 +60,6 @@ impl Field {
             Self::Type => widths.kind_min,
             Self::Size => widths.size_min,
             Self::Duration => widths.duration_min,
-            Self::Waterfall => widths.waterfall_min,
         }
     }
 
@@ -77,7 +73,6 @@ impl Field {
         match self {
             Self::Method => ROW_LEAD,
             Self::Status => STATUS_LEAD,
-            Self::Waterfall => Space::XS,
             _ => 0.0,
         }
     }
@@ -100,36 +95,22 @@ impl Field {
             Self::Type => content_type(left).cmp(&content_type(right)),
             Self::Size => left.received_bytes().cmp(&right.received_bytes()),
             Self::Duration => duration(left).cmp(&duration(right)),
-            Self::Waterfall => left
-                .started()
-                .cmp(&right.started())
-                .then_with(|| left.id().value().cmp(&right.id().value())),
         }
     }
 }
 
 /// Computes responsive initial column widths for `viewport_width`.
-/// When all seven columns fit, `Path` takes the spare width. When the
+/// When all six columns fit, `Path` takes the spare width. When the
 /// table is narrower, `Path` fills the space beside the leading columns
 /// that fit cleanly without slicing the next column at the pane border, while
 /// the remaining columns stay reachable via horizontal scrolling.
-pub(super) fn column_widths(viewport_width: f32, spacing_x: f32, scroll_gutter: f32) -> [f32; 7] {
+pub(super) fn column_widths(viewport_width: f32, spacing_x: f32, scroll_gutter: f32) -> [f32; 6] {
     let w = Layout::REQUEST_COLUMNS;
-    let pack = |method, target, status| {
-        [
-            method,
-            target,
-            status,
-            w.kind,
-            w.size,
-            w.duration,
-            w.waterfall,
-        ]
-    };
+    let pack = |method, target, status| [method, target, status, w.kind, w.size, w.duration];
 
     let usable = (viewport_width - scroll_gutter).max(0.0);
-    let fixed_wide = w.method + w.status_wide + w.kind + w.size + w.duration + w.waterfall;
-    let all_spacing = spacing_x * 6.0;
+    let fixed_wide = w.method + w.status_wide + w.kind + w.size + w.duration;
+    let all_spacing = spacing_x * 5.0;
     if usable >= fixed_wide + all_spacing + w.path_min {
         return pack(
             w.method,
@@ -140,10 +121,6 @@ pub(super) fn column_widths(viewport_width: f32, spacing_x: f32, scroll_gutter: 
 
     let visible = viewport_width.max(0.0);
     for (gaps, fixed_non_path) in [
-        (
-            5.0,
-            w.method + w.status_compact + w.kind + w.size + w.duration,
-        ),
         (4.0, w.method + w.status_compact + w.kind + w.size),
         (3.0, w.method + w.status_compact + w.kind),
     ] {

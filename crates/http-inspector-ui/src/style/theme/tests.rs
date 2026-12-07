@@ -42,7 +42,7 @@ fn status_text_meets_aa_on_all_widget_backgrounds() {
 
 #[test]
 fn marks_meet_three_to_one_on_every_surface() {
-    // Dots, ticks, waterfall bars, and focus rings are non-text contrast (WCAG 1.4.11).
+    // Dots, ticks, and focus rings are non-text contrast (WCAG 1.4.11).
     for theme in [Theme::Light, Theme::Dark] {
         let tokens = ThemeTokens::for_theme(theme);
         for mark in [
