@@ -1,6 +1,11 @@
 //! Full-width capture overview and time-range selection.
 
+use std::time::{Duration, Instant};
+
 use eframe::egui;
+use http_inspector_app::analysis::filter::RecordList;
+use http_inspector_app::exchange::{Exchange, RecordId};
+use http_inspector_ui_model::outcome_view::outcome_tone;
 use http_inspector_ui_model::timeline::{
     OverviewTimeline, SelectionHit, TimeRange, hit_test_selection,
 };
@@ -10,9 +15,152 @@ use crate::i18n::Language;
 use crate::style::fonts;
 use crate::style::tokens::{Layout, StrokeWidth, ThemeTokens};
 
+const LIVE_REFRESH: Duration = Duration::from_millis(250);
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct CacheKey {
+    revision: u64,
+    len: usize,
+    first: Option<RecordId>,
+    last: Option<RecordId>,
+    width_bits: u32,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct PaintBar {
+    start_frac: f32,
+    end_frac: f32,
+    start_offset: Duration,
+    end_offset: Duration,
+    lane: u8,
+    tone: Option<Tone>,
+}
+
+struct LiveRecord {
+    record: Exchange,
+    settled: Option<Duration>,
+    tone: Option<Tone>,
+}
+
+impl LiveRecord {
+    fn new(record: &Exchange) -> Self {
+        Self {
+            record: record.clone(),
+            settled: record.timing().settled(),
+            tone: outcome_tone(record.outcome()),
+        }
+    }
+
+    fn changed(&self) -> bool {
+        !self.record.is_live()
+            || self.record.timing().settled() != self.settled
+            || outcome_tone(self.record.outcome()) != self.tone
+    }
+}
+
+#[derive(Default)]
+pub(crate) struct TimelineCache {
+    key: Option<CacheKey>,
+    timeline: Option<OverviewTimeline>,
+    bars: Vec<PaintBar>,
+    live: Vec<LiveRecord>,
+    refreshed_at: Option<Instant>,
+    #[cfg(test)]
+    pub(crate) rebuilds: usize,
+}
+
+impl TimelineCache {
+    pub(crate) fn get(
+        &mut self,
+        records: &RecordList<Exchange>,
+        now: Instant,
+        width: f32,
+    ) -> Option<(&OverviewTimeline, &[PaintBar])> {
+        let key = CacheKey {
+            revision: records.revision(),
+            len: records.len(),
+            first: records.iter().next().map(Exchange::id),
+            last: records.iter().next_back().map(Exchange::id),
+            width_bits: width.to_bits(),
+        };
+        let live_changed = self.live.iter().any(LiveRecord::changed);
+        let live_due = !self.live.is_empty()
+            && self
+                .refreshed_at
+                .is_none_or(|refreshed| now.saturating_duration_since(refreshed) >= LIVE_REFRESH);
+        if self.key != Some(key) || live_changed || live_due {
+            self.timeline = OverviewTimeline::from_exchanges(records.iter(), now);
+            self.bars = self
+                .timeline
+                .as_ref()
+                .map_or_else(Vec::new, |timeline| aggregate_bars(timeline, width));
+            self.live = records
+                .iter()
+                .filter(|record| record.is_live())
+                .map(LiveRecord::new)
+                .collect();
+            self.refreshed_at = Some(now);
+            self.key = Some(key);
+            #[cfg(test)]
+            {
+                self.rebuilds += 1;
+            }
+        }
+        self.timeline
+            .as_ref()
+            .map(|timeline| (timeline, self.bars.as_slice()))
+    }
+}
+
+const fn tone_order(tone: Option<Tone>) -> u8 {
+    match tone {
+        None | Some(Tone::Success) => 0,
+        Some(Tone::Warning) => 1,
+        Some(Tone::Danger) => 2,
+    }
+}
+
+fn aggregate_bars(timeline: &OverviewTimeline, width: f32) -> Vec<PaintBar> {
+    let lanes = usize::from(Layout::TIMELINE_MAX_VISIBLE_LANES);
+    let mut bars: Vec<_> = timeline
+        .bars()
+        .iter()
+        .map(|bar| PaintBar {
+            start_frac: bar.start_frac,
+            end_frac: bar.end_frac,
+            start_offset: bar.start_offset,
+            end_offset: bar.end_offset,
+            lane: u8::try_from(bar.lane % lanes).unwrap_or_default(),
+            tone: bar.tone,
+        })
+        .collect();
+    bars.sort_by(|a, b| {
+        (a.lane, tone_order(a.tone))
+            .cmp(&(b.lane, tone_order(b.tone)))
+            .then_with(|| a.start_frac.total_cmp(&b.start_frac))
+    });
+    let mut merged: Vec<PaintBar> = Vec::with_capacity(bars.len());
+    for bar in bars {
+        if let Some(last) = merged.last_mut()
+            && last.lane == bar.lane
+            && last.tone == bar.tone
+            && bar.start_frac * width
+                <= last.end_frac.mul_add(width, Layout::TIMELINE_MIN_BAR_WIDTH)
+        {
+            last.end_frac = last.end_frac.max(bar.end_frac);
+            last.end_offset = last.end_offset.max(bar.end_offset);
+        } else {
+            merged.push(bar);
+        }
+    }
+    merged
+}
+
 #[derive(Default)]
 pub(crate) struct OverviewTimelineWidget {
     drag: Option<Drag>,
+    #[cfg(test)]
+    pub(crate) last_rect: Option<egui::Rect>,
 }
 
 #[derive(Clone, Copy)]
@@ -46,6 +194,7 @@ impl OverviewTimelineWidget {
         &mut self,
         ui: &mut egui::Ui,
         timeline: &OverviewTimeline,
+        bars: &[PaintBar],
         selection: Option<TimeRange>,
         lang: Language,
     ) -> Option<SelectionChange> {
@@ -53,6 +202,10 @@ impl OverviewTimelineWidget {
             egui::vec2(ui.available_width(), Layout::TIMELINE_HEIGHT),
             egui::Sense::click_and_drag(),
         );
+        #[cfg(test)]
+        {
+            self.last_rect = Some(rect);
+        }
         response.widget_info(|| {
             egui::WidgetInfo::labeled(egui::Role::Slider, true, lang.requests().timeline_overview)
         });
@@ -119,7 +272,7 @@ impl OverviewTimelineWidget {
         }
 
         let visible_selection = changed.map_or(selection, SelectionChange::value);
-        paint(ui, timeline, visible_selection, ruler, canvas);
+        paint(ui, timeline, bars, visible_selection, ruler, canvas);
         if visible_selection.is_some() {
             let label = lang.requests().timeline_reset_range;
             let button = egui::Rect::from_min_size(
@@ -183,6 +336,7 @@ fn selection_hit(
 fn paint(
     ui: &egui::Ui,
     timeline: &OverviewTimeline,
+    bars: &[PaintBar],
     selection: Option<TimeRange>,
     ruler: egui::Rect,
     canvas: egui::Rect,
@@ -248,10 +402,10 @@ fn paint(
     let lane_step =
         (canvas.height() / lane_count).min(Layout::TIMELINE_BAR_HEIGHT + Layout::TIMELINE_LANE_GAP);
     let bar_height = lane_step.clamp(1.0, Layout::TIMELINE_BAR_HEIGHT);
-    for bar in timeline.bars() {
+    for bar in bars {
         let start = bar.start_frac.mul_add(canvas.width(), canvas.left());
         let end = bar.end_frac.mul_add(canvas.width(), canvas.left());
-        let lane = u8::try_from(bar.lane % usize::from(visible_lanes)).unwrap_or_default();
+        let lane = bar.lane % visible_lanes;
         let y = f32::from(lane).mul_add(lane_step, canvas.top() + Layout::TIMELINE_BAR_TOP_INSET);
         let bar_rect = egui::Rect::from_min_size(
             egui::pos2(start, y),
@@ -260,7 +414,14 @@ fn paint(
                 bar_height,
             ),
         );
-        let active = selection.is_none_or(|range| timeline.bar_overlaps_range(bar, range));
+        let active = selection.is_none_or(|range| {
+            timeline
+                .origin()
+                .checked_add(bar.start_offset)
+                .is_some_and(|start| {
+                    range.overlaps_span(start, bar.end_offset.saturating_sub(bar.start_offset))
+                })
+        });
         let color = if active {
             match bar.tone {
                 Some(Tone::Warning) => tokens.status.warn,

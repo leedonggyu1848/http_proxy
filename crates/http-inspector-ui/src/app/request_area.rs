@@ -14,7 +14,6 @@ use crate::style::tokens::Space;
 
 use eframe::egui;
 use http_inspector_app::exchange::{Exchange, RecordId};
-use http_inspector_ui_model::timeline::OverviewTimeline;
 use std::time::Instant;
 
 const AREA_ID: &str = "main-area";
@@ -110,13 +109,15 @@ impl InspectorApp {
         if layout == MainLayout::Stacked && self.layout.stacked.pane() == Pane::Detail {
             return 0.0;
         }
-        let Some(timeline) = OverviewTimeline::from_exchanges(self.session.records().iter(), now)
+        let Some((timeline, bars)) =
+            self.timeline_cache
+                .get(self.session.records(), now, ui.available_width())
         else {
             return 0.0;
         };
         if let Some(change) = self
             .timeline
-            .show(ui, &timeline, self.requests.time_range, lang)
+            .show(ui, timeline, bars, self.requests.time_range, lang)
         {
             self.requests.time_range = change.value();
             ui.ctx().request_repaint();

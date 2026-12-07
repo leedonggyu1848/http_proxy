@@ -1,5 +1,8 @@
 use super::*;
+use http::{Method, StatusCode};
+use http_inspector_app::analysis::filter::RecordList;
 use http_inspector_app::exchange::RecordId;
+use http_inspector_app::exchange::{ExchangeBuilder, ResponseFixture};
 use http_inspector_ui_model::timeline::TimelineSpan;
 use std::time::{Duration, Instant};
 
@@ -28,7 +31,8 @@ fn frame(
             ui.cursor().min,
             egui::vec2(ui.available_width(), Layout::TIMELINE_HEIGHT),
         );
-        result = widget.show(ui, timeline, selection, Language::English);
+        let bars = aggregate_bars(timeline, ui.available_width());
+        result = widget.show(ui, timeline, &bars, selection, Language::English);
     });
     output.textures_delta.clear();
     (result, rect)
@@ -202,4 +206,76 @@ fn drag_selects_moves_resizes_and_clears_range() {
         point(0.5),
     );
     assert!(cleared.is_none());
+}
+
+#[test]
+fn cache_tracks_revision_width_and_live_time() -> Result<(), Box<dyn std::error::Error>> {
+    let mut records = RecordList::new(2);
+    let mut cache = TimelineCache::default();
+    let first = ExchangeBuilder::http(Method::GET, "http://fixture.test/one")?
+        .respond(ResponseFixture::new(StatusCode::OK))?;
+    let _ = records.push(first);
+    let now = Instant::now();
+    assert!(cache.get(&records, now, 600.0).is_some());
+    assert_eq!(cache.rebuilds, 1);
+    assert!(
+        cache
+            .get(&records, now + Duration::from_secs(1), 600.0)
+            .is_some()
+    );
+    assert_eq!(cache.rebuilds, 1);
+    let _ = cache.get(&records, now, 640.0);
+    assert_eq!(cache.rebuilds, 2);
+
+    let second = ExchangeBuilder::http(Method::GET, "http://fixture.test/two")?
+        .respond(ResponseFixture::new(StatusCode::OK))?;
+    let _ = records.push(second);
+    let _ = cache.get(&records, now, 640.0);
+    assert_eq!(cache.rebuilds, 3);
+    let third = ExchangeBuilder::http(Method::GET, "http://fixture.test/three")?
+        .respond(ResponseFixture::new(StatusCode::OK))?;
+    let _ = records.push(third);
+    let _ = cache.get(&records, now, 640.0);
+    assert_eq!(
+        cache.rebuilds, 4,
+        "eviction keeps the count but changes the revision"
+    );
+
+    records.clear(0);
+    assert!(cache.get(&records, now, 640.0).is_none());
+    assert_eq!(cache.rebuilds, 5);
+    let live = ExchangeBuilder::http(Method::GET, "http://fixture.test/live")?.in_flight()?;
+    let _ = records.push(live);
+    let (initial, _) = cache
+        .get(&records, now, 640.0)
+        .ok_or("missing live timeline")?;
+    let first_end = initial.total();
+    let _ = cache.get(&records, now + Duration::from_millis(100), 640.0);
+    assert_eq!(cache.rebuilds, 6);
+    let (refreshed, _) = cache
+        .get(&records, now + Duration::from_millis(250), 640.0)
+        .ok_or("missing refreshed timeline")?;
+    let refreshed_end = refreshed.total();
+    assert_eq!(cache.rebuilds, 7);
+    assert!(refreshed_end > first_end);
+    Ok(())
+}
+
+#[test]
+fn dense_capture_aggregates_to_visible_lanes() {
+    let origin = Instant::now();
+    let spans: Vec<_> = (0..2_000)
+        .map(|id| TimelineSpan {
+            id: RecordId::new(id),
+            start_offset: Duration::ZERO,
+            duration: Duration::from_secs(1),
+            tone: None,
+            running: false,
+        })
+        .collect();
+    let timeline = OverviewTimeline::from_spans(origin, &spans)
+        .unwrap_or_else(|| unreachable!("fixture has spans"));
+    assert_eq!(timeline.lane_count(), 2_000);
+    assert_eq!(timeline.bars().len(), 2_000);
+    assert_eq!(aggregate_bars(&timeline, 1_280.0).len(), 16);
 }

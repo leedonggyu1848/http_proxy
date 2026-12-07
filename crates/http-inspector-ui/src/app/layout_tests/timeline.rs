@@ -1,4 +1,4 @@
-use super::support::{render_settled, test_app};
+use super::support::{render_settled, run_app_frame, test_app};
 use crate::app::Layout;
 use crate::detail::detail_tabs::DetailTab;
 use eframe::egui;
@@ -97,5 +97,167 @@ fn timeline_uses_full_width_above_panes_and_hides_on_stacked_detail()
     assert!(!detail.iter().any(|item| item.text == "0 ms"));
     assert!(detail.iter().any(|item| item.text == "Timing"));
     assert!(detail.iter().any(|item| item.text == "Total"));
+    Ok(())
+}
+
+fn pointer_frame(app: &mut crate::app::InspectorApp, time: &mut f64, events: Vec<egui::Event>) {
+    *time += 0.05;
+    let _ = run_app_frame(app, Layout::WINDOW, *time, events);
+}
+
+fn drag_range(
+    app: &mut crate::app::InspectorApp,
+    time: &mut f64,
+    from: egui::Pos2,
+    to: egui::Pos2,
+) {
+    pointer_frame(app, time, vec![egui::Event::PointerMoved(from)]);
+    pointer_frame(
+        app,
+        time,
+        vec![egui::Event::PointerButton {
+            pos: from,
+            button: egui::PointerButton::Primary,
+            pressed: true,
+            modifiers: egui::Modifiers::NONE,
+        }],
+    );
+    pointer_frame(app, time, vec![egui::Event::PointerMoved(to)]);
+    pointer_frame(
+        app,
+        time,
+        vec![egui::Event::PointerButton {
+            pos: to,
+            button: egui::PointerButton::Primary,
+            pressed: false,
+            modifiers: egui::Modifiers::NONE,
+        }],
+    );
+}
+
+fn click_at(app: &mut crate::app::InspectorApp, time: &mut f64, pos: egui::Pos2) {
+    pointer_frame(app, time, vec![egui::Event::PointerMoved(pos)]);
+    for pressed in [true, false] {
+        pointer_frame(
+            app,
+            time,
+            vec![egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            }],
+        );
+    }
+}
+
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one pointer scenario covers gap selection, reselection, and every reset control"
+)]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "short bounded sleeps make two empty time gaps in the captured fixture"
+)]
+fn empty_gap_can_be_reselected_and_each_reset_preserves_other_filters()
+-> Result<(), Box<dyn std::error::Error>> {
+    let mut app = test_app(egui::Context::default());
+    let first = ExchangeBuilder::http(Method::GET, "http://fixture.test/group/first")?
+        .connect_time(Duration::from_millis(2))
+        .respond(ResponseFixture::new(StatusCode::BAD_GATEWAY))?;
+    let first_start = first.started();
+    let _ = app.session.service.records_mut().push(first);
+    std::thread::sleep(Duration::from_millis(25));
+    let middle = ExchangeBuilder::http(Method::GET, "http://fixture.test/other/middle")?
+        .connect_time(Duration::from_millis(2))
+        .respond(ResponseFixture::new(StatusCode::OK))?;
+    let middle_start = middle.started();
+    let _ = app.session.service.records_mut().push(middle);
+    std::thread::sleep(Duration::from_millis(25));
+    let last = ExchangeBuilder::http(Method::GET, "http://fixture.test/group/last")?
+        .connect_time(Duration::from_millis(2))
+        .respond(ResponseFixture::new(StatusCode::BAD_GATEWAY))?;
+    let last_start = last.started();
+    let last_id = last.id();
+    let _ = app.session.service.records_mut().push(last);
+    app.requests.record_filter = RecordFilter::Responses;
+    let context = app.context.clone();
+    app.requests.search.search_now(
+        ("group", SearchScope::All, MatchOptions::default()),
+        app.session.records(),
+        &context,
+    );
+    assert_eq!(app.filtered_records().len(), 2);
+    let _ = render_settled(&mut app, Layout::WINDOW);
+    let rect = app.timeline.last_rect.ok_or("timeline rectangle missing")?;
+    let timeline = OverviewTimeline::from_exchanges(app.session.records().iter(), Instant::now())
+        .ok_or("timeline model missing")?;
+    let point = |instant: Instant| {
+        egui::pos2(
+            timeline
+                .instant_to_fraction(instant)
+                .mul_add(rect.width(), rect.left()),
+            rect.top() + Layout::TIMELINE_RULER_HEIGHT + 15.0,
+        )
+    };
+    let gap_start = first_start + Duration::from_millis(6);
+    let gap_end = middle_start
+        .checked_sub(Duration::from_millis(6))
+        .ok_or("middle request started too early")?;
+    assert!(gap_start < gap_end);
+    let gap_from = point(gap_start);
+    let gap_to = point(gap_end);
+    let last_from = point(
+        last_start
+            .checked_sub(Duration::from_millis(1))
+            .ok_or("last request started too early")?,
+    );
+    let last_to = point(last_start + Duration::from_millis(1));
+    let mut time = 1.0;
+
+    drag_range(&mut app, &mut time, gap_from, gap_to);
+    assert!(
+        app.filtered_records().is_empty(),
+        "empty time gap must filter every row"
+    );
+    drag_range(&mut app, &mut time, last_from, last_to);
+    assert_eq!(
+        app.filtered_records()
+            .iter()
+            .map(|record| record.id())
+            .collect::<Vec<_>>(),
+        vec![last_id]
+    );
+
+    click_at(
+        &mut app,
+        &mut time,
+        egui::pos2(rect.left() + 10.0, gap_from.y),
+    );
+    assert!(app.requests.time_range.is_none());
+    assert_eq!(app.filtered_records().len(), 2);
+    drag_range(&mut app, &mut time, gap_from, gap_to);
+    assert!(app.filtered_records().is_empty());
+    let gap_middle = egui::pos2(f32::midpoint(gap_from.x, gap_to.x), gap_from.y);
+    click_at(&mut app, &mut time, gap_middle);
+    assert!(app.requests.time_range.is_some());
+    click_at(&mut app, &mut time, gap_middle);
+    assert!(app.requests.time_range.is_none());
+    assert_eq!(app.filtered_records().len(), 2);
+
+    drag_range(&mut app, &mut time, gap_from, gap_to);
+    assert!(app.filtered_records().is_empty());
+    click_at(
+        &mut app,
+        &mut time,
+        egui::pos2(
+            rect.right() - Layout::TIMELINE_RESET_WIDTH / 2.0,
+            rect.top() + Layout::TIMELINE_RULER_HEIGHT / 2.0,
+        ),
+    );
+    assert!(app.requests.time_range.is_none());
+    assert_eq!(app.filtered_records().len(), 2);
+    assert_eq!(app.requests.record_filter, RecordFilter::Responses);
     Ok(())
 }
