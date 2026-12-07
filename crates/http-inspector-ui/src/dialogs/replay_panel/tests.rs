@@ -190,6 +190,134 @@ fn assert_named(names: &[AccessibleNode], remove: &str, send: &str) {
     );
 }
 
+fn painted_text_contains(shape: &egui::Shape, value: &str) -> bool {
+    match shape {
+        egui::Shape::Text(text) => text.galley.text().contains(value),
+        egui::Shape::Vec(shapes) => shapes
+            .iter()
+            .any(|shape| painted_text_contains(shape, value)),
+        _ => false,
+    }
+}
+
+fn edit_header_name(
+    ctx: &egui::Context,
+    headers: &mut Vec<ReplayField>,
+    before: &str,
+    after: &str,
+) -> Result<egui::FullOutput, Box<dyn std::error::Error>> {
+    let mut first = ctx.run_ui(egui::RawInput::default(), |ui| {
+        fields(ui, headers, Language::English);
+    });
+    first.textures_delta.clear();
+    let tree = first
+        .platform_output
+        .accesskit_update
+        .ok_or("missing accessibility tree")?;
+    let bounds = tree
+        .nodes
+        .iter()
+        .find(|(_, node)| node.role() == egui::Role::TextInput && node.value() == Some(before))
+        .and_then(|(_, node)| node.bounds())
+        .ok_or("missing header name input bounds")?;
+    // AccessKit uses f64 coordinates; egui pointer events use f32.
+    #[expect(clippy::cast_possible_truncation, reason = "test UI bounds fit in f32")]
+    let point = egui::pos2(
+        f64::midpoint(bounds.x0, bounds.x1) as f32,
+        f64::midpoint(bounds.y0, bounds.y1) as f32,
+    );
+    let mut click = ctx.run_ui(
+        egui::RawInput {
+            events: vec![
+                egui::Event::PointerMoved(point),
+                egui::Event::PointerButton {
+                    pos: point,
+                    button: egui::PointerButton::Primary,
+                    pressed: true,
+                    modifiers: egui::Modifiers::NONE,
+                },
+                egui::Event::PointerButton {
+                    pos: point,
+                    button: egui::PointerButton::Primary,
+                    pressed: false,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ],
+            ..Default::default()
+        },
+        |ui| fields(ui, headers, Language::English),
+    );
+    click.textures_delta.clear();
+    let mut changed = ctx.run_ui(
+        egui::RawInput {
+            events: vec![
+                egui::Event::Key {
+                    key: egui::Key::A,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers: egui::Modifiers::COMMAND,
+                },
+                egui::Event::Text(after.into()),
+            ],
+            ..Default::default()
+        },
+        |ui| fields(ui, headers, Language::English),
+    );
+    changed.textures_delta.clear();
+    Ok(changed)
+}
+
+#[test]
+fn header_name_edits_update_value_mask_in_the_same_frame() -> Result<(), Box<dyn std::error::Error>>
+{
+    for (before, after, hidden) in [
+        ("X-Test", "Cookie", true),
+        ("X-Test", "authorization", true),
+        ("X-Test", "Proxy-Authorization", true),
+        ("X-Test", "Set-Cookie", true),
+        ("Cookie", "X-Test", false),
+    ] {
+        let ctx = egui::Context::default();
+        ctx.enable_accesskit();
+        let secret = "fixture-secret-483";
+        let mut headers = vec![ReplayField {
+            enabled: true,
+            name: before.into(),
+            value: secret.into(),
+        }];
+        let changed = edit_header_name(&ctx, &mut headers, before, after)?;
+        assert_eq!(
+            headers.first().map(|header| header.name.as_str()),
+            Some(after)
+        );
+        let update = changed
+            .platform_output
+            .accesskit_update
+            .ok_or("missing accessibility update")?;
+        let values: Vec<_> = update
+            .nodes
+            .iter()
+            .filter(|(_, node)| node.role() == egui::Role::TextInput)
+            .filter_map(|(_, node)| node.value())
+            .collect();
+        assert_eq!(
+            values.iter().any(|value| value.contains(secret)),
+            !hidden,
+            "{before} -> {after}"
+        );
+        assert_eq!(
+            changed
+                .shapes
+                .iter()
+                .any(|shape| painted_text_contains(&shape.shape, secret)),
+            !hidden,
+            "painted value after {before} -> {after}"
+        );
+    }
+    Ok(())
+}
+
 #[test]
 fn header_rows_have_named_remove_and_send_controls() -> Result<(), Box<dyn std::error::Error>> {
     for (lang, remove, send) in [
