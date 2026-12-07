@@ -102,6 +102,55 @@ fn checked_preview_sniffs_gzip_after_decompression() -> TestResult {
 }
 
 #[test]
+fn checked_preview_keeps_gzip_errors_unavailable() -> TestResult {
+    let input = BodyInput {
+        bytes: b"not a gzip body",
+        encodings: &["gzip"],
+        media_type: None,
+        capture: BodyCapture::Whole,
+    };
+    let BodyView::Unavailable(expected) = prepare(&input, ViewMode::Raw) else {
+        return Err("expected gzip error".to_owned());
+    };
+    assert!(matches!(
+        prepare_checked(&input, ViewMode::Raw),
+        CheckedBodyView::View(BodyView::Unavailable(message)) if message == expected
+    ));
+    Ok(())
+}
+
+#[test]
+fn checked_raw_view_uses_byte_boundary_when_utf8_crosses_sniff_limit() -> TestResult {
+    let mut body = vec![b'a'; 1023];
+    body.extend_from_slice("가".as_bytes());
+    body.push(0);
+    let input = BodyInput {
+        bytes: &body,
+        encodings: &[],
+        media_type: None,
+        capture: BodyCapture::Whole,
+    };
+    let CheckedBodyView::View(BodyView::Text(view)) = prepare_checked(&input, ViewMode::Raw) else {
+        return Err("expected raw text when NUL is outside the first 1024 bytes".to_owned());
+    };
+    assert_eq!(view.styled.text().as_bytes(), body);
+
+    let mut body = vec![b'a'; 1023];
+    body.push(0);
+    body.extend_from_slice("가".as_bytes());
+    let input = BodyInput {
+        bytes: &body,
+        ..input
+    };
+    assert!(matches!(
+        prepare_checked(&input, ViewMode::Raw),
+        CheckedBodyView::Binary
+    ));
+    assert!(matches!(prepare(&input, ViewMode::Raw), BodyView::Text(_)));
+    Ok(())
+}
+
+#[test]
 fn json_trees_keep_their_paths() -> TestResult {
     let media = json();
     let input = BodyInput {
