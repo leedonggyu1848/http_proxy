@@ -17,9 +17,11 @@ impl InspectorApp {
     ) -> Option<MapAction> {
         let lang = self.language();
         let save_busy = self.dialogs.save.is_busy();
-        if self.map.panel.sub_view == MapSubView::Graph {
-            return self.map_graph_area(ui, height, save_busy, shortcuts_allowed, lang);
-        }
+        let sub_view = self.map.panel.sub_view;
+        let left_pane_id = match sub_view {
+            MapSubView::Tree => "map-tree-pane",
+            MapSubView::Graph => "map-graph-pane",
+        };
 
         let mut share = self.layout.detail_share;
         let action = split_panes(
@@ -29,7 +31,7 @@ impl InspectorApp {
             (
                 "map-main-area",
                 "map-split",
-                "map-tree-pane",
+                left_pane_id,
                 "map-detail-pane",
             ),
             lang,
@@ -40,58 +42,18 @@ impl InspectorApp {
                     save_busy,
                     lang,
                 );
-                self.map.panel.tree_filters(left_ui, lang);
-                self.map.panel.show_tree_pane(
-                    left_ui,
-                    self.session.analysis().url_map(),
-                    shortcuts_allowed,
-                    lang,
-                );
-                let detail = self.map.panel.show_detail_pane(
-                    right_ui,
-                    &DetailInput {
-                        map: self.session.analysis().url_map(),
-                        records: self.session.records(),
-                        schemas: self.session.analysis().endpoint_schemas(),
-                        shortcuts_allowed,
-                        lang,
-                    },
-                );
-                detail.or(header)
-            },
-        );
-        self.layout.detail_share = share;
-        action
-    }
-
-    fn map_graph_area(
-        &mut self,
-        ui: &mut egui::Ui,
-        height: f32,
-        save_busy: bool,
-        shortcuts_allowed: bool,
-        lang: Language,
-    ) -> Option<MapAction> {
-        let mut share = self.layout.detail_share;
-        let action = split_panes(
-            ui,
-            height,
-            &mut share,
-            (
-                "map-main-area",
-                "map-split",
-                "map-graph-pane",
-                "map-detail-pane",
-            ),
-            lang,
-            |left_ui, right_ui| {
-                let header = self.map.panel.header(
-                    left_ui,
-                    self.session.analysis().url_map(),
-                    save_busy,
-                    lang,
-                );
-                self.show_graph_body(left_ui, lang);
+                match sub_view {
+                    MapSubView::Tree => {
+                        self.map.panel.tree_filters(left_ui, lang);
+                        self.map.panel.show_tree_pane(
+                            left_ui,
+                            self.session.analysis().url_map(),
+                            shortcuts_allowed,
+                            lang,
+                        );
+                    }
+                    MapSubView::Graph => self.show_graph_body(left_ui, lang),
+                }
                 let detail = self.map.panel.show_detail_pane(
                     right_ui,
                     &DetailInput {
