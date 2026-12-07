@@ -7,6 +7,7 @@ pub mod replay;
 pub mod scale;
 pub mod target_view;
 pub mod text;
+pub mod timeline;
 pub mod timing;
 pub mod tone;
 pub mod websocket_view;
