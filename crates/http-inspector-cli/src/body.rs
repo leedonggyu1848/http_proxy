@@ -9,7 +9,7 @@ use http_inspector_app::content::format::{
 use http_inspector_app::content::hex::{self, HEX_VIEW_BYTES};
 use http_inspector_app::content::view::{self, BodyCapture, BodyInput, BodyView as Prepared};
 use http_inspector_app::exchange::{
-    BodyPreview, BodyRetention, BodySide, BodySnapshot, Exchange, HeaderPreview, MediaType, Outcome,
+    BodyPreview, BodyRetention, BodySide, BodySnapshot, Exchange, HeaderPreview, MediaType,
 };
 use serde_json::{Map, Value, json};
 
@@ -27,28 +27,20 @@ struct Selected<'a> {
 }
 
 fn select(record: &Exchange, side: BodySide) -> Result<Selected<'_>, CliError> {
-    match (side, record.outcome()) {
-        (BodySide::Request, _) => {
-            let request = record.request();
-            let body = request.body().ok_or_else(|| {
-                CliError::new(ErrorCode::BodyUnavailable, "The request has no body")
-            })?;
-            Ok(Selected {
-                body,
-                headers: request.headers(),
-                media_type: request.media_type(),
-            })
-        }
-        (BodySide::Response, Outcome::Response(response)) => Ok(Selected {
-            body: response.body(),
-            headers: response.headers(),
-            media_type: response.media_type(),
-        }),
-        (BodySide::Response, outcome) => Err(CliError::new(
+    let message = record.message(side).ok_or_else(|| {
+        CliError::new(
             ErrorCode::BodyUnavailable,
-            format!("The record has no response ({outcome})"),
-        )),
-    }
+            format!("The record has no response ({})", record.outcome()),
+        )
+    })?;
+    let body = message
+        .body()
+        .ok_or_else(|| CliError::new(ErrorCode::BodyUnavailable, "The request has no body"))?;
+    Ok(Selected {
+        body,
+        headers: message.headers(),
+        media_type: message.media_type(),
+    })
 }
 
 /// Builds the `records body` document for `request`.
