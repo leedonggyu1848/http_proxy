@@ -212,6 +212,10 @@ pub struct DecodedBody {
 /// Removes `Content-Encoding` up to the default preview limit and settles the
 /// format. The error explains why no text can be shown.
 pub fn decode_body(input: &BodyInput<'_>) -> Result<DecodedBody, String> {
+    decode_body_checked(input).map(|(body, _)| body)
+}
+
+fn decode_body_checked(input: &BodyInput<'_>) -> Result<(DecodedBody, bool), String> {
     decode_body_inner(
         input.bytes,
         input.encodings,
@@ -236,6 +240,7 @@ pub fn decode_body_limited(input: &BodyInput<'_>, limit: usize) -> Result<Decode
         limit,
         false,
     )
+    .map(|(body, _)| body)
 }
 
 /// Removes `Content-Encoding` up to `input.limit` decoded bytes and settles the format.
@@ -254,6 +259,7 @@ pub fn decode_body_for_view(input: &ViewBodyInput<'_>) -> Result<DecodedBody, St
         input.limit,
         false,
     )
+    .map(|(body, _)| body)
 }
 
 fn decode_body_inner(
@@ -263,12 +269,13 @@ fn decode_body_inner(
     coverage: &BodyCoverage,
     limit: usize,
     preview_mode: bool,
-) -> Result<DecodedBody, String> {
-    let (text, decoding, decode_cut) =
-        match decode::decode_limited(bytes, encodings, coverage.is_whole(), limit) {
-            BodyText::Ready { text, notice, cut } => (text, notice, cut),
-            BodyText::Unavailable(message) => return Err(message),
-        };
+) -> Result<(DecodedBody, bool), String> {
+    let (body_text, binary) =
+        decode::decode_limited_checked(bytes, encodings, coverage.is_whole(), limit);
+    let (text, decoding, decode_cut) = match body_text {
+        BodyText::Ready { text, notice, cut } => (text, notice, cut),
+        BodyText::Unavailable(message) => return Err(message),
+    };
     // Upstream (e.g. BodyStore::read_for_view) may already have cut the bytes
     // at `upstream_limit` and reported `BodyCoverage::DisplayLimit`. Honor
     // that only when the input actually reaches `upstream_limit` so an
@@ -313,12 +320,15 @@ fn decode_body_inner(
             notices.push(notice);
         }
     }
-    Ok(DecodedBody {
-        text,
-        format,
-        notices,
-        cut,
-    })
+    Ok((
+        DecodedBody {
+            text,
+            format,
+            notices,
+            cut,
+        },
+        binary,
+    ))
 }
 
 /// Notice shown when Tree was asked for and Pretty is shown instead.
@@ -385,6 +395,15 @@ pub enum BodyView {
     Text(TextView),
 }
 
+/// A prepared text view or a decoded body identified as binary.
+#[derive(Debug)]
+pub enum CheckedBodyView {
+    /// The decoded byte head contains NUL.
+    Binary,
+    /// A text view or its existing unavailability reason.
+    View(BodyView),
+}
+
 /// Prepares a body for `mode` in one step. The desktop body tab runs the
 /// same steps with its own tree cache.
 #[must_use]
@@ -392,6 +411,16 @@ pub fn prepare(input: &BodyInput<'_>, mode: ViewMode) -> BodyView {
     match decode_body(input) {
         Ok(decoded) => prepare_decoded(decoded, mode),
         Err(message) => BodyView::Unavailable(message),
+    }
+}
+
+/// Prepares a preview after checking its decoded byte head, in one decode.
+#[must_use]
+pub fn prepare_checked(input: &BodyInput<'_>, mode: ViewMode) -> CheckedBodyView {
+    match decode_body_checked(input) {
+        Ok((_, true)) => CheckedBodyView::Binary,
+        Ok((decoded, false)) => CheckedBodyView::View(prepare_decoded(decoded, mode)),
+        Err(message) => CheckedBodyView::View(BodyView::Unavailable(message)),
     }
 }
 

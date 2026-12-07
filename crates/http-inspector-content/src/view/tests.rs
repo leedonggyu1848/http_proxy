@@ -71,6 +71,37 @@ fn unsupported_encoding_is_unavailable() {
 }
 
 #[test]
+fn checked_preview_sniffs_gzip_after_decompression() -> TestResult {
+    let mut body = vec![b'a'; 1023];
+    body.push(0);
+    let compressed = gzip(&body)?;
+    let input = BodyInput {
+        bytes: &compressed,
+        encodings: &["gzip"],
+        media_type: None,
+        capture: BodyCapture::Whole,
+    };
+    assert!(matches!(
+        prepare_checked(&input, ViewMode::Tree),
+        CheckedBodyView::Binary
+    ));
+
+    body.pop();
+    body.push(b'a');
+    body.push(0);
+    let compressed = gzip(&body)?;
+    let input = BodyInput {
+        bytes: &compressed,
+        ..input
+    };
+    assert!(matches!(
+        prepare_checked(&input, ViewMode::Raw),
+        CheckedBodyView::View(BodyView::Text(_))
+    ));
+    Ok(())
+}
+
+#[test]
 fn json_trees_keep_their_paths() -> TestResult {
     let media = json();
     let input = BodyInput {

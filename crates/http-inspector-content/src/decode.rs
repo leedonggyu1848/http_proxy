@@ -54,20 +54,34 @@ pub fn decode(bytes: &[u8], encodings: &[&str], complete: bool) -> BodyText {
 /// decompression bombs.
 #[must_use]
 pub fn decode_limited(bytes: &[u8], encodings: &[&str], complete: bool, limit: usize) -> BodyText {
+    decode_limited_checked(bytes, encodings, complete, limit).0
+}
+
+/// Decodes once and reports whether the decoded bytes have a binary head.
+#[must_use]
+pub(crate) fn decode_limited_checked(
+    bytes: &[u8],
+    encodings: &[&str],
+    complete: bool,
+    limit: usize,
+) -> (BodyText, bool) {
     let encodings = match preview_encodings(encodings) {
         Ok(encodings) => encodings,
-        Err(error) => return BodyText::Unavailable(error.to_string()),
+        Err(error) => return (BodyText::Unavailable(error.to_string()), false),
     };
     if encodings.is_empty() {
         // PNG responses retain more than the text preview shows.
         let limited = bytes.len() > limit;
         let (shown, _) = bytes.split_at(bytes.len().min(limit));
-        return BodyText::Ready {
-            text: text(shown, limited || !complete),
-            notice: limited
-                .then(|| format!("first {} of retained bytes", format_byte_limit(limit))),
-            cut: limited,
-        };
+        return (
+            BodyText::Ready {
+                text: text(shown, limited || !complete),
+                notice: limited
+                    .then(|| format!("first {} of retained bytes", format_byte_limit(limit))),
+                cut: limited,
+            },
+            crate::binary::has_binary_head(shown),
+        );
     }
     let names = encodings.names().collect::<Vec<_>>().join(", ");
     let intermediate =
@@ -79,9 +93,12 @@ pub fn decode_limited(bytes: &[u8], encodings: &[&str], complete: bool, limit: u
             if let Some(error) = error
                 && (complete || decoded.is_empty())
             {
-                return BodyText::Unavailable(format!(
-                    "Could not decompress preview ({names}): {error}. The captured data may be incomplete, invalid, or exceed preview limits."
-                ));
+                return (
+                    BodyText::Unavailable(format!(
+                        "Could not decompress preview ({names}): {error}. The captured data may be incomplete, invalid, or exceed preview limits."
+                    )),
+                    false,
+                );
             }
             let detail = if limited {
                 format!("first {} of decoded bytes", format_byte_limit(limit))
@@ -90,13 +107,19 @@ pub fn decode_limited(bytes: &[u8], encodings: &[&str], complete: bool, limit: u
             } else {
                 "decoded prefix; compressed capture is incomplete".to_owned()
             };
-            BodyText::Ready {
-                text: text(&decoded, limited || !complete),
-                notice: Some(format!("Content-Encoding: {names} · {detail}")),
-                cut: limited,
-            }
+            (
+                BodyText::Ready {
+                    text: text(&decoded, limited || !complete),
+                    notice: Some(format!("Content-Encoding: {names} · {detail}")),
+                    cut: limited,
+                },
+                crate::binary::has_binary_head(&decoded),
+            )
         }
-        Err(error) => BodyText::Unavailable(format!("Could not decompress preview: {error}")),
+        Err(error) => (
+            BodyText::Unavailable(format!("Could not decompress preview: {error}")),
+            false,
+        ),
     }
 }
 
