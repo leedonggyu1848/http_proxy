@@ -302,6 +302,8 @@ pub fn graph_count(
         Language::English => {
             let domains = if total > shown {
                 format!("top {shown} of {total} domains")
+            } else if shown == 1 {
+                "1 domain".to_owned()
             } else {
                 format!("{shown} domains")
             };

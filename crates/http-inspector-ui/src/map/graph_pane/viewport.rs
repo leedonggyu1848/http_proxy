@@ -65,6 +65,28 @@ impl GraphViewport {
         self.pan += Vec2::new(delta.x / axes.x, delta.y / axes.y);
     }
 
+    /// Fit normalized graph bounds inside the canvas with a screen-space margin.
+    pub(in crate::map) fn fit_bounds(&mut self, rect: Rect, bounds: Rect, margin: f32) {
+        let axes = Self::axes(rect);
+        let half = bounds.size() * 0.5;
+        let room = Vec2::new(
+            rect.width().mul_add(0.5, -margin).max(1.0),
+            rect.height().mul_add(0.5, -margin).max(1.0),
+        );
+        let x = if half.x > 0.0 {
+            room.x / (axes.x * half.x)
+        } else {
+            MAX_ZOOM
+        };
+        let y = if half.y > 0.0 {
+            room.y / (axes.y * half.y)
+        } else {
+            MAX_ZOOM
+        };
+        self.zoom = x.min(y).clamp(MIN_ZOOM, MAX_ZOOM);
+        self.pan = -bounds.center().to_vec2();
+    }
+
     pub(in crate::map) fn reset(&mut self) {
         *self = Self::default();
     }
@@ -121,5 +143,25 @@ mod tests {
         viewport.pan_by(rect, Vec2::new(40.0, 30.0));
         viewport.reset();
         assert_eq!(viewport, GraphViewport::default());
+    }
+
+    #[test]
+    fn fit_centers_single_and_wide_bounds_with_clamped_zoom() {
+        let rect = canvas();
+        let mut viewport = GraphViewport::default();
+        let single = Rect::from_center_size(Pos2::new(0.6, -0.4), Vec2::ZERO);
+        viewport.fit_bounds(rect, single, 40.0);
+        assert_eq!(viewport.zoom, MAX_ZOOM);
+        assert_eq!(viewport.to_screen(rect, 0.6, -0.4), rect.center());
+
+        let wide = Rect::from_min_max(Pos2::new(-4.0, -1.0), Pos2::new(4.0, 1.0));
+        viewport.fit_bounds(rect, wide, 40.0);
+        assert!(viewport.zoom < 1.0);
+        assert_eq!(viewport.to_screen(rect, 0.0, 0.0), rect.center());
+        assert!(viewport.to_screen(rect, -4.0, 0.0).x >= rect.left() + 40.0 - 0.01);
+
+        let tiny = Rect::from_min_size(Pos2::ZERO, Vec2::splat(1.0));
+        viewport.fit_bounds(tiny, wide, 40.0);
+        assert_eq!(viewport.zoom, MIN_ZOOM);
     }
 }

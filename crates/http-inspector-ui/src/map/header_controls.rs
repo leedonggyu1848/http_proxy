@@ -1,7 +1,10 @@
 //! Map pane header controls: sub-view tabs, tree filter bar, graph actions,
 //! and the export menu.
 
-use super::{MapAction, MapExportFormat, MapPanel, MapSubView, graph_pane};
+use super::{
+    MapAction, MapExportFormat, MapPanel, MapSubView, graph_pane,
+    graph_selection::NeighborDirection,
+};
 use crate::i18n::{self, Language, domain};
 use crate::style::tokens::Layout;
 use crate::workbench::{controls, text};
@@ -102,7 +105,14 @@ impl MapPanel {
 
     /// Legend toggle, edge kind toggles, the domain limit, and Relayout,
     /// laid out right to left in the graph's pane header.
-    pub(super) fn graph_actions(&mut self, ui: &mut egui::Ui, lang: Language) {
+    pub(super) fn graph_actions(&mut self, ui: &mut egui::Ui, graph_map: &UrlMap, lang: Language) {
+        self.layout.sync(graph_map.graph());
+        let before = self.graph_selection.hosts.clone();
+        self.graph_selection
+            .retain_visible(self.layout.nodes().iter().map(|node| node.host.as_str()));
+        if self.graph_selection.hosts != before {
+            self.sync_graph_detail(graph_map);
+        }
         let map = lang.map();
         if ui
             .add(controls::ghost(map.relayout, Layout::PANE_BUTTON_HEIGHT))
@@ -124,6 +134,40 @@ impl MapPanel {
             },
         );
         self.layout.set_max_domains(limit);
+        if !self.graph_selection.hosts.is_empty() {
+            let command = controls::ghost_menu(
+                ui,
+                text::menu_label(map.selection_actions),
+                Layout::PANE_BUTTON_HEIGHT,
+                |ui| {
+                    if ui.button(map.fit_selection).clicked() {
+                        return Some(GraphCommand::Fit);
+                    }
+                    if ui.button(map.expand_neighbors).clicked() {
+                        return Some(GraphCommand::Expand(NeighborDirection::All));
+                    }
+                    if ui.button(map.add_callers).clicked() {
+                        return Some(GraphCommand::Expand(NeighborDirection::Callers));
+                    }
+                    if ui.button(map.add_targets).clicked() {
+                        return Some(GraphCommand::Expand(NeighborDirection::Targets));
+                    }
+                    ui.separator();
+                    if ui.button(map.isolate).clicked() {
+                        return Some(GraphCommand::Isolate);
+                    }
+                    if ui.button(map.hide_selected).clicked() {
+                        return Some(GraphCommand::Hide);
+                    }
+                    None
+                },
+            )
+            .inner
+            .flatten();
+            if let Some(command) = command {
+                self.apply_graph_command(graph_map, command);
+            }
+        }
         let _ = controls::ghost_settings_menu(
             ui,
             text::menu_label(map.edges),
@@ -136,6 +180,40 @@ impl MapPanel {
         if legend.clicked() {
             self.legend_open = !self.legend_open;
         }
+    }
+
+    pub(super) fn graph_hidden_status(&mut self, ui: &mut egui::Ui, lang: Language) {
+        let hidden = self.graph_selection.hidden_hosts.len();
+        if hidden == 0 {
+            return;
+        }
+        if ui
+            .add(controls::ghost(
+                lang.map().show_all,
+                Layout::PANE_BUTTON_HEIGHT,
+            ))
+            .clicked()
+        {
+            self.graph_selection.show_all();
+        }
+        ui.label(i18n::map::hidden_domains(lang, hidden));
+    }
+
+    fn apply_graph_command(&mut self, map: &UrlMap, command: GraphCommand) {
+        match command {
+            GraphCommand::Fit => self.fit_selection = graph_pane::FitRequest::Selection,
+            GraphCommand::Expand(direction) => self.graph_selection.expand_neighbors(
+                map.graph(),
+                self.layout.nodes().iter().map(|node| node.host.clone()),
+                self.edge_visibility,
+                direction,
+            ),
+            GraphCommand::Isolate => self
+                .graph_selection
+                .isolate(self.layout.nodes().iter().map(|node| node.host.clone())),
+            GraphCommand::Hide => self.graph_selection.hide_selected(),
+        }
+        self.sync_graph_detail(map);
     }
 
     pub(super) fn export_menu(
@@ -201,6 +279,14 @@ impl MapPanel {
         })
         .inner
     }
+}
+
+#[derive(Clone, Copy)]
+enum GraphCommand {
+    Fit,
+    Expand(NeighborDirection),
+    Isolate,
+    Hide,
 }
 
 /// A Ghost menu that shows the current choice of `value` and lists the

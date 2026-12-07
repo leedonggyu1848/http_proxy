@@ -1,5 +1,14 @@
+use super::EdgeVisibility;
 use eframe::egui::{Pos2, Rect};
+use http_inspector_app::analysis::url_map::RelationshipGraph;
 use std::collections::BTreeSet;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum NeighborDirection {
+    All,
+    Callers,
+    Targets,
+}
 
 /// Graph selection is keyed by host because one host can have several tree origins.
 #[derive(Default)]
@@ -17,10 +26,16 @@ impl GraphSelection {
     }
 
     pub(super) fn replace(&mut self, hosts: impl IntoIterator<Item = String>) {
-        self.hosts = hosts.into_iter().collect();
+        self.hosts = hosts
+            .into_iter()
+            .filter(|host| !self.hidden_hosts.contains(host))
+            .collect();
     }
 
     pub(super) fn toggle(&mut self, host: String) {
+        if self.hidden_hosts.contains(&host) {
+            return;
+        }
         if !self.hosts.remove(&host) {
             self.hosts.insert(host);
         }
@@ -50,6 +65,57 @@ impl GraphSelection {
         self.hosts.clear();
         self.hidden_hosts.clear();
     }
+
+    pub(super) fn hide_selected(&mut self) {
+        self.hidden_hosts.append(&mut self.hosts);
+    }
+
+    pub(super) fn isolate(&mut self, displayed: impl IntoIterator<Item = String>) {
+        self.hidden_hosts = displayed
+            .into_iter()
+            .filter(|host| !self.hosts.contains(host))
+            .collect();
+    }
+
+    pub(super) fn show_all(&mut self) {
+        self.hidden_hosts.clear();
+    }
+
+    pub(super) fn expand_neighbors(
+        &mut self,
+        graph: &RelationshipGraph,
+        displayed: impl IntoIterator<Item = String>,
+        visibility: EdgeVisibility,
+        direction: NeighborDirection,
+    ) {
+        let available: BTreeSet<String> = displayed
+            .into_iter()
+            .filter(|host| !self.hidden_hosts.contains(host))
+            .collect();
+        let initial = self.hosts.clone();
+        for edge in graph
+            .domain_edges()
+            .keys()
+            .filter(|edge| visibility.allows(edge.kind))
+        {
+            if matches!(
+                direction,
+                NeighborDirection::All | NeighborDirection::Targets
+            ) && initial.contains(&edge.from_host)
+                && available.contains(&edge.to_host)
+            {
+                self.hosts.insert(edge.to_host.clone());
+            }
+            if matches!(
+                direction,
+                NeighborDirection::All | NeighborDirection::Callers
+            ) && initial.contains(&edge.to_host)
+                && available.contains(&edge.from_host)
+            {
+                self.hosts.insert(edge.from_host.clone());
+            }
+        }
+    }
 }
 
 fn circle_intersects_rect(center: Pos2, radius: f32, rect: Rect) -> bool {
@@ -60,6 +126,8 @@ fn circle_intersects_rect(center: Pos2, radius: f32, rect: Rect) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use http_inspector_app::analysis::url::OriginKey;
+    use http_inspector_app::analysis::url_map::EdgeKind;
 
     #[test]
     fn marquee_includes_circle_crossing_boundary_and_shift_adds_snapshot() {
@@ -94,5 +162,83 @@ mod tests {
         selection.toggle("a.test".to_owned());
         selection.clear();
         assert!(selection.hosts.is_empty());
+    }
+
+    #[test]
+    fn neighbors_use_visible_kinds_and_only_one_hop() {
+        let mut graph = RelationshipGraph::default();
+        for host in ["a.test", "b.test", "c.test", "d.test"] {
+            graph.record_request(&OriginKey::new("https", host, None), false);
+        }
+        for (from, to, kind) in [
+            ("a.test", "b.test", EdgeKind::Referer),
+            ("c.test", "a.test", EdgeKind::Origin),
+            ("b.test", "d.test", EdgeKind::Referer),
+        ] {
+            graph.record_edge(
+                from,
+                to,
+                format!("https://{from}/"),
+                format!("https://{to}/"),
+                kind,
+            );
+        }
+        let displayed = || ["a.test", "b.test", "c.test"].map(str::to_owned);
+        let mut selection = GraphSelection::default();
+        selection.replace(["a.test".to_owned()]);
+        selection.expand_neighbors(
+            &graph,
+            displayed(),
+            EdgeVisibility::default(),
+            NeighborDirection::Targets,
+        );
+        assert_eq!(
+            selection.hosts,
+            BTreeSet::from(["a.test".to_owned(), "b.test".to_owned()])
+        );
+        selection.replace(["a.test".to_owned()]);
+        selection.expand_neighbors(
+            &graph,
+            displayed(),
+            EdgeVisibility::default(),
+            NeighborDirection::Callers,
+        );
+        assert_eq!(
+            selection.hosts,
+            BTreeSet::from(["a.test".to_owned(), "c.test".to_owned()])
+        );
+        selection.replace(["a.test".to_owned()]);
+        selection.expand_neighbors(
+            &graph,
+            displayed(),
+            EdgeVisibility {
+                referer: true,
+                origin: false,
+                redirect: false,
+            },
+            NeighborDirection::All,
+        );
+        assert_eq!(
+            selection.hosts,
+            BTreeSet::from(["a.test".to_owned(), "b.test".to_owned()])
+        );
+    }
+
+    #[test]
+    fn hide_isolate_show_all_and_clear_keep_selection_consistent() {
+        let mut selection = GraphSelection::default();
+        selection.replace(["a.test".to_owned()]);
+        selection.isolate(["a.test", "b.test", "c.test"].map(str::to_owned));
+        assert_eq!(selection.hidden_hosts.len(), 2);
+        selection.show_all();
+        assert!(selection.hidden_hosts.is_empty());
+        assert_eq!(selection.hosts.len(), 1);
+        selection.hide_selected();
+        assert!(selection.hosts.is_empty());
+        assert!(selection.hidden_hosts.contains("a.test"));
+        selection.replace(["a.test".to_owned()]);
+        assert!(selection.hosts.is_empty());
+        selection.clear();
+        assert!(selection.hidden_hosts.is_empty());
     }
 }

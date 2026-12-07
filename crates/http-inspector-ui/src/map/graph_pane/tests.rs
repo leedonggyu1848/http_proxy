@@ -38,7 +38,13 @@ fn legend_reflects_filtered_edge_count() {
     let mut layout = ForceLayout::new(40);
     layout.sync(&graph);
 
-    let (all_text, capped) = summary_text(&layout, EdgeVisibility::default(), Language::English);
+    let selection = GraphSelection::default();
+    let (all_text, capped) = summary_text(
+        &layout,
+        EdgeVisibility::default(),
+        &selection,
+        Language::English,
+    );
     assert!(!capped);
     assert_eq!(all_text, "2 domains · 2 edges");
 
@@ -47,11 +53,46 @@ fn legend_reflects_filtered_edge_count() {
         origin: false,
         redirect: false,
     };
-    let (filtered_text, _) = summary_text(&layout, only_referer, Language::English);
+    let (filtered_text, _) = summary_text(&layout, only_referer, &selection, Language::English);
     assert_eq!(filtered_text, "2 domains · 1/2 edges");
 
-    let (ko_text, _) = summary_text(&layout, only_referer, Language::Korean);
+    let (ko_text, _) = summary_text(&layout, only_referer, &selection, Language::Korean);
     assert_eq!(ko_text, "도메인 2 · 연결선 1/2");
+
+    let hidden = GraphSelection {
+        hosts: BTreeSet::new(),
+        hidden_hosts: BTreeSet::from(["cdn.other.net".to_owned()]),
+    };
+    let shown = visible_nodes(layout.nodes(), &hidden.hidden_hosts);
+    assert_eq!(shown.iter().filter(|&&visible| visible).count(), 1);
+    assert!(layout.edges().iter().all(|edge| !edge_is_visible(
+        edge,
+        EdgeVisibility::default(),
+        &shown
+    )));
+    let positions: Vec<_> = layout
+        .nodes()
+        .iter()
+        .enumerate()
+        .map(|(index, _)| (Pos2::new(if index == 0 { 0.0 } else { 100.0 }, 0.0), 10.0))
+        .collect();
+    let hidden_index = layout
+        .nodes()
+        .iter()
+        .position(|node| node.host == "cdn.other.net");
+    if let Some(index) = hidden_index
+        && let Some(position) = positions.get(index)
+    {
+        assert_eq!(hit_test(&positions, &shown, position.0), None);
+    }
+    let (hidden_text, capped) = summary_text(
+        &layout,
+        EdgeVisibility::default(),
+        &hidden,
+        Language::English,
+    );
+    assert!(!capped);
+    assert_eq!(hidden_text, "1 domain · 0/2 edges");
 }
 
 #[test]
