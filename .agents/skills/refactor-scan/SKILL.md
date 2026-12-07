@@ -1,5 +1,5 @@
 ---
-name: refactor-opportunities
+name: refactor-scan
 description: 프로젝트 전반의 중복 구현과 공통화 후보를 조사하고, 유지보수 이득이 큰 항목을 모두 GitHub 이슈로 등록해 달라는 요청에 사용한다.
 ---
 
