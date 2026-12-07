@@ -5,6 +5,7 @@
 
 use http_inspector_exchange::BodySide;
 use http_inspector_exchange::MediaType;
+use http_inspector_exchange::http_semantics::urlencoded::{Plus, decode};
 
 /// Longest file name, in bytes, before format suffixes are added. Common
 /// file systems allow 255 bytes, which leaves room for the suffixes.
@@ -101,9 +102,9 @@ pub(super) fn url_directories(target: &str) -> Vec<String> {
     let folders = path.rsplit_once('/').map_or("", |(folders, _)| folders);
     std::iter::once(host.to_owned())
         .chain(
-            folders
-                .split('/')
-                .map(|segment| String::from_utf8_lossy(&percent_decode(segment)).into_owned()),
+            folders.split('/').map(|segment| {
+                String::from_utf8_lossy(&decode(segment, Plus::Literal)).into_owned()
+            }),
         )
         .filter_map(|segment| sanitize(&segment))
         .take(MAX_DIRECTORY_DEPTH)
@@ -174,7 +175,7 @@ fn extended_value(value: &str) -> Option<String> {
     let mut parts = value.splitn(3, '\'');
     let charset = parts.next()?;
     let _language = parts.next()?;
-    let bytes = percent_decode(parts.next()?);
+    let bytes = decode(parts.next()?, Plus::Literal);
     if charset.eq_ignore_ascii_case("utf-8") {
         Some(String::from_utf8_lossy(&bytes).into_owned())
     } else if charset.eq_ignore_ascii_case("iso-8859-1") {
@@ -182,27 +183,6 @@ fn extended_value(value: &str) -> Option<String> {
     } else {
         None
     }
-}
-
-fn percent_decode(text: &str) -> Vec<u8> {
-    let bytes = text.as_bytes();
-    let mut decoded = Vec::with_capacity(bytes.len());
-    let mut index = 0;
-    while let Some(&byte) = bytes.get(index) {
-        let escaped = (byte == b'%')
-            .then(|| bytes.get(index + 1..index + 3))
-            .flatten()
-            .and_then(|hex| std::str::from_utf8(hex).ok())
-            .and_then(|hex| u8::from_str_radix(hex, 16).ok());
-        if let Some(value) = escaped {
-            decoded.push(value);
-            index += 3;
-        } else {
-            decoded.push(byte);
-            index += 1;
-        }
-    }
-    decoded
 }
 
 /// Returns the decoded last path segment of an absolute or origin-form target.
@@ -217,7 +197,8 @@ fn url_file_name(target: &str) -> Option<String> {
     let path = target.get(path_start..)?;
     let path = path.split(['?', '#']).next().unwrap_or_default();
     let segment = path.rsplit('/').next().unwrap_or_default();
-    (!segment.is_empty()).then(|| String::from_utf8_lossy(&percent_decode(segment)).into_owned())
+    (!segment.is_empty())
+        .then(|| String::from_utf8_lossy(&decode(segment, Plus::Literal)).into_owned())
 }
 
 /// Reduces an untrusted name to one plain file name, or `None` when nothing usable remains.

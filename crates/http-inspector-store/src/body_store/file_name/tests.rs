@@ -72,6 +72,33 @@ fn request_bodies_do_not_use_the_url() {
 }
 
 #[test]
+fn saved_names_decode_percent_escapes_once_and_keep_literal_plus() {
+    for (encoded, expected) in [
+        ("a+b", "a+b"),
+        ("a%2Bb", "a+b"),
+        ("a%252Bb", "a%2Bb"),
+        ("a%+1b", "a%+1b"),
+        ("a%ZZb", "a%ZZb"),
+    ] {
+        let target = format!("https://example.test/{encoded}.txt");
+        assert_eq!(named(&target, None, None), format!("{expected}.txt"));
+
+        let disposition = format!("attachment; filename*=UTF-8''{encoded}.txt");
+        assert_eq!(
+            named(&target, Some(&disposition), None),
+            format!("{expected}.txt")
+        );
+
+        let directory_target = format!("https://example.test/{encoded}/file.txt");
+        assert_eq!(
+            url_directories(&directory_target),
+            ["example.test", expected],
+            "{encoded}"
+        );
+    }
+}
+
+#[test]
 fn malicious_names_stay_one_plain_component() {
     for (disposition, expected) in [
         ("attachment; filename=\"../../etc/passwd\"", "passwd"),
