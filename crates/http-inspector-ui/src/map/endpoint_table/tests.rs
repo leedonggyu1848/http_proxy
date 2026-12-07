@@ -3,7 +3,7 @@ use http_inspector_app::analysis::url::{OriginKey, PathSegmentPattern};
 use http_inspector_app::analysis::url_map::ViewNodeKey;
 use http_inspector_ui_model::endpoint_view::EndpointRow;
 
-use super::{EndpointTableState, TableContext, TableScope, move_selection, row_id, show};
+use super::{EndpointTableState, TableContext, TableScope, row_id, show};
 use crate::i18n::Language;
 use crate::map::endpoint_cache::resolve_selection;
 
@@ -46,20 +46,6 @@ fn resolve_selection_resets_on_node_change_preserves_by_key_and_falls_back() {
         resolve_selection(&without_cart, false, Some(&prev)),
         Some(0)
     );
-}
-
-#[test]
-fn move_selection_clamps_and_steps_by_key() {
-    assert_eq!(move_selection(Key::ArrowDown, Some(0), 5, 3), Some(1));
-    assert_eq!(move_selection(Key::ArrowDown, Some(4), 5, 3), Some(4));
-    assert_eq!(move_selection(Key::ArrowUp, Some(0), 5, 3), Some(0));
-    assert_eq!(move_selection(Key::ArrowUp, Some(2), 5, 3), Some(1));
-    assert_eq!(move_selection(Key::Home, Some(3), 5, 3), Some(0));
-    assert_eq!(move_selection(Key::End, Some(1), 5, 3), Some(4));
-    assert_eq!(move_selection(Key::PageDown, Some(0), 10, 4), Some(4));
-    assert_eq!(move_selection(Key::PageUp, Some(6), 10, 4), Some(2));
-    assert_eq!(move_selection(Key::ArrowDown, None, 0, 4), None);
-    assert_eq!(move_selection(Key::Enter, Some(0), 5, 3), None);
 }
 
 #[test]

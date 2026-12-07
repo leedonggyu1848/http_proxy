@@ -7,7 +7,7 @@
 //! Privacy invariant: only HTTP methods, normalized relative path patterns, and
 //! aggregated request/error counts are rendered here.
 
-use eframe::egui::{self, Key, Modifiers};
+use eframe::egui;
 use http_inspector_app::analysis::url_map::ViewNodeKey;
 use http_inspector_ui_model::endpoint_view::{EndpointRow, relative_path};
 
@@ -16,6 +16,7 @@ use crate::requests::request_table::MethodTone;
 use crate::style::fonts;
 use crate::style::theme::Palette;
 use crate::style::tokens::{Layout, Radius, Space, StrokeWidth, ThemeTokens, Tone, tone_color};
+use crate::workbench::table_rows;
 
 const ROW_LEAD: f32 = Layout::SELECTION_BAR_WIDTH + Space::S;
 
@@ -162,7 +163,8 @@ fn apply_keyboard(
 ) -> (Option<usize>, Option<usize>) {
     if ctx.shortcuts_allowed && state.has_focus(ui.ctx()) {
         let page = state.page_rows.max(1);
-        if let Some(next) = take_keyboard_selection(ui, ctx.selected, ctx.rows.len(), page)
+        if let Some(next) =
+            table_rows::take_selection_keys(ui, ctx.selected, ctx.rows.len(), page, |_| false)
             && let Some(row) = ctx.rows.get(next)
         {
             let id = row_id(&ctx.scope, row);
@@ -557,51 +559,6 @@ fn paint_right(
     ui.painter()
         .with_clip_rect(ui.clip_rect().intersect(clip))
         .galley(pos, galley, style.color);
-}
-
-fn move_selection(key: Key, current: Option<usize>, len: usize, page: usize) -> Option<usize> {
-    let last = len.checked_sub(1)?;
-    let index = match key {
-        Key::ArrowUp => current.map_or(last, |i| i.saturating_sub(1)),
-        Key::ArrowDown => current.map_or(0, |i| i.saturating_add(1)),
-        Key::Home => 0,
-        Key::End => last,
-        Key::PageUp => current.map_or(last, |i| i.saturating_sub(page)),
-        Key::PageDown => current.map_or(0, |i| i.saturating_add(page)),
-        _ => return None,
-    };
-    Some(index.min(last))
-}
-
-fn take_keyboard_selection(
-    ui: &egui::Ui,
-    current: Option<usize>,
-    len: usize,
-    page: usize,
-) -> Option<usize> {
-    let mut selected = current;
-    let mut moved_with_arrow = false;
-    ui.input_mut(|input| {
-        input.events.retain(|event| {
-            if let egui::Event::Key {
-                key,
-                pressed: true,
-                modifiers: Modifiers::NONE,
-                ..
-            } = *event
-                && let Some(index) = move_selection(key, selected, len, page)
-            {
-                selected = Some(index);
-                moved_with_arrow |= matches!(key, Key::ArrowUp | Key::ArrowDown);
-                return false;
-            }
-            true
-        });
-    });
-    if moved_with_arrow {
-        ui.memory_mut(|memory| memory.move_focus(egui::FocusDirection::None));
-    }
-    selected.filter(|&index| Some(index) != current)
 }
 
 #[cfg(test)]

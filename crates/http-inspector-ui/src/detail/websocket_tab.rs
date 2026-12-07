@@ -9,6 +9,7 @@ use crate::i18n::Language;
 use crate::style::fonts;
 use crate::style::theme::Palette;
 use crate::style::tokens::{Layout, Radius, Space, StrokeWidth, ThemeTokens};
+use crate::workbench::table_rows;
 
 const ROW_LEAD: f32 = Layout::SELECTION_BAR_WIDTH + Space::S;
 
@@ -547,52 +548,19 @@ enum KeyNav {
     Clear,
 }
 
-fn move_selection(key: Key, current: Option<usize>, len: usize, page: usize) -> Option<usize> {
-    let last = len.checked_sub(1)?;
-    let index = match key {
-        Key::ArrowUp => current.map_or(last, |index| index.saturating_sub(1)),
-        Key::ArrowDown => current.map_or(0, |index| index.saturating_add(1)),
-        Key::Home => 0,
-        Key::End => last,
-        Key::PageUp => current.map_or(last, |index| index.saturating_sub(page)),
-        Key::PageDown => current.map_or(0, |index| index.saturating_add(page)),
-        _ => return None,
-    };
-    Some(index.min(last))
-}
-
 fn handle_keyboard(ui: &egui::Ui, current: Option<usize>, len: usize, page: usize) -> KeyNav {
-    let mut selected = current;
     let mut cleared = false;
-    let mut moved_with_arrow = false;
-    ui.input_mut(|input| {
-        input.events.retain(|event| {
-            if let egui::Event::Key {
-                key,
-                pressed: true,
-                modifiers: Modifiers::NONE,
-                ..
-            } = *event
-            {
-                if key == Key::Escape {
-                    cleared = true;
-                    return false;
-                }
-                if let Some(index) = move_selection(key, selected, len, page) {
-                    selected = Some(index);
-                    moved_with_arrow |= matches!(key, Key::ArrowUp | Key::ArrowDown);
-                    return false;
-                }
-            }
+    let selected = table_rows::take_selection_keys(ui, current, len, page, |key| {
+        if key == Key::Escape {
+            cleared = true;
             true
-        });
+        } else {
+            false
+        }
     });
-    if moved_with_arrow {
-        ui.memory_mut(|memory| memory.move_focus(egui::FocusDirection::None));
-    }
     if cleared {
         KeyNav::Clear
-    } else if let Some(index) = selected.filter(|&index| Some(index) != current) {
+    } else if let Some(index) = selected {
         KeyNav::Select(index)
     } else {
         KeyNav::None

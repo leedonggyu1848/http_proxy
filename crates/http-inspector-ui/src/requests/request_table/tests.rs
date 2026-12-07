@@ -16,27 +16,10 @@ fn status_context_filter_uses_numeric_code() -> Result<(), Box<dyn std::error::E
     Ok(())
 }
 
-use super::keyboard::move_selection;
 use super::*;
 use crate::requests::outcome_view::status_rank;
 use eframe::egui::Key;
 use http_inspector_app::exchange::Outcome;
-
-#[test]
-fn moves_within_the_visible_row_order() {
-    assert_eq!(move_selection(Key::ArrowDown, None, 0, 3), None);
-    assert_eq!(move_selection(Key::End, None, 0, 3), None);
-    assert_eq!(move_selection(Key::ArrowDown, None, 8, 3), Some(0));
-    assert_eq!(move_selection(Key::ArrowUp, None, 8, 3), Some(7));
-    assert_eq!(move_selection(Key::ArrowUp, Some(0), 8, 3), Some(0));
-    assert_eq!(move_selection(Key::ArrowDown, Some(7), 8, 3), Some(7));
-    assert_eq!(move_selection(Key::Home, Some(5), 8, 3), Some(0));
-    assert_eq!(move_selection(Key::End, Some(0), 8, 3), Some(7));
-    assert_eq!(move_selection(Key::PageUp, Some(5), 8, 3), Some(2));
-    assert_eq!(move_selection(Key::PageUp, Some(2), 8, 3), Some(0));
-    assert_eq!(move_selection(Key::PageDown, Some(3), 8, 3), Some(6));
-    assert_eq!(move_selection(Key::PageDown, Some(6), 8, 3), Some(7));
-}
 
 #[test]
 fn keyboard_selection_uses_sorted_filtered_records() -> Result<(), Box<dyn std::error::Error>> {
