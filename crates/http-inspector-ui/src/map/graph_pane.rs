@@ -5,7 +5,7 @@ mod viewport;
 
 pub(super) use viewport::GraphViewport;
 
-use super::EdgeVisibility;
+use super::{EdgeVisibility, graph_selection::GraphSelection};
 use crate::i18n::{self, Language};
 use crate::style::tokens::{Layout, Radius, Space, StrokeWidth, ThemeTokens};
 use crate::style::{fonts, theme::Palette};
@@ -13,7 +13,7 @@ use eframe::egui::{self, Align2, Color32, Pos2, Rect, Sense, Stroke, Vec2};
 use http_inspector_app::analysis::url_map::{
     EdgeKind, ForceLayout, GraphEdge, GraphNode, RelationshipGraph, STEPS_PER_FRAME,
 };
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 
 const WHEEL_ZOOM_RATE: f32 = 0.0015;
 
@@ -21,37 +21,57 @@ const WHEEL_ZOOM_RATE: f32 = 0.0015;
 pub(super) struct GraphView<'a> {
     pub(super) graph: &'a RelationshipGraph,
     pub(super) visibility: EdgeVisibility,
-    pub(super) selected_host: Option<&'a str>,
     pub(super) matching_hosts: Option<&'a HashSet<String>>,
     pub(super) lang: Language,
 }
 
-/// A click on a graph node or on the empty canvas.
-pub(super) enum GraphClick {
-    Node(String),
-    Background,
+/// The pointer's purpose is fixed when a drag begins.
+pub(super) enum DragMode {
+    Pan,
+    Marquee {
+        start: Pos2,
+        initial: BTreeSet<String>,
+        additive: bool,
+    },
+    Move {
+        start: (f32, f32),
+        positions: Vec<(String, f32, f32)>,
+    },
 }
 
-/// Renders the relationship graph and reports clicks to the Map panel.
-/// `selected_host` is the selected node's host, drawn as active with hover.
+#[derive(Clone, Copy, Default)]
+pub(super) enum SpacePanState {
+    #[default]
+    Ready,
+    Blocked,
+}
+
+pub(super) struct GraphInteraction<'a> {
+    pub(super) selection: &'a mut GraphSelection,
+    pub(super) mode: &'a mut Option<DragMode>,
+    pub(super) space_pan: &'a mut SpacePanState,
+    pub(super) viewport: &'a mut GraphViewport,
+}
+
+/// Renders the relationship graph and reports whether its selection changed.
 pub(super) fn show(
     ui: &mut egui::Ui,
     view: &GraphView<'_>,
     layout: &mut ForceLayout,
-    dragged_node: &mut Option<usize>,
-    viewport: &mut GraphViewport,
-) -> Option<GraphClick> {
+    interaction: &mut GraphInteraction<'_>,
+) -> bool {
     let GraphView {
         graph,
         visibility,
-        selected_host,
         matching_hosts,
         lang,
     } = *view;
-    layout.sync(graph);
-    if !layout.is_settled() && layout.step(STEPS_PER_FRAME) {
-        ui.ctx().request_repaint();
-    }
+    update_space_pan(ui, interaction.space_pan);
+    let selection = &mut *interaction.selection;
+    let drag_mode = &mut *interaction.mode;
+    let viewport = &mut *interaction.viewport;
+    let previous = selection.hosts.clone();
+    sync_layout(ui, graph, layout, selection, drag_mode.as_ref());
 
     let palette = Palette::of(ui);
     if layout.nodes().is_empty() {
@@ -60,7 +80,7 @@ pub(super) fn show(
                 egui::Label::new(egui::RichText::new(lang.map().no_relationships).weak()).wrap(),
             );
         });
-        return None;
+        return previous != selection.hosts;
     }
 
     let available = ui
@@ -72,7 +92,20 @@ pub(super) fn show(
 
     let mut positions = node_positions(layout, rect, *viewport);
 
-    handle_drag(layout, rect, &response, &positions, dragged_node, viewport);
+    let drag_finished = response.drag_stopped();
+    handle_drag(
+        ui,
+        rect,
+        &response,
+        &positions,
+        &mut DragInteraction {
+            layout,
+            selection,
+            mode: drag_mode,
+            viewport,
+            space_pan: *interaction.space_pan,
+        },
+    );
     if response.double_clicked()
         && let Some(pos) = response.interact_pointer_pos()
         && hit_test(&positions, pos).is_none()
@@ -86,17 +119,9 @@ pub(super) fn show(
         .hover_pos()
         .and_then(|pos| hit_test(&positions, pos));
 
-    let click = response.clicked().then(|| {
-        response
-            .interact_pointer_pos()
-            .and_then(|pos| hit_test(&positions, pos))
-            .and_then(|idx| layout.nodes().get(idx))
-            .map_or(GraphClick::Background, |node| {
-                GraphClick::Node(node.host.clone())
-            })
-    });
+    handle_selection_click(ui, &response, layout, &positions, selection, drag_finished);
 
-    let active = active_nodes(layout.nodes(), hovered, selected_host);
+    let active = active_nodes(layout.nodes(), hovered, &selection.hosts);
     let dimmed = dimmed_nodes(layout.nodes(), matching_hosts);
     paint_edges(
         &painter,
@@ -117,27 +142,137 @@ pub(super) fn show(
         &active,
         &dimmed,
     );
+    paint_marquee(&painter, rect, &response, drag_mode.as_ref());
 
+    show_hover_tooltip(ui, view, layout, &response, hovered, drag_mode.as_ref());
+
+    previous != selection.hosts
+}
+
+fn sync_layout(
+    ui: &egui::Ui,
+    graph: &RelationshipGraph,
+    layout: &mut ForceLayout,
+    selection: &mut GraphSelection,
+    drag_mode: Option<&DragMode>,
+) {
+    layout.sync(graph);
+    selection.retain_visible(layout.nodes().iter().map(|node| node.host.as_str()));
+    if drag_mode.is_none() && !layout.is_settled() && layout.step(STEPS_PER_FRAME) {
+        ui.ctx().request_repaint();
+    }
+}
+
+fn update_space_pan(ui: &egui::Ui, state: &mut SpacePanState) {
+    if ui.input(|input| input.key_pressed(egui::Key::Space)) {
+        *state = if crate::app::request_shortcuts_allowed(ui.ctx()) {
+            SpacePanState::Ready
+        } else {
+            SpacePanState::Blocked
+        };
+    } else if !ui.input(|input| input.key_down(egui::Key::Space)) {
+        *state = SpacePanState::Ready;
+    }
+}
+
+fn show_hover_tooltip(
+    ui: &egui::Ui,
+    view: &GraphView<'_>,
+    layout: &ForceLayout,
+    response: &egui::Response,
+    hovered: Option<usize>,
+    drag_mode: Option<&DragMode>,
+) {
     if let Some(idx) = hovered
         && let Some(node) = layout.nodes().get(idx)
     {
-        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-        let tooltip = format_node_tooltip(graph, node, lang);
-        let _ = response.on_hover_text(tooltip);
+        if drag_mode.is_none() {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+        }
+        let tooltip = format_node_tooltip(view.graph, node, view.lang);
+        let _ = response.clone().on_hover_text(tooltip);
     }
+}
 
-    click
+fn handle_selection_click(
+    ui: &egui::Ui,
+    response: &egui::Response,
+    layout: &ForceLayout,
+    positions: &[(Pos2, f32)],
+    selection: &mut GraphSelection,
+    drag_finished: bool,
+) {
+    if response.clicked() && !drag_finished {
+        let host = response
+            .interact_pointer_pos()
+            .and_then(|pos| hit_test(positions, pos))
+            .and_then(|idx| layout.nodes().get(idx))
+            .map(|node| node.host.clone());
+        match host {
+            Some(host) if click_is_additive(ui, response) => {
+                selection.toggle(host);
+            }
+            Some(host) => selection.replace([host]),
+            None => selection.hosts.clear(),
+        }
+    }
+    if crate::app::request_shortcuts_allowed(ui.ctx())
+        && ui.input(|input| input.key_pressed(egui::Key::Escape))
+    {
+        selection.hosts.clear();
+    }
+}
+
+fn click_is_additive(ui: &egui::Ui, response: &egui::Response) -> bool {
+    ui.input(|input| {
+        let modifiers = input
+            .events
+            .iter()
+            .rev()
+            .find_map(|event| match event {
+                egui::Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed: false,
+                    modifiers,
+                } if response.rect.contains(*pos) => Some(*modifiers),
+                _ => None,
+            })
+            .unwrap_or(input.modifiers);
+        modifiers.shift || modifiers.command
+    })
+}
+
+fn paint_marquee(
+    painter: &egui::Painter,
+    rect: Rect,
+    response: &egui::Response,
+    drag_mode: Option<&DragMode>,
+) {
+    if let Some(DragMode::Marquee { start, .. }) = drag_mode
+        && let Some(pointer) = response.interact_pointer_pos()
+    {
+        let marquee = Rect::from_two_pos(*start, pointer).intersect(rect);
+        let tokens = ThemeTokens::for_theme(painter.ctx().theme());
+        painter.rect_filled(marquee, 0.0, tokens.surfaces.selected);
+        painter.rect_stroke(
+            marquee,
+            0.0,
+            Stroke::new(StrokeWidth::GRAPH_ACTIVE, tokens.accent.primary),
+            egui::StrokeKind::Inside,
+        );
+    }
 }
 
 fn active_nodes(
     nodes: &[GraphNode],
     hovered: Option<usize>,
-    selected_host: Option<&str>,
+    selected_hosts: &BTreeSet<String>,
 ) -> Vec<bool> {
     nodes
         .iter()
         .enumerate()
-        .map(|(index, node)| hovered == Some(index) || selected_host == Some(node.host.as_str()))
+        .map(|(index, node)| hovered == Some(index) || selected_hosts.contains(&node.host))
         .collect()
 }
 
@@ -270,33 +405,168 @@ pub(super) fn edges_menu(ui: &mut egui::Ui, visibility: &mut EdgeVisibility, lan
     }
 }
 
+struct DragInteraction<'a> {
+    layout: &'a mut ForceLayout,
+    selection: &'a mut GraphSelection,
+    mode: &'a mut Option<DragMode>,
+    viewport: &'a mut GraphViewport,
+    space_pan: SpacePanState,
+}
+
 fn handle_drag(
-    layout: &mut ForceLayout,
+    ui: &egui::Ui,
     rect: Rect,
     response: &egui::Response,
     positions: &[(Pos2, f32)],
-    dragged_node: &mut Option<usize>,
-    viewport: &mut GraphViewport,
+    drag: &mut DragInteraction<'_>,
 ) {
+    let DragInteraction {
+        layout,
+        selection,
+        mode: drag_mode,
+        viewport,
+        space_pan,
+    } = drag;
+    let drag_mode = &mut **drag_mode;
     if response.drag_started()
         && let Some(pos) = response.interact_pointer_pos()
     {
         let start = pos - response.total_drag_delta().unwrap_or_default();
-        *dragged_node = hit_test(positions, start);
+        *drag_mode = if matches!(*space_pan, SpacePanState::Ready)
+            && ui.input(|input| input.key_down(egui::Key::Space))
+            && crate::app::request_shortcuts_allowed(ui.ctx())
+        {
+            Some(DragMode::Pan)
+        } else if let Some(index) = hit_test(positions, start)
+            && let Some(node) = layout.nodes().get(index)
+        {
+            let host = &node.host;
+            if !selection.hosts.contains(host) {
+                selection.replace([host.clone()]);
+            }
+            let positions = layout
+                .nodes()
+                .iter()
+                .enumerate()
+                .filter(|(_, node)| selection.hosts.contains(&node.host))
+                .map(|(_, node)| (node.host.clone(), node.x, node.y))
+                .collect();
+            Some(DragMode::Move {
+                start: viewport.to_graph(rect, start),
+                positions,
+            })
+        } else {
+            Some(DragMode::Marquee {
+                start,
+                initial: selection.hosts.clone(),
+                additive: ui.input(|input| input.modifiers.shift),
+            })
+        };
     }
     if response.dragged() {
-        if let Some(idx) = *dragged_node {
-            if let Some(pos) = response.interact_pointer_pos() {
-                let (nx, ny) = viewport.to_graph(rect, pos);
-                layout.move_node(idx, nx, ny);
+        match drag_mode.as_mut() {
+            Some(DragMode::Move { start, positions }) => {
+                if let Some(pos) = response.interact_pointer_pos() {
+                    move_group(layout, rect, pos, **viewport, *start, positions);
+                }
             }
-        } else {
-            viewport.pan_by(rect, response.drag_delta());
+            Some(DragMode::Pan) => viewport.pan_by(rect, response.drag_delta()),
+            Some(DragMode::Marquee { .. }) | None => {}
         }
     }
-    if response.drag_stopped() {
-        *dragged_node = None;
+    if matches!(drag_mode.as_ref(), Some(DragMode::Pan)) {
+        ui.ctx().set_cursor_icon(if response.dragged() {
+            egui::CursorIcon::Grabbing
+        } else {
+            egui::CursorIcon::Grab
+        });
+    } else if response.hovered()
+        && matches!(*space_pan, SpacePanState::Ready)
+        && ui.input(|input| input.key_down(egui::Key::Space))
+        && crate::app::request_shortcuts_allowed(ui.ctx())
+    {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
     }
+    finish_drag(rect, response, positions, layout, selection, drag_mode);
+}
+
+fn move_group(
+    layout: &mut ForceLayout,
+    rect: Rect,
+    pointer: Pos2,
+    viewport: GraphViewport,
+    start: (f32, f32),
+    positions: &[(String, f32, f32)],
+) {
+    let current = viewport.to_graph(rect, pointer);
+    let desired = (current.0 - start.0, current.1 - start.1);
+    let visible: Vec<_> = positions
+        .iter()
+        .filter_map(|(host, x, y)| {
+            layout
+                .nodes()
+                .iter()
+                .position(|node| node.host == *host)
+                .map(|index| (index, *x, *y))
+        })
+        .collect();
+    let delta = clamp_group_delta(&visible, desired);
+    for (index, x, y) in visible {
+        layout.move_node(index, x + delta.0, y + delta.1);
+    }
+}
+
+fn finish_drag(
+    rect: Rect,
+    response: &egui::Response,
+    positions: &[(Pos2, f32)],
+    layout: &ForceLayout,
+    selection: &mut GraphSelection,
+    drag_mode: &mut Option<DragMode>,
+) {
+    if !response.drag_stopped() {
+        return;
+    }
+    if let Some(DragMode::Marquee {
+        start,
+        initial,
+        additive,
+    }) = drag_mode.as_ref()
+        && let Some(end) = response.interact_pointer_pos()
+    {
+        let marquee = Rect::from_two_pos(*start, end).intersect(rect);
+        selection.marquee(
+            layout
+                .nodes()
+                .iter()
+                .zip(positions)
+                .map(|(node, &(center, radius))| (node.host.clone(), center, radius)),
+            marquee,
+            *additive,
+            initial,
+        );
+    }
+    *drag_mode = None;
+}
+
+fn clamp_group_delta(positions: &[(usize, f32, f32)], desired: (f32, f32)) -> (f32, f32) {
+    let min_x = positions
+        .iter()
+        .map(|&(_, x, _)| -0.95 - x)
+        .fold(f32::NEG_INFINITY, f32::max);
+    let max_x = positions
+        .iter()
+        .map(|&(_, x, _)| 0.95 - x)
+        .fold(f32::INFINITY, f32::min);
+    let min_y = positions
+        .iter()
+        .map(|&(_, _, y)| -0.95 - y)
+        .fold(f32::NEG_INFINITY, f32::max);
+    let max_y = positions
+        .iter()
+        .map(|&(_, _, y)| 0.95 - y)
+        .fold(f32::INFINITY, f32::min);
+    (desired.0.clamp(min_x, max_x), desired.1.clamp(min_y, max_y))
 }
 
 /// Edges touching an active node are 1.5px `accent.primary` solid lines;

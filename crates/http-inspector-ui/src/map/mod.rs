@@ -6,6 +6,7 @@ mod endpoint_cache;
 mod endpoint_table;
 mod endpoint_view;
 mod graph_pane;
+mod graph_selection;
 mod header_controls;
 mod legend_pane;
 mod node_summary;
@@ -126,7 +127,9 @@ pub(super) struct MapPanel {
     layout: ForceLayout,
     viewport: GraphViewport,
     edge_visibility: EdgeVisibility,
-    dragged_node: Option<usize>,
+    graph_selection: graph_selection::GraphSelection,
+    drag_mode: Option<graph_pane::DragMode>,
+    space_pan: graph_pane::SpacePanState,
     pub(super) legend_open: bool,
     pub(super) legend_width: f32,
     detail_match_cache: RecordMatchCache,
@@ -178,7 +181,9 @@ impl MapPanel {
             layout: ForceLayout::new(DEFAULT_MAX_GRAPH_DOMAINS),
             viewport: GraphViewport::default(),
             edge_visibility: EdgeVisibility::default(),
-            dragged_node: None,
+            graph_selection: graph_selection::GraphSelection::default(),
+            drag_mode: None,
+            space_pan: graph_pane::SpacePanState::default(),
             legend_open: true,
             legend_width: Layout::GRAPH_LEGEND_DEFAULT_WIDTH,
             detail_match_cache: RecordMatchCache::default(),
@@ -206,7 +211,9 @@ impl MapPanel {
         self.projection_generation = self.projection_generation.wrapping_add(1);
         self.keyboard_scroll_to = None;
         self.reveal_selected = false;
-        self.dragged_node = None;
+        self.graph_selection.clear();
+        self.drag_mode = None;
+        self.space_pan = graph_pane::SpacePanState::default();
         self.layout = ForceLayout::new(self.layout.max_domains());
         self.viewport.reset();
     }
@@ -408,28 +415,31 @@ impl MapPanel {
     /// Renders the interactive domain relationship graph.
     pub(super) fn show_graph_pane(&mut self, ui: &mut egui::Ui, map: &UrlMap, lang: Language) {
         self.ensure_graph_matches(map);
-        let selected_host = self
-            .selected
-            .as_ref()
-            .map(|key| key.origin.host().to_owned());
         let view = graph_pane::GraphView {
             graph: map.graph(),
             visibility: self.edge_visibility,
-            selected_host: selected_host.as_deref(),
             matching_hosts: (!self.filter.host_query.trim().is_empty())
                 .then_some(&self.graph_matching_hosts),
             lang,
         };
-        match graph_pane::show(
+        if graph_pane::show(
             ui,
             &view,
             &mut self.layout,
-            &mut self.dragged_node,
-            &mut self.viewport,
+            &mut graph_pane::GraphInteraction {
+                selection: &mut self.graph_selection,
+                mode: &mut self.drag_mode,
+                space_pan: &mut self.space_pan,
+                viewport: &mut self.viewport,
+            },
         ) {
-            Some(graph_pane::GraphClick::Node(host)) => self.select_host(map, &host),
-            Some(graph_pane::GraphClick::Background) => self.selected = None,
-            None => {}
+            let host = self.graph_selection.hosts.iter().next().cloned();
+            self.selected = None;
+            if self.graph_selection.hosts.len() == 1
+                && let Some(host) = host
+            {
+                self.select_host(map, &host);
+            }
         }
     }
 
@@ -459,6 +469,11 @@ impl MapPanel {
     }
 
     #[cfg(test)]
+    pub(super) const fn graph_selected_hosts(&self) -> &std::collections::BTreeSet<String> {
+        &self.graph_selection.hosts
+    }
+
+    #[cfg(test)]
     pub(super) const fn viewport(&self) -> (f32, egui::Vec2) {
         (self.viewport.zoom, self.viewport.pan)
     }
@@ -483,13 +498,28 @@ impl MapPanel {
     }
 
     #[cfg(test)]
-    pub(super) const fn dragged_node(&self) -> Option<usize> {
-        self.dragged_node
+    pub(super) fn dragged_node(&self) -> Option<usize> {
+        match self.drag_mode.as_ref() {
+            Some(graph_pane::DragMode::Move { positions, .. }) => {
+                positions.first().and_then(|(host, _, _)| {
+                    self.layout
+                        .nodes()
+                        .iter()
+                        .position(|node| node.host == *host)
+                })
+            }
+            _ => None,
+        }
     }
 
     #[cfg(test)]
-    pub(super) const fn set_dragged_node(&mut self, node: Option<usize>) {
-        self.dragged_node = node;
+    pub(super) fn set_dragged_node(&mut self, node: Option<usize>) {
+        self.drag_mode = node
+            .and_then(|index| self.layout.nodes().get(index))
+            .map(|node| graph_pane::DragMode::Move {
+                start: (0.0, 0.0),
+                positions: vec![(node.host.clone(), 0.0, 0.0)],
+            });
     }
 
     /// Domains and edges the graph shows, and whether the domain limit hid
@@ -508,6 +538,7 @@ impl MapPanel {
     /// unchanged.
     pub(super) fn jump_to_host(&mut self, map: &UrlMap, host: &str) {
         self.sub_view = MapSubView::Tree;
+        self.graph_selection.replace([host.to_owned()]);
         self.ensure_projection(map);
 
         let mut target_key = self.first_root_for_host(host);

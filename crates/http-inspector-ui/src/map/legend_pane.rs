@@ -75,6 +75,7 @@ pub(super) fn show(ui: &mut egui::Ui, lang: Language) {
 
                     control_row(ui, map.legend_drag, map.legend_drag_desc);
                     control_row(ui, map.legend_click, map.legend_click_desc);
+                    control_row(ui, map.legend_pan, map.legend_pan_desc);
                 });
         });
 }

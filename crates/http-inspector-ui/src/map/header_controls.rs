@@ -20,7 +20,14 @@ impl MapPanel {
             ] {
                 if controls::text_tab(ui, self.sub_view == view, label).clicked() {
                     if view == MapSubView::Tree && self.sub_view == MapSubView::Graph {
+                        if self.graph_selection.hosts.len() > 1 {
+                            self.selected = None;
+                        }
                         self.reveal_selected = self.selected.is_some();
+                    }
+                    if view != self.sub_view {
+                        self.drag_mode = None;
+                        self.space_pan = graph_pane::SpacePanState::default();
                     }
                     self.sub_view = view;
                 }

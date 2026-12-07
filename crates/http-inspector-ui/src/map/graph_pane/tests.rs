@@ -2,6 +2,18 @@ use super::*;
 use http_inspector_app::analysis::url::OriginKey;
 
 #[test]
+fn group_delta_stops_every_node_at_the_same_boundary() {
+    let positions = [(0, 0.8, -0.7), (1, -0.6, 0.9)];
+    let delta = clamp_group_delta(&positions, (0.4, 0.3));
+    assert!((delta.0 - 0.15).abs() < 1e-6);
+    assert!((delta.1 - 0.05).abs() < 1e-6);
+    for (_, x, y) in positions {
+        assert!((-0.95..=0.95).contains(&(x + delta.0)));
+        assert!((-0.95..=0.95).contains(&(y + delta.1)));
+    }
+}
+
+#[test]
 fn legend_reflects_filtered_edge_count() {
     let mut graph = RelationshipGraph::default();
     let a = OriginKey::new("https", "app.example.com", None);
