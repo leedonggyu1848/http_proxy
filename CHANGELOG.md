@@ -33,6 +33,7 @@
 
 ### 수정
 
+- 본문 저장 시 URL 경로와 `filename*`의 퍼센트 인코딩을 같은 규칙으로 해석한다. `+`는 그대로 두고 잘못된 `%` 이스케이프는 보존하며, 인코딩은 한 번만 해제한다.
 - HAR 내보내기에서 4KiB를 넘어 잘린 요청 URL을 항목 comment와 마지막 queryString 항목의 comment로 표시한다.
 - 상태 클래스 필터가 `status:04xx`, `status:004xx`, `status:+4xx`를 `4xx`로 받아들이던 문제를 수정한다. `1xx`~`5xx`만 허용하고 그 밖의 형식은 `Invalid status value` 오류로 표시한다. CLI `--filter`는 `invalid_filter`로 실패한다.
 
