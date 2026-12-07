@@ -1,12 +1,10 @@
 //! Bulk body save choices, progress, and result values.
 
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use http_inspector_exchange::{BodySide, Exchange};
-use http_inspector_store::{
-    BodyLayout, BulkSave, BulkSummary as CoreBulkSummary, SaveBody, SaveFormat,
-};
+use http_inspector_store::{BodyLayout, BulkSave, BulkSummary, SaveBody, SaveFormat};
 
 use super::Storage;
 
@@ -69,51 +67,6 @@ pub struct BulkProgress {
     pub cancelled: bool,
 }
 
-/// The completed save result, without a core handle in the UI.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct BulkSummary {
-    directory: PathBuf,
-    saved: usize,
-    incomplete: usize,
-    failed: usize,
-    cancelled: bool,
-}
-
-impl From<CoreBulkSummary> for BulkSummary {
-    fn from(summary: CoreBulkSummary) -> Self {
-        Self {
-            directory: summary.directory().to_path_buf(),
-            saved: summary.saved(),
-            incomplete: summary.incomplete(),
-            failed: summary.failed(),
-            cancelled: summary.cancelled(),
-        }
-    }
-}
-
-impl BulkSummary {
-    #[must_use]
-    pub fn directory(&self) -> &Path {
-        &self.directory
-    }
-    #[must_use]
-    pub const fn saved(&self) -> usize {
-        self.saved
-    }
-    #[must_use]
-    pub const fn incomplete(&self) -> usize {
-        self.incomplete
-    }
-    #[must_use]
-    pub const fn failed(&self) -> usize {
-        self.failed
-    }
-    #[must_use]
-    pub const fn cancelled(&self) -> bool {
-        self.cancelled
-    }
-}
-
 /// Owns a running bulk save and exposes only its UI-facing state.
 pub struct BulkRun(BulkSave);
 
@@ -139,7 +92,7 @@ impl BulkRun {
 
     #[must_use]
     pub fn try_finish(&self) -> Option<io::Result<BulkSummary>> {
-        self.0.try_finish().map(|result| result.map(Into::into))
+        self.0.try_finish()
     }
 }
 
