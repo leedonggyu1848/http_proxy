@@ -4,9 +4,7 @@
 use std::io;
 use std::path::{Path, PathBuf};
 
-use http_inspector_exchange::{
-    BodyLifecycle, BodySide, BodySource, Exchange, Outcome, ReadBodyOutcome,
-};
+use http_inspector_exchange::{BodyLifecycle, BodySide, BodySource, Exchange, ReadBodyOutcome};
 
 use super::export::{self, decode_bytes_for_view, decode_complete_bytes};
 use super::file_name;
@@ -107,20 +105,20 @@ fn read_captured_body(
     store: Option<&BodyStore>,
     max_decoded_bytes: usize,
 ) -> ReadBodyOutcome {
-    let (preview, headers) = match (side, exchange.outcome()) {
-        (BodySide::Request, _) => (exchange.request().body(), exchange.request().headers()),
-        (BodySide::Response, Outcome::Response(response)) => {
-            (Some(response.body()), response.headers())
-        }
-        (BodySide::Response, _) => return ReadBodyOutcome::NotFound,
+    let Some(message) = exchange.message(side) else {
+        return ReadBodyOutcome::NotFound;
     };
-    let Some(preview) = preview else {
+    let Some(preview) = message.body() else {
         return ReadBodyOutcome::Complete(Vec::new());
     };
     if preview.lifecycle() != BodyLifecycle::Complete {
         return ReadBodyOutcome::Incomplete;
     }
-    let encodings: Vec<String> = headers.get("content-encoding").map(str::to_owned).collect();
+    let encodings: Vec<String> = message
+        .headers()
+        .get("content-encoding")
+        .map(str::to_owned)
+        .collect();
     if let Some(snapshot) = preview.snapshot()
         && snapshot.is_complete()
     {
@@ -141,21 +139,21 @@ fn read_captured_for_view(
     format: SaveFormat,
     max_bytes: usize,
 ) -> ViewRead {
-    let (preview, headers) = match (side, exchange.outcome()) {
-        (BodySide::Request, _) => (exchange.request().body(), exchange.request().headers()),
-        (BodySide::Response, Outcome::Response(response)) => {
-            (Some(response.body()), response.headers())
-        }
-        (BodySide::Response, _) => return ViewRead::NotFound,
+    let Some(message) = exchange.message(side) else {
+        return ViewRead::NotFound;
     };
-    let Some(preview) = preview else {
+    let Some(preview) = message.body() else {
         return ViewRead::Bytes {
             bytes: Vec::new(),
             coverage: ViewCoverage::Whole,
         };
     };
     let encodings: Vec<String> = match format {
-        SaveFormat::Decoded => headers.get("content-encoding").map(str::to_owned).collect(),
+        SaveFormat::Decoded => message
+            .headers()
+            .get("content-encoding")
+            .map(str::to_owned)
+            .collect(),
         SaveFormat::AsReceived => Vec::new(),
     };
     if preview.lifecycle() == BodyLifecycle::Complete

@@ -218,6 +218,103 @@ fn complete_body_reads_fall_back_to_disk_when_the_preview_is_cut()
 }
 
 #[test]
+fn message_absence_and_missing_request_preview_keep_distinct_read_results()
+-> Result<(), Box<dyn std::error::Error>> {
+    use http_inspector_exchange::ExchangeBuilder;
+
+    let exchange =
+        ExchangeBuilder::http(http::Method::POST, "http://example.test/")?.in_flight()?;
+    assert_eq!(
+        PreviewBodies.read(&exchange, BodySide::Request, 1024),
+        ReadBodyOutcome::Complete(Vec::new())
+    );
+    assert_eq!(
+        PreviewBodies.read_for_view(&exchange, BodySide::Request, SaveFormat::Decoded, 1024),
+        ViewRead::Bytes {
+            bytes: Vec::new(),
+            coverage: ViewCoverage::Whole,
+        }
+    );
+    assert_eq!(
+        PreviewBodies.read(&exchange, BodySide::Response, 1024),
+        ReadBodyOutcome::NotFound
+    );
+    assert_eq!(
+        PreviewBodies.read_for_view(&exchange, BodySide::Response, SaveFormat::Decoded, 1024),
+        ViewRead::NotFound
+    );
+    Ok(())
+}
+
+#[test]
+fn save_body_uses_selected_message_metadata_and_response_status()
+-> Result<(), Box<dyn std::error::Error>> {
+    use http::header::{CONTENT_ENCODING, CONTENT_RANGE, CONTENT_TYPE};
+    use http::{HeaderValue, Method, StatusCode};
+    use http_inspector_exchange::{ExchangeBuilder, ResponseFixture};
+
+    let request = ExchangeBuilder::http(Method::GET, "http://example.test/file")?
+        .header(CONTENT_TYPE, HeaderValue::from_static("text/plain"))
+        .header(CONTENT_RANGE, HeaderValue::from_static("bytes 0-1/4"));
+    let pending = request.clone().in_flight()?;
+    let request_save = SaveBody::new(
+        &pending,
+        BodySide::Request,
+        SaveFormat::Decoded,
+        PathBuf::new(),
+    )
+    .ok_or("missing request save")?;
+    assert_eq!(
+        request_save.media_type.as_ref().map(MediaType::essence),
+        Some("text/plain")
+    );
+    assert_eq!(request_save.content_range(), None);
+    assert!(
+        SaveBody::new(
+            &pending,
+            BodySide::Response,
+            SaveFormat::Decoded,
+            PathBuf::new()
+        )
+        .is_none()
+    );
+
+    let response = request.respond(
+        ResponseFixture::new(StatusCode::PARTIAL_CONTENT)
+            .header(CONTENT_TYPE, HeaderValue::from_static("application/json"))
+            .header(CONTENT_ENCODING, HeaderValue::from_static("gzip"))
+            .header(CONTENT_RANGE, HeaderValue::from_static("bytes 2-3/4"))
+            .body(b"ok".to_vec(), BodyLifecycle::Complete),
+    )?;
+    let request_save = SaveBody::new(
+        &response,
+        BodySide::Request,
+        SaveFormat::Decoded,
+        PathBuf::new(),
+    )
+    .ok_or("missing request save")?;
+    assert_eq!(request_save.status, Some(206));
+    assert_eq!(request_save.content_range(), None);
+    let response_save = SaveBody::new(
+        &response,
+        BodySide::Response,
+        SaveFormat::Decoded,
+        PathBuf::new(),
+    )
+    .ok_or("missing response save")?;
+    assert_eq!(
+        response_save.media_type.as_ref().map(MediaType::essence),
+        Some("application/json")
+    );
+    assert_eq!(response_save.encodings, ["gzip"]);
+    assert_eq!(
+        response_save.content_range(),
+        ContentRange::parse("bytes 2-3/4")
+    );
+    Ok(())
+}
+
+#[test]
 fn a_locked_empty_head_response_is_read_from_disk_without_decoding()
 -> Result<(), Box<dyn std::error::Error>> {
     use http::header::{CONTENT_ENCODING, CONTENT_TYPE};
