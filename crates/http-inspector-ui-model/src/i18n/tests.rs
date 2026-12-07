@@ -695,3 +695,20 @@ fn search_coverage_notice_formats_every_non_empty_combination() {
         assert!(is_single_sentence(expected));
     }
 }
+
+#[test]
+fn timeline_copy_is_localized_and_single_sentence() {
+    let en = Language::English.requests();
+    let ko = Language::Korean.requests();
+
+    assert_eq!(en.timeline_overview, "Timeline");
+    assert_eq!(ko.timeline_overview, "타임라인");
+    assert_eq!(en.timeline_reset_range, "Reset range");
+    assert_eq!(ko.timeline_reset_range, "구간 해제");
+
+    for lang in LANGUAGES {
+        let tooltips = &lang.requests().tooltips;
+        assert!(is_single_sentence(tooltips.timeline_overview));
+        assert!(is_single_sentence(tooltips.timeline_reset_range));
+    }
+}
