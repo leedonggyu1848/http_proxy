@@ -16,10 +16,29 @@ fn sample_filter() -> FilterSpec {
     }
 }
 
+const COMMANDS: [&str; 16] = [
+    "proxy.status",
+    "proxy.start",
+    "proxy.set",
+    "records.list",
+    "records.show",
+    "records.body",
+    "records.watch",
+    "records.wait",
+    "records.clear",
+    "log.save",
+    "records.replay",
+    "records.curl",
+    "records.export",
+    "records.endpoints",
+    "records.hls",
+    "proxy.stop",
+];
+
 #[test]
 fn requests_survive_the_wire() -> Result<(), CliError> {
     let filter = sample_filter();
-    for request in [
+    for (request, command) in [
         Request::Status,
         Request::Start(StartOptions {
             port: Some(0),
@@ -87,8 +106,95 @@ fn requests_survive_the_wire() -> Result<(), CliError> {
             output: Some(PathBuf::from("/tmp/video.ts")),
         }),
         Request::Stop,
-    ] {
+    ]
+    .into_iter()
+    .zip(COMMANDS)
+    {
+        assert_eq!(request.to_json().get("command"), Some(&json!(command)));
         assert_eq!(Request::from_json(&request.to_json())?, request);
+    }
+    Ok(())
+}
+
+#[test]
+fn legacy_schema_one_requests_keep_their_wire_shape() -> Result<(), CliError> {
+    let filter = sample_filter();
+    let cases = [
+        (
+            json!({"schema": 1, "command": "records.wait", "args": {
+                "filter": {"text": "method:GET users", "scope": "response-body",
+                    "case_sensitive": true, "regex": false, "kind": "failures"},
+                "since": 4, "timeout_ms": 1500
+            }}),
+            Request::Wait {
+                filter,
+                since: Some(RecordRef::new(4)),
+                timeout: Duration::from_millis(1500),
+            },
+        ),
+        (
+            json!({"schema": 1, "command": "records.body", "args": {
+                "id": 7, "side": "request", "view": "tree", "max_bytes": 4096,
+                "json_path": "$.items[0]", "xpath": null
+            }}),
+            Request::Body(BodyRequest {
+                id: RecordRef::new(7),
+                side: BodySide::Request,
+                view: Some(BodyView::Tree),
+                max_bytes: Some(4096),
+                path: Some(TreePath::Json("$.items[0]".to_owned())),
+            }),
+        ),
+        (
+            json!({"schema": 1, "command": "records.replay", "args": {
+                "id": 3, "method": "PUT", "url": "http://example.test/a",
+                "headers": [["X-Debug", "1"]], "remove_headers": ["Cookie"],
+                "body_file": "/tmp/body.json", "yes": true, "dry_run": false,
+                "timeout_ms": 5000
+            }}),
+            Request::Replay(ReplayRequest {
+                id: RecordRef::new(3),
+                method: Some("PUT".to_owned()),
+                url: Some("http://example.test/a".to_owned()),
+                headers: vec![("X-Debug".to_owned(), "1".to_owned())],
+                remove_headers: vec!["Cookie".to_owned()],
+                body_file: Some(PathBuf::from("/tmp/body.json")),
+                yes: true,
+                dry_run: false,
+                timeout: Duration::from_secs(5),
+            }),
+        ),
+        (
+            json!({"schema": 1, "command": "records.export", "args": {
+                "filter": {}, "output": "/tmp/session.har", "include_bodies": true,
+                "include_redacted_headers": false
+            }}),
+            Request::Export(ExportRequest {
+                filter: FilterSpec::default(),
+                output: Some(PathBuf::from("/tmp/session.har")),
+                include_bodies: true,
+                include_redacted_headers: false,
+                redact_query: Vec::new(),
+            }),
+        ),
+    ];
+
+    for (legacy, request) in cases {
+        assert_eq!(Request::from_json(&legacy)?, request);
+        let mut emitted = legacy;
+        if let Some(args) = emitted.get_mut("args").and_then(Value::as_object_mut)
+            && matches!(request, Request::Export(_))
+        {
+            args.insert("redact_query".to_owned(), json!([]));
+            args.insert(
+                "filter".to_owned(),
+                json!({
+                    "text": "", "scope": "all", "case_sensitive": false,
+                    "regex": false, "kind": "all"
+                }),
+            );
+        }
+        assert_eq!(request.to_json(), emitted);
     }
     Ok(())
 }

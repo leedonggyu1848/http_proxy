@@ -25,7 +25,7 @@ pub(crate) use types::{
 };
 
 use fields::Args;
-use names::{kind_name, parse_part, part_name, scope_name};
+use names::{command, field, kind_name, parse_part, part_name, scope_name};
 
 /// One validated daemon request.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -74,22 +74,22 @@ impl Request {
     /// Command name on the wire.
     const fn command(&self) -> &'static str {
         match self {
-            Self::Status => "proxy.status",
-            Self::Start(_) => "proxy.start",
-            Self::Stop => "proxy.stop",
-            Self::SetHttpsInspection(_) => "proxy.set",
-            Self::List { .. } => "records.list",
-            Self::Show { .. } => "records.show",
-            Self::Body(_) => "records.body",
-            Self::Watch { .. } => "records.watch",
-            Self::Wait { .. } => "records.wait",
-            Self::Clear => "records.clear",
-            Self::SaveLog(_) => "log.save",
-            Self::Replay(_) => "records.replay",
-            Self::Curl { .. } => "records.curl",
-            Self::Export(_) => "records.export",
-            Self::Endpoints { .. } => "records.endpoints",
-            Self::Hls(_) => "records.hls",
+            Self::Status => command::STATUS,
+            Self::Start(_) => command::START,
+            Self::Stop => command::STOP,
+            Self::SetHttpsInspection(_) => command::SET,
+            Self::List { .. } => command::LIST,
+            Self::Show { .. } => command::SHOW,
+            Self::Body(_) => command::BODY,
+            Self::Watch { .. } => command::WATCH,
+            Self::Wait { .. } => command::WAIT,
+            Self::Clear => command::CLEAR,
+            Self::SaveLog(_) => command::SAVE_LOG,
+            Self::Replay(_) => command::REPLAY,
+            Self::Curl { .. } => command::CURL,
+            Self::Export(_) => command::EXPORT,
+            Self::Endpoints { .. } => command::ENDPOINTS,
+            Self::Hls(_) => command::HLS,
         }
     }
 
@@ -97,132 +97,134 @@ impl Request {
         let args = match self {
             Self::Status | Self::Stop | Self::Clear => json!({}),
             Self::Start(options) => json!({
-                "port": options.port,
-                "https_inspection": options.https_inspection,
+                (field::PORT): options.port,
+                (field::HTTPS_INSPECTION): options.https_inspection,
             }),
-            Self::SetHttpsInspection(enabled) => json!({ "https_inspection": enabled }),
+            Self::SetHttpsInspection(enabled) => json!({ (field::HTTPS_INSPECTION): enabled }),
             Self::List {
                 filter,
                 since,
                 limit,
                 full,
             } => json!({
-                "filter": filter_json(filter),
-                "since": since.map(RecordRef::value),
-                "limit": limit,
-                "full": full,
+                (field::FILTER): filter_json(filter),
+                (field::SINCE): since.map(RecordRef::value),
+                (field::LIMIT): limit,
+                (field::FULL): full,
             }),
-            Self::Show { id, part } => json!({ "id": id.value(), "part": part_name(*part) }),
+            Self::Show { id, part } => {
+                json!({ (field::ID): id.value(), (field::PART): part_name(*part) })
+            }
             Self::Body(body) => body_json(body),
             Self::Watch {
                 filter,
                 since,
                 full,
             } => json!({
-                "filter": filter_json(filter),
-                "since": since.map(RecordRef::value),
-                "full": full,
+                (field::FILTER): filter_json(filter),
+                (field::SINCE): since.map(RecordRef::value),
+                (field::FULL): full,
             }),
             Self::Wait {
                 filter,
                 since,
                 timeout,
             } => json!({
-                "filter": filter_json(filter),
-                "since": since.map(RecordRef::value),
-                "timeout_ms": u64::try_from(timeout.as_millis()).unwrap_or(u64::MAX),
+                (field::FILTER): filter_json(filter),
+                (field::SINCE): since.map(RecordRef::value),
+                (field::TIMEOUT_MS): u64::try_from(timeout.as_millis()).unwrap_or(u64::MAX),
             }),
-            Self::SaveLog(path) => json!({ "path": path.to_string_lossy() }),
+            Self::SaveLog(path) => json!({ (field::PATH): path.to_string_lossy() }),
             Self::Replay(replay) => replay_json(replay),
             Self::Curl { id, placeholders } => {
-                json!({ "id": id.value(), "placeholders": placeholders })
+                json!({ (field::ID): id.value(), (field::PLACEHOLDERS): placeholders })
             }
             Self::Export(export) => json!({
-                "filter": filter_json(&export.filter),
-                "output": export.output.as_ref().map(|path| path.to_string_lossy()),
-                "include_bodies": export.include_bodies,
-                "include_redacted_headers": export.include_redacted_headers,
-                "redact_query": export.redact_query,
+                (field::FILTER): filter_json(&export.filter),
+                (field::OUTPUT): export.output.as_ref().map(|path| path.to_string_lossy()),
+                (field::INCLUDE_BODIES): export.include_bodies,
+                (field::INCLUDE_REDACTED_HEADERS): export.include_redacted_headers,
+                (field::REDACT_QUERY): export.redact_query,
             }),
             Self::Endpoints { filter, openapi } => {
-                json!({ "filter": filter_json(filter), "openapi": openapi })
+                json!({ (field::FILTER): filter_json(filter), (field::OPENAPI): openapi })
             }
             Self::Hls(hls) => json!({
-                "id": hls.id.value(),
-                "variant": hls.variant,
-                "output": hls.output.as_ref().map(|path| path.to_string_lossy()),
+                (field::ID): hls.id.value(),
+                (field::VARIANT): hls.variant,
+                (field::OUTPUT): hls.output.as_ref().map(|path| path.to_string_lossy()),
             }),
         };
-        json!({ "schema": SCHEMA_VERSION, "command": self.command(), "args": args })
+        json!({ (field::SCHEMA): SCHEMA_VERSION, (field::COMMAND): self.command(), (field::ARGS): args })
     }
 
     /// Validates a request line from a client.
     pub(crate) fn from_json(value: &Value) -> Result<Self, CliError> {
-        if value.get("schema").and_then(Value::as_u64) != Some(SCHEMA_VERSION) {
+        if value.get(field::SCHEMA).and_then(Value::as_u64) != Some(SCHEMA_VERSION) {
             return Err(invalid("unsupported request schema version"));
         }
         let command = value
-            .get("command")
+            .get(field::COMMAND)
             .and_then(Value::as_str)
             .ok_or_else(|| invalid("the request has no command"))?;
         let empty = Map::new();
         let args = Args(
             value
-                .get("args")
+                .get(field::ARGS)
                 .and_then(Value::as_object)
                 .unwrap_or(&empty),
         );
         Ok(match command {
-            "proxy.status" => Self::Status,
-            "proxy.stop" => Self::Stop,
-            "records.clear" => Self::Clear,
-            "proxy.start" => Self::Start(StartOptions {
-                port: args.optional_u16("port")?,
-                https_inspection: args.flag("https_inspection")?,
+            command::STATUS => Self::Status,
+            command::STOP => Self::Stop,
+            command::CLEAR => Self::Clear,
+            command::START => Self::Start(StartOptions {
+                port: args.optional_u16(field::PORT)?,
+                https_inspection: args.flag(field::HTTPS_INSPECTION)?,
             }),
-            "proxy.set" => Self::SetHttpsInspection(args.flag("https_inspection")?),
-            "records.list" => Self::List {
+            command::SET => Self::SetHttpsInspection(args.flag(field::HTTPS_INSPECTION)?),
+            command::LIST => Self::List {
                 filter: args.filter()?,
-                since: args.optional_id("since")?,
-                limit: args.optional_usize("limit")?,
-                full: args.flag("full")?,
+                since: args.optional_id(field::SINCE)?,
+                limit: args.optional_usize(field::LIMIT)?,
+                full: args.flag(field::FULL)?,
             },
-            "records.show" => Self::Show {
-                id: args.id("id")?,
-                part: parse_part(args.optional_str("part")?.unwrap_or("all"))?,
+            command::SHOW => Self::Show {
+                id: args.id(field::ID)?,
+                part: parse_part(args.optional_str(field::PART)?.unwrap_or("all"))?,
             },
-            "records.body" => Self::Body(args.body()?),
-            "records.watch" => Self::Watch {
+            command::BODY => Self::Body(args.body()?),
+            command::WATCH => Self::Watch {
                 filter: args.filter()?,
-                since: args.optional_id("since")?,
-                full: args.flag("full")?,
+                since: args.optional_id(field::SINCE)?,
+                full: args.flag(field::FULL)?,
             },
-            "records.wait" => Self::Wait {
+            command::WAIT => Self::Wait {
                 filter: args.filter()?,
-                since: args.optional_id("since")?,
+                since: args.optional_id(field::SINCE)?,
                 timeout: args.timeout()?,
             },
-            "log.save" => Self::SaveLog(args.absolute_path("path")?),
-            "records.replay" => Self::Replay(args.replay()?),
-            "records.curl" => Self::Curl {
-                id: args.id("id")?,
-                placeholders: args.flag("placeholders")?,
+            command::SAVE_LOG => Self::SaveLog(args.absolute_path(field::PATH)?),
+            command::REPLAY => Self::Replay(args.replay()?),
+            command::CURL => Self::Curl {
+                id: args.id(field::ID)?,
+                placeholders: args.flag(field::PLACEHOLDERS)?,
             },
-            "records.export" => Self::Export(ExportRequest {
+            command::EXPORT => Self::Export(ExportRequest {
                 filter: args.filter()?,
-                output: args.optional_absolute_path("output")?,
-                include_bodies: args.flag("include_bodies")?,
-                include_redacted_headers: args.flag("include_redacted_headers")?,
-                redact_query: args.strings("redact_query")?,
+                output: args.optional_absolute_path(field::OUTPUT)?,
+                include_bodies: args.flag(field::INCLUDE_BODIES)?,
+                include_redacted_headers: args.flag(field::INCLUDE_REDACTED_HEADERS)?,
+                redact_query: args.strings(field::REDACT_QUERY)?,
             }),
-            "records.endpoints" => Self::Endpoints {
+            command::ENDPOINTS => Self::Endpoints {
                 filter: args.filter()?,
-                openapi: args.flag("openapi")?,
+                openapi: args.flag(field::OPENAPI)?,
             },
-            "records.hls" => Self::Hls(HlsRequest {
-                id: args.id("id")?,
-                variant: args.optional_usize("variant")?,
-                output: args.optional_absolute_path("output")?,
+            command::HLS => Self::Hls(HlsRequest {
+                id: args.id(field::ID)?,
+                variant: args.optional_usize(field::VARIANT)?,
+                output: args.optional_absolute_path(field::OUTPUT)?,
             }),
             other => return Err(invalid(&format!("unknown command {other:?}"))),
         })
@@ -235,29 +237,29 @@ fn invalid(message: &str) -> CliError {
 
 fn filter_json(filter: &FilterSpec) -> Value {
     json!({
-        "text": filter.text,
-        "scope": scope_name(filter.scope),
-        "case_sensitive": filter.options.case_sensitive,
-        "regex": filter.options.regex,
-        "kind": kind_name(filter.kind.0),
+        (field::TEXT): filter.text,
+        (field::SCOPE): scope_name(filter.scope),
+        (field::CASE_SENSITIVE): filter.options.case_sensitive,
+        (field::REGEX): filter.options.regex,
+        (field::KIND): kind_name(filter.kind.0),
     })
 }
 
 fn replay_json(replay: &ReplayRequest) -> Value {
     json!({
-        "id": replay.id.value(),
-        "method": replay.method,
-        "url": replay.url,
-        "headers": replay
+        (field::ID): replay.id.value(),
+        (field::METHOD): replay.method,
+        (field::URL): replay.url,
+        (field::HEADERS): replay
             .headers
             .iter()
             .map(|(name, value)| json!([name, value]))
             .collect::<Vec<_>>(),
-        "remove_headers": replay.remove_headers,
-        "body_file": replay.body_file.as_ref().map(|path| path.to_string_lossy()),
-        "yes": replay.yes,
-        "dry_run": replay.dry_run,
-        "timeout_ms": u64::try_from(replay.timeout.as_millis()).unwrap_or(u64::MAX),
+        (field::REMOVE_HEADERS): replay.remove_headers,
+        (field::BODY_FILE): replay.body_file.as_ref().map(|path| path.to_string_lossy()),
+        (field::YES): replay.yes,
+        (field::DRY_RUN): replay.dry_run,
+        (field::TIMEOUT_MS): u64::try_from(replay.timeout.as_millis()).unwrap_or(u64::MAX),
     })
 }
 
@@ -268,12 +270,12 @@ fn body_json(body: &BodyRequest) -> Value {
         None => (None, None),
     };
     json!({
-        "id": body.id.value(),
-        "side": side_name(body.side),
-        "view": body.view.map(view_name),
-        "max_bytes": body.max_bytes,
-        "json_path": json_path,
-        "xpath": xpath,
+        (field::ID): body.id.value(),
+        (field::SIDE): side_name(body.side),
+        (field::VIEW): body.view.map(view_name),
+        (field::MAX_BYTES): body.max_bytes,
+        (field::JSON_PATH): json_path,
+        (field::XPATH): xpath,
     })
 }
 
