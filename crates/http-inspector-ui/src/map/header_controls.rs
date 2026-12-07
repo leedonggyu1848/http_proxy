@@ -22,6 +22,7 @@ impl MapPanel {
                     if view == MapSubView::Tree && self.sub_view == MapSubView::Graph {
                         if self.graph_selection.hosts.len() > 1 {
                             self.selected = None;
+                            self.graph_selection.hosts.clear();
                         }
                         self.reveal_selected = self.selected.is_some();
                     }

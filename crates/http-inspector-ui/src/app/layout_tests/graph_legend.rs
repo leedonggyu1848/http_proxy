@@ -730,6 +730,47 @@ fn graph_multi_select_marquee_and_group_drag() -> Result<(), Box<dyn std::error:
 }
 
 #[test]
+fn graph_multi_selection_stays_cleared_after_tree_round_trip()
+-> Result<(), Box<dyn std::error::Error>> {
+    let mut app = seeded_graph_app()?;
+    let size = Layout::WINDOW;
+    let mut time = 1.0;
+    let out = settle_graph_frames(&mut app, size, &mut time, 40);
+    let canvas = clip_rect_for_text(&out.shapes, "app.example.test").ok_or("graph canvas")?;
+    for (host, modifiers) in [
+        ("app.example.test", egui::Modifiers::NONE),
+        ("api.example.test", egui::Modifiers::SHIFT),
+    ] {
+        let pos = app
+            .map
+            .panel
+            .graph_node_screen_pos(canvas, host)
+            .ok_or("graph node")?;
+        click_point_with_modifiers(&mut app, size, &mut time, pos, modifiers);
+    }
+    assert_eq!(app.map.panel.graph_selected_hosts().len(), 2);
+
+    for (label, expected_view) in [
+        ("Tree", super::MapSubView::Tree),
+        ("Graph", super::MapSubView::Graph),
+    ] {
+        time += 0.05;
+        let out = run_app_frame(&mut app, size, time, Vec::new());
+        let tab = collect_text_shapes(&out.shapes)
+            .into_iter()
+            .find(|item| item.text == label)
+            .ok_or("Map view tab")?
+            .rect
+            .center();
+        click_point(&mut app, size, &mut time, tab);
+        assert_eq!(app.map.panel.sub_view, expected_view);
+        assert!(app.map.panel.selected.is_none());
+        assert!(app.map.panel.graph_selected_hosts().is_empty());
+    }
+    Ok(())
+}
+
+#[test]
 fn space_pressed_in_host_filter_does_not_start_graph_pan() -> Result<(), Box<dyn std::error::Error>>
 {
     let mut app = seeded_graph_app()?;
