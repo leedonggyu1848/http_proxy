@@ -343,6 +343,23 @@ fn body_tab_renders_store_gap_preview_only_and_interrupted_notices()
 
     no_store.requests.selected = Some(interrupted_id);
     render_until(&mut no_store, "Ended early; showing what arrived")?;
+
+    for lifecycle in [BodyLifecycle::Interrupted, BodyLifecycle::Cancelled] {
+        let mut cut_app = test_app(egui::Context::default());
+        cut_app.detail.tab = DetailTab::Body;
+        let truncated = ExchangeBuilder::http(Method::GET, "http://fixture.test/cut-text")?
+            .respond(
+                ResponseFixture::new(StatusCode::OK)
+                    .header(CONTENT_TYPE, HeaderValue::from_static("text/plain"))
+                    .body(vec![b'x'; 12 * 1024], lifecycle),
+            )?;
+        cut_app.requests.selected = Some(truncated.id());
+        let _evicted = cut_app.session.service.records_mut().push(truncated);
+        let drawn = render_until(&mut cut_app, "Showing the first 8 KiB captured")?;
+        assert!(text_top(&drawn, "Ended early; showing what arrived").is_err());
+        assert!(drawn.iter().any(|item| item.text.starts_with("xxxxxxxx")));
+    }
+
     Ok(())
 }
 
