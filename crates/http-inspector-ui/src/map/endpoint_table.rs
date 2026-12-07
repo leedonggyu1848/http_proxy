@@ -15,8 +15,10 @@ use crate::i18n::Language;
 use crate::requests::request_table::MethodTone;
 use crate::style::fonts;
 use crate::style::theme::Palette;
-use crate::style::tokens::{Layout, Radius, Space, StrokeWidth, ThemeTokens, Tone, tone_color};
-use crate::workbench::table_rows;
+use crate::style::tokens::{Layout, Radius, Space, StrokeWidth, Tone, tone_color};
+use crate::workbench::table_rows::{
+    self, CellStyle, ColumnSpan, cell_clip, paint_left, paint_right,
+};
 
 const ROW_LEAD: f32 = Layout::SELECTION_BAR_WIDTH + Space::S;
 
@@ -122,7 +124,9 @@ pub(super) fn show(
         )]
         let viewport_height =
             ctx.rows.len().min(Layout::ENDPOINT_TABLE_MAX_ROWS) as f32 * Layout::TABLE_ROW_HEIGHT;
-        if let Some(offset) = target_scroll_offset(ui.ctx(), scroll_id, index, viewport_height) {
+        if let Some(offset) =
+            table_rows::target_scroll_offset(ui.ctx(), scroll_id, index, viewport_height)
+        {
             scroll = scroll.vertical_scroll_offset(offset).animated(false);
         }
     }
@@ -181,41 +185,6 @@ fn apply_keyboard(
 
 fn row_id(scope: &TableScope<'_>, row: &EndpointRow) -> egui::Id {
     egui::Id::unique(("map-endpoint-row", scope.id(), &row.key, &row.method))
-}
-
-fn target_scroll_offset(
-    ctx: &egui::Context,
-    scroll_id: egui::Id,
-    index: usize,
-    viewport_height: f32,
-) -> Option<f32> {
-    #[expect(
-        clippy::cast_precision_loss,
-        reason = "endpoint count is capped at MAX_ENDPOINTS (20,000), exact in f32"
-    )]
-    let row_top = index as f32 * Layout::TABLE_ROW_HEIGHT;
-    let row_bottom = row_top + Layout::TABLE_ROW_HEIGHT;
-    let current =
-        egui::scroll_area::State::load(ctx, scroll_id).map_or(0.0, |s| s.clamped_offset().y);
-    if row_top < current {
-        Some(row_top)
-    } else if row_bottom > current + viewport_height {
-        Some((row_bottom - viewport_height).max(0.0))
-    } else {
-        None
-    }
-}
-
-#[derive(Clone, Copy)]
-struct ColumnSpan {
-    left: f32,
-    right: f32,
-}
-
-impl ColumnSpan {
-    const fn width(self) -> f32 {
-        self.right - self.left
-    }
 }
 
 struct ColumnGeometry {
@@ -376,50 +345,13 @@ fn paint_row(
 
     let focused = response.has_focus();
     if ui.is_rect_visible(rect) {
-        paint_row_background(ui, rect, &response, selected);
+        table_rows::paint_row_background(ui, rect, &response, selected);
         let elided = paint_row_cells(ui, rect, row, &rel_path, cols);
         if elided {
             let _ = response.on_hover_text(&rel_path);
         }
     }
     RowOutcome { clicked, focused }
-}
-
-fn paint_row_background(
-    ui: &egui::Ui,
-    rect: egui::Rect,
-    response: &egui::Response,
-    selected: bool,
-) {
-    let tokens = ThemeTokens::for_theme(ui.ctx().theme());
-    let palette = Palette::of(ui);
-    let painter = ui.painter();
-
-    if selected {
-        painter.rect_filled(rect, Radius::PANE, palette.surfaces.selected);
-        let bar = egui::Rect::from_min_size(
-            rect.left_top(),
-            egui::vec2(Layout::SELECTION_BAR_WIDTH, rect.height()),
-        );
-        painter.rect_filled(bar, Radius::PANE, tokens.accent.primary);
-    } else if response.hovered() {
-        painter.rect_filled(rect, Radius::PANE, palette.surfaces.hover);
-    }
-
-    painter.hline(
-        rect.x_range(),
-        rect.bottom() - StrokeWidth::STRUCTURAL / 2.0,
-        egui::Stroke::new(StrokeWidth::STRUCTURAL, palette.borders.subtle),
-    );
-
-    if response.has_focus() {
-        painter.rect_stroke(
-            rect.shrink(StrokeWidth::FOCUS_RING / 2.0),
-            Radius::PANE,
-            egui::Stroke::new(StrokeWidth::FOCUS_RING, tokens.accent.secondary),
-            egui::StrokeKind::Inside,
-        );
-    }
 }
 
 fn paint_row_cells(
@@ -499,66 +431,6 @@ fn paint_bottom_divider(ui: &mut egui::Ui, width: f32) {
         let stroke = egui::Stroke::new(StrokeWidth::STRUCTURAL, Palette::of(ui).borders.structural);
         ui.painter().hline(rect.x_range(), rect.center().y, stroke);
     }
-}
-
-struct CellStyle {
-    font: egui::FontId,
-    color: egui::Color32,
-}
-
-fn cell_clip(row_rect: egui::Rect, span: ColumnSpan) -> egui::Rect {
-    egui::Rect::from_min_max(
-        egui::pos2(row_rect.left() + span.left, row_rect.top()),
-        egui::pos2(row_rect.left() + span.right, row_rect.bottom()),
-    )
-}
-
-fn paint_left(
-    ui: &egui::Ui,
-    row_rect: egui::Rect,
-    span: ColumnSpan,
-    text: &str,
-    style: &CellStyle,
-) -> bool {
-    let mut job = egui::text::LayoutJob::single_section(
-        text.to_owned(),
-        egui::TextFormat::simple(style.font.clone(), style.color),
-    );
-    job.wrap = egui::text::TextWrapping::truncate_at_width(span.width().max(1.0));
-    let galley = ui.painter().layout_job(job);
-    let elided = galley.elided;
-    let pos = egui::pos2(
-        row_rect.left() + span.left,
-        row_rect.center().y - galley.size().y / 2.0,
-    );
-    let clip = cell_clip(row_rect, span);
-    ui.painter()
-        .with_clip_rect(ui.clip_rect().intersect(clip))
-        .galley(pos, galley, style.color);
-    elided
-}
-
-fn paint_right(
-    ui: &egui::Ui,
-    row_rect: egui::Rect,
-    span: ColumnSpan,
-    text: &str,
-    style: &CellStyle,
-) {
-    let mut job = egui::text::LayoutJob::single_section(
-        text.to_owned(),
-        egui::TextFormat::simple(style.font.clone(), style.color),
-    );
-    job.wrap = egui::text::TextWrapping::truncate_at_width(span.width().max(1.0));
-    let galley = ui.painter().layout_job(job);
-    let pos = egui::pos2(
-        row_rect.left() + span.right - galley.size().x,
-        row_rect.center().y - galley.size().y / 2.0,
-    );
-    let clip = cell_clip(row_rect, span);
-    ui.painter()
-        .with_clip_rect(ui.clip_rect().intersect(clip))
-        .galley(pos, galley, style.color);
 }
 
 #[cfg(test)]

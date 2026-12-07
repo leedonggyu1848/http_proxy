@@ -1,6 +1,163 @@
-//! Keyboard navigation shared by the workbench tables.
+//! Row navigation and painting shared by the workbench tables.
 
 use eframe::egui::{self, Key, Modifiers};
+
+use crate::style::theme::Palette;
+use crate::style::tokens::{Layout, Radius, StrokeWidth, ThemeTokens};
+
+#[derive(Clone, Copy)]
+pub(crate) struct ColumnSpan {
+    pub(crate) left: f32,
+    pub(crate) right: f32,
+}
+
+impl ColumnSpan {
+    pub(crate) const fn width(self) -> f32 {
+        self.right - self.left
+    }
+}
+
+pub(crate) struct CellStyle {
+    pub(crate) font: egui::FontId,
+    pub(crate) color: egui::Color32,
+}
+
+/// Scrolls just far enough to expose a selected row.
+pub(crate) fn target_scroll_offset(
+    ctx: &egui::Context,
+    scroll_id: egui::Id,
+    index: usize,
+    viewport_height: f32,
+) -> Option<f32> {
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "table rows are capped at 20,000, exact in f32"
+    )]
+    let row_top = index as f32 * Layout::TABLE_ROW_HEIGHT;
+    let row_bottom = row_top + Layout::TABLE_ROW_HEIGHT;
+    let current =
+        egui::scroll_area::State::load(ctx, scroll_id).map_or(0.0, |s| s.clamped_offset().y);
+    if row_top < current {
+        Some(row_top)
+    } else if row_bottom > current + viewport_height {
+        Some((row_bottom - viewport_height).max(0.0))
+    } else {
+        None
+    }
+}
+
+pub(crate) fn paint_row_background(
+    ui: &egui::Ui,
+    rect: egui::Rect,
+    response: &egui::Response,
+    selected: bool,
+) {
+    let tokens = ThemeTokens::for_theme(ui.ctx().theme());
+    let palette = Palette::of(ui);
+    let painter = ui.painter();
+
+    if selected {
+        painter.rect_filled(rect, Radius::PANE, palette.surfaces.selected);
+        let bar = egui::Rect::from_min_size(
+            rect.left_top(),
+            egui::vec2(Layout::SELECTION_BAR_WIDTH, rect.height()),
+        );
+        painter.rect_filled(bar, Radius::PANE, tokens.accent.primary);
+    } else if response.hovered() {
+        painter.rect_filled(rect, Radius::PANE, palette.surfaces.hover);
+    }
+
+    painter.hline(
+        rect.x_range(),
+        rect.bottom() - StrokeWidth::STRUCTURAL / 2.0,
+        egui::Stroke::new(StrokeWidth::STRUCTURAL, palette.borders.subtle),
+    );
+
+    if response.has_focus() {
+        painter.rect_stroke(
+            rect.shrink(StrokeWidth::FOCUS_RING / 2.0),
+            Radius::PANE,
+            egui::Stroke::new(StrokeWidth::FOCUS_RING, tokens.accent.secondary),
+            egui::StrokeKind::Inside,
+        );
+    }
+}
+
+pub(crate) fn cell_clip(row_rect: egui::Rect, span: ColumnSpan) -> egui::Rect {
+    egui::Rect::from_min_max(
+        egui::pos2(row_rect.left() + span.left, row_rect.top()),
+        egui::pos2(row_rect.left() + span.right, row_rect.bottom()),
+    )
+}
+
+fn layout_cell(
+    ui: &egui::Ui,
+    span: ColumnSpan,
+    text: &str,
+    style: &CellStyle,
+) -> std::sync::Arc<egui::Galley> {
+    let mut job = egui::text::LayoutJob::single_section(
+        text.to_owned(),
+        egui::TextFormat::simple(style.font.clone(), style.color),
+    );
+    job.wrap = egui::text::TextWrapping::truncate_at_width(span.width().max(1.0));
+    ui.painter().layout_job(job)
+}
+
+pub(crate) fn paint_left(
+    ui: &egui::Ui,
+    row_rect: egui::Rect,
+    span: ColumnSpan,
+    text: &str,
+    style: &CellStyle,
+) -> bool {
+    let galley = layout_cell(ui, span, text, style);
+    let elided = galley.elided;
+    let pos = egui::pos2(
+        row_rect.left() + span.left,
+        row_rect.center().y - galley.size().y / 2.0,
+    );
+    ui.painter()
+        .with_clip_rect(ui.clip_rect().intersect(cell_clip(row_rect, span)))
+        .galley(pos, galley, style.color);
+    elided
+}
+
+pub(crate) fn paint_right(
+    ui: &egui::Ui,
+    row_rect: egui::Rect,
+    span: ColumnSpan,
+    text: &str,
+    style: &CellStyle,
+) {
+    let galley = layout_cell(ui, span, text, style);
+    let pos = egui::pos2(
+        row_rect.left() + span.right - galley.size().x,
+        row_rect.center().y - galley.size().y / 2.0,
+    );
+    ui.painter()
+        .with_clip_rect(ui.clip_rect().intersect(cell_clip(row_rect, span)))
+        .galley(pos, galley, style.color);
+}
+
+#[cfg(test)]
+pub(crate) fn has_visible_text(output: &egui::FullOutput, expected: &str) -> bool {
+    fn in_shape(shape: &egui::Shape, clip: egui::Rect, expected: &str) -> bool {
+        match shape {
+            egui::Shape::Text(text) => {
+                text.galley.text().contains(expected)
+                    && text.visual_bounding_rect().intersect(clip).is_positive()
+            }
+            egui::Shape::Vec(shapes) => shapes.iter().any(|shape| in_shape(shape, clip, expected)),
+            _ => false,
+        }
+    }
+
+    output
+        .shapes
+        .iter()
+        .any(|shape| in_shape(&shape.shape, shape.clip_rect, expected))
+}
 
 pub(crate) fn move_selection(
     key: Key,
