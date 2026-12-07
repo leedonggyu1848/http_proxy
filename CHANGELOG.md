@@ -6,6 +6,7 @@
 
 ### 추가
 
+- `Cmd+1`/`Ctrl+1`로 **Requests**(**요청**), `Cmd+2`/`Ctrl+2`로 **Map**(**맵**) 화면을 전환한다. 툴바 보기 전환 버튼 툴팁에도 단축키를 표시한다. 필터·포트 입력란 포커스에서도 동작하고, 대화상자·메뉴가 열려 있으면 무시하며, 터미널 포커스에서는 macOS `Cmd+1`·`Cmd+2`만 화면을 전환하고 Linux·Windows `Ctrl+1`·`Ctrl+2`는 셸로 보낸다. [화면 안내](docs/guide/interface.md#요청-목록-단축키)
 - URL 맵 관계 그래프에서 휠·트랙패드 핀치로 포인터를 중심으로 확대·축소하고 빈 곳 드래그로 보기를 이동할 수 있다. **Relayout**이나 빈 곳 더블클릭으로 보기를 초기화한다.
 - 요청 목록의 **Search full bodies**(**전체 본문 검색**)로 미리보기에서 찾지 못한 보관 본문을 백그라운드에서 검색하고, 진행률·취소·추가 일치·일부 보관 건수를 확인할 수 있다. [검색 범위와 한도](docs/guide/search.md#전체-본문-검색)
 - HAR 내보내기에서 지정한 URL 쿼리 이름의 값을 `[REDACTED]`로 바꿀 수 있다. 앱의 **Export HAR** 창은 **Hide query values** 입력, CLI는 `records export --redact-query KEY`를 쓴다.

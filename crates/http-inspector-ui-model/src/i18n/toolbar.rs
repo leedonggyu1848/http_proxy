@@ -92,6 +92,24 @@ define_catalog! {
     }
 }
 
+/// Tooltip of the Requests view switch segment: its keyboard shortcut.
+#[must_use]
+pub fn switch_to_requests(lang: Language, shortcut: &str) -> String {
+    match lang {
+        Language::English => format!("Switch to Requests ({shortcut})"),
+        Language::Korean => format!("요청 보기로 전환 ({shortcut})"),
+    }
+}
+
+/// Tooltip of the Map view switch segment: its keyboard shortcut.
+#[must_use]
+pub fn switch_to_map(lang: Language, shortcut: &str) -> String {
+    match lang {
+        Language::English => format!("Switch to Map ({shortcut})"),
+        Language::Korean => format!("맵 보기로 전환 ({shortcut})"),
+    }
+}
+
 /// Proxy stopped unexpectedly message.
 #[must_use]
 pub fn proxy_stopped(lang: Language, message: &str) -> String {

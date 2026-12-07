@@ -69,17 +69,17 @@ pub(crate) fn segmented<T: Copy + PartialEq>(
     ui: &mut egui::Ui,
     label: &str,
     current: T,
-    options: &[(T, &str)],
+    options: &[(T, &str, &str)],
 ) -> Option<T> {
     tab_list(ui, label, |ui| {
         ui.spacing_mut().item_spacing.x = 0.0;
         let mut chosen = None;
         let mut outline: Option<egui::Rect> = None;
         let last = options.len().saturating_sub(1);
-        for (index, &(value, text)) in options.iter().enumerate() {
+        for (index, &(value, text, tooltip)) in options.iter().enumerate() {
             let selected = value == current;
             let corners = segment_corners(index == 0, index == last);
-            let response = segment(ui, selected, text, corners);
+            let response = segment(ui, selected, text, corners).on_hover_text(tooltip);
             if index > 0 {
                 let stroke = control_stroke(ui);
                 ui.painter()

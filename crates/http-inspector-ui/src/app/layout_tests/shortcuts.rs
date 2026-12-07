@@ -1,13 +1,15 @@
 //! Keyboard shortcut and dialog focus tests, including body-tab copy.
 
 use super::support::{
-    assert_no_text_overlap, collect_text_shapes, json_body_exchanges, press_key, run_app_frame,
-    test_app,
+    assert_no_text_overlap, collect_text_shapes, json_body_exchanges, press_key, render_settled,
+    run_app_frame, test_app,
 };
+use crate::app::state::MainView;
 use crate::app::{DetailState, InspectorApp, Layout};
 use crate::detail::detail_tabs::DetailTab;
 use eframe::egui;
 use http_inspector_app::content::format as body_format;
+use http_inspector_app::host::ShellTarget;
 
 fn find_galley(
     shapes: &[egui::epaint::ClippedShape],
@@ -256,5 +258,167 @@ fn body_tab_copy_and_focus_shortcuts_do_not_conflict() -> Result<(), Box<dyn std
         Some(first_id),
         "ArrowUp after Escape must resume navigating the request list"
     );
+    Ok(())
+}
+
+fn press_shortcut(
+    app: &mut InspectorApp,
+    size: [f32; 2],
+    time: &mut f64,
+    modifiers: egui::Modifiers,
+    key: egui::Key,
+) {
+    *time += 0.05;
+    let _ = run_app_frame(
+        app,
+        size,
+        *time,
+        vec![egui::Event::Key {
+            key,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers,
+        }],
+    );
+}
+
+#[test]
+fn view_shortcuts_switch_between_requests_and_map_preserving_state()
+-> Result<(), Box<dyn std::error::Error>> {
+    use http::Method;
+    use http_inspector_app::exchange::ExchangeBuilder;
+
+    let mut app = test_app(egui::Context::default());
+    let first = ExchangeBuilder::http(Method::GET, "http://fixture.test/first")?.in_flight()?;
+    let second = ExchangeBuilder::http(Method::GET, "http://fixture.test/second")?.in_flight()?;
+    let second_id = second.id();
+    let _ = app.session.service.push_record(first);
+    let _ = app.session.service.push_record(second);
+    app.requests.selected = Some(second_id);
+
+    let size = Layout::WINDOW;
+    let mut time = 0.05;
+    let _ = run_app_frame(&mut app, size, time, Vec::new());
+    let ctrl = egui::Modifiers::CTRL | egui::Modifiers::COMMAND;
+
+    // Already on Requests: pressing Ctrl+1 is a no-op.
+    assert_eq!(app.layout.main_view, MainView::Requests);
+    press_shortcut(&mut app, size, &mut time, ctrl, egui::Key::Num1);
+    assert_eq!(app.layout.main_view, MainView::Requests);
+    assert_eq!(app.requests.selected, Some(second_id));
+
+    // Ctrl+2 switches to Map; pressing Ctrl+2 again stays on Map.
+    press_shortcut(&mut app, size, &mut time, ctrl, egui::Key::Num2);
+    assert_eq!(app.layout.main_view, MainView::Map);
+    press_shortcut(&mut app, size, &mut time, ctrl, egui::Key::Num2);
+    assert_eq!(app.layout.main_view, MainView::Map);
+
+    // Ctrl+1 returns to Requests with selection intact.
+    press_shortcut(&mut app, size, &mut time, ctrl, egui::Key::Num1);
+    assert_eq!(app.layout.main_view, MainView::Requests);
+    assert_eq!(app.requests.selected, Some(second_id));
+
+    // Still works while the filter TextEdit has focus.
+    press_shortcut(&mut app, size, &mut time, ctrl, egui::Key::F);
+    time += 0.05;
+    let _ = run_app_frame(&mut app, size, time, Vec::new());
+    assert!(
+        !super::request_shortcuts_allowed(&app.context),
+        "Ctrl+F must focus the filter input"
+    );
+    press_shortcut(&mut app, size, &mut time, ctrl, egui::Key::Num2);
+    assert_eq!(
+        app.layout.main_view,
+        MainView::Map,
+        "Ctrl+2 must switch views even while a toolbar input is focused"
+    );
+    press_shortcut(&mut app, size, &mut time, ctrl, egui::Key::Num1);
+    assert_eq!(app.layout.main_view, MainView::Requests);
+    Ok(())
+}
+
+#[test]
+fn view_shortcuts_are_ignored_while_dialog_or_popup_is_open() {
+    let mut app = test_app(egui::Context::default());
+    let size = Layout::WINDOW;
+    let mut time = 0.05;
+    let ctrl = egui::Modifiers::CTRL | egui::Modifiers::COMMAND;
+    let _ = run_app_frame(&mut app, size, time, Vec::new());
+
+    // Open modal dialog: Ctrl+2 must be ignored.
+    app.dialogs.har.open("fixture.har".to_owned());
+    time += 0.05;
+    let _ = run_app_frame(&mut app, size, time, Vec::new());
+    press_shortcut(&mut app, size, &mut time, ctrl, egui::Key::Num2);
+    assert_eq!(app.layout.main_view, MainView::Requests);
+    press_key(&mut app, size, &mut time, egui::Key::Escape);
+    assert!(!app.dialogs.har.is_open());
+
+    // Open toolbar popup menu: Ctrl+2 must be ignored.
+    let drawn = render_settled(&mut app, size);
+    let settings = drawn
+        .iter()
+        .find(|item| item.text == "Settings")
+        .map(|item| item.rect.center());
+    assert!(settings.is_some(), "missing Settings button");
+    if let Some(pos) = settings {
+        for pressed in [true, false] {
+            time += 0.05;
+            let _ = run_app_frame(
+                &mut app,
+                size,
+                time,
+                vec![
+                    egui::Event::PointerMoved(pos),
+                    egui::Event::PointerButton {
+                        pos,
+                        button: egui::PointerButton::Primary,
+                        pressed,
+                        modifiers: egui::Modifiers::NONE,
+                    },
+                ],
+            );
+        }
+    }
+    time += 0.05;
+    let _ = run_app_frame(&mut app, size, time, Vec::new());
+    assert!(egui::Popup::is_any_open(&app.context));
+    press_shortcut(&mut app, size, &mut time, ctrl, egui::Key::Num2);
+    assert_eq!(
+        app.layout.main_view,
+        MainView::Requests,
+        "Ctrl+2 must be ignored while a popup menu is open"
+    );
+}
+
+#[test]
+fn terminal_focus_keeps_ctrl_for_shell_but_allows_macos_cmd_view_switch()
+-> Result<(), Box<dyn std::error::Error>> {
+    let context = egui::Context::default();
+    let mut app = test_app(context.clone());
+    let target = ShellTarget::new("127.0.0.1:18080".parse()?, None);
+    app.terminal.toggle(Some(target), &context);
+    let _ = render_settled(&mut app, Layout::WINDOW);
+    assert!(app.terminal.has_focus(&context));
+
+    let size = Layout::WINDOW;
+    let mut time = 1.0;
+    let ctrl = egui::Modifiers::CTRL | egui::Modifiers::COMMAND;
+    let mac_cmd = egui::Modifiers::MAC_CMD | egui::Modifiers::COMMAND;
+
+    // Linux/Windows Ctrl+2 stays with the focused terminal.
+    press_shortcut(&mut app, size, &mut time, ctrl, egui::Key::Num2);
+    assert_eq!(
+        app.layout.main_view,
+        MainView::Requests,
+        "Ctrl+2 must go to the shell while the terminal has focus"
+    );
+
+    // macOS Cmd+2 / Cmd+1 switch views even while the terminal has focus.
+    press_shortcut(&mut app, size, &mut time, mac_cmd, egui::Key::Num2);
+    assert_eq!(app.layout.main_view, MainView::Map);
+    press_shortcut(&mut app, size, &mut time, mac_cmd, egui::Key::Num1);
+    assert_eq!(app.layout.main_view, MainView::Requests);
     Ok(())
 }

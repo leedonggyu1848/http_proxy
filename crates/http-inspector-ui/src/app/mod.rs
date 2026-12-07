@@ -137,9 +137,16 @@ impl InspectorApp {
     ) -> Vec<AppAction> {
         let mut actions = Vec::new();
         self.dialog_actions(ui.ctx(), body_dialog_open, &mut actions);
-        let shortcuts_allowed = !dialog_open
-            && request_shortcuts_allowed(ui.ctx())
-            && !self.terminal.has_focus(ui.ctx());
+        let terminal_focused = self.terminal.has_focus(ui.ctx());
+        if !dialog_open
+            && !egui::Popup::is_any_open(ui.ctx())
+            && let Some(target) = consume_view_shortcut(ui.ctx(), terminal_focused)
+            && target != self.layout.main_view
+        {
+            actions.push(AppAction::SwitchView(target));
+        }
+        let shortcuts_allowed =
+            !dialog_open && request_shortcuts_allowed(ui.ctx()) && !terminal_focused;
         let viewport_height = ui.available_height();
         let mut pending_map_action: Option<MapAction> = None;
         egui::ScrollArea::vertical()
@@ -418,6 +425,33 @@ fn main_height(viewport: f32, above: f32, below: f32) -> f32 {
     (viewport - above - below)
         .floor()
         .max(Layout::MIN_MAIN_HEIGHT)
+}
+
+pub(crate) const fn view_shortcut(view: MainView) -> egui::KeyboardShortcut {
+    let key = match view {
+        MainView::Requests => egui::Key::Num1,
+        MainView::Map => egui::Key::Num2,
+    };
+    egui::KeyboardShortcut::new(egui::Modifiers::COMMAND, key)
+}
+
+fn consume_view_shortcut(ctx: &egui::Context, terminal_focused: bool) -> Option<MainView> {
+    let modifiers = if terminal_focused {
+        egui::Modifiers::MAC_CMD
+    } else {
+        egui::Modifiers::COMMAND
+    };
+    let requests = egui::KeyboardShortcut::new(modifiers, egui::Key::Num1);
+    let map = egui::KeyboardShortcut::new(modifiers, egui::Key::Num2);
+    ctx.input_mut(|input| {
+        if input.consume_shortcut(&requests) {
+            Some(MainView::Requests)
+        } else if input.consume_shortcut(&map) {
+            Some(MainView::Map)
+        } else {
+            None
+        }
+    })
 }
 
 pub(super) fn request_shortcuts_allowed(ctx: &egui::Context) -> bool {
