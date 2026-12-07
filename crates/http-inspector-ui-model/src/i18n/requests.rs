@@ -1,4 +1,4 @@
-//! Request list, filter bar, outcome labels, and waterfall timing UI text catalog.
+//! Request list, filter bar, outcome, timing, and overview timeline text catalog.
 
 use std::fmt::Write as _;
 use std::net::SocketAddr;
@@ -15,7 +15,6 @@ define_catalog! {
         col_type,
         col_size,
         col_duration,
-        col_waterfall,
         follow_newest,
         arrival_order,
         save_response_body,
@@ -60,7 +59,6 @@ define_catalog! {
         col_type: "Type",
         col_size: "Size",
         col_duration: "Duration",
-        col_waterfall: "Waterfall",
         follow_newest: "Follow newest",
         arrival_order: "Arrival order",
         save_response_body: "Save response body",
@@ -105,7 +103,6 @@ define_catalog! {
         col_type: "형식",
         col_size: "크기",
         col_duration: "시간",
-        col_waterfall: "워터폴",
         follow_newest: "최신 항목 따라가기",
         arrival_order: "도착순",
         save_response_body: "응답 본문 저장",
