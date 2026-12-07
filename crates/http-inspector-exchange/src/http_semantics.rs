@@ -5,7 +5,7 @@ mod sensitive;
 pub mod urlencoded;
 
 pub use hop_by_hop::{
-    is_websocket_upgrade, remove_hop_by_hop_headers,
+    captured_end_to_end_header_names, is_websocket_upgrade, remove_hop_by_hop_headers,
     remove_hop_by_hop_headers_keeping_websocket_upgrade,
 };
 pub use sensitive::{

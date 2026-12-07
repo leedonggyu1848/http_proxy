@@ -36,6 +36,27 @@ pub fn remove_hop_by_hop_headers(headers: &mut HeaderMap) {
     }
 }
 
+/// Selects captured header names that remain after hop-by-hop removal.
+///
+/// Only fields with names and values accepted by `http` take part in the
+/// selection. Callers must use the original capture to retain field order,
+/// duplicates, and values.
+pub fn captured_end_to_end_header_names<'a>(
+    fields: impl IntoIterator<Item = (&'a str, &'a str)>,
+) -> Vec<HeaderName> {
+    let mut headers = HeaderMap::new();
+    for (name, value) in fields {
+        if let (Ok(name), Ok(value)) = (
+            HeaderName::from_bytes(name.as_bytes()),
+            HeaderValue::from_str(value),
+        ) {
+            headers.append(name, value);
+        }
+    }
+    remove_hop_by_hop_headers(&mut headers);
+    headers.keys().cloned().collect()
+}
+
 /// Returns whether the headers request a WebSocket protocol upgrade.
 pub fn is_websocket_upgrade(headers: &HeaderMap) -> bool {
     let connection_requests_upgrade = connection_options(headers).contains(&UPGRADE);
@@ -123,6 +144,19 @@ mod tests {
         remove_hop_by_hop_headers(&mut expected);
         remove_hop_by_hop_headers_keeping_websocket_upgrade(&mut actual);
         assert_eq!(actual, expected);
+    }
+
+    #[test]
+    fn captured_names_follow_repeated_connection_options() {
+        let names = captured_end_to_end_header_names([
+            ("Connection", "X-First"),
+            ("connection", " x-SECOND ,"),
+            ("x-first", "one"),
+            ("X-SECOND", "two"),
+            ("x-kept", "one"),
+            ("x-kept", "two"),
+        ]);
+        assert_eq!(names, [HeaderName::from_static("x-kept")]);
     }
 
     fn headers(fields: &[(&'static str, &'static str)]) -> HeaderMap {

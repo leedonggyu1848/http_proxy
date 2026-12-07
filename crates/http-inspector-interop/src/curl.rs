@@ -7,10 +7,10 @@
 
 use std::fmt::Write as _;
 
-use http::{HeaderMap, HeaderName, HeaderValue, Method, Uri};
+use http::{Method, Uri};
 
 use http_inspector_exchange::http_semantics::{
-    is_sensitive_request_header, remove_hop_by_hop_headers,
+    captured_end_to_end_header_names, is_sensitive_request_header,
 };
 use http_inspector_exchange::{
     BodyLifecycle, BodyRetention, CaptureSource, CapturedRequest, Exchange,
@@ -187,21 +187,15 @@ fn end_to_end_headers<'a>(
     uri: &Uri,
 ) -> Result<Vec<Field<'a>>, CurlUnavailable> {
     let entries = request.headers().entries();
-    let mut map = HeaderMap::new();
-    for entry in entries {
-        if let (Ok(name), Ok(value)) = (
-            HeaderName::from_bytes(entry.name().as_bytes()),
-            HeaderValue::from_str(entry.value()),
-        ) {
-            map.append(name, value);
-        }
-    }
-    remove_hop_by_hop_headers(&mut map);
+    let names =
+        captured_end_to_end_header_names(entries.iter().map(|entry| (entry.name(), entry.value())));
     let authority = uri.authority().map(http::uri::Authority::as_str);
     let mut fields = Vec::new();
     for entry in entries {
         let name = entry.name();
-        if !map.contains_key(name)
+        if !names
+            .iter()
+            .any(|kept| kept.as_str().eq_ignore_ascii_case(name))
             || name.eq_ignore_ascii_case(http::header::CONTENT_LENGTH.as_str())
             || (name.eq_ignore_ascii_case(http::header::HOST.as_str())
                 && authority.is_some_and(|authority| entry.value().eq_ignore_ascii_case(authority)))
