@@ -162,6 +162,79 @@ fn sorts_and_filters_by_status_type_host_and_party() {
 }
 
 #[test]
+fn content_type_filters_use_declared_formats_and_keep_images_separate() {
+    for (content_type, expected) in [
+        ("Text/HTML; charset=utf-8", ContentTypeFilter::Html),
+        ("application/xhtml+xml", ContentTypeFilter::Html),
+        (
+            "Application/Problem+JSON; charset=utf-8",
+            ContentTypeFilter::Json,
+        ),
+        ("application/jsonp", ContentTypeFilter::Other),
+        ("application/ecmascript", ContentTypeFilter::Script),
+        ("text/javascript", ContentTypeFilter::Script),
+        ("application/javascriptish", ContentTypeFilter::Other),
+        ("Text/CSS; charset=utf-8", ContentTypeFilter::Style),
+        ("image/svg+xml", ContentTypeFilter::Image),
+        ("application/xml", ContentTypeFilter::Other),
+    ] {
+        let mut map = UrlMap::new();
+        let _ = map.observe(obs(
+            "https://api.example.com/asset",
+            StatusBucket::S2xx,
+            content_type,
+            100,
+        ));
+        for filter in ContentTypeFilter::ALL {
+            let roots = build_view_roots(
+                &map,
+                &TreeFilter {
+                    content_type: filter,
+                    ..TreeFilter::default()
+                },
+                TreeSortField::Name,
+                SortDirection::Asc,
+            );
+            assert_eq!(
+                !roots.is_empty(),
+                filter == ContentTypeFilter::All || filter == expected,
+                "{content_type}: {filter:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn undeclared_content_type_does_not_match_active_type_filters() {
+    let mut map = UrlMap::new();
+    let mut input = obs(
+        "https://api.example.com/asset",
+        StatusBucket::S2xx,
+        "text/plain",
+        100,
+    );
+    input.content_type = None;
+    let _ = map.observe(input);
+
+    for filter in ContentTypeFilter::ALL {
+        let roots = build_view_roots(
+            &map,
+            &TreeFilter {
+                content_type: filter,
+                ..TreeFilter::default()
+            },
+            TreeSortField::Name,
+            SortDirection::Asc,
+        );
+        assert_eq!(
+            !roots.is_empty(),
+            filter == ContentTypeFilter::All,
+            "{filter:?}"
+        );
+    }
+}
+
+#[test]
 fn compound_filter_drops_empty_parent_nodes_unless_direct_matches() {
     let mut map = UrlMap::new();
     // Child /a is 200 JSON; child /b is 500 text/plain; root has no direct requests.

@@ -1,6 +1,8 @@
 //! Sort keys and filters applied to the projected URL map tree.
 
 use crate::url_map::stats::NodeStats;
+use http_inspector_content::{detect, format::BodyFormat};
+use http_inspector_exchange::MediaType;
 
 /// Sort key for siblings in the URL map tree.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -179,18 +181,18 @@ impl ContentTypeFilter {
 }
 
 fn classify_content_type(essence: &str) -> ContentTypeFilter {
-    if essence == "text/html" || essence == "application/xhtml+xml" {
-        ContentTypeFilter::Html
-    } else if essence == "application/json" || essence.ends_with("+json") {
-        ContentTypeFilter::Json
-    } else if essence.contains("javascript") || essence == "text/ecmascript" {
-        ContentTypeFilter::Script
-    } else if essence == "text/css" {
-        ContentTypeFilter::Style
-    } else if essence.starts_with("image/") {
-        ContentTypeFilter::Image
-    } else {
-        ContentTypeFilter::Other
+    let Some(media_type) = MediaType::parse(essence) else {
+        return ContentTypeFilter::Other;
+    };
+    if media_type.kind() == "image" {
+        return ContentTypeFilter::Image;
+    }
+    match detect::from_content_type(Some(&media_type)).map(|detection| detection.format) {
+        Some(BodyFormat::Markup) => ContentTypeFilter::Html,
+        Some(BodyFormat::Json) => ContentTypeFilter::Json,
+        Some(BodyFormat::JavaScript) => ContentTypeFilter::Script,
+        Some(BodyFormat::Css) => ContentTypeFilter::Style,
+        _ => ContentTypeFilter::Other,
     }
 }
 
