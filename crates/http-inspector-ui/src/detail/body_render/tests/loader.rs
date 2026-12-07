@@ -302,6 +302,93 @@ fn lifecycle_change_from_streaming_to_complete_and_interrupted_reloads()
 }
 
 #[test]
+fn unavailable_store_truncated_preview_respects_view_limit() -> Result<(), Box<dyn Error>> {
+    let exchange = response_exchange(
+        "cut-preview",
+        "text/plain",
+        None,
+        vec![b'x'; 12 * 1024],
+        BodyLifecycle::Interrupted,
+    )?;
+    let storage = Storage::unavailable();
+    let ctx = egui::Context::default();
+    let mut cache = BodyViewCache::default();
+    cache.response.loader.limit_override = Some(4 * 1024);
+
+    settle(
+        &mut cache,
+        &ctx,
+        &exchange,
+        &storage,
+        ViewMode::Raw,
+        Language::English,
+    )?;
+    match shown(&cache) {
+        Some((text, notices)) => {
+            assert_eq!(text.len(), 4 * 1024);
+            assert_eq!(
+                notices,
+                &[
+                    Notice::warning("Showing the first 8 KiB captured"),
+                    Notice::warning("Showing the first 4 KiB; the body is larger"),
+                ]
+            );
+        }
+        _ => return Err("expected bounded preview fallback".into()),
+    }
+    Ok(())
+}
+
+#[test]
+fn unavailable_store_decodes_truncated_gzip_preview() -> Result<(), Box<dyn Error>> {
+    let mut state = 0x1234_5678_u32;
+    let payload: Vec<u8> = (0..32 * 1024)
+        .map(|_| {
+            state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            32 + u8::try_from((state >> 24) % 95).unwrap_or_default()
+        })
+        .collect();
+    let compressed = gzip(&payload)?;
+    assert!(compressed.len() > 8 * 1024);
+    let storage = Storage::unavailable();
+
+    for lifecycle in [BodyLifecycle::Interrupted, BodyLifecycle::Cancelled] {
+        let exchange = response_exchange(
+            "cut-gzip-preview",
+            "text/plain",
+            Some("gzip"),
+            compressed.clone(),
+            lifecycle,
+        )?;
+        let ctx = egui::Context::default();
+        let mut cache = BodyViewCache::default();
+        settle(
+            &mut cache,
+            &ctx,
+            &exchange,
+            &storage,
+            ViewMode::Raw,
+            Language::English,
+        )?;
+        match shown(&cache) {
+            Some((text, notices)) => {
+                assert!(text.len() > 1024);
+                assert!(
+                    text.as_bytes()
+                        .get(..1024)
+                        .is_some_and(|prefix| payload.starts_with(prefix))
+                );
+                assert!(notices.iter().any(|notice| {
+                    *notice == Notice::warning("Showing the first 8 KiB captured")
+                }));
+            }
+            _ => return Err("expected decoded gzip preview fallback".into()),
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn too_large_from_storage_maps_to_display_limit_notice_in_en_and_ko() -> Result<(), Box<dyn Error>>
 {
     let payload = "x".repeat(12 * 1024);

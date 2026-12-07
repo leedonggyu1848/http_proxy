@@ -357,7 +357,9 @@ fn body_tab_renders_store_gap_preview_only_and_interrupted_notices()
         let _evicted = cut_app.session.service.records_mut().push(truncated);
         let drawn = render_until(&mut cut_app, "Showing the first 8 KiB captured")?;
         assert!(text_top(&drawn, "Ended early; showing what arrived").is_err());
+        assert!(drawn.iter().any(|item| item.text.starts_with("xxxxxxxx")));
     }
+
     Ok(())
 }
 

@@ -302,7 +302,11 @@ fn start_task(
 
     BackgroundTask::start("body-view", ctx, move || {
         let loaded = existing_loaded.unwrap_or_else(|| {
-            let read = storage.read_for_view(&exchange, side, limit);
+            let read = if !storage.is_available() && !fallback_coverage.is_whole() {
+                ViewRead::Unavailable
+            } else {
+                storage.read_for_view(&exchange, side, limit)
+            };
             Arc::new(LoadedRead {
                 read,
                 fallback_bytes,

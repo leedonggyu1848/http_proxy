@@ -167,6 +167,74 @@ fn hex_body_shows_as_received_gzip_bytes_without_decompressing()
 }
 
 #[test]
+fn text_and_hex_fall_back_when_the_store_data_file_cannot_be_read()
+-> Result<(), Box<dyn std::error::Error>> {
+    use http_inspector_app::exchange::BodySide;
+    use http_inspector_app::storage::ViewRead;
+
+    let listener = TcpListener::bind("127.0.0.1:0")?;
+    let origin_addr = listener.local_addr()?;
+    let server = std::thread::spawn(move || -> std::io::Result<()> {
+        for (media, byte) in [("text/plain", b'x'), ("application/octet-stream", 0xab)] {
+            let (mut conn, _) = listener.accept()?;
+            serve_response(&mut conn, media, None, &vec![byte; 12 * 1024])?;
+        }
+        Ok(())
+    });
+    let (_dir, mut app, proxy_addr) = start_proxy_with_store(16)?;
+    let _ = fetch_via_proxy(proxy_addr, origin_addr, "/failed-text")?;
+    let text_id = wait_for_record(&mut app, "/failed-text", "text complete", response_complete)?;
+    let _ = fetch_via_proxy(proxy_addr, origin_addr, "/failed-hex")?;
+    let hex_id = wait_for_record(&mut app, "/failed-hex", "hex complete", response_complete)?;
+
+    let storage = app.session.body_saving.storage();
+    let text_record = app
+        .session
+        .service
+        .record(text_id)
+        .ok_or("missing text record")?;
+    let hex_record = app
+        .session
+        .service
+        .record(hex_id)
+        .ok_or("missing hex record")?;
+    assert!(matches!(
+        storage.read_for_view(text_record, BodySide::Response, VIEW_BODY_LIMIT_BYTES),
+        ViewRead::Bytes { .. }
+    ));
+    assert!(matches!(
+        storage.read_for_view_as_received(hex_record, BodySide::Response, VIEW_BODY_LIMIT_BYTES),
+        ViewRead::Bytes { .. }
+    ));
+    let directory = storage.status().ok_or("missing store status")?.directory;
+    std::fs::remove_file(directory.join("data.bin"))?;
+    assert_eq!(
+        storage.read_for_view(text_record, BodySide::Response, VIEW_BODY_LIMIT_BYTES),
+        ViewRead::Unavailable
+    );
+    assert_eq!(
+        storage.read_for_view_as_received(hex_record, BodySide::Response, VIEW_BODY_LIMIT_BYTES),
+        ViewRead::Unavailable
+    );
+
+    app.detail.tab = DetailTab::Body;
+    app.requests.selected = Some(text_id);
+    let text = render_until(&mut app, "Showing the first 8 KiB captured")?;
+    assert!(text.iter().any(|item| item.text.starts_with("xxxxxxxx")));
+
+    app.requests.selected = Some(hex_id);
+    let hex = render_until(&mut app, "Showing the first 8 KiB captured")?;
+    assert!(
+        hex.iter()
+            .any(|item| item.text.starts_with("00000000  ab ab"))
+    );
+
+    app.session.service.stop_proxy();
+    let _ = server.join();
+    Ok(())
+}
+
+#[test]
 #[allow(
     clippy::too_many_lines,
     reason = "one end-to-end scenario per lifecycle"
@@ -317,7 +385,13 @@ fn hex_body_distinguishes_streaming_store_gap_preview_only_and_interrupted()
         let _evicted = no_store.session.service.records_mut().push(truncated);
         let drawn = render_until(&mut no_store, "Showing the first 8 KiB captured")?;
         assert!(text_top(&drawn, "Ended early; showing what arrived").is_err());
+        assert!(
+            drawn
+                .iter()
+                .any(|item| item.text.starts_with("00000000  ab ab"))
+        );
     }
+
     Ok(())
 }
 
