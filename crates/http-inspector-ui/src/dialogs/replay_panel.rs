@@ -4,6 +4,8 @@ use crate::style::{theme::Palette, tokens::Layout};
 use crate::workbench::field::{self as input, Field};
 use eframe::egui;
 use http_inspector_app::capture::Capture;
+use http_inspector_app::content::{detect, format::BodyFormat};
+use http_inspector_app::exchange::MediaType;
 use http_inspector_app::replay::{
     ReplayBodyFileError, ReplayDraft, ReplayError, ReplayField, ReplayTask,
 };
@@ -189,13 +191,15 @@ impl ReplayPanel {
     fn body_ui(&mut self, ui: &mut egui::Ui, lang: Language, actions: &mut Vec<ReplayAction>) {
         let text = lang.replay();
         ui.strong(text.body);
-        let content_type = self
+        let body_format = self
             .draft
             .headers
             .iter()
             .find(|field| field.enabled && field.name.eq_ignore_ascii_case("content-type"))
-            .map_or_default(|field| field.value.clone());
-        if content_type.starts_with("application/json") {
+            .and_then(|field| MediaType::parse(&field.value))
+            .and_then(|media_type| detect::from_content_type(Some(&media_type)))
+            .map(|detection| detection.format);
+        if body_format == Some(BodyFormat::Json) {
             match self.body.json_error(&self.draft.body) {
                 None => {
                     ui.label(text.valid_json);
@@ -207,7 +211,7 @@ impl ReplayPanel {
         }
         let mut edited = false;
         if let Some(body_text) = &mut self.body.text {
-            if content_type.starts_with("application/x-www-form-urlencoded") {
+            if body_format == Some(BodyFormat::Form) {
                 ui.collapsing(text.form_fields, |ui| {
                     edited |=
                         self.form

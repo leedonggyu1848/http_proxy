@@ -29,6 +29,168 @@ fn json_check_is_cached_until_the_body_changes() {
     assert!(BodyView::new(b"{}").json_error(b"{}").is_none());
 }
 
+fn has_accessible_text(names: &[AccessibleNode], text: &str) -> bool {
+    names
+        .iter()
+        .any(|(_, label, value)| label == text || value.as_deref() == Some(text))
+}
+
+#[test]
+fn body_controls_follow_the_first_enabled_content_type() -> Result<(), Box<dyn std::error::Error>> {
+    use http_inspector_app::exchange::{BodyLifecycle, ExchangeBuilder};
+
+    let exchange = ExchangeBuilder::http(http::Method::POST, "http://example.test/p")?
+        .request_body(b"{".to_vec(), BodyLifecycle::Complete)
+        .in_flight()?;
+    let mut panel = ReplayPanel::new(exchange)?;
+    let json_error = panel
+        .body
+        .json_error(&panel.draft.body)
+        .ok_or("expected invalid JSON")?
+        .to_owned();
+
+    for (header, json_check, form_fields) in [
+        ("Application/Problem+JSON; charset=utf-8", true, false),
+        ("application/json; charset=utf-8", true, false),
+        ("application/jsonp", false, false),
+        (
+            "application/x-www-form-urlencoded; charset=UTF-8",
+            false,
+            true,
+        ),
+        ("Application/X-WWW-Form-Urlencoded", false, true),
+        ("invalid media type", false, false),
+    ] {
+        panel.draft.headers = vec![ReplayField {
+            enabled: true,
+            name: "Content-Type".into(),
+            value: header.into(),
+        }];
+        let names = accessible_names(|ui| {
+            panel.body_ui(ui, Language::English, &mut Vec::new());
+        })?;
+        assert_eq!(
+            has_accessible_text(&names, &json_error),
+            json_check,
+            "{header}: JSON error visibility"
+        );
+        assert_eq!(
+            has_accessible_text(&names, Language::English.replay().form_fields),
+            form_fields,
+            "{header}: form fields visibility"
+        );
+    }
+
+    panel.draft.headers = vec![
+        ReplayField {
+            enabled: false,
+            name: "Content-Type".into(),
+            value: "application/json".into(),
+        },
+        ReplayField {
+            enabled: true,
+            name: "content-type".into(),
+            value: "application/x-www-form-urlencoded".into(),
+        },
+        ReplayField {
+            enabled: true,
+            name: "Content-Type".into(),
+            value: "application/json".into(),
+        },
+    ];
+    let names = accessible_names(|ui| {
+        panel.body_ui(ui, Language::English, &mut Vec::new());
+    })?;
+    assert!(has_accessible_text(
+        &names,
+        Language::English.replay().form_fields
+    ));
+    assert!(!has_accessible_text(&names, &json_error));
+
+    panel.draft.headers.remove(1);
+    panel.draft.body = br#"{"ok":true}"#.to_vec().into();
+    panel.body = BodyView::new(&panel.draft.body);
+    let names = accessible_names(|ui| {
+        panel.body_ui(ui, Language::English, &mut Vec::new());
+    })?;
+    assert!(has_accessible_text(
+        &names,
+        Language::English.replay().valid_json
+    ));
+    Ok(())
+}
+
+#[test]
+fn form_fields_open_for_declared_form_type() -> Result<(), Box<dyn std::error::Error>> {
+    use http_inspector_app::exchange::{BodyLifecycle, ExchangeBuilder};
+
+    let exchange = ExchangeBuilder::http(http::Method::POST, "http://example.test/p")?
+        .request_body(b"name=x".to_vec(), BodyLifecycle::Complete)
+        .in_flight()?;
+    let mut panel = ReplayPanel::new(exchange)?;
+    panel.draft.headers = vec![ReplayField {
+        enabled: true,
+        name: "Content-Type".into(),
+        value: "Application/X-WWW-Form-Urlencoded; charset=utf-8".into(),
+    }];
+
+    let ctx = egui::Context::default();
+    ctx.enable_accesskit();
+    let mut first = ctx.run_ui(egui::RawInput::default(), |ui| {
+        panel.body_ui(ui, Language::English, &mut Vec::new());
+    });
+    first.textures_delta.clear();
+    let tree = first
+        .platform_output
+        .accesskit_update
+        .ok_or("missing form accessibility tree")?;
+    let bounds = tree
+        .nodes
+        .iter()
+        .find(|(_, node)| {
+            node.label() == Some(Language::English.replay().form_fields)
+                || node.value() == Some(Language::English.replay().form_fields)
+        })
+        .and_then(|(_, node)| node.bounds())
+        .ok_or("missing form fields toggle")?;
+    #[expect(clippy::cast_possible_truncation, reason = "test UI bounds fit in f32")]
+    let point = egui::pos2(
+        f64::midpoint(bounds.x0, bounds.x1) as f32,
+        f64::midpoint(bounds.y0, bounds.y1) as f32,
+    );
+    let mut opened = ctx.run_ui(
+        egui::RawInput {
+            events: vec![
+                egui::Event::PointerMoved(point),
+                egui::Event::PointerButton {
+                    pos: point,
+                    button: egui::PointerButton::Primary,
+                    pressed: true,
+                    modifiers: egui::Modifiers::NONE,
+                },
+                egui::Event::PointerButton {
+                    pos: point,
+                    button: egui::PointerButton::Primary,
+                    pressed: false,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ],
+            ..Default::default()
+        },
+        |ui| panel.body_ui(ui, Language::English, &mut Vec::new()),
+    );
+    opened.textures_delta.clear();
+    let update = opened
+        .platform_output
+        .accesskit_update
+        .ok_or("missing opened form accessibility tree")?;
+    assert!(update.nodes.iter().any(|(_, node)| {
+        node.label() == Some("Remove form field name")
+            || node.value() == Some("Remove form field name")
+    }));
+    Ok(())
+}
+
 fn joined(text: &str, syntax: PairSyntax) -> String {
     join_pairs(&syntax.rows(text), syntax.joiner())
 }
