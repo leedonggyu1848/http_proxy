@@ -252,6 +252,8 @@ jobs:
           xvfb-run -a bash scripts/package.sh --smoke --installed /usr/bin/http-proxy
       - name: Run downloaded binary (macOS)
         if: runner.os == 'macOS'
+        env:
+          TMPDIR: /tmp
         run: bash scripts/package.sh --smoke downloaded ${{ matrix.target }}
 
   dependencies:
