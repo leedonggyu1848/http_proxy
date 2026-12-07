@@ -222,6 +222,31 @@ pub fn decode_body(input: &BodyInput<'_>) -> Result<DecodedBody, String> {
     )
 }
 
+fn decode_body_checked(input: &BodyInput<'_>) -> Result<Option<DecodedBody>, String> {
+    let coverage = BodyCoverage::from(input.capture);
+    let decoded = decode::decode_limited_bytes(
+        input.bytes,
+        input.encodings,
+        coverage.is_whole(),
+        decode::PREVIEW_BYTES,
+    );
+    if decoded.has_binary_head() {
+        return Ok(None);
+    }
+    settle_decoded_body(
+        decoded.into_text(),
+        input.bytes,
+        input.encodings,
+        input.media_type,
+        &coverage,
+        DecodeOptions {
+            limit: decode::PREVIEW_BYTES,
+            preview_mode: true,
+        },
+    )
+    .map(Some)
+}
+
 /// Removes `Content-Encoding` up to `limit` decoded bytes and settles the format.
 ///
 /// Keeps the [`BodyInput`] signature while letting callers control the decode
@@ -264,11 +289,37 @@ fn decode_body_inner(
     limit: usize,
     preview_mode: bool,
 ) -> Result<DecodedBody, String> {
-    let (text, decoding, decode_cut) =
-        match decode::decode_limited(bytes, encodings, coverage.is_whole(), limit) {
-            BodyText::Ready { text, notice, cut } => (text, notice, cut),
-            BodyText::Unavailable(message) => return Err(message),
-        };
+    settle_decoded_body(
+        decode::decode_limited(bytes, encodings, coverage.is_whole(), limit),
+        bytes,
+        encodings,
+        media_type,
+        coverage,
+        DecodeOptions {
+            limit,
+            preview_mode,
+        },
+    )
+}
+
+#[derive(Clone, Copy)]
+struct DecodeOptions {
+    limit: usize,
+    preview_mode: bool,
+}
+
+fn settle_decoded_body(
+    body_text: BodyText,
+    bytes: &[u8],
+    encodings: &[&str],
+    media_type: Option<&MediaType>,
+    coverage: &BodyCoverage,
+    options: DecodeOptions,
+) -> Result<DecodedBody, String> {
+    let (text, decoding, decode_cut) = match body_text {
+        BodyText::Ready { text, notice, cut } => (text, notice, cut),
+        BodyText::Unavailable(message) => return Err(message),
+    };
     // Upstream (e.g. BodyStore::read_for_view) may already have cut the bytes
     // at `upstream_limit` and reported `BodyCoverage::DisplayLimit`. Honor
     // that only when the input actually reaches `upstream_limit` so an
@@ -280,8 +331,8 @@ fn decode_body_inner(
         _ => None,
     };
     let display_limit = match (decode_cut, upstream_limit_cut) {
-        (true, Some(upstream)) => Some(limit.min(upstream)),
-        (true, None) => Some(limit),
+        (true, Some(upstream)) => Some(options.limit.min(upstream)),
+        (true, None) => Some(options.limit),
         (false, Some(upstream)) => Some(upstream),
         (false, None) => None,
     };
@@ -290,11 +341,11 @@ fn decode_body_inner(
     let mut notices = Vec::new();
     // In non-preview mode, a cut unencoded body is reported via the
     // DisplayLimit warning below instead of a duplicate Info notice.
-    let keep_decoding_notice = preview_mode || !decode_cut || !encodings.is_empty();
+    let keep_decoding_notice = options.preview_mode || !decode_cut || !encodings.is_empty();
     if keep_decoding_notice && let Some(info) = decoding {
         notices.push(Notice::info(info));
     }
-    if preview_mode {
+    if options.preview_mode {
         if let Some(notice) = coverage.notice() {
             notices.push(notice);
         }
@@ -385,6 +436,15 @@ pub enum BodyView {
     Text(TextView),
 }
 
+/// A prepared text view or a decoded body identified as binary.
+#[derive(Debug)]
+pub enum CheckedBodyView {
+    /// The decoded byte head contains NUL.
+    Binary,
+    /// A text view or its existing unavailability reason.
+    View(BodyView),
+}
+
 /// Prepares a body for `mode` in one step. The desktop body tab runs the
 /// same steps with its own tree cache.
 #[must_use]
@@ -392,6 +452,16 @@ pub fn prepare(input: &BodyInput<'_>, mode: ViewMode) -> BodyView {
     match decode_body(input) {
         Ok(decoded) => prepare_decoded(decoded, mode),
         Err(message) => BodyView::Unavailable(message),
+    }
+}
+
+/// Prepares a preview after checking its decoded byte head, in one decode.
+#[must_use]
+pub fn prepare_checked(input: &BodyInput<'_>, mode: ViewMode) -> CheckedBodyView {
+    match decode_body_checked(input) {
+        Ok(None) => CheckedBodyView::Binary,
+        Ok(Some(decoded)) => CheckedBodyView::View(prepare_decoded(decoded, mode)),
+        Err(message) => CheckedBodyView::View(BodyView::Unavailable(message)),
     }
 }
 
