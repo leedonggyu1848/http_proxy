@@ -57,6 +57,10 @@ pub(super) fn literal_key(segments: &[&str]) -> ViewNodeKey {
     clippy::future_not_send,
     reason = "test helper runs on the current tokio::test task without spawning"
 )]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "layout tests wait for endpoint analysis with a bounded timeout"
+)]
 pub(super) async fn analyzed_app(
     exchanges: Vec<Exchange>,
     language: crate::i18n::Language,
