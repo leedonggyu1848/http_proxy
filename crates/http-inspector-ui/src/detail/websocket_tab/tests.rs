@@ -3,6 +3,7 @@ use crate::AppAction;
 use crate::detail::detail_tabs::DetailTab;
 use crate::detail::detail_view::{DetailView, DetailWidgets};
 use crate::dialogs::body_saving::BodySaving;
+use crate::workbench::table_rows::has_visible_text;
 use http::{Method, StatusCode};
 use http_inspector_app::content::format::ViewMode;
 use http_inspector_app::exchange::{
@@ -300,6 +301,54 @@ fn keyboard_navigation_moves_and_clears_selection_when_focused()
     );
     assert_eq!(panel.selected_row, None);
     assert!(!panel.has_focus(&ctx));
+    Ok(())
+}
+
+#[test]
+fn end_key_scrolls_offscreen_frame_into_view_and_selects_accesskit_row()
+-> Result<(), Box<dyn std::error::Error>> {
+    let frames = (0..30).map(|index| {
+        let payload = format!("frame-{index:02}").into_bytes();
+        WebSocketFrame::new(
+            FrameDirection::ClientToUpstream,
+            FrameKind::Text,
+            true,
+            false,
+            u64::try_from(payload.len()).unwrap_or(0),
+            payload,
+        )
+    });
+    let record = websocket_exchange_fixture("http://example.test/ws", frames, None, false);
+    let ctx = egui::Context::default();
+    ctx.enable_accesskit();
+    let mut panel = WebSocketPanel::default();
+
+    let first = render_panel(&ctx, &mut panel, &record, Language::English, Vec::new());
+    assert!(!has_visible_text(&first, "frame-29"));
+    panel.selected_row = Some(0);
+    let first_id = row_id(record.id(), 0);
+    panel.focused_row = Some(first_id);
+    ctx.memory_mut(|memory| memory.request_focus(first_id));
+    assert!(panel.has_focus(&ctx));
+
+    let end = render_panel(
+        &ctx,
+        &mut panel,
+        &record,
+        Language::English,
+        vec![key_press(Key::End)],
+    );
+    assert_eq!(panel.selected_row, Some(29));
+    assert!(
+        has_visible_text(&end, "frame-29"),
+        "last frame was not painted after scrolling"
+    );
+    assert!(
+        option_labels(&end)?
+            .iter()
+            .any(|(label, selected)| { label.contains("frame-29") && *selected == Some(true) }),
+        "last frame was not selected in AccessKit after scrolling"
+    );
     Ok(())
 }
 

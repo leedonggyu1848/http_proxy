@@ -6,6 +6,7 @@ use http_inspector_ui_model::endpoint_view::EndpointRow;
 use super::{EndpointTableState, TableContext, TableScope, row_id, show};
 use crate::i18n::Language;
 use crate::map::endpoint_cache::resolve_selection;
+use crate::workbench::table_rows::has_visible_text;
 
 fn row(path: &[&str], method: &str, requests: u64) -> EndpointRow {
     EndpointRow {
@@ -116,4 +117,78 @@ fn arrow_navigation_keeps_focus_on_selected_rendered_row() {
             "focus moved away from selected row after {key:?}"
         );
     }
+}
+
+#[test]
+fn end_key_scrolls_offscreen_endpoint_into_view_and_selects_accesskit_row()
+-> Result<(), Box<dyn std::error::Error>> {
+    let rows: Vec<_> = (0..20)
+        .map(|index| row(&["api", &format!("item-{index:02}")], "GET", 1))
+        .collect();
+    let node_key = ViewNodeKey {
+        origin: OriginKey::new("http", "shop.test", None),
+        path: vec![PathSegmentPattern::Literal("api".to_owned())],
+    };
+    let ctx = egui::Context::default();
+    ctx.enable_accesskit();
+    let mut state = EndpointTableState::default();
+    let mut selected = Some(0);
+    let mut render = |events| {
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(600.0, 400.0),
+                )),
+                events,
+                ..Default::default()
+            },
+            |ui| {
+                egui::CentralPanel::default().show(ui, |ui| {
+                    let table = TableContext {
+                        scope: TableScope::Node(&node_key),
+                        rows: &rows,
+                        selected,
+                        shortcuts_allowed: true,
+                        lang: Language::English,
+                    };
+                    selected = show(ui, &table, &mut state).or(selected);
+                });
+            },
+        );
+        output.textures_delta.clear();
+        output
+    };
+
+    let first = render(Vec::new());
+    assert!(!has_visible_text(&first, "/item-19"));
+    let first_row = rows.first().ok_or("missing first endpoint")?;
+    ctx.memory_mut(|memory| memory.request_focus(row_id(&TableScope::Node(&node_key), first_row)));
+    let _ = render(Vec::new());
+    let end = render(vec![egui::Event::Key {
+        key: Key::End,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: egui::Modifiers::NONE,
+    }]);
+    assert_eq!(selected, Some(19));
+    assert!(
+        has_visible_text(&end, "/item-19"),
+        "last endpoint was not painted after scrolling"
+    );
+    let tree = end
+        .platform_output
+        .accesskit_update
+        .as_ref()
+        .ok_or("missing accessibility tree")?;
+    assert!(
+        tree.nodes.iter().any(|(_, node)| {
+            node.role() == egui::Role::ListBoxOption
+                && node.label().is_some_and(|label| label.contains("/item-19"))
+                && node.is_selected() == Some(true)
+        }),
+        "last endpoint was not selected in AccessKit after scrolling"
+    );
+    Ok(())
 }

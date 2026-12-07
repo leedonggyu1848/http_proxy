@@ -140,6 +140,25 @@ pub(crate) fn paint_right(
         .galley(pos, galley, style.color);
 }
 
+#[cfg(test)]
+pub(crate) fn has_visible_text(output: &egui::FullOutput, expected: &str) -> bool {
+    fn in_shape(shape: &egui::Shape, clip: egui::Rect, expected: &str) -> bool {
+        match shape {
+            egui::Shape::Text(text) => {
+                text.galley.text().contains(expected)
+                    && text.visual_bounding_rect().intersect(clip).is_positive()
+            }
+            egui::Shape::Vec(shapes) => shapes.iter().any(|shape| in_shape(shape, clip, expected)),
+            _ => false,
+        }
+    }
+
+    output
+        .shapes
+        .iter()
+        .any(|shape| in_shape(&shape.shape, shape.clip_rect, expected))
+}
+
 pub(crate) fn move_selection(
     key: Key,
     current: Option<usize>,
