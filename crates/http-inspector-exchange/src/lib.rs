@@ -20,10 +20,10 @@ pub use exchange::{
     BodySnapshot, BodySource, ByteSize, CaptureSource, CapturedHeader, CapturedRequest,
     CapturedResponse, ClientConnection, ConnectionId, ExactByteSize, Exchange, ExchangeWriter,
     FailureStage, FrameDirection, FrameKind, FrameSnapshot, HeaderPreview, ImageFormat,
-    MAX_FRAME_PAYLOAD_BYTES, MAX_FRAMES, MediaType, Outcome, PhaseSpan, ProcessAncestor,
-    ProcessIdentity, ProcessInfo, ProcessLookupWriter, ProcessUnavailable, ReadBodyOutcome,
-    RecordId, SendCompleteHandle, SessionId, Timing, TunnelPreview, TunnelSnapshot, TunnelState,
-    TunnelWriter, UpstreamConnection, WebSocketFrame,
+    MAX_FRAME_PAYLOAD_BYTES, MAX_FRAMES, MediaType, MessageView, Outcome, PhaseSpan,
+    ProcessAncestor, ProcessIdentity, ProcessInfo, ProcessLookupWriter, ProcessUnavailable,
+    ReadBodyOutcome, RecordId, SendCompleteHandle, SessionId, Timing, TunnelPreview,
+    TunnelSnapshot, TunnelState, TunnelWriter, UpstreamConnection, WebSocketFrame,
 };
 #[cfg(feature = "test-support")]
 pub use exchange_builder::{

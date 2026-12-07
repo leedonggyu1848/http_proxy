@@ -7,7 +7,10 @@ use std::time::{Duration, Instant, SystemTime};
 
 use super::lock_recovering;
 use super::wakers::WakerSet;
-use super::{BodyLifecycle, BodyPreview, ClientConnection, RecordId, TunnelState};
+use super::{
+    BodyLifecycle, BodyPreview, BodySide, ClientConnection, HeaderPreview, MediaType, RecordId,
+    TunnelState,
+};
 
 mod ids;
 mod outcome;
@@ -109,6 +112,38 @@ pub struct Exchange {
     inner: Arc<ExchangeInner>,
 }
 
+/// Borrowed body metadata for one HTTP message in an exchange.
+///
+/// A request always has a message, but its body preview can be absent when
+/// forwarding never began. A response message exists only after response
+/// headers arrive. The view does not snapshot body bytes.
+#[derive(Clone, Copy, Debug)]
+pub struct MessageView<'a> {
+    body: Option<&'a BodyPreview>,
+    headers: &'a HeaderPreview,
+    media_type: Option<&'a MediaType>,
+}
+
+impl<'a> MessageView<'a> {
+    /// Returns the body preview, if one was captured for this message.
+    #[must_use]
+    pub const fn body(&self) -> Option<&'a BodyPreview> {
+        self.body
+    }
+
+    /// Returns the captured headers without copying them.
+    #[must_use]
+    pub const fn headers(&self) -> &'a HeaderPreview {
+        self.headers
+    }
+
+    /// Returns the media type parsed from the first retained `Content-Type`.
+    #[must_use]
+    pub const fn media_type(&self) -> Option<&'a MediaType> {
+        self.media_type
+    }
+}
+
 /// Write side of one [`Exchange`], owned by the capture path that started it.
 ///
 /// It is the only way to record progress on an exchange. It is neither
@@ -173,6 +208,33 @@ impl Exchange {
             .settlement
             .get()
             .map_or(&IN_FLIGHT, |settlement| &settlement.outcome)
+    }
+
+    /// Returns borrowed body metadata for the selected HTTP message.
+    ///
+    /// The request message is always present, even when its body preview is
+    /// absent. The response message is absent until response headers arrive
+    /// and for exchanges settled without an HTTP response.
+    #[must_use]
+    pub fn message(&self, side: BodySide) -> Option<MessageView<'_>> {
+        match side {
+            BodySide::Request => {
+                let request = self.request();
+                Some(MessageView {
+                    body: request.body(),
+                    headers: request.headers(),
+                    media_type: request.media_type(),
+                })
+            }
+            BodySide::Response => match self.outcome() {
+                Outcome::Response(response) => Some(MessageView {
+                    body: Some(response.body()),
+                    headers: response.headers(),
+                    media_type: response.media_type(),
+                }),
+                _ => None,
+            },
+        }
     }
 
     /// Reports whether the request, response body, or tunnel can still progress.
