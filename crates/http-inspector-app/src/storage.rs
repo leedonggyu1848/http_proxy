@@ -4,7 +4,7 @@ mod bulk;
 mod export;
 
 use bulk::bodies_to_save;
-pub use bulk::{BulkBodyFormat, BulkLayout, BulkRun, BulkSides, BulkSummary};
+pub use bulk::{BulkBodyFormat, BulkLayout, BulkRun, BulkSides};
 pub use export::{
     HarOptions, MapExportFormat, export_har, har_document, map_export_text, write_har,
 };
@@ -28,8 +28,8 @@ pub use http_inspector_file::save::{
     new_folder_path, save_bytes_new, save_rgba_png, unique_file_path,
 };
 pub use http_inspector_store::{
-    ContentRange, RangePlan, SaveBody, SaveFormat, SavedBody, StoreGap, StoredBody, ViewCoverage,
-    ViewRead,
+    BulkSummary, ContentRange, RangePlan, SaveBody, SaveFormat, SavedBody, StoreGap, StoredBody,
+    ViewCoverage, ViewRead,
 };
 
 const MIB: u64 = 1024 * 1024;
