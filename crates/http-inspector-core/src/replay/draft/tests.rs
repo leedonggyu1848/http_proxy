@@ -143,6 +143,98 @@ fn new_strips_framing_clears_redacted_and_tracks_missing_body() -> Result<(), Bo
 }
 
 #[test]
+fn new_strips_repeated_connection_options_and_preserves_duplicate_fields()
+-> Result<(), Box<dyn Error>> {
+    let record = exchange(
+        CaptureSource::HttpProxy,
+        Method::GET,
+        "http://example.test/",
+        &[
+            ("Connection", "x-first"),
+            ("connection", "X-Second, keep-alive"),
+            ("x-first", "drop 1"),
+            ("X-FIRST", "drop 2"),
+            ("x-second", "drop 3"),
+            ("x-keep", "first"),
+            ("X-Keep", "second"),
+        ],
+        false,
+        Some((b"", 64, BodyLifecycle::Complete)),
+    );
+    let draft = ReplayDraft::new(record)?;
+    assert_eq!(
+        draft.headers,
+        vec![
+            ReplayField {
+                enabled: true,
+                name: "x-keep".to_owned(),
+                value: "first".to_owned(),
+            },
+            ReplayField {
+                enabled: true,
+                name: "X-Keep".to_owned(),
+                value: "second".to_owned(),
+            },
+        ]
+    );
+    Ok(())
+}
+
+#[test]
+fn new_keeps_invalid_captured_fields_for_request_validation() -> Result<(), Box<dyn Error>> {
+    let record = exchange(
+        CaptureSource::HttpProxy,
+        Method::GET,
+        "http://example.test/",
+        &[
+            ("bad name", "value"),
+            ("x-invalid", "\r\n"),
+            ("keep-alive", "\r\n"),
+            ("content-length", "\r\n"),
+            ("connection", "x-hop"),
+            ("x-hop", "\r\n"),
+            ("x-hop", "valid"),
+        ],
+        false,
+        Some((b"", 64, BodyLifecycle::Complete)),
+    );
+    let mut draft = ReplayDraft::new(record)?;
+    assert_eq!(
+        draft
+            .headers
+            .iter()
+            .map(|field| field.name.as_str())
+            .collect::<Vec<_>>(),
+        ["bad name", "x-invalid", "keep-alive"]
+    );
+    assert!(matches!(
+        draft.request(PROXY),
+        Err(ReplayError::Header(ReplayHeaderError::InvalidName { .. }))
+    ));
+    draft
+        .headers
+        .get_mut(0)
+        .ok_or("missing invalid name")?
+        .enabled = false;
+    assert!(matches!(
+        draft.request(PROXY),
+        Err(ReplayError::Header(ReplayHeaderError::InvalidValue { name }))
+            if name.as_str() == "x-invalid"
+    ));
+    draft
+        .headers
+        .get_mut(1)
+        .ok_or("missing invalid value")?
+        .enabled = false;
+    assert!(matches!(
+        draft.request(PROXY),
+        Err(ReplayError::Header(ReplayHeaderError::InvalidValue { name }))
+            if name.as_str() == "keep-alive"
+    ));
+    Ok(())
+}
+
+#[test]
 fn request_validates_method_url_and_loop_guard() -> Result<(), Box<dyn Error>> {
     let mut draft = base_draft()?;
     for bad_method in ["", "GET POST"] {
