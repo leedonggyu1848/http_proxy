@@ -61,6 +61,29 @@ fn marks_meet_three_to_one_on_every_surface() {
 }
 
 #[test]
+fn timeline_marks_and_ruler_text_meet_contrast() {
+    use super::super::tokens::contrast_ratio;
+    for theme in [Theme::Light, Theme::Dark] {
+        let tokens = ThemeTokens::for_theme(theme);
+        let selected = tokens.surfaces.pane.blend(tokens.surfaces.selected);
+        for background in [tokens.surfaces.pane, selected] {
+            for mark in [
+                tokens.accent.primary,
+                tokens.status.warn,
+                tokens.status.error,
+            ] {
+                assert!(
+                    contrast_ratio(mark, background) >= 3.0,
+                    "{theme:?}: {mark:?}"
+                );
+            }
+        }
+        assert!(contrast_ratio(tokens.text.secondary, tokens.surfaces.base) >= 3.0);
+        assert!(contrast_ratio(tokens.text.secondary, tokens.surfaces.chrome) >= 4.5);
+    }
+}
+
+#[test]
 fn workbench_shell_combinations_meet_contrast() {
     use super::super::tokens::contrast_ratio;
     for theme in [Theme::Light, Theme::Dark] {

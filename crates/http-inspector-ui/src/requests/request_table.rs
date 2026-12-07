@@ -273,6 +273,7 @@ impl RequestTable {
             .resizable(true)
             .sense(egui::Sense::click())
             .auto_shrink([false, false])
+            .min_scrolled_height(0.0)
             .stick_to_bottom(self.follow_newest && self.sort.field.is_none())
             .cell_layout(egui::Layout::left_to_right(egui::Align::Center));
         for (field, width) in Field::ALL.into_iter().zip(widths) {

@@ -103,6 +103,19 @@ pub(crate) struct EndpointFieldColumns {
 pub(crate) struct Layout;
 
 impl Layout {
+    pub(crate) const TIMELINE_HEIGHT: f32 = 76.0;
+    pub(crate) const TIMELINE_RULER_HEIGHT: f32 = 18.0;
+    pub(crate) const TIMELINE_BAR_HEIGHT: f32 = 3.0;
+    pub(crate) const TIMELINE_HANDLE_WIDTH: f32 = 2.0;
+    pub(crate) const TIMELINE_HANDLE_HIT: f32 = 8.0;
+    pub(crate) const TIMELINE_MIN_SELECTION_PX: f32 = 4.0;
+    pub(crate) const TIMELINE_MIN_BAR_WIDTH: f32 = 2.0;
+    pub(crate) const TIMELINE_LANE_GAP: f32 = 2.0;
+    pub(crate) const TIMELINE_BAR_TOP_INSET: f32 = 2.0;
+    pub(crate) const TIMELINE_TICK_MIN_SPACING: f32 = 90.0;
+    pub(crate) const TIMELINE_TICK_LABEL_INSET: f32 = 3.0;
+    pub(crate) const TIMELINE_RESET_WIDTH: f32 = 94.0;
+    pub(crate) const TIMELINE_MAX_VISIBLE_LANES: u8 = 16;
     /// Height of a table data row.
     pub(crate) const TABLE_ROW_HEIGHT: f32 = 26.0;
     /// Height of a sticky table header.

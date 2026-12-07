@@ -1,3 +1,5 @@
+use std::time::Instant;
+
 use eframe::egui;
 use http_inspector_app::analysis::filter::{RecordFilter, RecordList};
 use http_inspector_app::analysis::pipeline::AnalysisPipeline;
@@ -6,6 +8,7 @@ use http_inspector_app::content::format::ViewMode;
 use http_inspector_app::exchange::ProcessIdentity;
 use http_inspector_app::exchange::{Exchange, RecordId};
 use http_inspector_app::replay::ReplayError;
+use http_inspector_ui_model::timeline::TimeRange;
 
 use crate::detail::detail_tabs::DetailTab;
 use crate::detail::{detail_view::DetailWidgets, search::RequestSearch};
@@ -88,6 +91,7 @@ pub(crate) struct RequestsState {
     pub(crate) map_path_filter: Option<RequestScope>,
     pub(crate) process_filter: Option<ProcessIdentity>,
     pub(crate) map_filter_cache: RecordMatchCache,
+    pub(crate) time_range: Option<TimeRange>,
 }
 
 impl RequestsState {
@@ -99,6 +103,7 @@ impl RequestsState {
             map_path_filter: None,
             process_filter: None,
             map_filter_cache: RecordMatchCache::default(),
+            time_range: None,
         }
     }
 
@@ -114,6 +119,7 @@ impl RequestsState {
         self.search.clear_deep_search();
         self.clear_map_filter();
         self.process_filter = None;
+        self.time_range = None;
     }
 
     pub(crate) fn update_filters(
@@ -142,6 +148,22 @@ impl RequestsState {
         &'a self,
         records: &'a RecordList<Exchange>,
     ) -> Vec<&'a Exchange> {
+        self.filtered_records_at(records, Instant::now())
+    }
+
+    pub(crate) fn filtered_records_at<'a>(
+        &'a self,
+        records: &'a RecordList<Exchange>,
+        now: Instant,
+    ) -> Vec<&'a Exchange> {
+        let mut records = self.base_filtered_records(records);
+        if let Some(range) = self.time_range {
+            records.retain(|record| range.overlaps_exchange(record, now));
+        }
+        records
+    }
+
+    fn base_filtered_records<'a>(&'a self, records: &'a RecordList<Exchange>) -> Vec<&'a Exchange> {
         let mut records = filter::visible_records(
             records,
             self.record_filter,

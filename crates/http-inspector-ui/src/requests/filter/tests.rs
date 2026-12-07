@@ -340,6 +340,7 @@ fn deep_search_fixture(
         map_path_filter: None,
         process_filter: None,
         map_filter_cache: RecordMatchCache::default(),
+        time_range: None,
     };
     Ok((requests, records))
 }
