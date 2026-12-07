@@ -338,6 +338,153 @@ fn view_shortcuts_switch_between_requests_and_map_preserving_state()
     Ok(())
 }
 
+fn seed_scrollable_views(app: &mut InspectorApp) -> Result<(), Box<dyn std::error::Error>> {
+    use http::Method;
+    use http_inspector_app::analysis::search::{MatchOptions, SearchScope};
+    use http_inspector_app::exchange::ExchangeBuilder;
+
+    for index in 0..60 {
+        let record = ExchangeBuilder::http(
+            Method::GET,
+            format!("http://h{index:02}.fixture.test/row-{index:02}"),
+        )?
+        .in_flight()?;
+        let _ = app.session.service.push_record(record);
+    }
+    let decoy = ExchangeBuilder::http(Method::GET, "http://other.test/decoy")?.in_flight()?;
+    let _ = app.session.service.push_record(decoy);
+    let context = app.context.clone();
+    app.requests.search.search_now(
+        ("fixture.test", SearchScope::All, MatchOptions::default()),
+        app.session.records(),
+        &context,
+    );
+    assert_eq!(app.filtered_records().len(), 60);
+    Ok(())
+}
+
+fn scroll_requests(app: &mut InspectorApp, size: [f32; 2]) -> Result<f32, &'static str> {
+    let drawn = render_settled(app, size);
+    let follow = drawn
+        .iter()
+        .find(|item| item.text == "Follow newest")
+        .ok_or("missing Follow newest")?
+        .rect
+        .center();
+    let mut time = app.context.input(|input| input.time);
+    for pressed in [true, false] {
+        time += 0.05;
+        let _ = run_app_frame(
+            app,
+            size,
+            time,
+            vec![egui::Event::PointerButton {
+                pos: follow,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            }],
+        );
+    }
+    app.request_table.restore_scroll(400.0);
+    let _ = render_settled(app, size);
+    let requests_scroll = app.request_table.scroll_offset();
+    assert!(requests_scroll > 0.0);
+    Ok(requests_scroll)
+}
+
+fn scroll_map(app: &mut InspectorApp, size: [f32; 2]) -> Result<(), &'static str> {
+    let drawn = render_settled(app, size);
+    let mut time = app.context.input(|input| input.time);
+    let first_host = drawn
+        .iter()
+        .find(|item| item.rect.left() < 300.0 && item.text.contains("h00.fixture.test"))
+        .ok_or("missing first Map host")?
+        .rect
+        .center();
+    time += 0.05;
+    let _ = run_app_frame(
+        app,
+        size,
+        time,
+        vec![
+            egui::Event::PointerMoved(first_host),
+            egui::Event::MouseWheel {
+                unit: egui::MouseWheelUnit::Point,
+                delta: egui::vec2(0.0, -500.0),
+                modifiers: egui::Modifiers::NONE,
+                phase: egui::TouchPhase::Move,
+                source: egui::MouseWheelSource::Trackpad,
+            },
+        ],
+    );
+    let map_scrolled = render_settled(app, size);
+    assert!(
+        !map_scrolled
+            .iter()
+            .any(|item| item.rect.left() < 300.0 && item.text.contains("h00.fixture.test"))
+    );
+    let _ = map_scrolled
+        .iter()
+        .find(|item| item.rect.left() < 300.0 && item.text.contains(".fixture.test"))
+        .ok_or("missing Map row after scrolling")?;
+    Ok(())
+}
+
+#[test]
+fn view_shortcuts_preserve_filters_map_selection_and_scroll()
+-> Result<(), Box<dyn std::error::Error>> {
+    use http_inspector_app::analysis::url_map::ViewNodeKey;
+
+    let mut app = test_app(egui::Context::default());
+    seed_scrollable_views(&mut app)?;
+    let size = Layout::WINDOW;
+    let requests_scroll = scroll_requests(&mut app, size)?;
+    let ctrl = egui::Modifiers::CTRL | egui::Modifiers::COMMAND;
+    let mut time = app.context.input(|input| input.time);
+    press_shortcut(&mut app, size, &mut time, ctrl, egui::Key::Num2);
+    assert_eq!(app.layout.main_view, MainView::Map);
+    app.map.panel.set_host_query("fixture.test".to_owned());
+    let origin = app
+        .session
+        .analysis()
+        .url_map()
+        .origins()
+        .keys()
+        .find(|origin| origin.host() == "h00.fixture.test")
+        .cloned()
+        .ok_or("missing Map host")?;
+    let selected = ViewNodeKey {
+        origin,
+        path: Vec::new(),
+    };
+    app.map.panel.selected = Some(selected.clone());
+    scroll_map(&mut app, size)?;
+
+    time = app.context.input(|input| input.time);
+    press_shortcut(&mut app, size, &mut time, ctrl, egui::Key::Num1);
+    let _ = render_settled(&mut app, size);
+    assert!(app.requests.search.active_query().is_some());
+    assert_eq!(app.filtered_records().len(), 60);
+    assert!(
+        (app.request_table.scroll_offset() - requests_scroll).abs() < Layout::TABLE_ROW_HEIGHT,
+        "Requests scroll moved from {requests_scroll} to {}",
+        app.request_table.scroll_offset()
+    );
+
+    time = app.context.input(|input| input.time);
+    press_shortcut(&mut app, size, &mut time, ctrl, egui::Key::Num2);
+    let returned = render_settled(&mut app, size);
+    assert_eq!(app.map.panel.host_query(), "fixture.test");
+    assert_eq!(app.map.panel.selected.as_ref(), Some(&selected));
+    assert!(
+        !returned
+            .iter()
+            .any(|item| item.rect.left() < 300.0 && item.text.contains("h00.fixture.test"))
+    );
+    Ok(())
+}
+
 #[test]
 fn view_shortcuts_are_ignored_while_dialog_or_popup_is_open() {
     let mut app = test_app(egui::Context::default());
