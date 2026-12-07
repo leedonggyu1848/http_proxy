@@ -85,6 +85,28 @@ fn get_omits_method_framing_and_host_matching_the_url() {
 }
 
 #[test]
+fn repeated_connection_options_remove_fields_without_reordering_duplicates() {
+    let record = exchange(
+        Method::GET,
+        "http://example.test/",
+        &[
+            ("x-kept", "first"),
+            ("connection", "x-first"),
+            ("x-first", "drop"),
+            ("x-kept", "second"),
+            ("Connection", " X-SECOND, x-first"),
+            ("X-SECOND", "drop"),
+            ("x-last", "third"),
+        ],
+        None,
+    );
+    assert_eq!(
+        command(&record),
+        "curl 'http://example.test/' \\\n  -H 'x-kept: first' \\\n  -H 'x-kept: second' \\\n  -H 'x-last: third' \\\n  -H 'User-Agent:' \\\n  -H 'Accept:'"
+    );
+}
+
+#[test]
 fn post_body_with_special_characters_stays_literal() {
     let body = "it's $HOME\n\\ 한글\t".as_bytes();
     let record = exchange(
@@ -232,6 +254,16 @@ fn refuses_requests_that_cannot_be_reproduced() {
     );
     assert_eq!(
         curl_command(&lossy, RedactedHeaders::Omit),
+        Err(CurlUnavailable::UnreproducibleHeader("x-raw".into()))
+    );
+    let duplicate_lossy = exchange(
+        Method::GET,
+        "http://h.test/",
+        &[("x-raw", "valid"), ("x-raw", "a\u{fffd}")],
+        None,
+    );
+    assert_eq!(
+        curl_command(&duplicate_lossy, RedactedHeaders::Omit),
         Err(CurlUnavailable::UnreproducibleHeader("x-raw".into()))
     );
     let undeclared = exchange(
