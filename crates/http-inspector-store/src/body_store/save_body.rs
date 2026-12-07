@@ -29,13 +29,8 @@ impl SaveBody {
             Outcome::Response(response) => Some(response.status().as_u16()),
             _ => None,
         };
-        let (headers, media_type) = match (side, exchange.outcome()) {
-            (BodySide::Request, _) => (request.headers(), request.media_type()),
-            (BodySide::Response, Outcome::Response(response)) => {
-                (response.headers(), response.media_type())
-            }
-            (BodySide::Response, _) => return None,
-        };
+        let message = exchange.message(side)?;
+        let headers = message.headers();
         Some(Self {
             record: exchange.id(),
             side,
@@ -45,7 +40,7 @@ impl SaveBody {
             method: request.method().as_str().to_owned(),
             status,
             disposition: headers.get("content-disposition").next().map(str::to_owned),
-            media_type: media_type.cloned(),
+            media_type: message.media_type().cloned(),
             encodings: headers.get("content-encoding").map(str::to_owned).collect(),
             content_range: (side == BodySide::Response && status == Some(206))
                 .then(|| {
