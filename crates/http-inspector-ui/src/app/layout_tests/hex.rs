@@ -302,6 +302,22 @@ fn hex_body_distinguishes_streaming_store_gap_preview_only_and_interrupted()
 
     no_store.requests.selected = Some(interrupted_id);
     render_until(&mut no_store, "Ended early; showing what arrived")?;
+
+    for lifecycle in [BodyLifecycle::Interrupted, BodyLifecycle::Cancelled] {
+        let truncated = ExchangeBuilder::http(Method::GET, "http://fixture.test/cut.bin")?
+            .respond(
+                ResponseFixture::new(StatusCode::OK)
+                    .header(
+                        CONTENT_TYPE,
+                        HeaderValue::from_static("application/octet-stream"),
+                    )
+                    .body(vec![0xab_u8; 12 * 1024], lifecycle),
+            )?;
+        no_store.requests.selected = Some(truncated.id());
+        let _evicted = no_store.session.service.records_mut().push(truncated);
+        let drawn = render_until(&mut no_store, "Showing the first 8 KiB captured")?;
+        assert!(text_top(&drawn, "Ended early; showing what arrived").is_err());
+    }
     Ok(())
 }
 

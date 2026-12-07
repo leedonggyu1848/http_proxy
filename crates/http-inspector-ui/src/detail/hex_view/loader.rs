@@ -6,10 +6,11 @@
 use eframe::egui;
 #[cfg(test)]
 use http_inspector_app::content::hex::HEX_BYTES_PER_LINE;
-use http_inspector_app::content::view::{BodyCoverage, VIEW_BODY_LIMIT_BYTES};
+use http_inspector_app::content::view::VIEW_BODY_LIMIT_BYTES;
 use http_inspector_app::exchange::{BodyLifecycle, BodySide, BodySnapshot, Exchange, RecordId};
-use http_inspector_app::storage::{Storage, ViewCoverage, ViewRead};
+use http_inspector_app::storage::{Storage, ViewRead};
 
+use crate::detail::body_cache::{BodyCoverage, Capture, coverage_from_view};
 use crate::dialogs::background_task::{BackgroundTask, TaskPoll};
 use crate::i18n::{Language, domain};
 
@@ -164,7 +165,7 @@ impl HexLoader {
 
         if snapshot.lifecycle() == BodyLifecycle::Streaming {
             self.state = LoaderState::Idle;
-            return preview(body, limit, BodyCoverage::Receiving);
+            return preview(body, limit, fallback_coverage(snapshot));
         }
 
         if snapshot.is_complete() {
@@ -237,31 +238,8 @@ impl HexLoader {
     }
 }
 
-/// Maps storage [`ViewCoverage`] to [`BodyCoverage`] with the same wording
-/// vocabulary as the text body view.
-#[must_use]
-pub(super) fn coverage_from_view(coverage: ViewCoverage, limit: usize) -> BodyCoverage {
-    match coverage {
-        ViewCoverage::Whole => BodyCoverage::Whole,
-        ViewCoverage::Receiving => BodyCoverage::Receiving,
-        ViewCoverage::Ended => BodyCoverage::Ended,
-        ViewCoverage::Gap(gap) => BodyCoverage::StorePartial {
-            reason: Some(domain::store_gap_notice_reason(gap).to_owned()),
-        },
-        ViewCoverage::TooLarge => BodyCoverage::DisplayLimit { limit },
-        ViewCoverage::PreviewOnly => BodyCoverage::PreviewOnly,
-    }
-}
-
-fn fallback_coverage(snapshot: &BodySnapshot) -> BodyCoverage {
-    if snapshot.is_complete() {
-        return BodyCoverage::Whole;
-    }
-    match snapshot.lifecycle() {
-        BodyLifecycle::Complete => BodyCoverage::PreviewOnly,
-        BodyLifecycle::Streaming => BodyCoverage::Receiving,
-        BodyLifecycle::Interrupted | BodyLifecycle::Cancelled => BodyCoverage::Ended,
-    }
+pub(super) fn fallback_coverage(snapshot: &BodySnapshot) -> BodyCoverage {
+    BodyCoverage::from(Capture::of(snapshot))
 }
 
 /// The in-memory preview of `body`, cut at `limit`, with `base` coverage.

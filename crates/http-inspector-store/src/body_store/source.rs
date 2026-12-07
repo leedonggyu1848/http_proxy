@@ -4,7 +4,9 @@
 use std::io;
 use std::path::{Path, PathBuf};
 
-use http_inspector_exchange::{BodyLifecycle, BodySide, BodySource, Exchange, ReadBodyOutcome};
+use http_inspector_exchange::{
+    BodyLifecycle, BodyRetention, BodySide, BodySource, Exchange, ReadBodyOutcome,
+};
 
 use super::export::{self, decode_bytes_for_view, decode_complete_bytes};
 use super::file_name;
@@ -179,10 +181,13 @@ fn read_captured_for_view(
     let Some(snapshot) = preview.snapshot() else {
         return ViewRead::NotFound;
     };
-    let coverage = match preview.lifecycle() {
-        BodyLifecycle::Complete => ViewCoverage::PreviewOnly,
-        BodyLifecycle::Streaming => ViewCoverage::Receiving,
-        BodyLifecycle::Interrupted | BodyLifecycle::Cancelled => ViewCoverage::Ended,
+    let coverage = match (snapshot.retention(), snapshot.lifecycle()) {
+        (BodyRetention::Truncated | BodyRetention::Omitted, _)
+        | (BodyRetention::Prefix, BodyLifecycle::Complete) => ViewCoverage::PreviewOnly,
+        (BodyRetention::Prefix, BodyLifecycle::Streaming) => ViewCoverage::Receiving,
+        (BodyRetention::Prefix, BodyLifecycle::Interrupted | BodyLifecycle::Cancelled) => {
+            ViewCoverage::Ended
+        }
     };
     if snapshot.bytes().is_empty() {
         return ViewRead::Bytes {

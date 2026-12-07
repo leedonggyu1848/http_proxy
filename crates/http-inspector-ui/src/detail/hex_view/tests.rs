@@ -6,11 +6,13 @@ use http_inspector_app::content::hex::{self, HEX_BYTES_PER_LINE};
 use http_inspector_app::content::view::{BodyCapture, BodyCoverage, VIEW_BODY_LIMIT_BYTES};
 use http_inspector_app::exchange::{
     BodyLifecycle, BodySide, ExchangeBuilder, MediaType, RecordId, ResponseFixture,
+    body_preview_fixture,
 };
 use http_inspector_app::storage::{Storage, StoreGap, ViewCoverage};
 
-use super::loader::{HexBody, HexLoader, HexViewData, coverage_from_view, row_count_for};
+use super::loader::{HexBody, HexLoader, HexViewData, row_count_for};
 use super::{BinaryBodies, BodyBytes, render_rows};
+use crate::detail::body_cache::coverage_from_view;
 use crate::i18n::Language;
 
 fn body<'a>(
@@ -159,6 +161,32 @@ fn coverage_notices_match_text_view_in_english_and_korean() {
 }
 
 #[test]
+fn truncated_interrupted_and_cancelled_previews_use_the_text_view_notice()
+-> Result<(), Box<dyn Error>> {
+    for lifecycle in [BodyLifecycle::Interrupted, BodyLifecycle::Cancelled] {
+        let preview = body_preview_fixture(&[0xaa; 32], Some(8), lifecycle);
+        let snapshot = preview.snapshot().ok_or("fixture has no retained bytes")?;
+        let coverage = super::loader::fallback_coverage(&snapshot);
+        assert_eq!(coverage, BodyCoverage::PreviewOnly);
+        let view = HexViewData {
+            bytes: snapshot.bytes(),
+            loading: false,
+            coverage,
+            encoded: false,
+        };
+        assert_eq!(
+            view.notice(Language::English).as_deref(),
+            Some("Showing the first 8 KiB captured")
+        );
+        assert_eq!(
+            view.notice(Language::Korean).as_deref(),
+            Some("캡처된 처음 8 KiB 표시")
+        );
+    }
+    Ok(())
+}
+
+#[test]
 #[allow(clippy::too_many_lines, reason = "one scenario per lifecycle")]
 fn loader_uses_preview_without_background_io_for_streaming_small_and_unavailable_store()
 -> Result<(), Box<dyn Error>> {
@@ -219,7 +247,7 @@ fn loader_uses_preview_without_background_io_for_streaming_small_and_unavailable
     };
     let view = loader.resolve(&ctx, &body);
     assert!(!view.loading);
-    assert_eq!(view.coverage, BodyCoverage::Receiving);
+    assert_eq!(view.coverage, BodyCoverage::PreviewOnly);
     assert_eq!(loader.loads_started, 0);
 
     let large_no_store = ExchangeBuilder::http(Method::GET, "http://fixture.test/no-store.bin")?

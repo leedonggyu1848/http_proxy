@@ -659,6 +659,34 @@ fn read_for_view_keeps_decodable_prefix_of_truncated_gzip() -> io::Result<()> {
 }
 
 #[test]
+fn preview_view_reports_truncation_after_interruption_or_cancellation()
+-> Result<(), Box<dyn std::error::Error>> {
+    use http::{Method, StatusCode};
+    use http_inspector_exchange::capture::BODY_PREVIEW_BYTES;
+    use http_inspector_exchange::{ExchangeBuilder, ResponseFixture};
+
+    for lifecycle in [BodyLifecycle::Interrupted, BodyLifecycle::Cancelled] {
+        let exchange = ExchangeBuilder::http(Method::GET, "http://example.test/cut")?.respond(
+            ResponseFixture::new(StatusCode::OK)
+                .body(vec![b'x'; BODY_PREVIEW_BYTES + 1], lifecycle),
+        )?;
+        assert_eq!(
+            PreviewBodies.read_for_view(
+                &exchange,
+                BodySide::Response,
+                SaveFormat::AsReceived,
+                BODY_PREVIEW_BYTES * 2,
+            ),
+            ViewRead::Bytes {
+                bytes: vec![b'x'; BODY_PREVIEW_BYTES],
+                coverage: ViewCoverage::PreviewOnly,
+            }
+        );
+    }
+    Ok(())
+}
+
+#[test]
 fn read_exchange_for_view_uses_preview_or_store_for_decoded_and_raw()
 -> Result<(), Box<dyn std::error::Error>> {
     use http::header::CONTENT_ENCODING;
