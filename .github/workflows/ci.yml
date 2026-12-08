@@ -29,7 +29,7 @@ jobs:
       # true면 무거운 job을 실행한다. 허용 목록(scripts/ci-scope.rs) 밖 파일이 하나라도 바뀌면 true다.
       code: ${{ steps.scope.outputs.code }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         if: github.event_name == 'pull_request'
         with:
           fetch-depth: 2
@@ -60,7 +60,7 @@ jobs:
     if: needs.pr-platform.outputs.code == 'true' && github.event_name != 'pull_request'
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Show Rust version
         run: rustc --version --verbose
       - name: Cache Cargo dependencies
@@ -93,7 +93,7 @@ jobs:
           {"os": "macos-15-intel", "target": "x86_64-apple-darwin", "package": true}]') }}
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Install macOS build dependencies
         if: runner.os == 'macOS'
         run: brew install nss
@@ -181,7 +181,7 @@ jobs:
           cargo deb --no-build --no-strip --target ${{ matrix.target }} --output dist/
           cd dist
           for deb in *.deb; do sha256sum "$deb" > "$deb.sha256"; done
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: matrix.package
         with:
           name: http-proxy-${{ github.sha }}-${{ matrix.target }}
@@ -211,8 +211,8 @@ jobs:
       REF_TYPE: ${{ github.ref_type }}
       REF_NAME: ${{ github.ref_name }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
         with:
           name: http-proxy-${{ github.sha }}-${{ matrix.target }}
           path: downloaded
@@ -261,7 +261,7 @@ jobs:
     if: needs.pr-platform.outputs.code == 'true'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Install cargo-deny
         uses: taiki-e/install-action@v2
         with:
@@ -274,7 +274,7 @@ jobs:
     if: needs.pr-platform.outputs.code == 'true'
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Check POSIX sh syntax
         run: sh -n install.sh scripts/test-install.sh
       - name: Run ShellCheck
@@ -294,7 +294,7 @@ jobs:
     env:
       GITHUB_TOKEN: ${{ github.token }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Install Linux runtime dependencies
         if: runner.os == 'Linux'
         run: |
@@ -357,10 +357,10 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           pattern: http-proxy-*
           merge-multiple: true
@@ -395,10 +395,10 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           pattern: http-proxy-*
           merge-multiple: true
