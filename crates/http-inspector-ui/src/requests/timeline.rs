@@ -280,7 +280,7 @@ impl OverviewTimelineWidget {
                 egui::vec2(Layout::TIMELINE_RESET_WIDTH, Layout::TIMELINE_RULER_HEIGHT),
             );
             if ui
-                .put(button, egui::Button::new(label).frame(false))
+                .place(button, egui::Button::new(label).frame(false))
                 .on_hover_text(lang.requests().tooltips.timeline_reset_range)
                 .clicked()
             {
