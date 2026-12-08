@@ -41,11 +41,12 @@ description: "열린 이슈 전체를 선후 관계 DAG로 계획하고, 이슈�
 
 ## 5. 실행
 
-- 선행 이슈의 PR이 모두 머지된 이슈만 시작한다. 머지 여부는 `gh pr view <N> --json state`로 확인한다.
+- 후행 이슈를 시작하기 직전에 선행 PR이 모두 [머지됐는지 확인한다](../issue-orchestration/SKILL.md#리뷰와-머지). 선행 PR의 [CI를 기다리는 동안](../issue-orchestration/SKILL.md#ci-대기)에는 독립 이슈를 진행한다.
 - agent가 끝날 때마다 `sweep-plan.md`의 상태 열(`대기`, `진행`, `PR #N`, `머지`, `보류`)을 갱신하고, 한도를 다시 확인한 뒤 다음 이슈를 배정한다.
 - 이슈가 실패하면 후행 이슈를 보류하고 독립한 이슈를 계속 진행한다.
 
 ## 6. 마무리
 
+- 마지막 PR이 머지되면 [전체 CI 결과를 기다린다](../issue-orchestration/SKILL.md#ci-대기).
 - 머지한 이슈, 보류한 이슈와 사유, AI별 토큰 합계를 보고한다.
 - 정리와 기록은 [이슈 조율](../issue-orchestration/SKILL.md#정리와-기록)을 따른다.
