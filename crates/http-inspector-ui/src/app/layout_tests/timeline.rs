@@ -1,4 +1,4 @@
-use super::support::{render_settled, run_app_frame, test_app};
+use super::support::{collect_text_shapes, render_settled, run_app_frame, test_app, text_top};
 use crate::app::Layout;
 use crate::detail::detail_tabs::DetailTab;
 use eframe::egui;
@@ -100,9 +100,13 @@ fn timeline_uses_full_width_above_panes_and_hides_on_stacked_detail()
     Ok(())
 }
 
-fn pointer_frame(app: &mut crate::app::InspectorApp, time: &mut f64, events: Vec<egui::Event>) {
+fn pointer_frame(
+    app: &mut crate::app::InspectorApp,
+    time: &mut f64,
+    events: Vec<egui::Event>,
+) -> egui::FullOutput {
     *time += 0.05;
-    let _ = run_app_frame(app, Layout::WINDOW, *time, events);
+    run_app_frame(app, Layout::WINDOW, *time, events)
 }
 
 fn drag_range(
@@ -110,7 +114,7 @@ fn drag_range(
     time: &mut f64,
     from: egui::Pos2,
     to: egui::Pos2,
-) {
+) -> egui::FullOutput {
     pointer_frame(app, time, vec![egui::Event::PointerMoved(from)]);
     pointer_frame(
         app,
@@ -132,7 +136,7 @@ fn drag_range(
             pressed: false,
             modifiers: egui::Modifiers::NONE,
         }],
-    );
+    )
 }
 
 fn click_at(app: &mut crate::app::InspectorApp, time: &mut f64, pos: egui::Pos2) {
@@ -216,18 +220,29 @@ fn empty_gap_can_be_reselected_and_each_reset_preserves_other_filters()
     let last_to = point(last_start + Duration::from_millis(1));
     let mut time = 1.0;
 
-    drag_range(&mut app, &mut time, gap_from, gap_to);
+    let gap_frame = drag_range(&mut app, &mut time, gap_from, gap_to);
     assert!(
         app.filtered_records().is_empty(),
         "empty time gap must filter every row"
     );
-    drag_range(&mut app, &mut time, last_from, last_to);
+    let empty = collect_text_shapes(&gap_frame.shapes);
+    assert!(
+        text_top(&empty, "Tunnels")? >= rect.bottom(),
+        "the request pane overlaps the timeline after selecting an empty range"
+    );
+
+    let request_frame = drag_range(&mut app, &mut time, last_from, last_to);
     assert_eq!(
         app.filtered_records()
             .iter()
             .map(|record| record.id())
             .collect::<Vec<_>>(),
         vec![last_id]
+    );
+    let filtered = collect_text_shapes(&request_frame.shapes);
+    assert!(
+        text_top(&filtered, "Tunnels")? >= rect.bottom(),
+        "the request pane overlaps the timeline after selecting a range containing a request"
     );
 
     click_at(
