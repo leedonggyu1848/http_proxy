@@ -1,7 +1,8 @@
 use super::directory_picker::linux_available as available;
-use super::{BackgroundTask, ResultNotice, SaveControls, SaveFailure};
+use super::{BackgroundTask, ResultNotice, SaveControls, SaveFailure, SaveMenuAction};
 use crate::i18n::Language;
 use eframe::egui;
+use http_inspector_app::settings::Settings;
 use std::io;
 
 #[test]
@@ -199,4 +200,227 @@ fn a_finished_save_becomes_a_notice_and_a_new_save_clears_it() {
         save.status.as_ref().map(ResultNotice::body),
         Some(Err(_))
     ));
+}
+
+#[test]
+fn restores_existing_saved_directory_from_settings() -> Result<(), Box<dyn std::error::Error>> {
+    let root = tempfile::tempdir()?;
+    let settings_dir = root.path().join("settings");
+    let target = tempfile::tempdir()?;
+    let settings = Settings::at(&settings_dir);
+    settings.save_save_directory(target.path())?;
+
+    let save = SaveControls::with_settings(Settings::at(&settings_dir));
+    assert_eq!(save.directory()?, target.path());
+    assert!(!save.has_notice());
+    Ok(())
+}
+
+#[test]
+fn falls_back_silently_to_current_dir_when_saved_directory_is_missing()
+-> Result<(), Box<dyn std::error::Error>> {
+    let current = std::env::current_dir()?;
+    let root = tempfile::tempdir()?;
+    let file = tempfile::NamedTempFile::new_in(root.path())?;
+
+    for invalid in [root.path().join("removed"), file.path().to_path_buf()] {
+        let settings_dir = tempfile::tempdir()?;
+        let settings = Settings::at(settings_dir.path());
+        settings.save_save_directory(&invalid)?;
+
+        let save = SaveControls::with_settings(Settings::at(settings_dir.path()));
+        assert_eq!(save.directory()?, current);
+        assert!(!save.has_notice());
+    }
+    Ok(())
+}
+
+#[test]
+fn persists_on_change_and_browse_but_skips_edit_cancel_noop_and_invalid()
+-> Result<(), Box<dyn std::error::Error>> {
+    let settings_dir = tempfile::tempdir()?;
+    let first = tempfile::tempdir()?;
+    let second = tempfile::tempdir()?;
+    let missing = first.path().join("missing");
+
+    let mut save = SaveControls::with_settings(Settings::at(settings_dir.path()));
+    let initial = save.directory_text().to_owned();
+
+    // Committing the unchanged initial directory does not write a settings file.
+    save.set_directory(initial);
+    assert_eq!(Settings::at(settings_dir.path()).save_directory(), None);
+
+    // Live editing updates memory without writing to settings.
+    save.edit_directory(first.path().display().to_string());
+    assert_eq!(save.directory()?, first.path());
+    assert_eq!(Settings::at(settings_dir.path()).save_directory(), None);
+
+    // Committing a changed existing directory persists it.
+    save.set_directory(first.path().display().to_string());
+    assert_eq!(
+        Settings::at(settings_dir.path()).save_directory(),
+        Some(first.path().to_path_buf())
+    );
+    assert!(!save.has_notice());
+
+    // Cancelling Browse writes nothing and keeps the current directory.
+    save.finish_browse(Ok(None));
+    assert_eq!(save.directory()?, first.path());
+    assert_eq!(
+        Settings::at(settings_dir.path()).save_directory(),
+        Some(first.path().to_path_buf())
+    );
+    assert!(!save.has_notice());
+
+    // Accepting a Browse selection persists the new directory.
+    save.finish_browse(Ok(Some(second.path().to_path_buf())));
+    assert_eq!(save.directory()?, second.path());
+    assert_eq!(
+        Settings::at(settings_dir.path()).save_directory(),
+        Some(second.path().to_path_buf())
+    );
+    assert!(!save.has_notice());
+
+    // Committing a missing directory does not overwrite the saved valid one.
+    save.set_directory(missing.display().to_string());
+    assert_eq!(
+        Settings::at(settings_dir.path()).save_directory(),
+        Some(second.path().to_path_buf())
+    );
+    assert!(!save.has_notice());
+    Ok(())
+}
+
+#[test]
+fn reports_persist_failure_without_blocking_saves() -> Result<(), Box<dyn std::error::Error>> {
+    let blocker = tempfile::NamedTempFile::new()?;
+    let first = tempfile::tempdir()?;
+    let second = tempfile::tempdir()?;
+    let writable_settings = tempfile::tempdir()?;
+
+    let mut save = SaveControls::with_settings(Settings::at(blocker.path()));
+    save.set_directory(first.path().display().to_string());
+    assert_eq!(save.directory()?, first.path());
+    assert!(matches!(
+        save.status.as_ref().map(ResultNotice::body),
+        Some(Err(SaveFailure::PersistDirectory(_)))
+    ));
+    assert!(save.destination("png")?.starts_with(first.path()));
+
+    // A later successful write clears the persistence error notice.
+    save.settings = Settings::at(writable_settings.path());
+    save.set_directory(second.path().display().to_string());
+    assert!(!save.has_notice());
+    assert_eq!(
+        Settings::at(writable_settings.path()).save_directory(),
+        Some(second.path().to_path_buf())
+    );
+    Ok(())
+}
+
+fn run_directory_row(
+    context: &egui::Context,
+    save: &SaveControls,
+    time: &mut f64,
+    events: Vec<egui::Event>,
+) -> (Vec<SaveMenuAction>, egui::Rect) {
+    *time += 0.05;
+    let input = egui::RawInput {
+        time: Some(*time),
+        screen_rect: Some(egui::Rect::from_min_size(
+            egui::Pos2::ZERO,
+            egui::vec2(480.0, 240.0),
+        )),
+        events,
+        ..Default::default()
+    };
+    let mut actions = Vec::new();
+    let mut rect = egui::Rect::NOTHING;
+    let mut output = context.run_ui(input, |ui| {
+        rect = ui
+            .scope(|ui| save.directory_row(ui, Language::English, &mut actions))
+            .response
+            .rect;
+    });
+    output.textures_delta.clear();
+    (actions, rect)
+}
+
+fn click_directory_row(
+    context: &egui::Context,
+    save: &SaveControls,
+    time: &mut f64,
+    pos: egui::Pos2,
+) -> Vec<SaveMenuAction> {
+    let mut actions = Vec::new();
+    for events in [
+        vec![egui::Event::PointerMoved(pos)],
+        vec![egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed: true,
+            modifiers: egui::Modifiers::NONE,
+        }],
+        vec![egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed: false,
+            modifiers: egui::Modifiers::NONE,
+        }],
+        Vec::new(),
+    ] {
+        let (frame_actions, _) = run_directory_row(context, save, time, events);
+        actions.extend(frame_actions);
+    }
+    actions
+}
+
+#[test]
+fn directory_row_defers_commit_until_enter_or_focus_loss() -> Result<(), Box<dyn std::error::Error>>
+{
+    let target = tempfile::tempdir()?;
+    let mut save = SaveControls::new();
+    save.edit_directory(String::new());
+    let context = egui::Context::default();
+    let mut time = 0.1;
+
+    let (_, row_rect) = run_directory_row(&context, &save, &mut time, Vec::new());
+    let input_pos = egui::pos2(row_rect.left() + 20.0, row_rect.center().y);
+    let _ = click_directory_row(&context, &save, &mut time, input_pos);
+
+    // Typing emits EditDirectory, not Directory.
+    let typed = target.path().display().to_string();
+    let (actions, _) = run_directory_row(
+        &context,
+        &save,
+        &mut time,
+        vec![egui::Event::Text(typed.clone())],
+    );
+    assert_eq!(actions, vec![SaveMenuAction::EditDirectory(typed.clone())]);
+    save.edit_directory(typed.clone());
+
+    // Pressing Enter commits via SaveMenuAction::Directory.
+    let (actions, _) = run_directory_row(
+        &context,
+        &save,
+        &mut time,
+        vec![egui::Event::Key {
+            key: egui::Key::Enter,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        }],
+    );
+    assert_eq!(actions, vec![SaveMenuAction::Directory(typed)]);
+
+    // Refocus and click outside to confirm focus-loss commit.
+    let _ = click_directory_row(&context, &save, &mut time, input_pos);
+    assert!(context.memory(|mem| mem.focused().is_some()));
+    let actions = click_directory_row(&context, &save, &mut time, egui::pos2(400.0, 200.0));
+    assert!(context.memory(|mem| mem.focused().is_none()));
+    let expected = SaveMenuAction::Directory(save.directory_text().to_owned());
+    assert_eq!(actions.first(), Some(&expected));
+    assert!(actions.iter().all(|action| *action == expected));
+    Ok(())
 }

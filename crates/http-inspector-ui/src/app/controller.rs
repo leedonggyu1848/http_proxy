@@ -254,6 +254,9 @@ impl InspectorApp {
     ) {
         match action {
             SaveMenuAction::Browse => self.dialogs.save.start_browse(context, frame),
+            SaveMenuAction::EditDirectory(directory) => {
+                self.dialogs.save.edit_directory(directory);
+            }
             SaveMenuAction::Directory(directory) => self.dialogs.save.set_directory(directory),
             SaveMenuAction::SavePng => self.dialogs.save.start_screenshot(context),
             SaveMenuAction::SaveLogs => {
