@@ -34,7 +34,8 @@ impl SaveControls {
             let mut directory = self.directory.clone();
             let field = Field::new(input_width)
                 .hint(lang.save().existing_directory_hint)
-                .error(self.directory_error(lang));
+                .error(self.directory_error(lang))
+                .error_label_only();
             let response = field::single_line_with(
                 ui,
                 &mut directory,
@@ -134,7 +135,7 @@ fn elided_directory_row(
             .x;
         let path_width = (max_width - reason_width - ui.spacing().item_spacing.x).max(0.0);
         ui.horizontal(|ui| {
-            paint_elided_path(ui, full_path, path_width, Some(error_color));
+            paint_elided_path(ui, full_path, path_width);
             ui.label(
                 egui::RichText::new(reason)
                     .font(fonts::input_error())
@@ -142,21 +143,13 @@ fn elided_directory_row(
             );
         });
     } else {
-        paint_elided_path(ui, full_path, max_width, None);
+        paint_elided_path(ui, full_path, max_width);
     }
 }
 
-fn paint_elided_path(
-    ui: &mut egui::Ui,
-    full_path: &str,
-    max_width: f32,
-    color: Option<egui::Color32>,
-) {
+fn paint_elided_path(ui: &mut egui::Ui, full_path: &str, max_width: f32) {
     let display = fit_elided_path(ui, full_path, max_width);
-    let mut text = egui::RichText::new(display).font(fonts::data());
-    if let Some(color) = color {
-        text = text.color(color);
-    }
+    let text = egui::RichText::new(display).font(fonts::data());
     ui.add(egui::Label::new(text).extend())
         .on_hover_text(full_path);
 }

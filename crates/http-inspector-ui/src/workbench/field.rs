@@ -24,6 +24,13 @@ pub(crate) struct Field<'a> {
     monospace: bool,
     password: bool,
     error: Option<&'a str>,
+    error_border: ErrorBorder,
+}
+
+#[derive(Clone, Copy, Debug)]
+enum ErrorBorder {
+    Show,
+    Hide,
 }
 
 impl<'a> Field<'a> {
@@ -35,6 +42,7 @@ impl<'a> Field<'a> {
             monospace: false,
             password: false,
             error: None,
+            error_border: ErrorBorder::Show,
         }
     }
 
@@ -65,6 +73,12 @@ impl<'a> Field<'a> {
     /// Marks the value invalid and shows `short` at the right end.
     pub(crate) const fn error(mut self, short: Option<&'a str>) -> Self {
         self.error = short;
+        self
+    }
+
+    /// Shows the error label without repeating it in the input border.
+    pub(crate) const fn error_label_only(mut self) -> Self {
+        self.error_border = ErrorBorder::Hide;
         self
     }
 }
@@ -142,7 +156,12 @@ pub(crate) fn single_line_with<'a>(
         edit = edit.layouter(layouter);
     }
     let response = show(&mut child, edit);
-    paint_border(ui, rect, response.has_focus(), field.error.is_some());
+    paint_border(
+        ui,
+        rect,
+        response.has_focus(),
+        matches!(field.error_border, ErrorBorder::Show) && field.error.is_some(),
+    );
     response
 }
 

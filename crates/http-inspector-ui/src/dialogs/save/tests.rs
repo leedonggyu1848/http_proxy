@@ -121,6 +121,14 @@ fn has_text(shape: &egui::Shape, needle: &str) -> bool {
     }
 }
 
+fn count_text(shape: &egui::Shape, needle: &str) -> usize {
+    match shape {
+        egui::Shape::Text(text) => usize::from(text.galley.text().contains(needle)),
+        egui::Shape::Vec(shapes) => shapes.iter().map(|shape| count_text(shape, needle)).sum(),
+        _ => 0,
+    }
+}
+
 #[test]
 fn directory_row_renders_localized_browse_and_invalid_reason() {
     for lang in [Language::English, Language::Korean] {
@@ -469,6 +477,15 @@ fn directory_summary_elides_long_paths_and_reports_invalid_folder() {
                 "missing {needle:?} for {lang:?}"
             );
         }
+        assert_eq!(
+            output
+                .shapes
+                .iter()
+                .map(|shape| count_text(&shape.shape, lang.save().directory_invalid_short))
+                .sum::<usize>(),
+            1,
+            "invalid folder label should appear once for {lang:?}"
+        );
     }
 }
 

@@ -377,7 +377,6 @@ impl BodySaving {
             ui.horizontal_wrapped(|ui| {
                 if ui
                     .add_enabled(can_save, egui::Button::new(shared.save))
-                    .on_disabled_hover_text(lang.save().missing_directory)
                     .clicked()
                 {
                     choice = Some(true);
