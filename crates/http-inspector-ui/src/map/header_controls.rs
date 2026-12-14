@@ -2,7 +2,7 @@
 //! and the export menu.
 
 use super::{
-    MapAction, MapExportFormat, MapPanel, MapSubView, graph_pane,
+    MapAction, MapExportFormat, MapPanel, MapSubView, SaveControls, graph_pane,
     graph_selection::NeighborDirection,
 };
 use crate::i18n::{self, Language, domain};
@@ -223,18 +223,24 @@ impl MapPanel {
     pub(super) fn export_menu(
         ui: &mut egui::Ui,
         map: &UrlMap,
-        save_busy: bool,
+        save: &SaveControls,
         lang: Language,
     ) -> Option<MapAction> {
         let text_cat = lang.map();
         let has_data = map.node_count() > 0;
-        ui.add_enabled_ui(!save_busy && has_data, |ui| {
-            controls::ghost_menu(
+        ui.add_enabled_ui(!save.is_busy() && has_data, |ui| {
+            let menu = controls::ghost_menu(
                 ui,
                 text::menu_label(text_cat.export),
                 Layout::PANE_BUTTON_HEIGHT,
                 |ui| {
-                    let mut action = None;
+                    ui.label(lang.save().save_directory);
+                    let mut action = save
+                        .directory_field(ui, lang, "map-export-directory")
+                        .into_iter()
+                        .next()
+                        .map(MapAction::SaveMenu);
+                    ui.separator();
                     for (separator, label, chosen) in [
                         (
                             false,
@@ -277,9 +283,10 @@ impl MapPanel {
                     }
                     action
                 },
-            )
-            .inner
-            .flatten()
+            );
+            menu.response
+                .on_hover_text(save.target_tooltip(text_cat.export, lang));
+            menu.inner.flatten()
         })
         .inner
     }

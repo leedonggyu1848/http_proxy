@@ -222,6 +222,45 @@ fn directory_row_renders_localized_browse_and_invalid_reason() {
 }
 
 #[test]
+fn immediate_save_tooltips_show_the_current_folder_in_both_languages() {
+    let mut save = SaveControls::new();
+    save.set_directory("/tmp/http-inspector-save-target".to_owned());
+    for lang in [Language::English, Language::Korean] {
+        for description in [
+            lang.save().tooltips.save_window_png,
+            lang.save().tooltips.save_all_logs,
+        ] {
+            let tooltip = save.target_tooltip(description, lang);
+            assert!(tooltip.contains(save.directory_text()));
+            assert!(tooltip.contains(lang.save().current_directory));
+            assert_eq!(tooltip.matches('.').count(), 0);
+        }
+    }
+}
+
+#[test]
+fn map_save_to_missing_folder_reports_localized_error_without_creating_a_file()
+-> Result<(), Box<dyn std::error::Error>> {
+    let root = tempfile::tempdir()?;
+    let missing = root.path().join("missing");
+    let mut save = SaveControls::new();
+    save.set_directory(missing.display().to_string());
+    save.save_text_file(&egui::Context::default(), "map", "txt", "map".to_owned());
+    assert!(!save.is_busy());
+    assert!(!missing.exists());
+    for lang in [Language::English, Language::Korean] {
+        let failure = save
+            .status
+            .as_ref()
+            .map(ResultNotice::body)
+            .and_then(|result| result.as_ref().err())
+            .ok_or("expected missing directory failure")?;
+        assert_eq!(failure.localized(lang), lang.save().missing_directory);
+    }
+    Ok(())
+}
+
+#[test]
 fn browse_is_disabled_while_pending_or_unavailable() {
     let context = egui::Context::default();
     let mut save = SaveControls::new();
