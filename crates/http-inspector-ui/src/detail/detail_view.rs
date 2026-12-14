@@ -234,7 +234,15 @@ impl DetailView<'_> {
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 ui.spacing_mut().item_spacing.y = Space::XS;
-                request_line(ui, record, self.search);
+                let max_height = Layout::REQUEST_LINE_MAX_HEIGHT
+                    .min(ui.available_height() * Layout::REQUEST_LINE_HEIGHT_FRACTION);
+                egui::ScrollArea::vertical()
+                    .id_salt(("request-line", record.id()))
+                    .max_height(max_height)
+                    .auto_shrink([false, true])
+                    .show(ui, |ui| {
+                        request_line(ui, record, self.search, lang, actions);
+                    });
                 summary_row(ui, record, actions_in_header, lang, actions);
             });
         ui.painter().hline(
@@ -399,7 +407,13 @@ fn summary_row(
 
 /// The method in `text.secondary` and the URL in monospace `text.primary`,
 /// with URL matches of the active search marked.
-fn request_line(ui: &mut egui::Ui, record: &Exchange, search: Option<&Query>) {
+fn request_line(
+    ui: &mut egui::Ui,
+    record: &Exchange,
+    search: Option<&Query>,
+    lang: Language,
+    actions: &mut Vec<AppAction>,
+) {
     let request = record.request();
     let palette = Palette::of(ui);
     let font = fonts::data();
@@ -434,7 +448,13 @@ fn request_line(ui: &mut egui::Ui, record: &Exchange, search: Option<&Query>) {
         job.sections.push(section);
     }
     job.wrap.max_width = ui.available_width();
-    ui.add(egui::Label::new(job).wrap());
+    ui.add(egui::Label::new(job).wrap().sense(egui::Sense::click()))
+        .context_menu(|ui| {
+            if ui.button(lang.detail().copy_url).clicked() {
+                actions.push(AppAction::CopyText(request.target().to_owned()));
+                ui.close();
+            }
+        });
 }
 
 /// Link to the request a replay was sent from. Links keep the text color

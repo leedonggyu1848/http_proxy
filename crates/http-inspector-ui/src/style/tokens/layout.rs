@@ -2,7 +2,7 @@
 
 use eframe::egui;
 
-use super::scale::Space;
+use super::scale::{Space, TypeScale};
 
 /// Bounds a dimension after reserving space for the surrounding UI.
 pub(crate) struct SizeLimit {
@@ -160,6 +160,10 @@ impl Layout {
     pub(crate) const PANE_ROW_MARGIN: egui::Margin = egui::Margin::symmetric(12, 4);
     /// Padding around the request line at the top of the inspector.
     pub(crate) const REQUEST_LINE_MARGIN: egui::Margin = egui::Margin::symmetric(12, 8);
+    /// At most three data lines, while retaining room for the detail tabs.
+    pub(crate) const REQUEST_LINE_MAX_HEIGHT: f32 = TypeScale::DATA_LINE_HEIGHT * 3.0;
+    /// The request line may use no more than one third of the detail pane height.
+    pub(crate) const REQUEST_LINE_HEIGHT_FRACTION: f32 = 1.0 / 3.0;
     /// Width of the time column of the Timing tab, enough for `99999.9 ms…`.
     pub(crate) const TIMING_VALUE_WIDTH: f32 = 96.0;
     /// Width the audio player keeps right of its seek bar for the time and
