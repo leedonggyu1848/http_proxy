@@ -463,6 +463,20 @@ impl InspectorApp {
                 }
             });
         }
+        if self.session.body_saving.has_notice() {
+            line(ui, &mut |ui| {
+                if self.session.body_saving.notice(ui, lang) {
+                    actions.push(AppAction::DismissBodySaveNotice);
+                }
+            });
+        }
+        if self.session.body_saving.has_bulk_notice() {
+            line(ui, &mut |ui| {
+                if self.session.body_saving.bulk_notice(ui, lang) {
+                    actions.push(AppAction::DismissBulkSaveNotice);
+                }
+            });
+        }
         if self.detail.curl.has_notice() {
             line(ui, &mut |ui| {
                 if self.detail.curl.notice(ui, lang) {

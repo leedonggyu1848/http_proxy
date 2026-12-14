@@ -118,7 +118,12 @@ fn fitting(widths: &[(f32, Priority)], available: f32, spacing: f32, overflow: f
 /// Draws the entries that fit in `available` points, most important first,
 /// and a `+N` entry for the rest.
 pub(crate) fn show(ui: &mut egui::Ui, items: &[StatusItem], available: f32) {
-    let spacing = ui.spacing().item_spacing.x;
+    let separator_width = ui
+        .painter()
+        .layout_no_wrap("·".to_owned(), fonts::status(), egui::Color32::PLACEHOLDER)
+        .size()
+        .x;
+    let spacing = ui.spacing().item_spacing.x.mul_add(2.0, separator_width);
     let widths: Vec<(f32, Priority)> = items
         .iter()
         .map(|item| (item.width(ui), item.priority))
@@ -133,7 +138,10 @@ pub(crate) fn show(ui: &mut egui::Ui, items: &[StatusItem], available: f32) {
         .size()
         .x;
     let kept = fitting(&widths, available, spacing, overflow_width);
-    for &index in &kept {
+    for (position, &index) in kept.iter().enumerate() {
+        if position > 0 {
+            ui.label("·");
+        }
         if let Some(item) = items.get(index) {
             entry(ui, item);
         }
@@ -145,6 +153,9 @@ pub(crate) fn show(ui: &mut egui::Ui, items: &[StatusItem], available: f32) {
         .map(|(_, item)| item)
         .collect();
     if !hidden.is_empty() {
+        if !kept.is_empty() {
+            ui.label("·");
+        }
         let names: Vec<&str> = hidden.iter().map(|item| item.text.as_str()).collect();
         ui.label(super::text::more_entries(hidden.len()))
             .on_hover_text(names.join("\n"));

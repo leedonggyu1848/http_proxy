@@ -14,13 +14,14 @@ use http_inspector_app::storage::{
 };
 
 use crate::AppAction;
-use crate::style::indicator;
 use crate::style::theme::Palette;
 use crate::style::tokens::Tone;
 use crate::workbench::controls;
+use crate::workbench::status::StatusItem;
 use crate::workbench::text;
 
 use super::background_task::{BackgroundTask, TaskPoll};
+use super::result_notice::{self, ResultNotice};
 
 pub(super) const fn privacy_notice(lang: Language) -> &'static str {
     lang.body_saving().privacy_notice
@@ -120,7 +121,7 @@ pub(crate) struct BodySaving {
     settings: Settings,
     settings_error: Option<LimitSaveError>,
     pending: Option<BackgroundTask<SavedBody>>,
-    status: Option<SaveStatus>,
+    status: Option<ResultNotice<SaveStatus>>,
     confirmation: Option<Confirmation>,
     privacy_acknowledged: bool,
     /// The `Save bodies…` dialog and a running bulk save.
@@ -295,7 +296,7 @@ impl BodySaving {
                     self.start(request);
                 }
             }
-            Err(error) => self.status = Some(SaveStatus::Failed(error)),
+            Err(error) => self.status = Some(ResultNotice::new(SaveStatus::Failed(error), true)),
         }
     }
 
@@ -312,9 +313,10 @@ impl BodySaving {
         match self.storage.save_body(request) {
             Ok(receiver) => self.pending = Some(BackgroundTask::track(receiver)),
             Err(error) => {
-                self.status = Some(SaveStatus::Failed(BodySaveFailure::Other(
-                    error.to_string(),
-                )));
+                self.status = Some(ResultNotice::new(
+                    SaveStatus::Failed(BodySaveFailure::Other(error.to_string())),
+                    true,
+                ));
             }
         }
     }
@@ -378,7 +380,11 @@ impl BodySaving {
             TaskPoll::Disconnected => SaveStatus::Failed(BodySaveFailure::WorkerStopped),
         };
         self.pending = None;
-        self.status = Some(status);
+        let sticky = match &status {
+            SaveStatus::Saved(saved) => !saved.complete(),
+            SaveStatus::Failed(_) => true,
+        };
+        self.status = Some(ResultNotice::new(status, sticky));
     }
 
     /// The body store limit inside the Settings menu.
@@ -421,62 +427,82 @@ impl BodySaving {
             .map_err(LimitSaveError::from)
     }
 
-    fn has_warnings(&self) -> bool {
-        self.storage.status().is_some_and(|store| {
-            store.error.is_some() || store.limit_reached || store.low_disk_space
-        })
-    }
-
-    /// Whether [`Self::status`] has anything to show.
-    pub(crate) fn has_status(&self) -> bool {
-        self.has_warnings()
-            || self.init_error.is_some()
-            || self.settings_error.is_some()
-            || self.pending.is_some()
-            || self.status.is_some()
-            || self.bulk.has_status()
-    }
-
-    /// Body store warnings and the result of the last body save, for the status bar.
-    pub(crate) fn status(&self, ui: &mut egui::Ui, lang: Language) -> bool {
-        for warning in self.warnings(lang) {
-            ui.separator();
-            indicator::dot_label(ui, Tone::Warning, warning);
-        }
+    pub(crate) fn status_items(&self, lang: Language) -> Vec<StatusItem> {
+        let mut items: Vec<_> = self
+            .warnings(lang)
+            .into_iter()
+            .map(|warning| StatusItem::marked(Tone::Warning, warning.clone(), warning))
+            .collect();
         if let Some(error) = self.init_error.as_ref() {
-            ui.separator();
-            indicator::dot_label(ui, Tone::Danger, error.localized(lang));
+            let text = error.localized(lang);
+            items.push(StatusItem::marked(Tone::Danger, text.clone(), text));
         } else if let Some(error) = self.settings_error.as_ref() {
-            ui.separator();
             let detail = error.localized(lang);
             let text = i18n::dialogs::body_saving::limit_save_failed(lang, &detail);
-            indicator::dot_label(ui, Tone::Danger, text);
+            items.push(StatusItem::marked(Tone::Danger, text, detail));
         }
         if self.pending.is_some() {
-            ui.separator();
-            ui.spinner();
-            ui.label(lang.body_saving().saving_body);
+            items.push(StatusItem::progress(
+                lang.body_saving().saving_body.to_owned(),
+            ));
         }
-        let cancel_bulk = self.bulk.status(ui, lang);
-        match &self.status {
-            Some(SaveStatus::Saved(saved)) => {
-                ui.separator();
-                ui.label(i18n::dialogs::body_saving::saved_body(
+        items
+    }
+
+    pub(crate) const fn has_progress(&self) -> bool {
+        self.bulk.has_progress()
+    }
+
+    pub(crate) fn bulk_progress(&self, ui: &mut egui::Ui, lang: Language) -> bool {
+        self.bulk.progress(ui, lang)
+    }
+
+    pub(crate) const fn has_bulk_notice(&self) -> bool {
+        self.bulk.has_notice()
+    }
+
+    pub(crate) fn bulk_notice(&self, ui: &mut egui::Ui, lang: Language) -> bool {
+        self.bulk.notice(ui, lang)
+    }
+
+    pub(crate) fn dismiss_bulk_notice(&mut self) {
+        self.bulk.dismiss_notice();
+    }
+
+    pub(crate) const fn has_notice(&self) -> bool {
+        self.status.is_some()
+    }
+
+    pub(crate) fn expire_notice(&mut self) {
+        result_notice::expire(&mut self.status);
+        self.bulk.expire_notice();
+    }
+
+    pub(crate) fn dismiss_notice(&mut self) {
+        self.status = None;
+    }
+
+    pub(crate) fn notice(&self, ui: &mut egui::Ui, lang: Language) -> bool {
+        let Some(notice) = &self.status else {
+            return false;
+        };
+        let (text, tone) = match notice.body() {
+            SaveStatus::Saved(saved) => {
+                let text = i18n::dialogs::body_saving::saved_body(
                     lang,
                     saved.path(),
                     saved.bytes(),
                     saved.complete(),
-                ));
+                );
+                (text, (!saved.complete()).then_some(Tone::Warning))
             }
-            Some(SaveStatus::Failed(error)) => {
-                ui.separator();
+            SaveStatus::Failed(error) => {
                 let detail = error.localized(lang);
                 let text = i18n::dialogs::body_saving::save_failed(lang, &detail);
-                indicator::dot_label(ui, Tone::Danger, text);
+                (text, Some(Tone::Danger))
             }
-            None => {}
-        }
-        cancel_bulk
+        };
+        notice.show(ui, text, tone, lang)
     }
 
     pub(crate) fn cancel_bulk(&self) {

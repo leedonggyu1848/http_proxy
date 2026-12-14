@@ -44,9 +44,10 @@ fn a_running_save_blocks_a_new_request() -> io::Result<()> {
         settings: Settings::unavailable(),
         settings_error: None,
         pending: Some(task),
-        status: Some(SaveStatus::Failed(BodySaveFailure::Other(
-            "earlier".to_owned(),
-        ))),
+        status: Some(ResultNotice::new(
+            SaveStatus::Failed(BodySaveFailure::Other("earlier".to_owned())),
+            true,
+        )),
         confirmation: None,
         privacy_acknowledged: true,
         bulk: crate::dialogs::bulk_save::BulkControls::default(),
@@ -62,11 +63,46 @@ fn a_running_save_blocks_a_new_request() -> io::Result<()> {
         Ok(PathBuf::new()),
     );
     assert!(saving.pending.is_some(), "the running save is kept");
+    assert!(matches!(
+        saving.status.as_ref().map(ResultNotice::body),
+        Some(SaveStatus::Failed(BodySaveFailure::Other(detail))) if detail == "earlier"
+    ));
+    Ok(())
+}
+
+#[test]
+fn failed_body_save_is_a_notice_and_not_a_status_item() -> io::Result<()> {
+    let mut saving = BodySaving::without_store();
+    let exchange =
+        http_inspector_app::test_support::rejected_exchange().map_err(io::Error::other)?;
+    saving.request(
+        &exchange,
+        BodySide::Request,
+        SaveFormat::Decoded,
+        Err(io::Error::other("unwritable folder")),
+    );
+
+    assert!(saving.has_notice());
     assert_eq!(
-        saving.status,
-        Some(SaveStatus::Failed(BodySaveFailure::Other(
-            "earlier".to_owned(),
-        )))
+        saving.status_items(Language::English),
+        Vec::<StatusItem>::new()
+    );
+    let ctx = egui::Context::default();
+    let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+        saving.notice(ui, Language::English);
+    });
+    output.textures_delta.clear();
+    let shapes: Vec<_> = output
+        .shapes
+        .into_iter()
+        .map(|clipped| clipped.shape)
+        .collect();
+    let mut texts = Vec::new();
+    collect_text_shapes(&shapes, &mut texts);
+    assert!(
+        texts
+            .iter()
+            .any(|(text, _)| text.contains("unwritable folder"))
     );
     Ok(())
 }
