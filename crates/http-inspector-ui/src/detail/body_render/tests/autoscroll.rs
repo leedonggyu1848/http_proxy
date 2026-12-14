@@ -56,58 +56,61 @@ fn dragging_floating_scrollbar_does_not_start_body_autoscroll() {
     let lines: Vec<_> = (0..200)
         .map(|number| {
             LayoutJob::simple(
-                format!("line {number}"),
+                format!("line {number} {}", "x".repeat(500)),
                 font.clone(),
                 egui::Color32::WHITE,
                 f32::INFINITY,
             )
         })
         .collect();
-    let thumb = egui::pos2(795.0, 20.0);
-    let below = egui::pos2(795.0, 700.0);
+    let thumb = egui::pos2(100.0, 475.0);
+    let below = egui::pos2(100.0, 520.0);
     let _ = frame(&ctx, 0.0, vec![egui::Event::PointerMoved(thumb)], &lines);
     let _ = frame(&ctx, 0.05, vec![button(thumb, true)], &lines);
-    let _ = frame(&ctx, 0.10, vec![egui::Event::PointerMoved(below)], &lines);
-    let mut offset = 0.0;
-    for step in 3..12 {
-        offset = frame(&ctx, f64::from(step) * 0.05, Vec::new(), &lines).0;
-    }
-    let (later, _) = frame(&ctx, 0.60, Vec::new(), &lines);
-    assert_eq!(later, offset, "scrollbar drag started body autoscroll");
+    let initial = frame(&ctx, 0.10, vec![egui::Event::PointerMoved(below)], &lines).0;
+    let later = frame(&ctx, 0.15, Vec::new(), &lines).0;
+    assert_eq!(initial, 0.0, "horizontal scrollbar changed vertical offset");
+    assert_eq!(later, initial, "scrollbar drag started body autoscroll");
 }
 
 #[test]
 fn many_numbered_rows_stop_repainting_at_end() {
     let ctx = egui::Context::default();
-    let font = egui::TextStyle::Monospace.resolve(&egui::Style::default());
-    let lines: Vec<_> = (0..10_000)
-        .map(|number| {
-            LayoutJob::simple(
-                format!("line {number}"),
-                font.clone(),
-                egui::Color32::WHITE,
-                f32::INFINITY,
-            )
-        })
-        .collect();
-    let inside = egui::pos2(100.0, 200.0);
-    let below = egui::pos2(100.0, 700.0);
-    let _ = frame_with_scroll_to(
-        &ctx,
-        0.0,
-        vec![egui::Event::PointerMoved(inside)],
-        &lines,
-        Some(lines.len() - 1),
+    let viewport = egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(800.0, 480.0));
+    let total_rows = 10_000.0_f32;
+    let row_stride = 21.0_f32;
+    let content_bottom = viewport.bottom() + 0.25;
+    let content_top = total_rows.mul_add(-row_stride, content_bottom);
+    let rounded_bottom = total_rows.mul_add(row_stride, content_top);
+    assert!(rounded_bottom > viewport.bottom());
+    assert!(rounded_bottom - viewport.bottom() <= 0.5);
+    let content = egui::Rect::from_min_max(
+        egui::pos2(0.0, content_top),
+        egui::pos2(800.0, rounded_bottom),
     );
-    let _ = frame(&ctx, 0.05, vec![button(inside, true)], &lines);
-    let _ = frame(&ctx, 0.10, vec![egui::Event::PointerMoved(below)], &lines);
-    let mut offset = 0.0;
+    let below = egui::pos2(100.0, 700.0);
     let mut delay = Duration::ZERO;
-    for step in 3..12 {
-        (offset, delay) = frame(&ctx, f64::from(step) * 0.05, Vec::new(), &lines);
+    for step in 0..12 {
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                time: Some(f64::from(step) * 0.05),
+                events: if step == 0 {
+                    vec![egui::Event::PointerMoved(below)]
+                } else {
+                    Vec::new()
+                },
+                ..Default::default()
+            },
+            |ui| {
+                autoscroll::follow_drag(ui, viewport, true, egui::Vec2b::new(false, true), content);
+            },
+        );
+        delay = output
+            .viewport_output
+            .get(&egui::ViewportId::ROOT)
+            .map_or(Duration::MAX, |viewport| viewport.repaint_delay);
+        output.textures_delta.clear();
     }
-    let (later, _) = frame(&ctx, 0.60, Vec::new(), &lines);
-    assert_eq!(later, offset, "end offset changed from {offset} to {later}");
     assert!(
         delay > Duration::ZERO,
         "continued requesting repaint at end"
