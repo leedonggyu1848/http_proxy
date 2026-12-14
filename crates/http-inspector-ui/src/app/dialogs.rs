@@ -47,8 +47,8 @@ impl InspectorApp {
                     .map(AppAction::Har),
             );
         }
-        actions.extend(self.show_bulk_save(context).map(AppAction::BulkSave));
-        actions.extend(self.show_range_merge(context).map(AppAction::Range));
+        actions.extend(self.show_bulk_save(context));
+        actions.extend(self.show_range_merge(context));
         if self.dialogs.hls.is_open() {
             actions.extend(
                 self.dialogs

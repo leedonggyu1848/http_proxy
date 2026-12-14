@@ -5,6 +5,7 @@ use super::support::{
     assert_no_text_overlap, collect_text_shapes, render_frame, render_settled, sample_exchanges,
     test_app, text_left,
 };
+use crate::app::AppAction;
 use crate::app::{InspectorApp, Layout, MainView, fonts, main_height, split_detail_width};
 use crate::detail::detail_tabs::DetailTab;
 use crate::dialogs::{har_dialog, replay_panel};
@@ -396,7 +397,138 @@ fn dialogs_fit_minimum_window_without_text_overlap() -> Result<(), Box<dyn std::
         "bulk-save-long-path@640x420",
         Some(long_invalid.as_str()),
     );
+    assert_range_merge_modal_layout(viewport, "range-merge@640x420", None)?;
+    assert_range_merge_modal_layout(
+        viewport,
+        "range-merge-long-path@640x420",
+        Some(long_invalid.as_str()),
+    )?;
 
+    Ok(())
+}
+
+fn assert_range_merge_modal_layout(
+    viewport: egui::Rect,
+    case_name: &str,
+    custom_dir: Option<&str>,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let ctx = egui::Context::default();
+    fonts::configure_fonts(&ctx);
+    let mut app = test_app(ctx);
+    if let Some(dir) = custom_dir {
+        app.dialogs.save.set_directory(dir.to_owned());
+    }
+    let plan = crate::dialogs::range_merge::test_range_plan()?;
+    let mut drawn = Vec::new();
+    for _ in 0..3 {
+        let input = egui::RawInput {
+            screen_rect: Some(viewport),
+            ..Default::default()
+        };
+        let mut output = app.context.clone().run_ui(input, |ui| {
+            let _ = crate::dialogs::range_merge::test_dialog(
+                ui.ctx(),
+                &plan,
+                &app.dialogs.save,
+                crate::i18n::Language::English,
+            );
+        });
+        output.textures_delta.clear();
+        drawn = collect_text_shapes(&output.shapes);
+    }
+    assert_no_text_overlap(&drawn, viewport, case_name);
+    let min_x = drawn
+        .iter()
+        .map(|item| item.rect.min.x)
+        .fold(f32::INFINITY, f32::min);
+    let max_x = drawn
+        .iter()
+        .map(|item| item.rect.max.x)
+        .fold(f32::NEG_INFINITY, f32::max);
+    let max_width = Layout::BODY_EXPORT_WIDTH.fit(viewport.width());
+    assert!(
+        max_x - min_x <= max_width + 2.0,
+        "{case_name}: modal content width exceeded {max_width}"
+    );
+    assert!(drawn.iter().any(|item| item.text == "Cancel"));
+    if custom_dir.is_some() {
+        assert!(drawn.iter().any(|item| {
+            item.text
+                == crate::i18n::Language::English
+                    .save()
+                    .directory_invalid_short
+        }));
+    }
+    Ok(())
+}
+
+#[test]
+fn directory_edit_precedes_confirmation_in_save_modals() -> Result<(), Box<dyn std::error::Error>> {
+    let viewport = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(640.0, 420.0));
+    let plan = crate::dialogs::range_merge::test_range_plan()?;
+    for bulk in [true, false] {
+        let mut app = test_app(egui::Context::default());
+        let directory = std::env::temp_dir().display().to_string();
+        app.dialogs.save.set_directory(directory.clone());
+        if bulk {
+            app.session.body_saving.open_bulk();
+        }
+        let mut frame = |events: Vec<egui::Event>| {
+            let input = egui::RawInput {
+                screen_rect: Some(viewport),
+                events,
+                ..Default::default()
+            };
+            let mut actions = Vec::new();
+            let mut output = app.context.clone().run_ui(input, |ui| {
+                actions = if bulk {
+                    app.show_bulk_save(ui.ctx())
+                } else {
+                    crate::dialogs::range_merge::test_dialog(
+                        ui.ctx(),
+                        &plan,
+                        &app.dialogs.save,
+                        crate::i18n::Language::English,
+                    )
+                };
+            });
+            output.textures_delta.clear();
+            (collect_text_shapes(&output.shapes), actions)
+        };
+        let mut drawn = Vec::new();
+        for _ in 0..3 {
+            (drawn, _) = frame(Vec::new());
+        }
+        let field = drawn
+            .iter()
+            .find(|item| item.text == directory)
+            .ok_or("missing directory input")?
+            .rect
+            .center();
+        let cancel = drawn
+            .iter()
+            .find(|item| item.text == "Cancel")
+            .ok_or("missing cancel button")?
+            .rect
+            .center();
+        let _ = frame(click_at(field));
+        let mut events = vec![egui::Event::Text("x".into())];
+        events.extend(click_at(cancel));
+        let (_, actions) = frame(events);
+        assert!(matches!(
+            actions.first(),
+            Some(AppAction::SaveMenu(
+                crate::dialogs::save::SaveMenuAction::Directory(_)
+                    | crate::dialogs::save::SaveMenuAction::EditDirectory(_)
+            ))
+        ));
+        assert_eq!(actions.len(), 2);
+        if bulk {
+            assert!(matches!(actions.get(1), Some(AppAction::BulkSave(_))));
+        } else {
+            assert!(matches!(actions.get(1), Some(AppAction::Range(_))));
+        }
+    }
     Ok(())
 }
 
@@ -438,10 +570,11 @@ fn assert_bulk_save_modal_layout(viewport: egui::Rect, case_name: &str, custom_d
     assert!(drawn.iter().any(|item| item.text == "Cancel"));
     if custom_dir.is_some() {
         assert!(
-            drawn
-                .iter()
-                .any(|item| item.text.contains("…") && item.text.contains("/output")),
-            "{case_name}: expected middle-elided path keeping trailing component"
+            drawn.iter().any(|item| item.text
+                == crate::i18n::Language::English
+                    .save()
+                    .directory_invalid_short),
+            "{case_name}: expected the invalid directory label"
         );
     }
     assert!(drawn.iter().any(|item| {
