@@ -27,6 +27,8 @@ pub(crate) struct DetailWidgets {
     audio: audio_view::AudioPanel,
     binary: hex_view::BinaryBodies,
     hex: hex_view::HexPanel,
+    /// Keeps image and audio bodies in Hex view across selection changes.
+    file_hex: bool,
     process: process_tab::ProcessPanel,
     websocket: websocket_tab::WebSocketPanel,
 }
@@ -156,6 +158,7 @@ impl DetailView<'_> {
                             audio: &mut widgets.audio,
                             binary: &mut widgets.binary,
                             hex: &mut widgets.hex,
+                            file_hex: &mut widgets.file_hex,
                             saving: self.body_saving,
                             mode: body_mode,
                             search,

@@ -31,6 +31,7 @@ pub(super) struct BodyPanel<'a> {
     pub(super) binary: &'a mut hex_view::BinaryBodies,
     pub(super) hex: &'a mut hex_view::HexPanel,
     pub(super) audio: &'a mut audio_view::AudioPanel,
+    pub(super) file_hex: &'a mut bool,
     pub(super) saving: &'a BodySaving,
     /// How text bodies are shown.
     pub(super) mode: ViewMode,
@@ -314,6 +315,7 @@ fn section_content(
                     storage: panel.saving.storage(),
                     encoded: !body.encodings.is_empty(),
                 },
+                panel.file_hex,
                 lang,
             );
         }),
@@ -327,6 +329,7 @@ fn section_content(
                     declared: format,
                     storage: panel.saving.storage(),
                 },
+                panel.file_hex,
                 lang,
             );
         }),
