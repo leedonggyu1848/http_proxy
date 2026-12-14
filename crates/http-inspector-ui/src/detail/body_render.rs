@@ -400,6 +400,7 @@ fn render_visible_rows(
         }
         let top = ui.cursor().top();
         let mut bottom = top;
+        let mut dragging_text = false;
         for index in rows {
             let mut job = text.row_layout_job(
                 index,
@@ -423,7 +424,9 @@ fn render_visible_rows(
                 } else {
                     gutter::number(ui, row.source_line(), gutter_width, row_height);
                 }
-                ui.add(egui::Label::new(job).wrap_mode(egui::TextWrapMode::Extend));
+                dragging_text |= ui
+                    .add(egui::Label::new(job).wrap_mode(egui::TextWrapMode::Extend))
+                    .dragged();
             });
             bottom = drawn.response.rect.bottom();
         }
@@ -432,7 +435,7 @@ fn render_visible_rows(
             ui.max_rect().left() + gutter_width,
             egui::Rangef::new(top, bottom),
         );
-        follow_rows_drag(ui, first_row, text.row_count(), row_height);
+        follow_rows_drag(ui, first_row, text.row_count(), row_height, dragging_text);
     });
 }
 
@@ -455,6 +458,7 @@ fn render_numbered_lines(
         let first_row = rows.start;
         let top = ui.cursor().top();
         let mut bottom = top;
+        let mut dragging_text = false;
         for number in rows {
             let Some(line) = lines.get(number) else {
                 break;
@@ -465,7 +469,9 @@ fn render_numbered_lines(
             let layout = egui::Layout::left_to_right(egui::Align::Min);
             let row = ui.allocate_ui_with_layout(row_size, layout, |ui| {
                 gutter::number(ui, number + 1, gutter_width, row_height);
-                ui.add(egui::Label::new(line.clone()).wrap_mode(egui::TextWrapMode::Extend));
+                dragging_text |= ui
+                    .add(egui::Label::new(line.clone()).wrap_mode(egui::TextWrapMode::Extend))
+                    .dragged();
             });
             bottom = row.response.rect.bottom();
         }
@@ -474,7 +480,7 @@ fn render_numbered_lines(
             ui.max_rect().left() + gutter_width,
             egui::Rangef::new(top, bottom),
         );
-        follow_rows_drag(ui, first_row, lines.len(), row_height);
+        follow_rows_drag(ui, first_row, lines.len(), row_height, dragging_text);
     })
 }
 
@@ -482,15 +488,14 @@ fn render_numbered_lines(
     clippy::cast_precision_loss,
     reason = "row offsets beyond f32 precision differ by less than one row"
 )]
-fn follow_rows_drag(ui: &egui::Ui, first_row: usize, total_rows: usize, row_height: f32) {
+fn follow_rows_drag(
+    ui: &egui::Ui,
+    first_row: usize,
+    total_rows: usize,
+    row_height: f32,
+    dragging: bool,
+) {
     let viewport = ui.clip_rect();
-    let dragging = ui.input(|input| {
-        input.pointer.primary_down()
-            && input
-                .pointer
-                .press_origin()
-                .is_some_and(|origin| viewport.contains(origin))
-    });
     let row_stride = row_height + ui.spacing().item_spacing.y;
     let content_top = (first_row as f32).mul_add(-row_stride, ui.max_rect().top());
     let content_bottom =

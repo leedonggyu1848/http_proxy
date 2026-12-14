@@ -3,6 +3,7 @@ use eframe::egui::{self, Pos2, Rect, Vec2, Vec2b};
 const EDGE: f32 = 24.0;
 const EDGE_SPEED: f32 = 300.0;
 const MAX_SPEED: f32 = 900.0;
+const END_TOLERANCE: f32 = 0.5;
 
 fn axis_delta(pointer: f32, start: f32, end: f32, dt: f32) -> f32 {
     let distance = if pointer < start + EDGE {
@@ -37,14 +38,14 @@ pub(super) fn follow_drag(
     };
     let mut delta = scroll_delta(pointer, viewport, ui.input(|input| input.stable_dt));
     if !axes.x
-        || (delta.x > 0.0 && content.left() >= viewport.left())
-        || (delta.x < 0.0 && content.right() <= viewport.right())
+        || (delta.x > 0.0 && content.left() >= viewport.left() - END_TOLERANCE)
+        || (delta.x < 0.0 && content.right() <= viewport.right() + END_TOLERANCE)
     {
         delta.x = 0.0;
     }
     if !axes.y
-        || (delta.y > 0.0 && content.top() >= viewport.top())
-        || (delta.y < 0.0 && content.bottom() <= viewport.bottom())
+        || (delta.y > 0.0 && content.top() >= viewport.top() - END_TOLERANCE)
+        || (delta.y < 0.0 && content.bottom() <= viewport.bottom() + END_TOLERANCE)
     {
         delta.y = 0.0;
     }

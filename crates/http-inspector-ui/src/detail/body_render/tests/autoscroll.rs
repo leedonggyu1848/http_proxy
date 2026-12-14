@@ -8,6 +8,16 @@ fn frame(
     events: Vec<egui::Event>,
     lines: &[LayoutJob],
 ) -> (f32, Duration) {
+    frame_with_scroll_to(ctx, time, events, lines, None)
+}
+
+fn frame_with_scroll_to(
+    ctx: &egui::Context,
+    time: f64,
+    events: Vec<egui::Event>,
+    lines: &[LayoutJob],
+    scroll_to: Option<usize>,
+) -> (f32, Duration) {
     let mut offset = 0.0;
     let pane = Pane {
         side: BodySide::Response,
@@ -25,7 +35,7 @@ fn frame(
             ..Default::default()
         },
         |ui| {
-            offset = render_numbered_lines(ui, lines, pane, None)
+            offset = render_numbered_lines(ui, lines, pane, scroll_to)
                 .state
                 .clamped_offset()
                 .y;
@@ -37,6 +47,71 @@ fn frame(
         .get(&egui::ViewportId::ROOT)
         .map_or(Duration::MAX, |viewport| viewport.repaint_delay);
     (offset, repaint_delay)
+}
+
+#[test]
+fn dragging_floating_scrollbar_does_not_start_body_autoscroll() {
+    let ctx = egui::Context::default();
+    let font = egui::TextStyle::Monospace.resolve(&egui::Style::default());
+    let lines: Vec<_> = (0..200)
+        .map(|number| {
+            LayoutJob::simple(
+                format!("line {number}"),
+                font.clone(),
+                egui::Color32::WHITE,
+                f32::INFINITY,
+            )
+        })
+        .collect();
+    let thumb = egui::pos2(795.0, 20.0);
+    let below = egui::pos2(795.0, 700.0);
+    let _ = frame(&ctx, 0.0, vec![egui::Event::PointerMoved(thumb)], &lines);
+    let _ = frame(&ctx, 0.05, vec![button(thumb, true)], &lines);
+    let _ = frame(&ctx, 0.10, vec![egui::Event::PointerMoved(below)], &lines);
+    let mut offset = 0.0;
+    for step in 3..12 {
+        offset = frame(&ctx, f64::from(step) * 0.05, Vec::new(), &lines).0;
+    }
+    let (later, _) = frame(&ctx, 0.60, Vec::new(), &lines);
+    assert_eq!(later, offset, "scrollbar drag started body autoscroll");
+}
+
+#[test]
+fn many_numbered_rows_stop_repainting_at_end() {
+    let ctx = egui::Context::default();
+    let font = egui::TextStyle::Monospace.resolve(&egui::Style::default());
+    let lines: Vec<_> = (0..10_000)
+        .map(|number| {
+            LayoutJob::simple(
+                format!("line {number}"),
+                font.clone(),
+                egui::Color32::WHITE,
+                f32::INFINITY,
+            )
+        })
+        .collect();
+    let inside = egui::pos2(100.0, 200.0);
+    let below = egui::pos2(100.0, 700.0);
+    let _ = frame_with_scroll_to(
+        &ctx,
+        0.0,
+        vec![egui::Event::PointerMoved(inside)],
+        &lines,
+        Some(lines.len() - 1),
+    );
+    let _ = frame(&ctx, 0.05, vec![button(inside, true)], &lines);
+    let _ = frame(&ctx, 0.10, vec![egui::Event::PointerMoved(below)], &lines);
+    let mut offset = 0.0;
+    let mut delay = Duration::ZERO;
+    for step in 3..12 {
+        (offset, delay) = frame(&ctx, f64::from(step) * 0.05, Vec::new(), &lines);
+    }
+    let (later, _) = frame(&ctx, 0.60, Vec::new(), &lines);
+    assert_eq!(later, offset, "end offset changed from {offset} to {later}");
+    assert!(
+        delay > Duration::ZERO,
+        "continued requesting repaint at end"
+    );
 }
 
 fn button(pos: egui::Pos2, pressed: bool) -> egui::Event {
