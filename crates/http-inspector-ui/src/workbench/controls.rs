@@ -193,6 +193,12 @@ pub(crate) fn ghost<'a>(text: impl Into<egui::WidgetText>, height: f32) -> egui:
         .min_size(egui::vec2(0.0, height))
 }
 
+/// A Ghost menu item button at [`Layout::PANE_BUTTON_HEIGHT`] so every action
+/// row inside a popup or context menu shares one height and hover treatment.
+pub(crate) fn menu_item<'a>(text: impl Into<egui::WidgetText>) -> egui::Button<'a> {
+    ghost(text, Layout::PANE_BUTTON_HEIGHT)
+}
+
 /// A Ghost toggle. While on it has the `surfaces.selected` fill and a bar
 /// along its bottom edge, like an active tab (D23, D25).
 pub(crate) fn ghost_toggle(

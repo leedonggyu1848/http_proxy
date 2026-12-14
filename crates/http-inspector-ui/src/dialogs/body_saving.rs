@@ -22,6 +22,7 @@ use crate::workbench::text;
 
 use super::background_task::{BackgroundTask, TaskPoll};
 use super::result_notice::{self, ResultNotice};
+use super::save::{SaveControls, SaveMenuAction};
 
 pub(super) const fn privacy_notice(lang: Language) -> &'static str {
     lang.body_saving().privacy_notice
@@ -29,7 +30,9 @@ pub(super) const fn privacy_notice(lang: Language) -> &'static str {
 
 /// A save waiting for the user to confirm a warning.
 struct Confirmation {
-    request: SaveBody,
+    record: Exchange,
+    side: BodySide,
+    format: SaveFormat,
     stored: StoredBody,
     show_privacy: bool,
 }
@@ -202,6 +205,7 @@ impl BodySaving {
         ui: &mut egui::Ui,
         record: &Exchange,
         side: BodySide,
+        save: &SaveControls,
         lang: Language,
     ) -> Option<AppAction> {
         let stored = self.storage.body(record.id(), side);
@@ -213,12 +217,24 @@ impl BodySaving {
                     text::menu_label(lang.shared().save),
                     Layout::PANE_BUTTON_HEIGHT,
                     |ui| {
+                        controls::ghost_style(ui);
                         if let Some(stored) = stored {
                             ui.weak(stored_text(&stored, lang));
                         }
+                        ui.separator();
+                        save.directory_summary(ui, lang);
+                        if save.change_folder_item(ui, lang).clicked() {
+                            ui.close();
+                            return Some(AppAction::SaveMenu(SaveMenuAction::Browse));
+                        }
+                        ui.separator();
                         for format in [SaveFormat::Decoded, SaveFormat::AsReceived] {
-                            let (text, hover) = format_text(format, lang);
-                            if ui.button(text).on_hover_text(hover).clicked() {
+                            let (label, hover) = format_text(format, lang);
+                            if ui
+                                .add(controls::menu_item(label))
+                                .on_hover_text(hover)
+                                .clicked()
+                            {
                                 ui.close();
                                 return Some(AppAction::SaveBody(record.id(), side, format));
                             }
@@ -288,7 +304,9 @@ impl BodySaving {
                 let is_incomplete = stored.incomplete_reason().is_some();
                 if is_incomplete || !self.privacy_acknowledged {
                     self.confirmation = Some(Confirmation {
-                        request,
+                        record: record.clone(),
+                        side,
+                        format,
                         stored,
                         show_privacy: !self.privacy_acknowledged,
                     });
@@ -322,9 +340,20 @@ impl BodySaving {
     }
 
     /// Shows the pending confirmation without starting or cancelling a save.
-    pub(crate) fn show_confirmation(&self, ctx: &egui::Context, lang: Language) -> Option<bool> {
-        let confirmation = self.confirmation.as_ref()?;
+    ///
+    /// Returns directory edits before the confirm/cancel action so a focus-loss
+    /// commit on clicking Save is applied before the save runs.
+    pub(crate) fn show_confirmation(
+        &self,
+        ctx: &egui::Context,
+        save: &SaveControls,
+        lang: Language,
+    ) -> Vec<AppAction> {
+        let Some(confirmation) = self.confirmation.as_ref() else {
+            return Vec::new();
+        };
         let shared = lang.shared();
+        let mut actions = Vec::new();
         let mut choice = None;
         let max_width = Layout::BODY_CONFIRM_WIDTH.fit(ctx.content_rect().width());
         let modal = egui::Modal::new(egui::Id::unique("confirm-body-save")).show(ctx, |ui| {
@@ -338,8 +367,19 @@ impl BodySaving {
             if confirmation.show_privacy {
                 ui.label(privacy_notice(lang));
             }
+            ui.label(lang.save().save_directory);
+            actions.extend(
+                save.directory_field(ui, lang, "confirm-body-save-directory")
+                    .into_iter()
+                    .map(AppAction::SaveMenu),
+            );
+            let can_save = save.directory().is_ok();
             ui.horizontal_wrapped(|ui| {
-                if ui.button(shared.save).clicked() {
+                if ui
+                    .add_enabled(can_save, egui::Button::new(shared.save))
+                    .on_disabled_hover_text(lang.save().missing_directory)
+                    .clicked()
+                {
                     choice = Some(true);
                 }
                 if ui.button(shared.cancel).clicked() {
@@ -348,18 +388,36 @@ impl BodySaving {
             });
         });
         if modal.should_close() {
-            Some(false)
-        } else {
-            choice
+            actions.push(AppAction::ConfirmBodySave(false));
+        } else if let Some(confirmed) = choice {
+            actions.push(AppAction::ConfirmBodySave(confirmed));
         }
+        actions
     }
 
-    pub(crate) fn apply_confirmation(&mut self, confirmed: bool) {
+    pub(crate) fn apply_confirmation(&mut self, confirmed: bool, directory: io::Result<PathBuf>) {
         if let Some(confirmation) = self.confirmation.take()
             && confirmed
         {
-            self.privacy_acknowledged |= confirmation.show_privacy;
-            self.start(confirmation.request);
+            match directory
+                .map_err(|error| BodySaveFailure::from_dir_error(&error))
+                .and_then(|directory| {
+                    SaveBody::new(
+                        &confirmation.record,
+                        confirmation.side,
+                        confirmation.format,
+                        directory,
+                    )
+                    .ok_or(BodySaveFailure::NoResponse)
+                }) {
+                Ok(request) => {
+                    self.privacy_acknowledged |= confirmation.show_privacy;
+                    self.start(request);
+                }
+                Err(error) => {
+                    self.status = Some(ResultNotice::new(SaveStatus::Failed(error), true));
+                }
+            }
         }
     }
 

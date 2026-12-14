@@ -360,6 +360,7 @@ fn detail_view_falls_back_to_headers_when_record_has_no_websocket()
     let ctx = egui::Context::default();
     let mut widgets = DetailWidgets::default();
     let body_saving = BodySaving::without_store();
+    let save = crate::dialogs::save::SaveControls::new();
     let mut actions = Vec::new();
     let view = DetailView {
         show_selection_hint: true,
@@ -371,6 +372,7 @@ fn detail_view_falls_back_to_headers_when_record_has_no_websocket()
         field_menu_enabled: true,
         process_filter_active: false,
         body_saving: &body_saving,
+        save: &save,
         lang: Language::English,
     };
     let mut output = ctx.run_ui(viewport_input(Vec::new()), |ui| {

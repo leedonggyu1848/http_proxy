@@ -471,3 +471,199 @@ fn body_save_command_menu_still_closes_on_item_click() -> Result<(), Box<dyn std
     );
     Ok(())
 }
+
+fn right_click_point(
+    app: &mut InspectorApp,
+    size: [f32; 2],
+    time: &mut f64,
+    pos: egui::Pos2,
+) -> Vec<DrawnText> {
+    let mut drawn = Vec::new();
+    for events in [
+        vec![egui::Event::PointerMoved(pos)],
+        vec![egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Secondary,
+            pressed: true,
+            modifiers: egui::Modifiers::NONE,
+        }],
+        vec![egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Secondary,
+            pressed: false,
+            modifiers: egui::Modifiers::NONE,
+        }],
+        Vec::new(),
+    ] {
+        *time += 0.05;
+        let out = run_app_frame(app, size, *time, events);
+        drawn = collect_text_shapes(&out.shapes);
+    }
+    drawn
+}
+
+fn replace_focused_text(
+    app: &mut InspectorApp,
+    size: [f32; 2],
+    time: &mut f64,
+    text: String,
+    press_enter: bool,
+) -> Vec<DrawnText> {
+    let mut frames = vec![
+        vec![egui::Event::Key {
+            key: egui::Key::A,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::COMMAND,
+        }],
+        vec![egui::Event::Text(text)],
+    ];
+    if press_enter {
+        frames.push(vec![egui::Event::Key {
+            key: egui::Key::Enter,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        }]);
+    }
+    frames.push(Vec::new());
+    let mut drawn = Vec::new();
+    for events in frames {
+        *time += 0.05;
+        let out = run_app_frame(app, size, *time, events);
+        drawn = collect_text_shapes(&out.shapes);
+    }
+    drawn
+}
+
+#[expect(
+    clippy::disallowed_methods,
+    reason = "waits for background body save completion in integration test"
+)]
+fn wait_body_save_idle(app: &mut InspectorApp, size: [f32; 2], time: &mut f64) {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while app.session.body_saving.is_busy() && std::time::Instant::now() < deadline {
+        *time += 0.05;
+        let _ = run_app_frame(app, size, *time, Vec::new());
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert!(!app.session.body_saving.is_busy());
+}
+
+#[expect(
+    clippy::disallowed_methods,
+    clippy::disallowed_types,
+    reason = "loopback HTTP fixture populates a stored body for Body Save tests"
+)]
+fn app_with_stored_response(
+    path: &str,
+) -> Result<(tempfile::TempDir, InspectorApp), Box<dyn std::error::Error>> {
+    let (store_dir, mut app, proxy_addr) = start_proxy_with_store(16)?;
+    let listener = std::net::TcpListener::bind("127.0.0.1:0")?;
+    let origin_addr = listener.local_addr()?;
+    let server = std::thread::spawn(move || -> std::io::Result<()> {
+        let (mut conn, _) = listener.accept()?;
+        serve_response(&mut conn, "application/json", None, br#"{"ok":true}"#)
+    });
+    let _ = fetch_via_proxy(proxy_addr, origin_addr, path)?;
+    server.join().map_err(|_| "origin thread panicked")??;
+    let id = wait_for_record(&mut app, path, "complete", response_complete)?;
+    app.stop_proxy();
+    app.requests.selected = Some(id);
+    app.detail.tab = DetailTab::Body;
+    Ok((store_dir, app))
+}
+
+#[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "verifies saved body files on disk inside temporary directories"
+)]
+fn body_save_menu_shows_directory_and_confirmation_updates_save_directory()
+-> Result<(), Box<dyn std::error::Error>> {
+    let (_store_dir, mut app) = app_with_stored_response("/body-dir-test")?;
+    let initial_parent = tempfile::tempdir()?;
+    let long_initial = initial_parent
+        .path()
+        .join("very-long-segment-one")
+        .join("very-long-segment-two")
+        .join("target-folder");
+    std::fs::create_dir_all(&long_initial)?;
+    let updated_dir = tempfile::tempdir()?;
+    app.dialogs
+        .save
+        .set_directory(long_initial.display().to_string());
+
+    let size = Layout::WINDOW;
+    let drawn = render_settled(&mut app, size);
+    let mut time = app.context.input(|i| i.time);
+    let save_label = format!("{} ▼", Language::English.shared().save);
+    let body_save_btn = drawn
+        .iter()
+        .filter(|item| item.text == save_label)
+        .max_by(|a, b| a.rect.top().total_cmp(&b.rect.top()))
+        .map(|item| item.rect.center())
+        .ok_or("missing Body Save button")?;
+
+    let drawn = click_point(&mut app, size, &mut time, body_save_btn);
+    assert!(has_text(&drawn, Language::English.save().current_directory));
+    assert!(has_text(&drawn, Language::English.save().change_folder));
+    assert!(
+        drawn
+            .iter()
+            .any(|item| item.text.contains('…') && item.text.contains("target-folder")),
+        "long save directory should middle-elide while keeping the leaf folder name"
+    );
+
+    let decoded_pos = text_center(&drawn, Language::English.body_saving().decoded)?;
+    let _ = click_point(&mut app, size, &mut time, decoded_pos);
+    // egui::Modal performs a sizing pass on its first frame before painting.
+    let mut drawn = Vec::new();
+    for _ in 0..2 {
+        time += 0.05;
+        let out = run_app_frame(&mut app, size, time, Vec::new());
+        drawn = collect_text_shapes(&out.shapes);
+    }
+    assert!(has_text(
+        &drawn,
+        Language::English.body_saving().confirm_heading
+    ));
+    let dir_label_pos = text_center(&drawn, Language::English.save().save_directory)?;
+    let browse_pos = text_center(&drawn, Language::English.save().browse)?;
+    let input_pos = egui::pos2(dir_label_pos.x + 24.0, browse_pos.y);
+
+    let _ = click_point(&mut app, size, &mut time, input_pos);
+    let missing = updated_dir.path().join("missing").display().to_string();
+    let drawn = replace_focused_text(&mut app, size, &mut time, missing, false);
+    assert!(has_text(
+        &drawn,
+        Language::English.save().directory_invalid_short
+    ));
+
+    let updated = updated_dir.path().display().to_string();
+    let drawn = replace_focused_text(&mut app, size, &mut time, updated, true);
+    assert_eq!(app.dialogs.save.directory()?, updated_dir.path());
+
+    let confirm_save_pos = text_center(&drawn, Language::English.shared().save)?;
+    let _ = click_point(&mut app, size, &mut time, confirm_save_pos);
+    wait_body_save_idle(&mut app, size, &mut time);
+    assert_eq!(std::fs::read_dir(updated_dir.path())?.count(), 1);
+    assert_eq!(std::fs::read_dir(&long_initial)?.count(), 0);
+
+    // Subsequent save via the row context menu writes directly without a dialog.
+    time += 0.05;
+    let drawn = collect_text_shapes(&run_app_frame(&mut app, size, time, Vec::new()).shapes);
+    let row_pos = text_center(&drawn, "/body-dir-test")?;
+    let drawn = right_click_point(&mut app, size, &mut time, row_pos);
+    let save_resp_pos = text_center(&drawn, Language::English.requests().save_response_body)?;
+    let drawn = click_point(&mut app, size, &mut time, save_resp_pos);
+    assert!(!has_text(
+        &drawn,
+        Language::English.body_saving().confirm_heading
+    ));
+    wait_body_save_idle(&mut app, size, &mut time);
+    assert_eq!(std::fs::read_dir(updated_dir.path())?.count(), 2);
+    Ok(())
+}

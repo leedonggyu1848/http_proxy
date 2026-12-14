@@ -13,12 +13,11 @@ impl InspectorApp {
         actions: &mut Vec<AppAction>,
     ) {
         let lang = self.language();
-        actions.extend(
-            self.session
-                .body_saving
-                .show_confirmation(context, lang)
-                .map(AppAction::ConfirmBodySave),
-        );
+        actions.extend(self.session.body_saving.show_confirmation(
+            context,
+            &self.dialogs.save,
+            lang,
+        ));
         actions.extend(
             self.detail
                 .show_replay(

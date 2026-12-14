@@ -5,6 +5,7 @@ use crate::dialogs::body_saving::privacy_notice;
 use crate::i18n::{self, Language, domain};
 use crate::style::theme::Palette;
 use crate::style::tokens::Layout;
+use crate::workbench::controls;
 use std::time::Duration;
 
 use eframe::egui;
@@ -48,7 +49,7 @@ pub(super) fn menu_items(ui: &mut egui::Ui, record: &Exchange, lang: Language) -
     let text = lang.range_merge();
     ui.separator();
     ui.weak(range_text(range.start(), range.end(), range.total(), lang));
-    ui.button(text.menu_item)
+    ui.add(controls::menu_item(text.menu_item))
         .on_hover_text(text.tooltips.menu_item_hint)
         .clicked()
 }

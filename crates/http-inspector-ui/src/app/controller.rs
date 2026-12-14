@@ -164,7 +164,9 @@ impl InspectorApp {
             AppAction::Har(action) => self.apply_har_action(context, action),
             AppAction::Replay(action) => self.detail.apply_replay(action, self.session.capture()),
             AppAction::ConfirmBodySave(choice) => {
-                self.session.body_saving.apply_confirmation(choice);
+                self.session
+                    .body_saving
+                    .apply_confirmation(choice, self.dialogs.save.directory());
             }
             AppAction::BulkSave(action) => self.apply_bulk_action(action),
             AppAction::CancelBulkSave => self.session.body_saving.cancel_bulk(),

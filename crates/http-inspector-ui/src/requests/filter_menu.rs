@@ -3,6 +3,7 @@ use http_inspector_app::analysis::filter::FilterKey;
 
 use crate::AppAction;
 use crate::i18n::Language;
+use crate::workbench::controls;
 
 pub(crate) fn items(
     ui: &mut egui::Ui,
@@ -11,10 +12,11 @@ pub(crate) fn items(
     enabled: bool,
     lang: Language,
 ) -> Option<AppAction> {
+    controls::ghost_style(ui);
     let text = lang.requests();
     for (label, excluded) in [(text.filter_by_value, false), (text.exclude_value, true)] {
         let button = ui
-            .add_enabled(enabled, egui::Button::new(label))
+            .add_enabled(enabled, controls::menu_item(label))
             .on_disabled_hover_text(text.tooltips.field_filter_needs_text);
         if button.clicked() {
             ui.close();

@@ -8,7 +8,7 @@ use http_inspector_app::analysis::filter::{FilterKey, FilterProblem};
 
 use super::{
     Language, LanguagePreference, LanguageSetting, detail, detect_system_language, dialogs, domain,
-    language_from_locale, toolbar,
+    language_from_locale, requests, toolbar,
 };
 
 const LANGUAGES: [Language; 2] = [Language::English, Language::Korean];
@@ -345,11 +345,24 @@ fn dynamic_tooltip_samples(lang: Language) -> Vec<(&'static str, String)> {
             dialogs::body_saving::init_open_failed(lang, "permission denied"),
         ),
         (
+            "requests::save_body_tooltip",
+            requests::save_body_tooltip(lang, "/tmp/captures"),
+        ),
+        (
+            "requests::save_body_tooltip_empty",
+            requests::save_body_tooltip(lang, ""),
+        ),
+        (
             "domain::full_log_error",
             domain::full_log_error(lang, &io::Error::other("disk full")),
         ),
     ];
 
+    push_domain_tooltip_samples(lang, &mut samples);
+    samples
+}
+
+fn push_domain_tooltip_samples(lang: Language, samples: &mut Vec<(&'static str, String)>) {
     for variant in &all_curl_unavailable_variants() {
         samples.push((
             "domain::curl_unavailable",
@@ -380,7 +393,6 @@ fn dynamic_tooltip_samples(lang: Language) -> Vec<(&'static str, String)> {
             domain::localize_filter_diagnostic(lang, &problem),
         ));
     }
-    samples
 }
 
 #[test]
