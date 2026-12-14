@@ -24,9 +24,10 @@ use columns::{Field, column_widths};
 use keyboard::{keyboard_selection, row_activation_opens, take_enter};
 
 #[derive(Clone, Copy, Default)]
-pub(super) struct TableMenus {
+pub(super) struct TableMenus<'a> {
     pub(super) saving_body: bool,
     pub(super) filter_enabled: bool,
+    pub(super) save_directory: &'a str,
     pub(super) lang: Language,
 }
 
@@ -170,7 +171,7 @@ impl RequestTable {
         mut rows: Vec<&Exchange>,
         mut selected: Option<RecordId>,
         keys: TableKeys,
-        menus: TableMenus,
+        menus: TableMenus<'_>,
     ) -> TableResult {
         let shortcuts_allowed = keys != TableKeys::Disabled;
         let open_on_enter = keys == TableKeys::NavigateAndOpen;
@@ -254,7 +255,7 @@ impl RequestTable {
         width_changed: bool,
         open_on_enter: bool,
         result: &mut TableResult,
-        menus: TableMenus,
+        menus: TableMenus<'_>,
     ) -> f32 {
         // Rows touch each other; the row line separates them.
         ui.spacing_mut().item_spacing.y = 0.0;
@@ -369,7 +370,7 @@ impl RequestTable {
         ui: &mut egui::Ui,
         field: Field,
         shared_host: Option<&str>,
-        menus: TableMenus,
+        menus: TableMenus<'_>,
         result: &mut TableResult,
     ) -> bool {
         let lang = menus.lang;

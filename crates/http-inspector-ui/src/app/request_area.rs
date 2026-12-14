@@ -5,6 +5,7 @@ use super::state::{DetailState, SessionState};
 use super::{AppAction, InspectorApp, paint_pane_surfaces, request_shortcuts_allowed, split_panes};
 use crate::detail::detail_tabs::DetailTab;
 use crate::detail::detail_view::DetailView;
+use crate::dialogs::save::SaveControls;
 use crate::i18n::Language;
 use crate::requests::{
     filter::ListView,
@@ -68,6 +69,7 @@ impl InspectorApp {
             proxy: self.session.capture().proxy_addr(),
             saving_body: self.session.body_saving.is_busy(),
             body_storage_available: self.session.body_saving.storage().is_available(),
+            save_directory: self.dialogs.save.directory_text(),
             lang,
         };
         let mut area = RequestArea {
@@ -75,6 +77,7 @@ impl InspectorApp {
             request_table: &mut self.request_table,
             detail: &mut self.detail,
             session: &self.session,
+            save: &self.dialogs.save,
         };
         match layout {
             MainLayout::Split => split_panes(
@@ -190,6 +193,7 @@ struct RequestArea<'a> {
     request_table: &'a mut RequestTable,
     detail: &'a mut DetailState,
     session: &'a SessionState,
+    save: &'a SaveControls,
 }
 
 impl RequestArea<'_> {
@@ -263,6 +267,7 @@ impl RequestArea<'_> {
             process_filter_active: self.list.requests.process_filter.is_some(),
             body_mode: self.detail.body_mode,
             body_saving: &self.session.body_saving,
+            save: self.save,
             field_menu_enabled: self.list.requests.search.field_menu_enabled(),
             lang: self.list.lang,
         };

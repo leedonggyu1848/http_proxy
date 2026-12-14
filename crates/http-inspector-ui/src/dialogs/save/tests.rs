@@ -121,6 +121,14 @@ fn has_text(shape: &egui::Shape, needle: &str) -> bool {
     }
 }
 
+fn count_text(shape: &egui::Shape, needle: &str) -> usize {
+    match shape {
+        egui::Shape::Text(text) => usize::from(text.galley.text().contains(needle)),
+        egui::Shape::Vec(shapes) => shapes.iter().map(|shape| count_text(shape, needle)).sum(),
+        _ => 0,
+    }
+}
+
 #[test]
 fn directory_row_renders_localized_browse_and_invalid_reason() {
     for lang in [Language::English, Language::Korean] {
@@ -338,7 +346,9 @@ fn run_directory_row(
     let mut rect = egui::Rect::NOTHING;
     let mut output = context.run_ui(input, |ui| {
         rect = ui
-            .scope(|ui| save.directory_row(ui, Language::English, &mut actions))
+            .scope(|ui| {
+                actions.extend(save.directory_field(ui, Language::English, "save-directory"));
+            })
             .response
             .rect;
     });
@@ -423,4 +433,80 @@ fn directory_row_defers_commit_until_enter_or_focus_loss() -> Result<(), Box<dyn
     assert_eq!(actions.first(), Some(&expected));
     assert!(actions.iter().all(|action| *action == expected));
     Ok(())
+}
+
+#[test]
+fn directory_summary_elides_long_paths_and_reports_invalid_folder() {
+    let long_missing = "/workspace/very/long/nested/directory/structure/for/body/captures/output";
+    let viewport = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1_280.0, 820.0));
+    let max_width = crate::style::tokens::Layout::SAVE_DIRECTORY_WIDTH.fit(viewport.width());
+    for lang in [Language::English, Language::Korean] {
+        let mut save = SaveControls::new();
+        save.edit_directory(long_missing.to_owned());
+        let context = egui::Context::default();
+        let mut summary_width = 0.0;
+        let mut output = context.run_ui(
+            egui::RawInput {
+                screen_rect: Some(viewport),
+                ..Default::default()
+            },
+            |ui| {
+                summary_width = ui
+                    .scope(|ui| save.directory_summary(ui, lang))
+                    .response
+                    .rect
+                    .width();
+            },
+        );
+        output.textures_delta.clear();
+        assert!(
+            summary_width <= max_width + 1.0,
+            "summary width {summary_width} exceeded {max_width}"
+        );
+        for needle in [
+            lang.save().current_directory,
+            lang.save().directory_invalid_short,
+            "…",
+            "output",
+        ] {
+            assert!(
+                output
+                    .shapes
+                    .iter()
+                    .any(|shape| has_text(&shape.shape, needle)),
+                "missing {needle:?} for {lang:?}"
+            );
+        }
+        assert_eq!(
+            output
+                .shapes
+                .iter()
+                .map(|shape| count_text(&shape.shape, lang.save().directory_invalid_short))
+                .sum::<usize>(),
+            1,
+            "invalid folder label should appear once for {lang:?}"
+        );
+    }
+}
+
+#[test]
+fn change_folder_item_respects_picker_availability_and_pending() {
+    let context = egui::Context::default();
+    let mut save = SaveControls::new();
+    for available in [false, true] {
+        save.picker_available = available;
+        let mut output = context.run_ui(egui::RawInput::default(), |ui| {
+            assert_eq!(
+                save.change_folder_item(ui, Language::English).enabled(),
+                available
+            );
+        });
+        output.textures_delta.clear();
+    }
+    let (task, _starter) = BackgroundTask::deferred();
+    save.picker = Some(task);
+    let mut output = context.run_ui(egui::RawInput::default(), |ui| {
+        assert!(!save.change_folder_item(ui, Language::English).enabled());
+    });
+    output.textures_delta.clear();
 }

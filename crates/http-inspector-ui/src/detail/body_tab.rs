@@ -16,6 +16,7 @@ use crate::detail::body_render::{self, BodyViewCache, ExchangeBody};
 use crate::detail::search::Query;
 use crate::detail::{audio_view, hex_view, image_view};
 use crate::dialogs::body_saving::BodySaving;
+use crate::dialogs::save::SaveControls;
 use crate::i18n::{Language, domain};
 use crate::style::fonts;
 use crate::style::indicator;
@@ -33,6 +34,7 @@ pub(super) struct BodyPanel<'a> {
     pub(super) audio: &'a mut audio_view::AudioPanel,
     pub(super) file_hex: &'a mut bool,
     pub(super) saving: &'a BodySaving,
+    pub(super) save: &'a SaveControls,
     /// How text bodies are shown.
     pub(super) mode: ViewMode,
     /// The active search, whose matches are marked.
@@ -401,7 +403,7 @@ fn section_header(
         );
         meta(ui, body, format, lang);
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            panel.saving.menu(ui, record, side, lang)
+            panel.saving.menu(ui, record, side, panel.save, lang)
         })
         .inner
     });

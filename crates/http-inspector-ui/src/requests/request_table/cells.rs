@@ -18,11 +18,11 @@ use crate::style::indicator;
 use crate::style::tokens::{Layout, Radius, Space, StrokeWidth, ThemeTokens};
 
 #[derive(Clone, Copy)]
-pub(super) struct RowContext {
+pub(super) struct RowContext<'a> {
     pub(super) selected: bool,
     pub(super) focus: bool,
     pub(super) show_host: bool,
-    pub(super) menus: TableMenus,
+    pub(super) menus: TableMenus<'a>,
 }
 
 /// Horizontal extent of a cell including half the column gap on each side,
@@ -75,7 +75,7 @@ fn paint_row_cell(ui: &egui::Ui, selection_bar: bool, last: bool) {
 pub(super) fn show_cells(
     row: &mut egui_extras::TableRow<'_, '_>,
     record: &Exchange,
-    context: RowContext,
+    context: RowContext<'_>,
 ) -> (Option<egui::Response>, Option<AppAction>) {
     let lang = context.menus.lang;
     let mut method = None;

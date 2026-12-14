@@ -1,4 +1,5 @@
 mod directory_picker;
+mod directory_row;
 
 #[cfg(test)]
 mod tests;
@@ -6,7 +7,6 @@ mod tests;
 use crate::i18n::{self, Language, SettingsSaveError};
 use crate::style::tokens::{Layout, Tone};
 use crate::workbench::controls;
-use crate::workbench::field::{self, Field};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -247,10 +247,12 @@ impl SaveControls {
     ) -> Vec<SaveMenuAction> {
         let text = lang.save();
         let mut actions = Vec::new();
+        controls::ghost_style(ui);
         ui.label(text.save_directory);
-        self.directory_row(ui, lang, &mut actions);
+        actions.extend(self.directory_field(ui, lang, "save-directory"));
+        ui.separator();
         if ui
-            .button(text.save_window_png)
+            .add(controls::menu_item(text.save_window_png))
             .on_hover_text(text.tooltips.save_window_png)
             .clicked()
         {
@@ -258,7 +260,7 @@ impl SaveControls {
             ui.close();
         }
         if ui
-            .add_enabled(log_available, egui::Button::new(text.save_all_logs))
+            .add_enabled(log_available, controls::menu_item(text.save_all_logs))
             .on_hover_text(text.tooltips.save_all_logs)
             .clicked()
         {
@@ -266,7 +268,7 @@ impl SaveControls {
             ui.close();
         }
         if ui
-            .button(text.export_har)
+            .add(controls::menu_item(text.export_har))
             .on_hover_text(text.tooltips.export_har)
             .clicked()
         {
@@ -274,7 +276,7 @@ impl SaveControls {
             ui.close();
         }
         if ui
-            .button(text.save_bodies)
+            .add(controls::menu_item(text.save_bodies))
             .on_hover_text(text.tooltips.save_bodies)
             .clicked()
         {
@@ -320,49 +322,6 @@ impl SaveControls {
             }
         };
         notice.show(ui, text, tone, lang)
-    }
-
-    fn directory_row(&self, ui: &mut egui::Ui, lang: Language, actions: &mut Vec<SaveMenuAction>) {
-        ui.horizontal(|ui| {
-            let input_width = Layout::SAVE_DIRECTORY_WIDTH.fit(ui.ctx().content_rect().width());
-            let mut directory = self.directory.clone();
-            let field = Field::new(input_width)
-                .hint(lang.save().existing_directory_hint)
-                .error(self.directory_error(lang));
-            let response = field::single_line_with(
-                ui,
-                &mut directory,
-                field,
-                |_| {},
-                None,
-                |ui, edit| ui.add(edit.id_salt("save-directory")),
-            );
-            let enter = ui.input(|input| input.key_pressed(egui::Key::Enter));
-            let escape = ui.input(|input| input.key_pressed(egui::Key::Escape));
-            let committed = (response.lost_focus() && !escape) || (response.has_focus() && enter);
-            if committed {
-                actions.push(SaveMenuAction::Directory(directory));
-            } else if response.changed() {
-                actions.push(SaveMenuAction::EditDirectory(directory));
-            }
-            if self.browse_button(ui, lang).clicked() {
-                actions.push(SaveMenuAction::Browse);
-            }
-        });
-    }
-
-    fn browse_button(&self, ui: &mut egui::Ui, lang: Language) -> egui::Response {
-        let tooltips = &lang.save().tooltips;
-        ui.add_enabled(
-            self.picker_available && self.picker.is_none(),
-            controls::ghost(lang.save().browse, Layout::TOOLBAR_BUTTON_HEIGHT),
-        )
-        .on_hover_text(tooltips.browse)
-        .on_disabled_hover_text(if self.picker_available {
-            tooltips.browse
-        } else {
-            tooltips.browse_unavailable
-        })
     }
 
     pub(crate) fn directory_error(&self, lang: Language) -> Option<&'static str> {

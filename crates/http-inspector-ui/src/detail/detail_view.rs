@@ -8,7 +8,7 @@ use crate::detail::search::{Query, highlight};
 use crate::detail::{
     audio_view, headers_tab, hex_view, image_view, process_tab, timing_tab, websocket_tab,
 };
-use crate::dialogs::{body_saving::BodySaving, copy_curl};
+use crate::dialogs::{body_saving::BodySaving, copy_curl, save::SaveControls};
 use crate::i18n::{self, Language, domain};
 use crate::requests::outcome_view;
 use crate::style::fonts;
@@ -68,6 +68,7 @@ pub(crate) struct DetailView<'a> {
     pub(crate) field_menu_enabled: bool,
     pub(crate) process_filter_active: bool,
     pub(crate) body_saving: &'a BodySaving,
+    pub(crate) save: &'a SaveControls,
     pub(crate) lang: Language,
 }
 
@@ -160,6 +161,7 @@ impl DetailView<'_> {
                             hex: &mut widgets.hex,
                             file_hex: &mut widgets.file_hex,
                             saving: self.body_saving,
+                            save: self.save,
                             mode: body_mode,
                             search,
                             copied: None,

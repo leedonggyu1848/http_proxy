@@ -29,6 +29,7 @@ pub(crate) struct ListView<'a> {
     pub(crate) proxy: Option<SocketAddr>,
     pub(crate) saving_body: bool,
     pub(crate) body_storage_available: bool,
+    pub(crate) save_directory: &'a str,
     pub(crate) lang: Language,
 }
 
@@ -167,6 +168,7 @@ impl ListView<'_> {
             TableMenus {
                 saving_body: self.saving_body,
                 filter_enabled: self.requests.search.field_menu_enabled(),
+                save_directory: self.save_directory,
                 lang: self.lang,
             },
         );

@@ -288,3 +288,41 @@ pub const fn outcome_timing_label(lang: Language, outcome: &Outcome) -> &'static
         },
     }
 }
+
+/// One-sentence hover tooltip for saving a request or response body from the
+/// row context menu, showing the configured save directory when non-empty.
+#[must_use]
+pub fn save_body_tooltip(lang: Language, directory: &str) -> String {
+    if directory.is_empty() {
+        return lang.requests().tooltips.save_body.to_owned();
+    }
+    match lang {
+        Language::English => format!("Save the decoded body to {directory}."),
+        Language::Korean => format!("디코딩된 본문을 {directory}에 저장합니다."),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn save_body_tooltip_shows_directory_or_falls_back() {
+        assert_eq!(
+            save_body_tooltip(Language::English, "/tmp/out"),
+            "Save the decoded body to /tmp/out."
+        );
+        assert_eq!(
+            save_body_tooltip(Language::Korean, "/tmp/out"),
+            "디코딩된 본문을 /tmp/out에 저장합니다."
+        );
+        assert_eq!(
+            save_body_tooltip(Language::English, ""),
+            Language::English.requests().tooltips.save_body
+        );
+        assert_eq!(
+            save_body_tooltip(Language::Korean, ""),
+            Language::Korean.requests().tooltips.save_body
+        );
+    }
+}

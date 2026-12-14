@@ -171,6 +171,7 @@ fn full_body_action_is_drawn_once_and_clicks_in_empty_and_populated_lists()
                     proxy: None,
                     saving_body: false,
                     body_storage_available: storage_available,
+                    save_directory: "",
                     lang,
                 };
                 let mut table = RequestTable::new();
@@ -270,6 +271,7 @@ fn completed_full_body_search_hides_the_button_until_candidates_change()
             proxy: None,
             saving_body: false,
             body_storage_available: true,
+            save_directory: "",
             lang,
         };
         let output = draw_search_list(
