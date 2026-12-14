@@ -438,10 +438,11 @@ fn assert_bulk_save_modal_layout(viewport: egui::Rect, case_name: &str, custom_d
     assert!(drawn.iter().any(|item| item.text == "Cancel"));
     if custom_dir.is_some() {
         assert!(
-            drawn
-                .iter()
-                .any(|item| item.text.contains("…") && item.text.contains("/output")),
-            "{case_name}: expected middle-elided path keeping trailing component"
+            drawn.iter().any(|item| item.text
+                == crate::i18n::Language::English
+                    .save()
+                    .directory_invalid_short),
+            "{case_name}: expected the invalid directory label"
         );
     }
     assert!(drawn.iter().any(|item| {

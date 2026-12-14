@@ -1,7 +1,9 @@
 //! Showing the byte range of a `206` response and merging range responses.
 
+use crate::app::AppAction;
 use crate::app::state::{RangeMergeError, SessionError};
 use crate::dialogs::body_saving::privacy_notice;
+use crate::dialogs::save::SaveControls;
 use crate::i18n::{self, Language, domain};
 use crate::style::theme::Palette;
 use crate::style::tokens::Layout;
@@ -73,11 +75,17 @@ fn gap_lines(plan: &RangePlan, lang: Language) -> Vec<String> {
     lines
 }
 
-/// Shows the plan and returns `Some(true)` to save, `Some(false)` to cancel.
-fn dialog(context: &egui::Context, plan: &RangePlan, lang: Language) -> Option<bool> {
+/// Shows the plan and collects directory edits before the save decision.
+fn dialog(
+    context: &egui::Context,
+    plan: &RangePlan,
+    save: &SaveControls,
+    lang: Language,
+) -> Vec<AppAction> {
     let text = lang.range_merge();
     let shared = lang.shared();
     let mut choice = None;
+    let mut actions = Vec::new();
     let viewport = context.content_rect();
     let max_width = Layout::BODY_EXPORT_WIDTH.fit(viewport.width());
     let max_scroll_height = Layout::BODY_EXPORT_HEIGHT.fit(viewport.height());
@@ -99,15 +107,24 @@ fn dialog(context: &egui::Context, plan: &RangePlan, lang: Language) -> Option<b
                     let note = i18n::dialogs::range_merge::partial_file_note(lang, &reason);
                     ui.colored_label(palette.warning, note);
                 }
+                ui.label(lang.save().save_directory);
+                actions.extend(
+                    save.directory_field(ui, lang, "range-merge-directory")
+                        .into_iter()
+                        .map(AppAction::SaveMenu),
+                );
                 ui.label(privacy_notice(lang));
             });
         ui.horizontal_wrapped(|ui| {
-            let save = if plan.is_complete() {
+            let save_label = if plan.is_complete() {
                 shared.save
             } else {
                 text.save_incomplete
             };
-            if ui.button(save).clicked() {
+            if ui
+                .add_enabled(save.directory().is_ok(), egui::Button::new(save_label))
+                .clicked()
+            {
                 choice = Some(true);
             }
             if ui.button(shared.cancel).clicked() {
@@ -116,13 +133,14 @@ fn dialog(context: &egui::Context, plan: &RangePlan, lang: Language) -> Option<b
         });
     });
     if modal.should_close() {
-        return Some(false);
+        choice = Some(false);
     }
-    choice
+    actions.extend(choice.map(|save| AppAction::Range(RangeAction::Confirm(save))));
+    actions
 }
 
 impl InspectorApp {
-    pub(crate) fn show_range_merge(&self, context: &egui::Context) -> Option<RangeAction> {
+    pub(crate) fn show_range_merge(&self, context: &egui::Context) -> Vec<AppAction> {
         let lang = self.language();
         let merge = &self.session.body_saving.merge;
         if merge.planning.is_some() {
@@ -133,13 +151,14 @@ impl InspectorApp {
                 });
                 ui.button(lang.shared().cancel).clicked()
             });
-            return (modal.should_close() || modal.inner).then_some(RangeAction::CancelPlanning);
+            return (modal.should_close() || modal.inner)
+                .then_some(AppAction::Range(RangeAction::CancelPlanning))
+                .into_iter()
+                .collect();
         }
-        merge
-            .plan
-            .as_ref()
-            .and_then(|plan| dialog(context, plan, lang))
-            .map(RangeAction::Confirm)
+        merge.plan.as_ref().map_or_else(Vec::new, |plan| {
+            dialog(context, plan, &self.dialogs.save, lang)
+        })
     }
 
     pub(crate) fn apply_range_action(&mut self, action: RangeAction) {
