@@ -70,7 +70,7 @@ define_catalog! {
     }
 }
 
-/// Status bar label after a file save succeeds.
+/// Toolbar notice after a file save succeeds.
 #[must_use]
 pub fn saved_path(lang: Language, path: &Path) -> String {
     match lang {
@@ -79,7 +79,7 @@ pub fn saved_path(lang: Language, path: &Path) -> String {
     }
 }
 
-/// Status bar label after a file save fails.
+/// Toolbar notice after a file save fails.
 #[must_use]
 pub fn save_failed(lang: Language, detail: &str) -> String {
     match lang {

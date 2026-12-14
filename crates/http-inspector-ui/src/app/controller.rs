@@ -64,6 +64,7 @@ pub(crate) enum AppAction {
     CopyText(String),
     SetCurlRedactions(RedactedHeaders),
     DismissCurlNotice,
+    DismissSaveNotice,
     SaveBody(RecordId, BodySide, SaveFormat),
     PlanRanges(RecordId),
     Range(RangeAction),
@@ -83,6 +84,7 @@ impl InspectorApp {
         }
         self.detail.curl.expire_notice();
         self.dialogs.save.poll();
+        self.dialogs.save.expire_notice();
         self.dialogs.hls.poll(context);
         self.session.body_saving.poll(context);
         self.poll_range_plan(context);
@@ -189,6 +191,7 @@ impl InspectorApp {
             }
             AppAction::SetCurlRedactions(redactions) => self.detail.curl.set_redactions(redactions),
             AppAction::DismissCurlNotice => self.detail.curl.dismiss_notice(),
+            AppAction::DismissSaveNotice => self.dialogs.save.dismiss_notice(),
             AppAction::SaveBody(id, side, format) => self.save_body(id, side, format),
             AppAction::PlanRanges(id) => {
                 if let Some(record) = self.record(id).cloned() {

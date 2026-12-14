@@ -456,6 +456,13 @@ impl InspectorApp {
                 indicator::dot_label(ui, Tone::Danger, &error);
             });
         }
+        if self.dialogs.save.has_notice() {
+            line(ui, &mut |ui| {
+                if self.dialogs.save.notice(ui, lang) {
+                    actions.push(AppAction::DismissSaveNotice);
+                }
+            });
+        }
         if self.detail.curl.has_notice() {
             line(ui, &mut |ui| {
                 if self.detail.curl.notice(ui, lang) {
