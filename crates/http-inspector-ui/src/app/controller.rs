@@ -216,6 +216,9 @@ impl InspectorApp {
                 }
             }
             AppAction::Range(action) => self.apply_range_action(action),
+            AppAction::Map(MapAction::SaveMenu(action)) => {
+                self.apply_save_menu(context, frame, action);
+            }
             AppAction::Map(action) => self.handle_map_action(context, action),
         }
     }
@@ -392,6 +395,7 @@ impl InspectorApp {
                     content,
                 );
             }
+            MapAction::SaveMenu(_) => unreachable!("save menu actions are handled by apply_action"),
             MapAction::Copy(format) => ctx.copy_text(self.map_export_text(format)),
             MapAction::ClearAll => {
                 self.clear_session();

@@ -65,7 +65,7 @@ pub(crate) fn localize_directory_error(error: &io::Error, lang: Language) -> Str
 type SaveCompletion = Result<PathBuf, SaveFailure>;
 
 /// A `Save` menu item that opens a dialog owned by the app.
-#[derive(Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) enum SaveMenuAction {
     EditDirectory(String),
     Directory(String),

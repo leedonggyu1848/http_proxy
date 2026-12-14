@@ -53,7 +53,7 @@
 
 ## 내보내기 (Export)
 
-패널 머리줄의 **Export ▼** 메뉴에서 트리 텍스트(`.txt`), 구조화 JSON(`.json`), Mermaid(`.mmd`), Graphviz DOT(`.dot`) 파일로 저장하거나 Mermaid/DOT 텍스트를 클립보드에 복사할 수 있다. 파일은 기존 **Save directory**에 덮어쓰지 않고 저장한다.
+패널 머리줄의 **Export ▼** 메뉴에서 현재 저장 폴더를 확인하고 경로를 입력하거나 **Browse…**로 바꿀 수 있다. 트리 텍스트(`.txt`), 구조화 JSON(`.json`), Mermaid(`.mmd`), Graphviz DOT(`.dot`) 파일은 이 폴더에 선택 창 없이 바로 저장하며, 저장된 전체 경로는 툴바 아래 알림에 표시된다. Mermaid/DOT 텍스트는 클립보드에 복사할 수도 있다. 기존 파일은 덮어쓰지 않는다.
 
 ## 보안과 메모리 한도
 

@@ -16,6 +16,7 @@ mod tree_pane;
 
 pub(crate) use detail_pane::RecordMatchCache;
 
+use crate::dialogs::save::{SaveControls, SaveMenuAction};
 use crate::i18n::Language;
 use crate::style::theme::Palette;
 use crate::style::tokens::{Layout, Space, StrokeWidth};
@@ -56,6 +57,8 @@ pub(super) enum MapAction {
     SelectRequest(RecordId),
     /// Save an exported representation into the configured `Save directory`.
     Export(MapExportFormat),
+    /// Change the shared save directory from the export menu.
+    SaveMenu(SaveMenuAction),
     /// Copy an exported representation to the clipboard.
     Copy(MapExportFormat),
     /// Clear captured records and the URL map.
@@ -283,7 +286,7 @@ impl MapPanel {
         &mut self,
         ui: &mut egui::Ui,
         map: &UrlMap,
-        save_busy: bool,
+        save: &SaveControls,
         lang: Language,
     ) -> Option<MapAction> {
         chrome::pane_header(ui, "map-header", |ui| {
@@ -306,7 +309,7 @@ impl MapPanel {
                     let menu =
                         controls::ghost_menu(ui, "☰ ▼", Layout::PANE_BUTTON_HEIGHT, |ui| {
                             self.graph_actions(ui, lang);
-                            let export = Self::export_menu(ui, map, save_busy, lang);
+                            let export = Self::export_menu(ui, map, save, lang);
                             let clear = ui
                                 .button(lang.shared().clear)
                                 .clicked()
@@ -326,7 +329,7 @@ impl MapPanel {
                     .on_hover_text(lang.map().tooltips.clear_hint)
                     .clicked()
                     .then_some(MapAction::ClearAll);
-                let action = Self::export_menu(ui, map, save_busy, lang).or(clear);
+                let action = Self::export_menu(ui, map, save, lang).or(clear);
                 if self.sub_view == MapSubView::Graph {
                     self.graph_actions(ui, lang);
                     self.graph_hidden_status(ui, lang);

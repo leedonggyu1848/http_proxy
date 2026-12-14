@@ -72,6 +72,49 @@ fn seeded_map_app(sub_view: MapSubView) -> Result<InspectorApp, Box<dyn std::err
 }
 
 #[test]
+fn map_export_menu_shows_shared_folder_and_saves_directly_to_it()
+-> Result<(), Box<dyn std::error::Error>> {
+    let target = tempfile::tempdir()?;
+    let mut app = seeded_map_app(MapSubView::Tree)?;
+    app.dialogs
+        .save
+        .set_directory(target.path().display().to_string());
+    let size = Layout::WINDOW;
+    let drawn = render_settled(&mut app, size);
+    let mut time = app.context.input(|input| input.time);
+    let export = text_center(&drawn, "Export ▼")?;
+    let drawn = click_point(&mut app, size, &mut time, export);
+    assert!(has_text(&drawn, Language::English.save().save_directory));
+    assert!(
+        drawn
+            .iter()
+            .any(|item| item.text == target.path().display().to_string())
+    );
+
+    let save_tree = text_center(&drawn, Language::English.map().save_tree_text)?;
+    let drawn = click_point(&mut app, size, &mut time, save_tree);
+    assert!(!has_text(&drawn, Language::English.map().save_tree_text));
+
+    let mut saved = false;
+    for _ in 0..50 {
+        let drawn = run_app_frame(&mut app, size, time + 0.05, Vec::new());
+        time += 0.05;
+        let notice_visible = collect_text_shapes(&drawn.shapes)
+            .iter()
+            .any(|item| item.text.contains("Saved:"));
+        if target.path().read_dir()?.next().is_some() && notice_visible {
+            saved = true;
+            break;
+        }
+    }
+    assert!(
+        saved,
+        "map export did not create a file in the selected folder"
+    );
+    Ok(())
+}
+
+#[test]
 fn settings_menu_stays_open_across_theme_and_language_changes_and_closes_on_toggle_or_outside()
 -> Result<(), Box<dyn std::error::Error>> {
     let mut app = test_app(egui::Context::default());

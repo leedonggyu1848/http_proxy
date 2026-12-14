@@ -16,7 +16,6 @@ impl InspectorApp {
         shortcuts_allowed: bool,
     ) -> Option<MapAction> {
         let lang = self.language();
-        let save_busy = self.dialogs.save.is_busy();
         let sub_view = self.map.panel.sub_view;
         let left_pane_id = match sub_view {
             MapSubView::Tree => "map-tree-pane",
@@ -39,7 +38,7 @@ impl InspectorApp {
                 let header = self.map.panel.header(
                     left_ui,
                     self.session.analysis().url_map(),
-                    save_busy,
+                    &self.dialogs.save,
                     lang,
                 );
                 match sub_view {

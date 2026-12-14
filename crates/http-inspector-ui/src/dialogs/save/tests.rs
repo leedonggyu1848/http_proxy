@@ -222,6 +222,28 @@ fn directory_row_renders_localized_browse_and_invalid_reason() {
 }
 
 #[test]
+fn map_save_to_missing_folder_reports_localized_error_without_creating_a_file()
+-> Result<(), Box<dyn std::error::Error>> {
+    let root = tempfile::tempdir()?;
+    let missing = root.path().join("missing");
+    let mut save = SaveControls::new();
+    save.set_directory(missing.display().to_string());
+    save.save_text_file(&egui::Context::default(), "map", "txt", "map".to_owned());
+    assert!(!save.is_busy());
+    assert!(!missing.exists());
+    for lang in [Language::English, Language::Korean] {
+        let failure = save
+            .status
+            .as_ref()
+            .map(ResultNotice::body)
+            .and_then(|result| result.as_ref().err())
+            .ok_or("expected missing directory failure")?;
+        assert_eq!(failure.localized(lang), lang.save().missing_directory);
+    }
+    Ok(())
+}
+
+#[test]
 fn browse_is_disabled_while_pending_or_unavailable() {
     let context = egui::Context::default();
     let mut save = SaveControls::new();
