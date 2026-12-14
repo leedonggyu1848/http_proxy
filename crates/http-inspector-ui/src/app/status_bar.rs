@@ -18,9 +18,6 @@ use crate::style::tokens::{Layout, Tone};
 use crate::workbench::chrome;
 use crate::workbench::status::{self, StatusItem};
 
-/// Share of the row kept for save results and errors after the entries.
-const RESULT_SHARE: f32 = 0.4;
-
 impl InspectorApp {
     pub(super) fn status_bar(
         &self,
@@ -39,16 +36,17 @@ impl InspectorApp {
                 chrome::status_text(ui);
                 let mut items = self.counts(shown, lang);
                 items.extend(self.limits(lang));
-                let results = self.session.body_saving.has_status()
+                items.extend(self.session.body_saving.status_items(lang));
+                let results = self.session.body_saving.has_progress()
                     || self.layout.theme.has_error()
                     || self.layout.language.has_error();
                 let available = if results {
-                    ui.available_width() * (1.0 - RESULT_SHARE)
+                    ui.available_width() * 0.6
                 } else {
                     ui.available_width()
                 };
                 status::show(ui, &items, available);
-                if self.session.body_saving.status(ui, lang) {
+                if self.session.body_saving.bulk_progress(ui, lang) {
                     actions.push(AppAction::CancelBulkSave);
                 }
                 self.layout.theme.status(ui, lang);

@@ -1,4 +1,4 @@
-//! Bulk body save dialog and status bar progress UI text catalog.
+//! Bulk body save dialog, progress, and result notice text catalog.
 
 use http_inspector_app::exchange::ByteSize;
 use http_inspector_app::storage::BulkSummary;

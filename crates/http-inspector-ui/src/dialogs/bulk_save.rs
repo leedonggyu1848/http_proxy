@@ -15,6 +15,7 @@ use http_inspector_ui_model::target_view::middle_ellipsis_path;
 
 use crate::InspectorApp;
 use crate::dialogs::body_saving::privacy_notice;
+use crate::dialogs::result_notice::{self, ResultNotice};
 use crate::dialogs::save::{SaveControls, localize_directory_error};
 
 const MANIFEST_FILENAME: &str = "manifest.json";
@@ -116,7 +117,7 @@ pub(super) struct BulkControls {
     dialog: Option<BulkChoice>,
     last_choice: Option<BulkChoice>,
     running: Option<BulkRun>,
-    result: Option<BulkResult>,
+    result: Option<ResultNotice<BulkResult>>,
 }
 
 impl BulkControls {
@@ -181,27 +182,26 @@ impl BulkControls {
         };
         match running.try_finish() {
             Some(Ok(summary)) => {
-                self.result = Some(BulkResult::Finished(summary));
+                self.set_result(BulkResult::Finished(summary));
                 self.running = None;
             }
             Some(Err(error)) => {
-                self.result = Some(BulkResult::Failed(BulkFailure::Io(error.to_string())));
+                self.set_result(BulkResult::Failed(BulkFailure::Io(error.to_string())));
                 self.running = None;
             }
             None => context.request_repaint_after(Duration::from_millis(200)),
         }
     }
 
-    /// Whether [`Self::status`] has a running save or a result to show.
-    pub(super) const fn has_status(&self) -> bool {
-        self.running.is_some() || self.result.is_some()
+    pub(super) const fn has_progress(&self) -> bool {
+        self.running.is_some()
     }
 
-    /// Shows progress with a Cancel button, or the last result, in the status bar.
-    pub(super) fn status(&self, ui: &mut egui::Ui, lang: Language) -> bool {
+    /// Shows progress with a Cancel button in the status bar.
+    pub(super) fn progress(&self, ui: &mut egui::Ui, lang: Language) -> bool {
         if let Some(running) = self.running.as_ref() {
             let progress = running.progress();
-            ui.separator();
+            ui.label("·");
             #[expect(
                 clippy::cast_precision_loss,
                 reason = "The fraction only sizes a progress bar"
@@ -222,20 +222,53 @@ impl BulkControls {
             }
             return ui.small_button(lang.shared().cancel).clicked();
         }
-        match &self.result {
-            Some(BulkResult::Finished(summary)) => {
-                ui.separator();
-                ui.label(i18n::dialogs::bulk_save::summary_text(lang, summary));
-            }
-            Some(BulkResult::Failed(error)) => {
-                ui.separator();
+        false
+    }
+
+    pub(super) const fn has_notice(&self) -> bool {
+        self.result.is_some()
+    }
+
+    pub(super) fn expire_notice(&mut self) {
+        result_notice::expire(&mut self.result);
+    }
+
+    pub(super) fn dismiss_notice(&mut self) {
+        self.result = None;
+    }
+
+    pub(super) fn notice(&self, ui: &mut egui::Ui, lang: Language) -> bool {
+        let Some(notice) = &self.result else {
+            return false;
+        };
+        let (text, tone) = match notice.body() {
+            BulkResult::Finished(summary) => (
+                i18n::dialogs::bulk_save::summary_text(lang, summary),
+                if summary.failed() > 0 {
+                    Some(crate::style::tokens::Tone::Danger)
+                } else if summary.incomplete() > 0 || summary.cancelled() {
+                    Some(crate::style::tokens::Tone::Warning)
+                } else {
+                    None
+                },
+            ),
+            BulkResult::Failed(error) => {
                 let detail = error.localized(lang);
                 let text = i18n::dialogs::bulk_save::failed(lang, &detail);
-                crate::style::indicator::dot_label(ui, crate::style::tokens::Tone::Danger, text);
+                (text, Some(crate::style::tokens::Tone::Danger))
             }
-            None => {}
-        }
-        false
+        };
+        notice.show(ui, text, tone, lang)
+    }
+
+    fn set_result(&mut self, result: BulkResult) {
+        let sticky = match &result {
+            BulkResult::Finished(summary) => {
+                summary.failed() > 0 || summary.incomplete() > 0 || summary.cancelled()
+            }
+            BulkResult::Failed(_) => true,
+        };
+        self.result = Some(ResultNotice::new(result, sticky));
     }
 
     pub(super) fn cancel(&self) {
@@ -249,7 +282,7 @@ impl BulkControls {
         match started {
             Ok(running) => self.running = Some(running),
             Err(error) => {
-                self.result = Some(BulkResult::Failed(BulkFailure::Io(error.to_string())));
+                self.set_result(BulkResult::Failed(BulkFailure::Io(error.to_string())));
             }
         }
     }
@@ -399,15 +432,19 @@ impl InspectorApp {
         let directory = match self.dialogs.save.directory() {
             Ok(directory) => directory,
             Err(error) => {
-                self.session.body_saving.bulk.result =
-                    Some(BulkResult::Failed(BulkFailure::Directory(error)));
+                self.session
+                    .body_saving
+                    .bulk
+                    .set_result(BulkResult::Failed(BulkFailure::Directory(error)));
                 return;
             }
         };
         let storage = self.session.body_saving.storage().clone();
         if !storage.is_available() {
-            self.session.body_saving.bulk.result =
-                Some(BulkResult::Failed(BulkFailure::Unavailable));
+            self.session
+                .body_saving
+                .bulk
+                .set_result(BulkResult::Failed(BulkFailure::Unavailable));
             return;
         }
         let records: Vec<&Exchange> = match choice.scope {

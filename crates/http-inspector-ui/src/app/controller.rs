@@ -65,6 +65,8 @@ pub(crate) enum AppAction {
     SetCurlRedactions(RedactedHeaders),
     DismissCurlNotice,
     DismissSaveNotice,
+    DismissBodySaveNotice,
+    DismissBulkSaveNotice,
     SaveBody(RecordId, BodySide, SaveFormat),
     PlanRanges(RecordId),
     Range(RangeAction),
@@ -87,6 +89,7 @@ impl InspectorApp {
         self.dialogs.save.expire_notice();
         self.dialogs.hls.poll(context);
         self.session.body_saving.poll(context);
+        self.session.body_saving.expire_notice();
         self.poll_range_plan(context);
         self.terminal.poll();
         if self.dialogs.browsers.receive() {
@@ -120,6 +123,10 @@ impl InspectorApp {
         }
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "Dispatch keeps action handling in one match"
+    )]
     fn apply_action(&mut self, context: &egui::Context, frame: &eframe::Frame, action: AppAction) {
         match action {
             AppAction::StartProxy => self.start_proxy(),
@@ -192,6 +199,8 @@ impl InspectorApp {
             AppAction::SetCurlRedactions(redactions) => self.detail.curl.set_redactions(redactions),
             AppAction::DismissCurlNotice => self.detail.curl.dismiss_notice(),
             AppAction::DismissSaveNotice => self.dialogs.save.dismiss_notice(),
+            AppAction::DismissBodySaveNotice => self.session.body_saving.dismiss_notice(),
+            AppAction::DismissBulkSaveNotice => self.session.body_saving.dismiss_bulk_notice(),
             AppAction::SaveBody(id, side, format) => self.save_body(id, side, format),
             AppAction::PlanRanges(id) => {
                 if let Some(record) = self.record(id).cloned() {

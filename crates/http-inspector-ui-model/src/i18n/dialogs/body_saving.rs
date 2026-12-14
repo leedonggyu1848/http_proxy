@@ -111,7 +111,7 @@ pub fn limit_save_failed(lang: Language, detail: &str) -> String {
     }
 }
 
-/// Status bar notice after saving a single body succeeds.
+/// Notice after saving a single body succeeds.
 #[must_use]
 pub fn saved_body(lang: Language, path: &Path, bytes: u64, complete: bool) -> String {
     let path = path.display();
@@ -124,7 +124,7 @@ pub fn saved_body(lang: Language, path: &Path, bytes: u64, complete: bool) -> St
     }
 }
 
-/// Status bar error after saving a single body fails.
+/// Notice after saving a single body fails.
 #[must_use]
 pub fn save_failed(lang: Language, detail: &str) -> String {
     match lang {

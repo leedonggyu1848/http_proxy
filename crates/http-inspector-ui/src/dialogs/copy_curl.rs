@@ -1,16 +1,14 @@
 //! "Copy as cURL" action, its redacted-header option, and the result notice.
 
-use std::time::{Duration, Instant};
-
 use eframe::egui;
 use http_inspector_app::exchange::Exchange;
 use http_inspector_app::interop::curl::{
     CurlUnavailable, RedactedHeaders, curl_command, curl_unavailable_reason,
 };
 
+use super::result_notice::{self, ResultNotice};
 use crate::AppAction;
 use crate::i18n::{self, Language, domain};
-use crate::style::indicator;
 use crate::style::theme::Palette;
 use crate::style::tokens::Tone;
 
@@ -22,17 +20,6 @@ pub(crate) const fn copy_label(lang: Language) -> &'static str {
 /// Short label used in narrow detail panes when the full label does not fit.
 pub(crate) const fn copy_label_compact(lang: Language) -> &'static str {
     lang.copy_curl().copy_as_curl_compact
-}
-
-/// How long a plain success notice stays before it hides itself.
-const SUCCESS_NOTICE: Duration = Duration::from_secs(4);
-
-/// What the last copy attempt did, shown until replaced, dismissed, or,
-/// for a plain success, until it expires.
-#[derive(Clone, Debug, Eq, PartialEq)]
-struct Notice {
-    body: NoticeBody,
-    shown_at: Instant,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -70,7 +57,7 @@ impl NoticeBody {
 #[derive(Default)]
 pub(crate) struct CurlCopy {
     redacted: RedactedHeaders,
-    notice: Option<Notice>,
+    notice: Option<ResultNotice<NoticeBody>>,
 }
 
 impl CurlCopy {
@@ -117,10 +104,8 @@ impl CurlCopy {
             }
             Err(reason) => NoticeBody::Refused(reason),
         };
-        self.notice = Some(Notice {
-            body,
-            shown_at: Instant::now(),
-        });
+        let sticky = !body.is_plain_copy();
+        self.notice = Some(ResultNotice::new(body, sticky));
     }
 
     pub(crate) const fn set_redactions(&mut self, redacted: RedactedHeaders) {
@@ -128,11 +113,7 @@ impl CurlCopy {
     }
 
     pub(crate) fn expire_notice(&mut self) {
-        if self.notice.as_ref().is_some_and(|notice| {
-            notice.body.is_plain_copy() && notice.shown_at.elapsed() >= SUCCESS_NOTICE
-        }) {
-            self.dismiss_notice();
-        }
+        result_notice::expire(&mut self.notice);
     }
 
     pub(crate) fn dismiss_notice(&mut self) {
@@ -144,21 +125,9 @@ impl CurlCopy {
         let Some(notice) = self.notice.as_ref() else {
             return false;
         };
-        if notice.body.is_plain_copy() {
-            ui.ctx()
-                .request_repaint_after(SUCCESS_NOTICE.saturating_sub(notice.shown_at.elapsed()));
-        }
-        let text = notice.body.text(lang);
-        ui.horizontal_wrapped(|ui| {
-            // A plain copy is the normal outcome; only the others need a mark.
-            if notice.body.is_plain_copy() {
-                ui.label(text);
-            } else {
-                indicator::dot_label(ui, Tone::Warning, text);
-            }
-            ui.small_button(lang.shared().dismiss).clicked()
-        })
-        .inner
+        let text = notice.body().text(lang);
+        let tone = (!notice.body().is_plain_copy()).then_some(Tone::Warning);
+        notice.show(ui, text, tone, lang)
     }
 }
 
