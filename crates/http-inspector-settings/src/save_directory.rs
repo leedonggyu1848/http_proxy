@@ -94,25 +94,25 @@ mod tests {
     fn ignores_empty_relative_and_multiline_files() -> io::Result<()> {
         let directory = tempfile::tempdir()?;
         let file = directory.path().join(SAVE_DIRECTORY_FILE);
+        let first = directory.path().join("first");
+        let second = directory.path().join("second");
+        let valid = directory.path().join("valid");
         for contents in [
-            "",
-            "\n",
-            "   \n",
-            "relative/path\n",
-            "./relative\n",
-            "/tmp/first\n/tmp/second\n",
-            "/tmp/first\r/tmp/second\n",
-            "/tmp/has\0nul\n",
+            String::new(),
+            "\n".to_owned(),
+            "   \n".to_owned(),
+            "relative/path\n".to_owned(),
+            "./relative\n".to_owned(),
+            format!("{}\n{}\n", first.display(), second.display()),
+            format!("{}\r{}\n", first.display(), second.display()),
+            format!("{}\0nul\n", first.display()),
         ] {
-            fs::write(&file, contents)?;
+            fs::write(&file, &contents)?;
             assert_eq!(load_save_directory(directory.path()), None, "{contents:?}");
         }
 
-        fs::write(&file, "/tmp/valid\r\n")?;
-        assert_eq!(
-            load_save_directory(directory.path()),
-            Some(PathBuf::from("/tmp/valid"))
-        );
+        fs::write(&file, format!("{}\r\n", valid.display()))?;
+        assert_eq!(load_save_directory(directory.path()), Some(valid));
         Ok(())
     }
 
@@ -123,14 +123,14 @@ mod tests {
         save_save_directory(directory.path(), &saved)?;
 
         for invalid in [
-            Path::new(""),
-            Path::new("relative/path"),
-            Path::new("/tmp/bad\npath"),
-            Path::new("/tmp/bad\rpath"),
-            Path::new("/tmp/bad\0path"),
+            PathBuf::new(),
+            PathBuf::from("relative/path"),
+            directory.path().join("bad\npath"),
+            directory.path().join("bad\rpath"),
+            directory.path().join("bad\0path"),
         ] {
             assert_eq!(
-                save_save_directory(directory.path(), invalid)
+                save_save_directory(directory.path(), &invalid)
                     .err()
                     .map(|error| error.kind()),
                 Some(io::ErrorKind::InvalidInput),
@@ -138,6 +138,30 @@ mod tests {
             );
         }
 
+        assert_eq!(load_save_directory(directory.path()), Some(saved));
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn rejects_non_utf8_paths_without_overwriting() -> io::Result<()> {
+        use std::ffi::OsString;
+        use std::os::unix::ffi::{OsStrExt as _, OsStringExt as _};
+
+        let directory = tempfile::tempdir()?;
+        let saved = directory.path().join("saved");
+        save_save_directory(directory.path(), &saved)?;
+
+        let mut bytes = directory.path().as_os_str().as_bytes().to_vec();
+        bytes.extend_from_slice(b"/bad-\xff-path");
+        let invalid = PathBuf::from(OsString::from_vec(bytes));
+        assert!(invalid.is_absolute());
+        assert_eq!(
+            save_save_directory(directory.path(), &invalid)
+                .err()
+                .map(|error| error.kind()),
+            Some(io::ErrorKind::InvalidInput)
+        );
         assert_eq!(load_save_directory(directory.path()), Some(saved));
         Ok(())
     }

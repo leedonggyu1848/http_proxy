@@ -32,6 +32,7 @@ use crate::style::tokens::Layout;
 use http_inspector_app::Wake;
 use http_inspector_app::capture::Capture;
 use http_inspector_app::session::Session;
+use http_inspector_app::settings::Settings;
 
 pub(crate) enum RangeMergeError {
     Directory(std::io::Error),
@@ -269,10 +270,14 @@ pub(crate) struct Dialogs {
 
 impl Dialogs {
     pub(super) fn new() -> Self {
+        Self::with_settings(Settings::from_environment())
+    }
+
+    pub(super) fn with_settings(settings: Settings) -> Self {
         Self {
             ca_panel: CaPanel::default(),
             browsers: BrowserPanel::default(),
-            save: SaveControls::new(),
+            save: SaveControls::with_settings(settings),
             har: HarDialog::default(),
             hls: HlsDialog::default(),
         }

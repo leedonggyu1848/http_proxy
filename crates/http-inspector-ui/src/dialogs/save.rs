@@ -3,7 +3,7 @@ mod directory_picker;
 #[cfg(test)]
 mod tests;
 
-use crate::i18n::{self, Language};
+use crate::i18n::{self, Language, SettingsSaveError};
 use crate::style::tokens::{Layout, Tone};
 use crate::workbench::controls;
 use crate::workbench::field::{self, Field};
@@ -15,6 +15,7 @@ use eframe::egui::{self, Color32};
 use http_inspector_app::capture::Capture;
 use http_inspector_app::exchange::Exchange;
 use http_inspector_app::interop::har::HarOptions;
+use http_inspector_app::settings::Settings;
 use http_inspector_app::storage;
 use http_inspector_app::storage::{
     existing_directory, is_missing_directory, save_bytes_new, save_rgba_png, unique_file_path,
@@ -28,6 +29,7 @@ enum SaveFailure {
     WorkerStopped,
     PickerStopped,
     Io(io::Error),
+    PersistDirectory(SettingsSaveError),
 }
 
 impl SaveFailure {
@@ -46,6 +48,7 @@ impl SaveFailure {
             Self::MissingDirectory => text.missing_directory.to_owned(),
             Self::WorkerStopped => text.worker_stopped.to_owned(),
             Self::Io(error) => error.to_string(),
+            Self::PersistDirectory(error) => error.to_string(),
         }
     }
 }
@@ -64,6 +67,7 @@ type SaveCompletion = Result<PathBuf, SaveFailure>;
 /// A `Save` menu item that opens a dialog owned by the app.
 #[derive(Debug, Eq, PartialEq)]
 pub(crate) enum SaveMenuAction {
+    EditDirectory(String),
     Directory(String),
     Browse,
     SavePng,
@@ -74,6 +78,8 @@ pub(crate) enum SaveMenuAction {
 
 pub(crate) struct SaveControls {
     directory: String,
+    last_committed: Option<PathBuf>,
+    settings: Settings,
     picker: Option<BackgroundTask<Option<PathBuf>>>,
     picker_available: bool,
     pending: Option<BackgroundTask<PathBuf>>,
@@ -81,15 +87,30 @@ pub(crate) struct SaveControls {
 }
 
 impl SaveControls {
-    pub(crate) fn new() -> Self {
+    /// Initializes the save directory from persisted `settings` when that
+    /// directory still exists, falling back silently to the working directory.
+    pub(crate) fn with_settings(settings: Settings) -> Self {
+        let initial = settings
+            .save_directory()
+            .filter(|path| existing_directory(path).is_ok())
+            .or_else(|| std::env::current_dir().ok());
+        let directory = initial
+            .as_ref()
+            .map_or_else(String::new, |path| path.display().to_string());
         Self {
-            directory: std::env::current_dir()
-                .map_or_else(|_| String::new(), |path| path.display().to_string()),
+            directory,
+            last_committed: initial,
+            settings,
             picker: None,
             picker_available: directory_picker::available(),
             pending: None,
             status: None,
         }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn new() -> Self {
+        Self::with_settings(Settings::unavailable())
     }
 
     /// Shows the Save menu on the toolbar, with a spinner beside it while a
@@ -117,8 +138,42 @@ impl SaveControls {
         actions
     }
 
+    /// Updates the in-memory directory text while editing without persisting.
+    pub(crate) fn edit_directory(&mut self, directory: String) {
+        self.directory = directory;
+    }
+
+    /// Applies a confirmed directory choice and persists it when it is an
+    /// existing directory different from the last committed one.
     pub(crate) fn set_directory(&mut self, directory: String) {
         self.directory = directory;
+        let Ok(path) = existing_directory(Path::new(&self.directory)) else {
+            return;
+        };
+        let resolved = if path.is_absolute() {
+            path
+        } else if let Ok(cwd) = std::env::current_dir() {
+            cwd.join(path)
+        } else {
+            path
+        };
+        if self.last_committed.as_deref() == Some(resolved.as_path()) {
+            return;
+        }
+        self.last_committed = Some(resolved.clone());
+        match self.settings.save_save_directory(&resolved) {
+            Ok(()) => self.clear_persist_error(),
+            Err(error) => self.set_status(Err(SaveFailure::PersistDirectory(error))),
+        }
+    }
+
+    fn clear_persist_error(&mut self) {
+        if matches!(
+            self.status.as_ref().map(ResultNotice::body),
+            Some(Err(SaveFailure::PersistDirectory(_)))
+        ) {
+            self.status = None;
+        }
     }
 
     pub(crate) fn directory_text(&self) -> &str {
@@ -274,8 +329,21 @@ impl SaveControls {
             let field = Field::new(input_width)
                 .hint(lang.save().existing_directory_hint)
                 .error(self.directory_error(lang));
-            if field::single_line(ui, &mut directory, field, |_| {}).changed() {
+            let response = field::single_line_with(
+                ui,
+                &mut directory,
+                field,
+                |_| {},
+                None,
+                |ui, edit| ui.add(edit.id_salt("save-directory")),
+            );
+            let enter = ui.input(|input| input.key_pressed(egui::Key::Enter));
+            let escape = ui.input(|input| input.key_pressed(egui::Key::Escape));
+            let committed = (response.lost_focus() && !escape) || (response.has_focus() && enter);
+            if committed {
                 actions.push(SaveMenuAction::Directory(directory));
+            } else if response.changed() {
+                actions.push(SaveMenuAction::EditDirectory(directory));
             }
             if self.browse_button(ui, lang).clicked() {
                 actions.push(SaveMenuAction::Browse);

@@ -121,7 +121,7 @@ pub(super) fn test_app_with_storage(
         timeline_cache: crate::requests::timeline::TimelineCache::default(),
         detail: DetailState::default(),
         map: MapState::new(),
-        dialogs: Dialogs::new(),
+        dialogs: Dialogs::with_settings(http_inspector_app::settings::Settings::unavailable()),
         layout,
         terminal: crate::terminal::TerminalPanel::default(),
         context,
