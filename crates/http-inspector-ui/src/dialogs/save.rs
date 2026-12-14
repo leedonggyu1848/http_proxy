@@ -4,7 +4,7 @@ mod directory_picker;
 mod tests;
 
 use crate::i18n::{self, Language};
-use crate::style::tokens::Layout;
+use crate::style::tokens::{Layout, Tone};
 use crate::workbench::controls;
 use crate::workbench::field::{self, Field};
 use std::io;
@@ -21,6 +21,7 @@ use http_inspector_app::storage::{
 };
 
 use super::background_task::{BackgroundTask, TaskPoll};
+use super::result_notice::{self, ResultNotice};
 
 enum SaveFailure {
     MissingDirectory,
@@ -76,7 +77,7 @@ pub(crate) struct SaveControls {
     picker: Option<BackgroundTask<Option<PathBuf>>>,
     picker_available: bool,
     pending: Option<BackgroundTask<PathBuf>>,
-    status: Option<SaveCompletion>,
+    status: Option<ResultNotice<SaveCompletion>>,
 }
 
 impl SaveControls {
@@ -132,7 +133,7 @@ impl SaveControls {
         {
             Ok(Some(receiver)) => self.pending = Some(BackgroundTask::track(receiver)),
             Ok(None) => {}
-            Err(error) => self.status = Some(Err(SaveFailure::from_io(error))),
+            Err(error) => self.set_status(Err(SaveFailure::from_io(error))),
         }
     }
 
@@ -174,7 +175,7 @@ impl SaveControls {
         let path = match self.destination_with_prefix(prefix, extension) {
             Ok(path) => path,
             Err(error) => {
-                self.status = Some(Err(SaveFailure::from_io(error)));
+                self.set_status(Err(SaveFailure::from_io(error)));
                 return;
             }
         };
@@ -228,26 +229,42 @@ impl SaveControls {
         actions
     }
 
-    /// Whether [`Self::status`] has a save result to show.
-    pub(crate) const fn has_status(&self) -> bool {
+    fn set_status(&mut self, result: SaveCompletion) {
+        let sticky = result.is_err();
+        self.status = Some(ResultNotice::new(result, sticky));
+    }
+
+    /// Whether the last save result is still shown.
+    pub(crate) const fn has_notice(&self) -> bool {
         self.status.is_some()
     }
 
-    /// Shows the result of the last save in the status bar.
-    pub(crate) fn status(&self, ui: &mut egui::Ui, lang: Language) {
-        match &self.status {
-            Some(Ok(path)) => {
-                let saved = i18n::dialogs::save::saved_path(lang, path);
-                ui.add(egui::Label::new(saved.as_str()).truncate())
-                    .on_hover_text(saved);
-            }
-            Some(Err(error)) => {
+    /// Hides a saved notice once it has run its course.
+    pub(crate) fn expire_notice(&mut self) {
+        result_notice::expire(&mut self.status);
+    }
+
+    pub(crate) fn dismiss_notice(&mut self) {
+        self.status = None;
+    }
+
+    /// Shows the result of the last save in the toolbar notice area and
+    /// reports dismissal.
+    pub(crate) fn notice(&self, ui: &mut egui::Ui, lang: Language) -> bool {
+        let Some(notice) = &self.status else {
+            return false;
+        };
+        let (text, tone) = match notice.body() {
+            Ok(path) => (i18n::dialogs::save::saved_path(lang, path), None),
+            Err(error) => {
                 let detail = error.localized(lang);
-                let text = i18n::dialogs::save::save_failed(lang, &detail);
-                crate::style::indicator::dot_label(ui, crate::style::tokens::Tone::Danger, text);
+                (
+                    i18n::dialogs::save::save_failed(lang, &detail),
+                    Some(Tone::Danger),
+                )
             }
-            None => {}
-        }
+        };
+        notice.show(ui, text, tone, lang)
     }
 
     fn directory_row(&self, ui: &mut egui::Ui, lang: Language, actions: &mut Vec<SaveMenuAction>) {
@@ -298,7 +315,7 @@ impl SaveControls {
             TaskPoll::Disconnected => Err(SaveFailure::WorkerStopped),
         };
         self.pending = None;
-        self.status = Some(result);
+        self.set_status(result);
     }
 
     /// Returns the chosen save directory when it exists.
@@ -319,7 +336,7 @@ impl SaveControls {
         let path = match self.destination("png") {
             Ok(path) => path,
             Err(error) => {
-                self.status = Some(Err(SaveFailure::from_io(error)));
+                self.set_status(Err(SaveFailure::from_io(error)));
                 return;
             }
         };

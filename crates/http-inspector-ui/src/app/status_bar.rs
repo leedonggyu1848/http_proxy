@@ -39,8 +39,7 @@ impl InspectorApp {
                 chrome::status_text(ui);
                 let mut items = self.counts(shown, lang);
                 items.extend(self.limits(lang));
-                let results = self.dialogs.save.has_status()
-                    || self.session.body_saving.has_status()
+                let results = self.session.body_saving.has_status()
                     || self.layout.theme.has_error()
                     || self.layout.language.has_error();
                 let available = if results {
@@ -49,7 +48,6 @@ impl InspectorApp {
                     ui.available_width()
                 };
                 status::show(ui, &items, available);
-                self.dialogs.save.status(ui, lang);
                 if self.session.body_saving.status(ui, lang) {
                     actions.push(AppAction::CancelBulkSave);
                 }

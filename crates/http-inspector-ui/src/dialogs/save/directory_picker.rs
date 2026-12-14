@@ -60,7 +60,7 @@ impl SaveControls {
 
         match picker {
             Some(picker) => self.picker = Some(picker),
-            None => self.status = Some(Err(SaveFailure::PickerStopped)),
+            None => self.set_status(Err(SaveFailure::PickerStopped)),
         }
     }
 
@@ -68,7 +68,7 @@ impl SaveControls {
         match result {
             Ok(Some(path)) => self.set_directory(path.display().to_string()),
             Ok(None) => {}
-            Err(error) => self.status = Some(Err(SaveFailure::from_io(error))),
+            Err(error) => self.set_status(Err(SaveFailure::from_io(error))),
         }
     }
 
@@ -77,7 +77,7 @@ impl SaveControls {
         match task.poll() {
             TaskPoll::Pending => return,
             TaskPoll::Ready(result) => self.finish_browse(result),
-            TaskPoll::Disconnected => self.status = Some(Err(SaveFailure::PickerStopped)),
+            TaskPoll::Disconnected => self.set_status(Err(SaveFailure::PickerStopped)),
         }
         self.picker = None;
     }

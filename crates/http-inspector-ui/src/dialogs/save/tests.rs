@@ -1,5 +1,5 @@
 use super::directory_picker::linux_available as available;
-use super::{BackgroundTask, SaveControls, SaveFailure};
+use super::{BackgroundTask, ResultNotice, SaveControls, SaveFailure};
 use crate::i18n::Language;
 use eframe::egui;
 use std::io;
@@ -27,7 +27,10 @@ fn cancelling_or_failing_keeps_the_typed_directory() {
     assert!(save.status.is_none());
     save.finish_browse(Err(io::Error::other("picker failed")));
     assert_eq!(save.directory, "earlier");
-    assert!(matches!(save.status, Some(Err(SaveFailure::Io(_)))));
+    assert!(matches!(
+        save.status.as_ref().map(ResultNotice::body),
+        Some(Err(SaveFailure::Io(_)))
+    ));
 }
 
 #[test]
@@ -38,7 +41,10 @@ fn polling_reports_a_stopped_picker_even_without_a_save_task() {
     drop(starter);
     save.poll();
     assert!(save.picker.is_none());
-    assert!(matches!(save.status, Some(Err(SaveFailure::PickerStopped))));
+    assert!(matches!(
+        save.status.as_ref().map(ResultNotice::body),
+        Some(Err(SaveFailure::PickerStopped))
+    ));
 }
 
 #[test]
@@ -159,7 +165,10 @@ fn browse_is_disabled_while_pending_or_unavailable() {
     save.start_browse(&context, &eframe::Frame::_new_kittest());
     drop(starter);
     save.poll();
-    assert!(matches!(save.status, Some(Err(SaveFailure::PickerStopped))));
+    assert!(matches!(
+        save.status.as_ref().map(ResultNotice::body),
+        Some(Err(SaveFailure::PickerStopped))
+    ));
 }
 
 #[cfg(target_os = "macos")]
@@ -168,5 +177,26 @@ fn browse_without_a_parent_reports_failure_instead_of_opening_a_modal_dialog() {
     let mut save = SaveControls::new();
     save.start_browse(&egui::Context::default(), &eframe::Frame::_new_kittest());
     assert!(save.picker.is_none());
-    assert!(matches!(save.status, Some(Err(SaveFailure::PickerStopped))));
+    assert!(matches!(
+        save.status.as_ref().map(ResultNotice::body),
+        Some(Err(SaveFailure::PickerStopped))
+    ));
+}
+
+#[test]
+fn a_finished_save_becomes_a_notice_and_a_new_save_clears_it() {
+    let mut save = SaveControls::new();
+    save.set_status(Ok(std::path::PathBuf::from("saved.png")));
+    assert!(save.has_notice());
+    save.expire_notice();
+    assert!(save.has_notice());
+    save.dismiss_notice();
+    assert!(!save.has_notice());
+    save.set_status(Ok(std::path::PathBuf::from("saved.png")));
+    save.set_directory("/nonexistent-http-inspector-dir".to_owned());
+    save.save_logs(&http_inspector_app::capture::Capture::detached());
+    assert!(matches!(
+        save.status.as_ref().map(ResultNotice::body),
+        Some(Err(_))
+    ));
 }
