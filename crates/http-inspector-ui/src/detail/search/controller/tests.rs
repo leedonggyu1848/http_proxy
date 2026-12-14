@@ -334,13 +334,19 @@ fn search_coverage_requires_finished_body_covering_search() -> Result<(), Box<dy
         })
     );
 
-    // While a search is still in progress, coverage is hidden.
+    // Short incremental checks retain coverage; visible progress hides it.
     search.summary.checked = search.summary.total.saturating_sub(1);
+    assert!(search.search_coverage().is_some());
+    search.progress_visible = true;
     assert_eq!(search.search_coverage(), None);
     search.summary.checked = search.summary.total;
+    search.progress_visible = false;
     if let Some(first) = records.iter().next() {
         search.queued.insert(first.id());
+        assert!(search.search_coverage().is_some());
+        search.progress_visible = true;
         assert_eq!(search.search_coverage(), None);
+        search.progress_visible = false;
         search.queued.clear();
     }
 
@@ -349,5 +355,109 @@ fn search_coverage_requires_finished_body_covering_search() -> Result<(), Box<dy
     let _evicted = small_only.push(small_record);
     search.search_now(("missing", SearchScope::All, plain), &small_only, &context);
     assert_eq!(search.search_coverage(), None);
+    Ok(())
+}
+
+#[test]
+fn short_incremental_checks_keep_status_and_deep_control_stable()
+-> Result<(), Box<dyn std::error::Error>> {
+    use http::{Method, StatusCode};
+    use http_inspector_app::exchange::capture::BODY_PREVIEW_BYTES;
+    use http_inspector_app::exchange::{BodyLifecycle, ExchangeBuilder, ResponseFixture};
+
+    let record = ExchangeBuilder::http(Method::GET, "http://api.example.test/large")?.respond(
+        ResponseFixture::new(StatusCode::OK).body(
+            format!("{}needle", "x".repeat(BODY_PREVIEW_BYTES + 1)),
+            BodyLifecycle::Complete,
+        ),
+    )?;
+    let id = record.id();
+    let mut records = RecordList::new(1);
+    let _ = records.push(record);
+    let context = egui::Context::default();
+    let mut search = RequestSearch::new(&context);
+    search.backend = SearchBackend::Inline {
+        reason: String::new(),
+        cache: BodyCache::default(),
+    };
+    search.search_now(
+        ("needle", SearchScope::All, MatchOptions::default()),
+        &records,
+        &context,
+    );
+    let coverage = search.search_coverage();
+    let control = search.deep_search_control(&records);
+    assert!(coverage.is_some());
+    assert_eq!(control, Some(DeepSearchControl::Unavailable));
+
+    let t0 = Instant::now();
+    search.queued.insert(id);
+    search.update_at(&records, &context, t0);
+    assert!(!search.progress_visible);
+    assert_eq!(search.search_coverage(), coverage);
+    assert_eq!(search.deep_search_control(&records), control);
+    assert!(
+        !search
+            .status_items(Language::English)
+            .iter()
+            .any(|item| item.spinner)
+    );
+
+    search.queued.clear();
+    search.update_at(&records, &context, t0 + Duration::from_millis(10));
+    assert!(!search.progress_visible);
+    assert_eq!(search.busy_since, None);
+
+    // Repeated checks shorter than the delay never show progress.
+    for offset in [20, 40, 60] {
+        search.queued.insert(id);
+        search.update_at(&records, &context, t0 + Duration::from_millis(offset));
+        assert!(!search.progress_visible);
+        search.queued.clear();
+        search.update_at(&records, &context, t0 + Duration::from_millis(offset + 10));
+    }
+    assert_eq!(search.search_coverage(), coverage);
+    Ok(())
+}
+
+#[test]
+fn long_incremental_check_shows_progress_then_holds_it() -> Result<(), Box<dyn std::error::Error>> {
+    use http::{Method, StatusCode};
+    use http_inspector_app::exchange::{ExchangeBuilder, ResponseFixture};
+
+    let record = ExchangeBuilder::http(Method::GET, "http://api.example.test/needle")?
+        .respond(ResponseFixture::new(StatusCode::OK))?;
+    let id = record.id();
+    let mut records = RecordList::new(1);
+    let _ = records.push(record);
+    let context = egui::Context::default();
+    let mut search = RequestSearch::new(&context);
+    search.backend = SearchBackend::Inline {
+        reason: String::new(),
+        cache: BodyCache::default(),
+    };
+    search.search_now(
+        ("needle", SearchScope::All, MatchOptions::default()),
+        &records,
+        &context,
+    );
+    let t0 = Instant::now();
+    search.queued.insert(id);
+    search.update_at(&records, &context, t0);
+    assert!(!search.progress_visible);
+    search.update_at(&records, &context, t0 + PROGRESS_DELAY);
+    assert!(search.progress_visible);
+    assert!(search.status_items(Language::English).iter().any(|item| {
+        item.spinner && item.text == i18n::toolbar::search_progress(Language::English, 0, 1)
+    }));
+
+    search.queued.clear();
+    search.update_at(&records, &context, t0 + PROGRESS_DELAY + PROGRESS_HOLD / 2);
+    assert!(search.progress_visible);
+    assert!(search.status_items(Language::English).iter().any(|item| {
+        item.spinner && item.text == i18n::toolbar::search_progress(Language::English, 1, 1)
+    }));
+    search.update_at(&records, &context, t0 + PROGRESS_DELAY + PROGRESS_HOLD);
+    assert!(!search.progress_visible);
     Ok(())
 }
