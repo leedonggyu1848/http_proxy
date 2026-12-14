@@ -759,3 +759,102 @@ async fn blocks_encrypted_and_fmp4_playlists() -> TestResult {
     proxy.stop()?;
     Ok(())
 }
+
+/// Builds a minimal PNG-looking prefix (signature + `IEND`) of 70 bytes.
+fn png_prefix() -> Vec<u8> {
+    let mut png = vec![0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
+    png.resize(62, 0x00);
+    png.extend_from_slice(&[b'I', b'E', b'N', b'D', 0xAE, 0x42, 0x60, 0x82]);
+    png
+}
+
+/// Runs a download for `/v/index.m3u8` with the Chrome-captured `/v/seg0.image`
+/// and returns the download outcome plus the output directory.
+async fn download_disguised(
+    routes: HashMap<String, MockRoute>,
+) -> TestResult<(HlsDownloadOutcome, TempDir)> {
+    let (upstream, _state) = spawn_mock_hls_server(routes).await?;
+    let (_store_root, store, mut proxy) = start_proxy_with_store()?;
+    let chrome = [("User-Agent", CHROME_UA)];
+    let media = get_via_proxy(&mut proxy, upstream, "/v/index.m3u8", &chrome).await?;
+    let seg0 = get_via_proxy(&mut proxy, upstream, "/v/seg0.image", &chrome).await?;
+    wait_for_body_store(&store, &seg0).await?;
+
+    let records = vec![media.clone(), seg0];
+    let session_plan = inspect_hls_session(&media, &records, Some(&store))?;
+    let variant = session_plan.variants.first().ok_or("missing variant")?;
+    assert!(variant.can_download());
+    let media_plan = variant.media().ok_or("missing media plan")?.clone();
+
+    let out_dir = TempDir::new()?;
+    let handle = start_hls_download(
+        HlsDownloadConfig::new(media_plan, out_dir.path().to_path_buf(), Some(store)),
+        || {},
+    )?;
+    let outcome = tokio::task::spawn_blocking(move || handle.wait()).await?;
+    proxy.stop()?;
+    Ok((outcome, out_dir))
+}
+
+fn disguised_playlist() -> MockRoute {
+    MockRoute::ok(
+        "application/vnd.apple.mpegurl",
+        b"#EXTM3U\n#EXTINF:4.0,\nseg0.image\n#EXTINF:4.0,\nseg1.png\n#EXT-X-ENDLIST\n".to_vec(),
+    )
+}
+
+/// #523: segments disguised as images (extension, `image/png`, dummy PNG prefix)
+/// are accepted and merged without their prefix.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn merges_disguised_ts_segments_without_image_prefix() -> TestResult {
+    let ts0 = fake_ts_packets(0x10, 4);
+    let ts1 = fake_ts_packets(0x20, 4);
+    let mut routes = HashMap::new();
+    routes.insert("/v/index.m3u8".to_owned(), disguised_playlist());
+    let with_prefix = |ts: &[u8]| [png_prefix(), ts.to_vec()].concat();
+    routes.insert(
+        "/v/seg0.image".to_owned(),
+        MockRoute::ok("image/png", with_prefix(&ts0)),
+    );
+    routes.insert(
+        "/v/seg1.png".to_owned(),
+        MockRoute::ok("image/png", with_prefix(&ts1)),
+    );
+
+    let (outcome, _out_dir) = download_disguised(routes).await?;
+    let HlsDownloadOutcome::Completed(summary) = outcome else {
+        return Err(format!("expected Completed outcome, got {outcome:?}").into());
+    };
+    let expected = [ts0, ts1].concat();
+    assert_eq!(summary.total_bytes, expected.len() as u64);
+    assert_eq!(std::fs::read(&summary.path)?, expected);
+    Ok(())
+}
+
+/// #523: a segment that is a real image (no MPEG-TS sync) fails the download
+/// and leaves no output file.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn rejects_non_mpeg_ts_segment_and_leaves_no_output_file() -> TestResult {
+    let mut routes = HashMap::new();
+    routes.insert("/v/index.m3u8".to_owned(), disguised_playlist());
+    routes.insert(
+        "/v/seg0.image".to_owned(),
+        MockRoute::ok("image/png", fake_ts_packets(0x10, 4)),
+    );
+    routes.insert(
+        "/v/seg1.png".to_owned(),
+        MockRoute::ok("image/png", png_prefix()),
+    );
+
+    let (outcome, out_dir) = download_disguised(routes).await?;
+    match outcome {
+        HlsDownloadOutcome::Failed(HlsDownloadError::NotMpegTs {
+            segment_number,
+            segment_name,
+            ..
+        }) => assert_eq!((segment_number, segment_name.as_str()), (2, "seg1.png")),
+        other => return Err(format!("expected NotMpegTs failure, got {other:?}").into()),
+    }
+    assert!(std::fs::read_dir(out_dir.path())?.next().is_none());
+    Ok(())
+}

@@ -310,10 +310,17 @@ impl<'a> ParseState<'a> {
     }
 }
 
+/// Extensions of segment containers that are known not to be MPEG-TS.
+/// Other extensions (`.image`, `.png`, ...) may disguise MPEG-TS and are
+/// verified by sync bytes when merging.
+const NON_TS_EXTENSIONS: &[&str] = &[
+    "m4s", "mp4", "m4a", "m4v", "cmfv", "cmfa", "aac", "mp3", "vtt", "webvtt",
+];
+
 /// Returns `Some(ext)` when the segment has a known non-MPEG-TS file extension.
 fn non_ts_extension(url: &HlsUrl) -> Option<String> {
     let ext = url.extension()?;
-    if ext == "ts" { None } else { Some(ext) }
+    NON_TS_EXTENSIONS.contains(&ext.as_str()).then_some(ext)
 }
 
 fn parse_stream_inf(attrs: &str) -> PendingVariant {

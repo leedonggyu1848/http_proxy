@@ -161,6 +161,13 @@ fn hls_download_error_en(error: &HlsDownloadError) -> String {
         } => {
             format!("Cached segment #{segment_number} ({segment_name}) could not be read: {detail}")
         }
+        HlsDownloadError::NotMpegTs {
+            segment_number,
+            segment_name,
+            ..
+        } => format!(
+            "Segment #{segment_number} ({segment_name}) is not MPEG-TS: no 0x47 sync pattern found"
+        ),
         HlsDownloadError::TlsSetup(detail) => format!("TLS setup failed: {detail}"),
         HlsDownloadError::Io(detail) => format!("File write failed: {detail}"),
     }
@@ -211,6 +218,13 @@ fn hls_download_error_ko(error: &HlsDownloadError) -> String {
         } => {
             format!("캐시된 세그먼트 #{segment_number}({segment_name})를 읽지 못했습니다: {detail}")
         }
+        HlsDownloadError::NotMpegTs {
+            segment_number,
+            segment_name,
+            ..
+        } => format!(
+            "세그먼트 #{segment_number}({segment_name})는 MPEG-TS가 아닙니다: 0x47 동기 패턴을 찾지 못했습니다"
+        ),
         HlsDownloadError::TlsSetup(detail) => format!("TLS 설정 실패: {detail}"),
         HlsDownloadError::Io(detail) => format!("파일 쓰기 실패: {detail}"),
     }
@@ -270,6 +284,14 @@ fn localize_hls_segment_failure_ko(raw: &str) -> String {
         && let Some((num, name)) = tag.split_once(" (")
     {
         return format!("캐시된 세그먼트 #{num}({name})를 읽지 못했습니다: {detail}");
+    }
+    if let Some(rest) = raw.strip_prefix("Segment #")
+        && let Some(tag) = rest.strip_suffix(") is not MPEG-TS: no 0x47 sync pattern found")
+        && let Some((num, name)) = tag.split_once(" (")
+    {
+        return format!(
+            "세그먼트 #{num}({name})는 MPEG-TS가 아닙니다: 0x47 동기 패턴을 찾지 못했습니다"
+        );
     }
     if let Some(detail) = raw.strip_prefix("TLS setup failed: ") {
         return format!("TLS 설정 실패: {detail}");

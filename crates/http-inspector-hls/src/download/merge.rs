@@ -20,34 +20,142 @@ use http_inspector_store::{BodyStore, body_store};
 const BROTLI_BUFFER: usize = 64 * 1024;
 const MAX_DECODED_CACHED_BYTES: u64 = 512 * 1024 * 1024;
 
+/// MPEG-TS packet size in bytes.
+const TS_PACKET: usize = 188;
+/// MPEG-TS sync byte that starts every packet.
+const TS_SYNC_BYTE: u8 = 0x47;
+/// Consecutive sync bytes (one per packet) required to accept an offset.
+const TS_SYNC_PACKETS: usize = 3;
+/// Largest leading prefix (for example a disguising image header) skipped.
+const TS_SEARCH_WINDOW: usize = 4096;
+
+/// Returns the first offset whose packet-aligned bytes carry the TS sync byte.
+///
+/// Offsets are tried in order, so a plain TS segment is accepted at offset 0.
+/// Up to [`TS_SYNC_PACKETS`] packets are checked; a short buffer is judged by
+/// the whole packets it holds, and less than one whole packet never matches.
+fn find_sync_offset(buf: &[u8]) -> Option<usize> {
+    let last = TS_SEARCH_WINDOW.min(buf.len().saturating_sub(1));
+    (0..=last).find(|&offset| {
+        let packets = ((buf.len() - offset) / TS_PACKET).min(TS_SYNC_PACKETS);
+        packets >= 1 && (0..packets).all(|k| buf.get(offset + k * TS_PACKET) == Some(&TS_SYNC_BYTE))
+    })
+}
+
+/// Writer that drops any bytes before the first MPEG-TS sync offset and passes
+/// the rest through. It fails with `InvalidData` (and sets `rejected`) when no
+/// sync offset exists in the leading bytes.
+struct TsSyncWriter<'a, W: io::Write> {
+    inner: &'a mut W,
+    head: Vec<u8>,
+    synced: bool,
+    written: u64,
+    rejected: bool,
+}
+
+impl<'a, W: io::Write> TsSyncWriter<'a, W> {
+    const fn new(inner: &'a mut W) -> Self {
+        Self {
+            inner,
+            head: Vec::new(),
+            synced: false,
+            written: 0,
+            rejected: false,
+        }
+    }
+
+    fn not_ts_error(&mut self) -> io::Error {
+        self.rejected = true;
+        io::Error::new(io::ErrorKind::InvalidData, "no MPEG-TS sync pattern found")
+    }
+
+    fn sync_and_flush_head(&mut self) -> io::Result<()> {
+        let Some(offset) = find_sync_offset(&self.head) else {
+            return Err(self.not_ts_error());
+        };
+        let head = std::mem::take(&mut self.head);
+        let payload = head.get(offset..).unwrap_or_default();
+        self.inner.write_all(payload)?;
+        self.written = self
+            .written
+            .saturating_add(u64::try_from(payload.len()).unwrap_or(u64::MAX));
+        self.synced = true;
+        Ok(())
+    }
+
+    /// Judges segments shorter than the search window; returns bytes written.
+    fn finish(&mut self) -> io::Result<u64> {
+        if !self.synced {
+            self.sync_and_flush_head()?;
+        }
+        Ok(self.written)
+    }
+}
+
+impl<W: io::Write> io::Write for TsSyncWriter<'_, W> {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        if self.synced {
+            self.inner.write_all(buf)?;
+            self.written = self
+                .written
+                .saturating_add(u64::try_from(buf.len()).unwrap_or(u64::MAX));
+            return Ok(buf.len());
+        }
+        self.head.extend_from_slice(buf);
+        if self.head.len() >= TS_SEARCH_WINDOW + TS_SYNC_PACKETS * TS_PACKET {
+            self.sync_and_flush_head()?;
+        }
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        if self.synced {
+            self.inner.flush()?;
+        }
+        Ok(())
+    }
+}
+
 fn write_segment_bytes(
     seg: &SegmentPlan,
     config: &HlsDownloadConfig,
     work_dir: &TempDir,
     writer: &mut impl io::Write,
 ) -> Result<(u64, SegmentStatus), HlsDownloadError> {
-    match &seg.source {
+    let mut ts_writer = TsSyncWriter::new(writer);
+    let copied = match &seg.source {
         SegmentSource::Cached(cached) => {
-            let bytes = copy_cached_segment(cached, config.body_store.as_ref(), writer).map_err(
-                |error| HlsDownloadError::CacheRead {
-                    segment_index: seg.segment.index,
-                    segment_number: seg.segment.index + 1,
-                    segment_name: segment_display_name(seg),
-                    detail: error.to_string(),
-                },
-            )?;
-            Ok((bytes, SegmentStatus::Cached))
+            copy_cached_segment(cached, config.body_store.as_ref(), &mut ts_writer)
         }
         SegmentSource::Fetch { .. } => {
             let path = segment_temp_path(work_dir.path(), seg.segment.index);
-            let bytes = copy_file_to(&path, writer).map_err(|error| {
-                HlsDownloadError::Io(format!(
-                    "missing downloaded segment #{}: {error}",
-                    seg.segment.index + 1
-                ))
-            })?;
-            Ok((bytes, SegmentStatus::Done))
+            copy_file_to(&path, &mut ts_writer)
         }
+    };
+    let result = copied.and_then(|_| ts_writer.finish());
+    let status = match &seg.source {
+        SegmentSource::Cached(_) => SegmentStatus::Cached,
+        SegmentSource::Fetch { .. } => SegmentStatus::Done,
+    };
+    match result {
+        Ok(written) => Ok((written, status)),
+        Err(_) if ts_writer.rejected => Err(HlsDownloadError::NotMpegTs {
+            segment_index: seg.segment.index,
+            segment_number: seg.segment.index + 1,
+            segment_name: segment_display_name(seg),
+        }),
+        Err(error) => Err(match &seg.source {
+            SegmentSource::Cached(_) => HlsDownloadError::CacheRead {
+                segment_index: seg.segment.index,
+                segment_number: seg.segment.index + 1,
+                segment_name: segment_display_name(seg),
+                detail: error.to_string(),
+            },
+            SegmentSource::Fetch { .. } => HlsDownloadError::Io(format!(
+                "missing downloaded segment #{}: {error}",
+                seg.segment.index + 1
+            )),
+        }),
     }
 }
 
@@ -186,3 +294,6 @@ pub(super) fn segment_display_name(seg: &SegmentPlan) -> String {
         .last_path_segment()
         .map_or_else(|| seg.segment.raw_uri.clone(), str::to_owned)
 }
+
+#[cfg(test)]
+mod tests;

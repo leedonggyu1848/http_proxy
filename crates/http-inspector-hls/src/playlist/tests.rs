@@ -102,3 +102,48 @@ fn flags_encrypted_fmp4_and_non_ts_playlists_as_unsupported()
     );
     Ok(())
 }
+
+#[test]
+fn allows_disguised_extensions_and_blocks_known_non_ts_containers()
+-> Result<(), Box<dyn std::error::Error>> {
+    let base = HlsUrl::parse_absolute("https://example.test/index.m3u8")?;
+    let unsupported =
+        |name: &str| -> Result<Option<UnsupportedHlsFeature>, Box<dyn std::error::Error>> {
+            let text = format!("#EXTM3U\n#EXTINF:4.0,\n{name}\n");
+            let Playlist::Media(media) = parse_playlist(&base, &text)? else {
+                return Err("expected media".into());
+            };
+            Ok(media.unsupported)
+        };
+    for name in [
+        "seg.ts",
+        "seg.image",
+        "seg.png",
+        "seg.jpg",
+        "seg.jpeg",
+        "seg.gif",
+        "seg.webp",
+        "seg",
+    ] {
+        assert_eq!(unsupported(name)?, None, "{name}");
+    }
+    for (name, ext) in [
+        ("seg.mp4", "mp4"),
+        ("seg.aac", "aac"),
+        ("seg.mp3", "mp3"),
+        ("seg.vtt", "vtt"),
+        ("seg.webvtt", "webvtt"),
+        ("seg.cmfv", "cmfv"),
+        ("seg.cmfa", "cmfa"),
+        ("seg.m4a", "m4a"),
+        ("seg.m4v", "m4v"),
+        ("seg.M4S", "m4s"),
+    ] {
+        assert_eq!(
+            unsupported(name)?,
+            Some(UnsupportedHlsFeature::NonMpegTsSegment(ext.to_owned())),
+            "{name}"
+        );
+    }
+    Ok(())
+}

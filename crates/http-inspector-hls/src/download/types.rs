@@ -145,6 +145,14 @@ pub enum HlsDownloadError {
         segment_name: String,
         detail: String,
     },
+    #[error(
+        "Segment #{segment_number} ({segment_name}) is not MPEG-TS: no 0x47 sync pattern found"
+    )]
+    NotMpegTs {
+        segment_index: usize,
+        segment_number: usize,
+        segment_name: String,
+    },
     #[error("TLS setup failed: {0}")]
     TlsSetup(String),
     #[error("File write failed: {0}")]
