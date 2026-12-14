@@ -1,4 +1,4 @@
-use super::{BackgroundTask, SaveControls, SaveFailure, TaskPoll};
+use super::{BackgroundTask, BrowseResult, SaveControls, SaveFailure, TaskPoll};
 use eframe::egui;
 use std::io;
 use std::path::PathBuf;
@@ -64,22 +64,32 @@ impl SaveControls {
         }
     }
 
-    pub(super) fn finish_browse(&mut self, result: io::Result<Option<PathBuf>>) {
+    pub(super) fn finish_browse(&mut self, result: io::Result<Option<PathBuf>>) -> Option<PathBuf> {
         match result {
-            Ok(Some(path)) => self.set_directory(path.display().to_string()),
-            Ok(None) => {}
-            Err(error) => self.set_status(Err(SaveFailure::from_io(error))),
+            Ok(Some(path)) => {
+                self.set_directory(path.display().to_string());
+                Some(path)
+            }
+            Ok(None) => None,
+            Err(error) => {
+                self.set_status(Err(SaveFailure::from_io(error)));
+                None
+            }
         }
     }
 
-    pub(super) fn poll_browse(&mut self) {
-        let Some(task) = &self.picker else { return };
-        match task.poll() {
-            TaskPoll::Pending => return,
+    pub(super) fn poll_browse(&mut self) -> Option<BrowseResult> {
+        let task = self.picker.as_ref()?;
+        let selected = match task.poll() {
+            TaskPoll::Pending => return None,
             TaskPoll::Ready(result) => self.finish_browse(result),
-            TaskPoll::Disconnected => self.set_status(Err(SaveFailure::PickerStopped)),
-        }
+            TaskPoll::Disconnected => {
+                self.set_status(Err(SaveFailure::PickerStopped));
+                None
+            }
+        };
         self.picker = None;
+        Some(selected.map_or(BrowseResult::Cancelled, BrowseResult::Selected))
     }
 }
 

@@ -13,7 +13,7 @@ fn folder_selection_replaces_the_typed_directory() -> io::Result<()> {
     let (sender, receiver) = std::sync::mpsc::channel();
     assert!(sender.send(Ok(Some(directory.path().to_owned()))).is_ok());
     save.picker = Some(BackgroundTask::track(receiver));
-    save.poll();
+    let _ = save.poll();
     assert!(save.picker.is_none());
     assert_eq!(save.directory()?, directory.path());
     Ok(())
@@ -23,10 +23,10 @@ fn folder_selection_replaces_the_typed_directory() -> io::Result<()> {
 fn cancelling_or_failing_keeps_the_typed_directory() {
     let mut save = SaveControls::new();
     save.set_directory("earlier".to_owned());
-    save.finish_browse(Ok(None));
+    let _ = save.finish_browse(Ok(None));
     assert_eq!(save.directory, "earlier");
     assert!(save.status.is_none());
-    save.finish_browse(Err(io::Error::other("picker failed")));
+    let _ = save.finish_browse(Err(io::Error::other("picker failed")));
     assert_eq!(save.directory, "earlier");
     assert!(matches!(
         save.status.as_ref().map(ResultNotice::body),
@@ -40,7 +40,7 @@ fn polling_reports_a_stopped_picker_even_without_a_save_task() {
     let (task, starter) = BackgroundTask::deferred();
     save.picker = Some(task);
     drop(starter);
-    save.poll();
+    let _ = save.poll();
     assert!(save.picker.is_none());
     assert!(matches!(
         save.status.as_ref().map(ResultNotice::body),
@@ -173,7 +173,7 @@ fn browse_is_disabled_while_pending_or_unavailable() {
     output.textures_delta.clear();
     save.start_browse(&context, &eframe::Frame::_new_kittest());
     drop(starter);
-    save.poll();
+    let _ = save.poll();
     assert!(matches!(
         save.status.as_ref().map(ResultNotice::body),
         Some(Err(SaveFailure::PickerStopped))
@@ -272,7 +272,7 @@ fn persists_on_change_and_browse_but_skips_edit_cancel_noop_and_invalid()
     assert!(!save.has_notice());
 
     // Cancelling Browse writes nothing and keeps the current directory.
-    save.finish_browse(Ok(None));
+    let _ = save.finish_browse(Ok(None));
     assert_eq!(save.directory()?, first.path());
     assert_eq!(
         Settings::at(settings_dir.path()).save_directory(),
@@ -281,7 +281,7 @@ fn persists_on_change_and_browse_but_skips_edit_cancel_noop_and_invalid()
     assert!(!save.has_notice());
 
     // Accepting a Browse selection persists the new directory.
-    save.finish_browse(Ok(Some(second.path().to_path_buf())));
+    let _ = save.finish_browse(Ok(Some(second.path().to_path_buf())));
     assert_eq!(save.directory()?, second.path());
     assert_eq!(
         Settings::at(settings_dir.path()).save_directory(),
