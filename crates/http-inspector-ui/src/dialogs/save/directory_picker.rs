@@ -1,4 +1,4 @@
-use super::{BackgroundTask, BrowseResult, SaveControls, SaveFailure, TaskPoll};
+use super::{BackgroundTask, BrowseResult, BrowseSource, SaveControls, SaveFailure, TaskPoll};
 use eframe::egui;
 use std::io;
 use std::path::PathBuf;
@@ -42,9 +42,14 @@ pub(super) fn linux_available(
 }
 
 impl SaveControls {
-    pub(crate) fn start_browse(&mut self, context: &egui::Context, frame: &eframe::Frame) {
+    pub(crate) fn start_browse(
+        &mut self,
+        context: &egui::Context,
+        frame: &eframe::Frame,
+        source: BrowseSource,
+    ) -> bool {
         if !self.picker_available || self.picker.is_some() || self.pending.is_some() {
-            return;
+            return false;
         }
         let start = self.directory().ok().or_else(|| {
             std::env::var_os("HOME")
@@ -58,16 +63,26 @@ impl SaveControls {
         #[cfg(not(target_os = "macos"))]
         let _ = frame;
 
-        match picker {
-            Some(picker) => self.picker = Some(picker),
-            None => self.set_status(Err(SaveFailure::PickerStopped)),
+        if let Some(picker) = picker {
+            self.picker = Some(picker);
+            self.picker_source = source;
+            true
+        } else {
+            self.set_status(Err(SaveFailure::PickerStopped));
+            false
         }
     }
 
-    pub(super) fn finish_browse(&mut self, result: io::Result<Option<PathBuf>>) -> Option<PathBuf> {
+    pub(super) fn finish_browse(
+        &mut self,
+        source: BrowseSource,
+        result: io::Result<Option<PathBuf>>,
+    ) -> Option<PathBuf> {
         match result {
             Ok(Some(path)) => {
-                self.set_directory(path.display().to_string());
+                if source == BrowseSource::SaveDirectory {
+                    self.set_directory(path.display().to_string());
+                }
                 Some(path)
             }
             Ok(None) => None,
@@ -82,14 +97,17 @@ impl SaveControls {
         let task = self.picker.as_ref()?;
         let selected = match task.poll() {
             TaskPoll::Pending => return None,
-            TaskPoll::Ready(result) => self.finish_browse(result),
+            TaskPoll::Ready(result) => self.finish_browse(self.picker_source, result),
             TaskPoll::Disconnected => {
                 self.set_status(Err(SaveFailure::PickerStopped));
                 None
             }
         };
         self.picker = None;
-        Some(selected.map_or(BrowseResult::Cancelled, BrowseResult::Selected))
+        Some(BrowseResult {
+            source: self.picker_source,
+            directory: selected,
+        })
     }
 }
 

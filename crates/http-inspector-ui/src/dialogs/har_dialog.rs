@@ -88,6 +88,10 @@ impl HarDialog {
         self.browse_pending = false;
     }
 
+    pub(crate) const fn browse_started(&mut self) {
+        self.browse_pending = true;
+    }
+
     pub(crate) fn browse_finished(&mut self, directory: Option<&std::path::Path>) {
         if !self.open || !self.browse_pending {
             return;
@@ -186,7 +190,6 @@ impl HarDialog {
             .on_hover_text(text.tooltips.path_no_overwrite);
             if save.picker_available() && save.browse_button(ui, lang).clicked() {
                 browse = true;
-                self.browse_pending = true;
             }
         });
         let count = counts.of(self.scope);
@@ -313,5 +316,23 @@ mod tests {
         dialog.browse_pending = true;
         dialog.browse_finished(Some(std::path::Path::new("/new")));
         assert_eq!(dialog.path, "/new/record.har");
+    }
+
+    #[test]
+    fn cancelling_folder_selection_keeps_the_path() {
+        let mut dialog = HarDialog::default();
+        dialog.open("/old/record.har".into());
+        dialog.browse_started();
+        dialog.browse_finished(None);
+        assert_eq!(dialog.path, "/old/record.har");
+        assert!(!dialog.browse_pending);
+    }
+
+    #[test]
+    fn folder_result_without_a_pending_har_browse_is_ignored() {
+        let mut dialog = HarDialog::default();
+        dialog.open("/old/record.har".into());
+        dialog.browse_finished(Some(std::path::Path::new("/new")));
+        assert_eq!(dialog.path, "/old/record.har");
     }
 }

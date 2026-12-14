@@ -1,5 +1,7 @@
 use super::directory_picker::linux_available as available;
-use super::{BackgroundTask, ResultNotice, SaveControls, SaveFailure, SaveMenuAction};
+use super::{
+    BackgroundTask, BrowseSource, ResultNotice, SaveControls, SaveFailure, SaveMenuAction,
+};
 use crate::i18n::Language;
 use eframe::egui;
 use http_inspector_app::settings::Settings;
@@ -20,13 +22,81 @@ fn folder_selection_replaces_the_typed_directory() -> io::Result<()> {
 }
 
 #[test]
+fn har_folder_selection_changes_only_the_har_result() -> Result<(), Box<dyn std::error::Error>> {
+    let settings_dir = tempfile::tempdir()?;
+    let toolbar_dir = tempfile::tempdir()?;
+    let har_dir = tempfile::tempdir()?;
+    let settings = Settings::at(settings_dir.path());
+    settings.save_save_directory(toolbar_dir.path())?;
+    let mut save = SaveControls::with_settings(settings);
+    let (sender, receiver) = std::sync::mpsc::channel();
+    assert!(sender.send(Ok(Some(har_dir.path().to_owned()))).is_ok());
+    save.picker = Some(BackgroundTask::track(receiver));
+    save.picker_source = BrowseSource::HarPath;
+
+    let result = save.poll();
+    assert!(matches!(
+        result,
+        Some(result)
+            if result.source == BrowseSource::HarPath
+                && result.directory.as_deref() == Some(har_dir.path())
+    ));
+    assert_eq!(save.directory()?, toolbar_dir.path());
+    assert_eq!(
+        Settings::at(settings_dir.path()).save_directory(),
+        Some(toolbar_dir.path().to_owned())
+    );
+    Ok(())
+}
+
+#[test]
+fn hls_shared_folder_selection_updates_the_toolbar_directory() -> io::Result<()> {
+    let settings_dir = tempfile::tempdir()?;
+    let hls_dir = tempfile::tempdir()?;
+    let mut save = SaveControls::with_settings(Settings::at(settings_dir.path()));
+    let (sender, receiver) = std::sync::mpsc::channel();
+    assert!(sender.send(Ok(Some(hls_dir.path().to_owned()))).is_ok());
+    save.picker = Some(BackgroundTask::track(receiver));
+    save.picker_source = BrowseSource::SaveDirectory;
+
+    let result = save.poll();
+    assert!(matches!(
+        result,
+        Some(result) if result.source == BrowseSource::SaveDirectory
+    ));
+    assert_eq!(save.directory()?, hls_dir.path());
+    assert_eq!(
+        Settings::at(settings_dir.path()).save_directory(),
+        Some(hls_dir.path().to_owned())
+    );
+    Ok(())
+}
+
+#[test]
+fn har_picker_failure_keeps_the_toolbar_directory() -> io::Result<()> {
+    let directory = tempfile::tempdir()?;
+    let mut save = SaveControls::new();
+    save.set_directory(directory.path().display().to_string());
+    let result = save.finish_browse(
+        BrowseSource::HarPath,
+        Err(io::Error::other("picker failed")),
+    );
+    assert!(result.is_none());
+    assert_eq!(save.directory()?, directory.path());
+    Ok(())
+}
+
+#[test]
 fn cancelling_or_failing_keeps_the_typed_directory() {
     let mut save = SaveControls::new();
     save.set_directory("earlier".to_owned());
-    let _ = save.finish_browse(Ok(None));
+    let _ = save.finish_browse(BrowseSource::SaveDirectory, Ok(None));
     assert_eq!(save.directory, "earlier");
     assert!(save.status.is_none());
-    let _ = save.finish_browse(Err(io::Error::other("picker failed")));
+    let _ = save.finish_browse(
+        BrowseSource::SaveDirectory,
+        Err(io::Error::other("picker failed")),
+    );
     assert_eq!(save.directory, "earlier");
     assert!(matches!(
         save.status.as_ref().map(ResultNotice::body),
@@ -171,7 +241,11 @@ fn browse_is_disabled_while_pending_or_unavailable() {
         assert!(!save.browse_button(ui, Language::English).enabled());
     });
     output.textures_delta.clear();
-    save.start_browse(&context, &eframe::Frame::_new_kittest());
+    assert!(!save.start_browse(
+        &context,
+        &eframe::Frame::_new_kittest(),
+        BrowseSource::HarPath,
+    ));
     drop(starter);
     let _ = save.poll();
     assert!(matches!(
@@ -184,7 +258,11 @@ fn browse_is_disabled_while_pending_or_unavailable() {
 #[test]
 fn browse_without_a_parent_reports_failure_instead_of_opening_a_modal_dialog() {
     let mut save = SaveControls::new();
-    save.start_browse(&egui::Context::default(), &eframe::Frame::_new_kittest());
+    assert!(!save.start_browse(
+        &egui::Context::default(),
+        &eframe::Frame::_new_kittest(),
+        BrowseSource::HarPath,
+    ));
     assert!(save.picker.is_none());
     assert!(matches!(
         save.status.as_ref().map(ResultNotice::body),
@@ -272,7 +350,7 @@ fn persists_on_change_and_browse_but_skips_edit_cancel_noop_and_invalid()
     assert!(!save.has_notice());
 
     // Cancelling Browse writes nothing and keeps the current directory.
-    let _ = save.finish_browse(Ok(None));
+    let _ = save.finish_browse(BrowseSource::SaveDirectory, Ok(None));
     assert_eq!(save.directory()?, first.path());
     assert_eq!(
         Settings::at(settings_dir.path()).save_directory(),
@@ -281,7 +359,10 @@ fn persists_on_change_and_browse_but_skips_edit_cancel_noop_and_invalid()
     assert!(!save.has_notice());
 
     // Accepting a Browse selection persists the new directory.
-    let _ = save.finish_browse(Ok(Some(second.path().to_path_buf())));
+    let _ = save.finish_browse(
+        BrowseSource::SaveDirectory,
+        Ok(Some(second.path().to_path_buf())),
+    );
     assert_eq!(save.directory()?, second.path());
     assert_eq!(
         Settings::at(settings_dir.path()).save_directory(),

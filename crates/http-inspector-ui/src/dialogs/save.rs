@@ -76,9 +76,15 @@ pub(crate) enum SaveMenuAction {
     SaveBodies,
 }
 
-pub(crate) enum BrowseResult {
-    Selected(PathBuf),
-    Cancelled,
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum BrowseSource {
+    SaveDirectory,
+    HarPath,
+}
+
+pub(crate) struct BrowseResult {
+    pub(crate) source: BrowseSource,
+    pub(crate) directory: Option<PathBuf>,
 }
 
 pub(crate) struct SaveControls {
@@ -86,6 +92,7 @@ pub(crate) struct SaveControls {
     last_committed: Option<PathBuf>,
     settings: Settings,
     picker: Option<BackgroundTask<Option<PathBuf>>>,
+    picker_source: BrowseSource,
     picker_available: bool,
     pending: Option<BackgroundTask<PathBuf>>,
     status: Option<ResultNotice<SaveCompletion>>,
@@ -107,6 +114,7 @@ impl SaveControls {
             last_committed: initial,
             settings,
             picker: None,
+            picker_source: BrowseSource::SaveDirectory,
             picker_available: directory_picker::available(),
             pending: None,
             status: None,
