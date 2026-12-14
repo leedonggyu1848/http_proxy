@@ -27,6 +27,10 @@ use deep::DeepSearch;
 const DEBOUNCE: Duration = Duration::from_millis(150);
 /// Wait before retrying a locked preview or a full search queue.
 const RETRY: Duration = Duration::from_millis(50);
+/// Wait before showing progress for an incremental search.
+const PROGRESS_DELAY: Duration = Duration::from_millis(200);
+/// Keep visible progress on screen briefly after a search finishes.
+const PROGRESS_HOLD: Duration = Duration::from_millis(300);
 
 /// What the user asked to search for.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
@@ -137,6 +141,10 @@ pub(crate) struct RequestSearch {
     /// Records sent to the worker for the active query and not reported yet.
     queued: HashSet<RecordId>,
     summary: Summary,
+    busy_since: Option<Instant>,
+    progress_since: Option<Instant>,
+    progress_visible: bool,
+    deep_start_pending: Option<Arc<dyn BodySource>>,
     backend: SearchBackend,
     deep: DeepSearch,
 }
@@ -160,6 +168,10 @@ impl RequestSearch {
             results: HashMap::new(),
             queued: HashSet::new(),
             summary: Summary::default(),
+            busy_since: None,
+            progress_since: None,
+            progress_visible: false,
+            deep_start_pending: None,
             backend,
             deep: DeepSearch::default(),
         }
@@ -198,6 +210,7 @@ impl RequestSearch {
         }
         self.settings = settings;
         self.deep.reset();
+        self.deep_start_pending = None;
         if self.parsed.text.is_empty()
             && (!self.settings.options.regex || self.settings.text.is_empty())
         {
@@ -238,7 +251,7 @@ impl RequestSearch {
             return items;
         };
         let summary = self.summary;
-        if summary.checked < summary.total {
+        if self.progress_visible {
             items.push(StatusItem::progress(i18n::toolbar::search_progress(
                 lang,
                 summary.checked,
@@ -271,10 +284,7 @@ impl RequestSearch {
     /// Unsearched body counts once a body-covering search has finished.
     pub(crate) fn search_coverage(&self) -> Option<SearchCoverage> {
         let active = self.active.as_ref()?;
-        if !active.settings.scope.covers_bodies()
-            || self.summary.checked < self.summary.total
-            || !self.queued.is_empty()
-        {
+        if !active.settings.scope.covers_bodies() || self.progress_visible {
             return None;
         }
         let coverage = SearchCoverage {
@@ -288,8 +298,12 @@ impl RequestSearch {
     /// Applies edits after the debounce, collects results, and queues new
     /// or newly settled records. Call once per frame before [`Self::shows`].
     pub(crate) fn update(&mut self, records: &RecordList<Exchange>, context: &egui::Context) {
+        self.update_at(records, context, Instant::now());
+    }
+
+    fn update_at(&mut self, records: &RecordList<Exchange>, context: &egui::Context, now: Instant) {
         if let Some(changed_at) = self.changed_at {
-            let elapsed = changed_at.elapsed();
+            let elapsed = now.saturating_duration_since(changed_at);
             if elapsed >= DEBOUNCE {
                 self.apply();
             } else {
@@ -298,10 +312,51 @@ impl RequestSearch {
         }
         self.receive();
         self.receive_and_forget_missing(records, context);
-        if !self.submit(records, Instant::now()) {
+        if !self.submit(records, now) {
             context.request_repaint_after(RETRY);
         }
         self.summary = self.summarize(records);
+        let busy = self.active.is_some() && self.is_busy();
+        self.busy_since = if busy {
+            self.busy_since.or(Some(now))
+        } else {
+            None
+        };
+        let elapsed = self
+            .busy_since
+            .map(|since| now.saturating_duration_since(since));
+        let due = elapsed.is_some_and(|elapsed| elapsed >= PROGRESS_DELAY);
+        let held = self
+            .progress_since
+            .is_some_and(|since| now.saturating_duration_since(since) < PROGRESS_HOLD);
+        let visible = self.active.is_some() && (due || (self.progress_visible && (busy || held)));
+        if visible && !self.progress_visible {
+            self.progress_since = Some(now);
+        } else if !visible {
+            self.progress_since = None;
+        }
+        self.progress_visible = visible;
+        if let Some(elapsed) = elapsed.filter(|elapsed| *elapsed < PROGRESS_DELAY) {
+            context.request_repaint_after(PROGRESS_DELAY.saturating_sub(elapsed));
+        }
+        if visible
+            && !busy
+            && let Some(since) = self.progress_since
+        {
+            context.request_repaint_after(
+                PROGRESS_HOLD.saturating_sub(now.saturating_duration_since(since)),
+            );
+        }
+        if !busy
+            && self.changed_at.is_none()
+            && let Some(source) = self.deep_start_pending.take()
+        {
+            self.start_deep_search_with(records, source, context);
+        }
+    }
+
+    fn is_busy(&self) -> bool {
+        self.summary.checked < self.summary.total || !self.queued.is_empty()
     }
 
     /// Reports whether the list shows the record with `id`.
@@ -331,8 +386,7 @@ impl RequestSearch {
             return Some(DeepSearchControl::Cancel);
         }
         let query = self.active_query()?;
-        if self.summary.checked < self.summary.total
-            || !self.queued.is_empty()
+        if self.progress_visible
             || self.changed_at.is_some()
             || !query.scope.covers_bodies()
             || !query.terms.supports_deep_search()
@@ -375,11 +429,17 @@ impl RequestSearch {
             return false;
         };
         if self.changed_at.is_some()
-            || !self.queued.is_empty()
             || !query.scope.covers_bodies()
             || !query.terms.supports_deep_search()
             || !self.deep.can_start()
         {
+            return false;
+        }
+        if self.is_busy() {
+            if !self.progress_visible {
+                self.deep_start_pending = Some(source);
+                return true;
+            }
             return false;
         }
         let mut candidates = Vec::new();
@@ -412,15 +472,18 @@ impl RequestSearch {
 
     /// Stops pending reads and clears the full-body results for this query.
     pub(crate) fn cancel_deep_search(&mut self) {
+        self.deep_start_pending = None;
         self.deep.cancel();
     }
 
     pub(crate) fn clear_deep_search(&mut self) {
+        self.deep_start_pending = None;
         self.deep.reset();
     }
 
     fn apply(&mut self) {
         self.changed_at = None;
+        self.deep_start_pending = None;
         let finished = self.queued.is_empty();
         self.generation += 1;
         self.deep.supersede(self.generation);
@@ -589,10 +652,7 @@ impl RequestSearch {
         self.apply();
         self.update(records, context);
         let deadline = Instant::now() + Duration::from_secs(5);
-        while self.active.is_some()
-            && (self.summary.checked < self.summary.total || !self.queued.is_empty())
-            && Instant::now() < deadline
-        {
+        while self.active.is_some() && self.is_busy() && Instant::now() < deadline {
             std::thread::yield_now();
             self.update(records, context);
         }

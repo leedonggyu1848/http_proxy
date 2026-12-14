@@ -80,6 +80,32 @@ fn assert_status_drawn(search: &RequestSearch, lang: Language, expected: &str) {
 }
 
 #[test]
+fn deep_search_click_during_short_check_starts_when_check_finishes() -> TestResult {
+    let record = response(Method::GET, BodyLifecycle::Complete)?;
+    let id = record.id();
+    let mut records = RecordList::new(1);
+    let _ = records.push(record);
+    let source = Arc::new(MemoryBodySource::new().with_body(id, BodySide::Response, tail()));
+    let context = egui::Context::default();
+    let mut search = RequestSearch::new(&context);
+    preview(&mut search, &records, &context);
+    assert!(search.deep_search_control(&records).is_some());
+
+    let now = Instant::now();
+    search.queued.insert(id);
+    search.update_at(&records, &context, now);
+    assert!(search.start_deep_search_with(&records, source, &context));
+    assert!(search.deep_start_pending.is_some());
+    assert_eq!(search.deep.progress(), None);
+
+    search.queued.clear();
+    search.update_at(&records, &context, now + Duration::from_millis(10));
+    assert!(search.deep_start_pending.is_none());
+    assert!(search.deep.progress().is_some());
+    Ok(())
+}
+
+#[test]
 fn searches_only_eligible_misses_and_keeps_matches_until_query_changes() -> TestResult {
     let hit = response(Method::GET, BodyLifecycle::Complete)?;
     let post = response(Method::POST, BodyLifecycle::Complete)?;
