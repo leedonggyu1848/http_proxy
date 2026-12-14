@@ -1,7 +1,9 @@
 //! Showing the byte range of a `206` response and merging range responses.
 
+use crate::app::AppAction;
 use crate::app::state::{RangeMergeError, SessionError};
 use crate::dialogs::body_saving::privacy_notice;
+use crate::dialogs::save::SaveControls;
 use crate::i18n::{self, Language, domain};
 use crate::style::theme::Palette;
 use crate::style::tokens::Layout;
@@ -73,11 +75,17 @@ fn gap_lines(plan: &RangePlan, lang: Language) -> Vec<String> {
     lines
 }
 
-/// Shows the plan and returns `Some(true)` to save, `Some(false)` to cancel.
-fn dialog(context: &egui::Context, plan: &RangePlan, lang: Language) -> Option<bool> {
+/// Shows the plan and collects directory edits before the save decision.
+fn dialog(
+    context: &egui::Context,
+    plan: &RangePlan,
+    save: &SaveControls,
+    lang: Language,
+) -> Vec<AppAction> {
     let text = lang.range_merge();
     let shared = lang.shared();
     let mut choice = None;
+    let mut actions = Vec::new();
     let viewport = context.content_rect();
     let max_width = Layout::BODY_EXPORT_WIDTH.fit(viewport.width());
     let max_scroll_height = Layout::BODY_EXPORT_HEIGHT.fit(viewport.height());
@@ -99,15 +107,24 @@ fn dialog(context: &egui::Context, plan: &RangePlan, lang: Language) -> Option<b
                     let note = i18n::dialogs::range_merge::partial_file_note(lang, &reason);
                     ui.colored_label(palette.warning, note);
                 }
+                ui.label(lang.save().save_directory);
+                actions.extend(
+                    save.directory_field(ui, lang, "range-merge-directory")
+                        .into_iter()
+                        .map(AppAction::SaveMenu),
+                );
                 ui.label(privacy_notice(lang));
             });
         ui.horizontal_wrapped(|ui| {
-            let save = if plan.is_complete() {
+            let save_label = if plan.is_complete() {
                 shared.save
             } else {
                 text.save_incomplete
             };
-            if ui.button(save).clicked() {
+            if ui
+                .add_enabled(save.directory().is_ok(), egui::Button::new(save_label))
+                .clicked()
+            {
                 choice = Some(true);
             }
             if ui.button(shared.cancel).clicked() {
@@ -116,13 +133,24 @@ fn dialog(context: &egui::Context, plan: &RangePlan, lang: Language) -> Option<b
         });
     });
     if modal.should_close() {
-        return Some(false);
+        choice = Some(false);
     }
-    choice
+    actions.extend(choice.map(|save| AppAction::Range(RangeAction::Confirm(save))));
+    actions
+}
+
+#[cfg(test)]
+pub(crate) fn test_dialog(
+    context: &egui::Context,
+    plan: &RangePlan,
+    save: &SaveControls,
+    lang: Language,
+) -> Vec<AppAction> {
+    dialog(context, plan, save, lang)
 }
 
 impl InspectorApp {
-    pub(crate) fn show_range_merge(&self, context: &egui::Context) -> Option<RangeAction> {
+    pub(crate) fn show_range_merge(&self, context: &egui::Context) -> Vec<AppAction> {
         let lang = self.language();
         let merge = &self.session.body_saving.merge;
         if merge.planning.is_some() {
@@ -133,13 +161,14 @@ impl InspectorApp {
                 });
                 ui.button(lang.shared().cancel).clicked()
             });
-            return (modal.should_close() || modal.inner).then_some(RangeAction::CancelPlanning);
+            return (modal.should_close() || modal.inner)
+                .then_some(AppAction::Range(RangeAction::CancelPlanning))
+                .into_iter()
+                .collect();
         }
-        merge
-            .plan
-            .as_ref()
-            .and_then(|plan| dialog(context, plan, lang))
-            .map(RangeAction::Confirm)
+        merge.plan.as_ref().map_or_else(Vec::new, |plan| {
+            dialog(context, plan, &self.dialogs.save, lang)
+        })
     }
 
     pub(crate) fn apply_range_action(&mut self, action: RangeAction) {
@@ -176,6 +205,24 @@ impl InspectorApp {
             Err(error) => self.report_error(SessionError::RangeMerge(RangeMergeError::Io(error))),
         }
     }
+}
+
+#[cfg(test)]
+pub(crate) fn test_range_plan() -> Result<RangePlan, Box<dyn std::error::Error>> {
+    use http::header::CONTENT_RANGE;
+    use http::{HeaderValue, Method, StatusCode};
+    use http_inspector_app::exchange::{ExchangeBuilder, ResponseFixture};
+
+    let root = tempfile::tempdir()?;
+    let storage = Storage::at(root.path(), 1, 0);
+    let record = ExchangeBuilder::http(Method::GET, "http://fixture.test/range")?.respond(
+        ResponseFixture::new(StatusCode::PARTIAL_CONTENT)
+            .header(CONTENT_RANGE, HeaderValue::from_static("bytes 0-4/10")),
+    )?;
+    let receiver = storage
+        .plan_ranges(&record, std::iter::empty())?
+        .ok_or("missing range receiver")?;
+    receiver.recv()??.ok_or_else(|| "missing range plan".into())
 }
 
 impl InspectorApp {
@@ -223,6 +270,109 @@ impl InspectorApp {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn has_text(shape: &egui::Shape, needle: &str) -> bool {
+        match shape {
+            egui::Shape::Text(text) => text.galley.text().contains(needle),
+            egui::Shape::Vec(items) => items.iter().any(|item| has_text(item, needle)),
+            _ => false,
+        }
+    }
+
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "render and click both directory states in one modal test"
+    )]
+    fn dialog_shows_directory_and_disables_save_for_missing_directory()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let plan = test_range_plan()?;
+        let viewport = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(640.0, 420.0));
+        for (directory, valid) in [
+            (std::env::temp_dir().display().to_string(), true),
+            (String::new(), false),
+        ] {
+            let context = egui::Context::default();
+            let mut save = SaveControls::new();
+            save.set_directory(directory);
+            let mut shapes = Vec::new();
+            for _ in 0..3 {
+                let input = egui::RawInput {
+                    screen_rect: Some(viewport),
+                    ..Default::default()
+                };
+                let mut output = context.run_ui(input, |ui| {
+                    let _ = dialog(ui.ctx(), &plan, &save, Language::English);
+                });
+                output.textures_delta.clear();
+                shapes = output.shapes;
+            }
+            assert!(
+                shapes
+                    .iter()
+                    .any(|s| has_text(&s.shape, Language::English.save().save_directory))
+            );
+            assert!(
+                shapes
+                    .iter()
+                    .any(|s| has_text(&s.shape, Language::English.save().browse))
+            );
+            assert_eq!(
+                shapes
+                    .iter()
+                    .any(|s| has_text(&s.shape, Language::English.save().directory_invalid_short)),
+                !valid
+            );
+            assert_eq!(save.directory().is_ok(), valid);
+            let save_pos = shapes
+                .iter()
+                .find_map(|shape| match &shape.shape {
+                    egui::Shape::Text(text)
+                        if text
+                            .galley
+                            .text()
+                            .contains(Language::English.range_merge().save_incomplete) =>
+                    {
+                        Some(text.visual_bounding_rect().center())
+                    }
+                    _ => None,
+                })
+                .ok_or("missing save button")?;
+            let mut actions = Vec::new();
+            for events in [
+                vec![egui::Event::PointerMoved(save_pos)],
+                vec![egui::Event::PointerButton {
+                    pos: save_pos,
+                    button: egui::PointerButton::Primary,
+                    pressed: true,
+                    modifiers: egui::Modifiers::NONE,
+                }],
+                vec![egui::Event::PointerButton {
+                    pos: save_pos,
+                    button: egui::PointerButton::Primary,
+                    pressed: false,
+                    modifiers: egui::Modifiers::NONE,
+                }],
+            ] {
+                let input = egui::RawInput {
+                    screen_rect: Some(viewport),
+                    events,
+                    ..Default::default()
+                };
+                let mut output = context.run_ui(input, |ui| {
+                    actions.extend(dialog(ui.ctx(), &plan, &save, Language::English));
+                });
+                output.textures_delta.clear();
+            }
+            assert_eq!(
+                actions
+                    .iter()
+                    .any(|action| matches!(action, AppAction::Range(RangeAction::Confirm(true)))),
+                valid
+            );
+        }
+        Ok(())
+    }
 
     #[test]
     fn describes_ranges() {

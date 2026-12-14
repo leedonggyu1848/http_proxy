@@ -2,18 +2,17 @@
 
 use crate::i18n::{self, Language};
 use crate::style::fonts;
-use crate::style::tokens::{Layout, ThemeTokens};
+use crate::style::tokens::Layout;
 use std::io;
-use std::path::Path;
 use std::time::Duration;
 
 use eframe::egui;
 use http_inspector_app::exchange::Exchange;
 use http_inspector_app::storage::{BODIES_FOLDER_PREFIX, new_folder_path};
 use http_inspector_app::storage::{BulkBodyFormat, BulkLayout, BulkRun, BulkSides, BulkSummary};
-use http_inspector_ui_model::target_view::middle_ellipsis_path;
 
 use crate::InspectorApp;
+use crate::app::AppAction;
 use crate::dialogs::body_saving::privacy_notice;
 use crate::dialogs::result_notice::{self, ResultNotice};
 use crate::dialogs::save::{SaveControls, localize_directory_error};
@@ -60,33 +59,6 @@ pub(super) struct ScopeCounts {
     pub(crate) all: usize,
     pub(crate) filtered: usize,
     pub(super) selected: usize,
-}
-
-/// Destination preview and validation state for the bulk save dialog.
-struct SaveTarget {
-    path_display: String,
-    error: Option<&'static str>,
-}
-
-impl SaveTarget {
-    fn from_save(save: &SaveControls, lang: Language) -> Self {
-        let raw = save.directory_text().trim();
-        let error = save.directory_error(lang);
-        let path_display = if error.is_some() {
-            raw.to_owned()
-        } else {
-            let folder = Path::new(raw).join(format!("{BODIES_FOLDER_PREFIX}-<time>"));
-            format!("{}{}", folder.display(), std::path::MAIN_SEPARATOR)
-        };
-        Self {
-            path_display,
-            error,
-        }
-    }
-
-    const fn can_save(&self) -> bool {
-        self.error.is_none()
-    }
 }
 
 enum BulkFailure {
@@ -137,10 +109,13 @@ impl BulkControls {
         &mut self,
         context: &egui::Context,
         counts: ScopeCounts,
-        target: &SaveTarget,
+        save: &SaveControls,
         lang: Language,
-    ) -> Option<BulkAction> {
-        let choice = self.dialog.as_mut()?;
+    ) -> Vec<AppAction> {
+        let Some(choice) = self.dialog.as_mut() else {
+            return Vec::new();
+        };
+        let mut actions = Vec::new();
         let mut confirmed = None;
         let viewport = context.content_rect();
         let max_width = Layout::BODY_EXPORT_WIDTH.fit(viewport.width());
@@ -150,19 +125,22 @@ impl BulkControls {
             ui.heading(lang.bulk_save().heading);
             egui::ScrollArea::vertical()
                 .max_height(max_scroll_height)
-                .show(ui, |ui| choice_options(ui, choice, counts, target, lang));
-            confirmed = confirm_buttons(ui, target.can_save(), lang);
+                .show(ui, |ui| {
+                    choice_options(ui, choice, counts, save, lang, &mut actions);
+                });
+            confirmed = confirm_buttons(ui, save.directory().is_ok(), lang);
         });
         if modal.should_close() {
             confirmed = Some(false);
         }
-        confirmed.map(|confirmed| {
+        actions.extend(confirmed.map(|confirmed| {
             if confirmed {
-                BulkAction::Save(*choice)
+                AppAction::BulkSave(BulkAction::Save(*choice))
             } else {
-                BulkAction::Close
+                AppAction::BulkSave(BulkAction::Close)
             }
-        })
+        }));
+        actions
     }
 
     const fn finish(&mut self, action: BulkAction) -> Option<BulkChoice> {
@@ -292,8 +270,9 @@ fn choice_options(
     ui: &mut egui::Ui,
     choice: &mut BulkChoice,
     counts: ScopeCounts,
-    target: &SaveTarget,
+    save: &SaveControls,
     lang: Language,
+    actions: &mut Vec<AppAction>,
 ) {
     let text = lang.bulk_save();
     ui.label(text.requests_label);
@@ -336,7 +315,12 @@ fn choice_options(
             text.host_path_folders,
         );
     });
-    save_to_row(ui, target, lang);
+    ui.label(text.save_to);
+    actions.extend(
+        save.directory_field(ui, lang, "bulk-save-directory")
+            .into_iter()
+            .map(AppAction::SaveMenu),
+    );
     ui.horizontal_wrapped(|ui| {
         ui.weak(text.empty_skipped);
         ui.weak("·");
@@ -344,48 +328,6 @@ fn choice_options(
             .on_hover_text(text.tooltips.manifest_hint);
     });
     ui.label(privacy_notice(lang));
-}
-
-fn save_to_row(ui: &mut egui::Ui, target: &SaveTarget, lang: Language) {
-    let label = lang.bulk_save().save_to;
-    ui.horizontal(|ui| {
-        ui.label(label);
-        if let Some(reason) = target.error {
-            let error_color = ThemeTokens::for_theme(ui.ctx().theme()).status.error;
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.label(
-                    egui::RichText::new(reason)
-                        .font(fonts::input_error())
-                        .color(error_color),
-                );
-                if !target.path_display.is_empty() {
-                    ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                        elided_path_label(ui, &target.path_display, Some(error_color));
-                    });
-                }
-            });
-        } else {
-            elided_path_label(ui, &target.path_display, None);
-        }
-    });
-}
-
-fn elided_path_label(ui: &mut egui::Ui, full_path: &str, color: Option<egui::Color32>) {
-    let font = fonts::data();
-    let char_width = ui.fonts_mut(|fonts| fonts.glyph_width(&font, 'M')).max(1.0);
-    #[expect(
-        clippy::cast_possible_truncation,
-        clippy::cast_sign_loss,
-        reason = "Available width and glyph width are nonnegative and UI-sized"
-    )]
-    let max_chars = (ui.available_width().max(0.0) / char_width) as usize;
-    let display = middle_ellipsis_path(full_path, max_chars);
-    let mut text = egui::RichText::new(display).font(font);
-    if let Some(color) = color {
-        text = text.color(color);
-    }
-    ui.add(egui::Label::new(text).truncate())
-        .on_hover_text(full_path);
 }
 
 fn confirm_buttons(ui: &mut egui::Ui, can_save: bool, lang: Language) -> Option<bool> {
@@ -408,18 +350,17 @@ fn save_button(ui: &mut egui::Ui, can_save: bool, lang: Language) -> egui::Respo
 
 impl InspectorApp {
     /// Shows the `Save bodies…` dialog and reports the user action.
-    pub(crate) fn show_bulk_save(&mut self, context: &egui::Context) -> Option<BulkAction> {
+    pub(crate) fn show_bulk_save(&mut self, context: &egui::Context) -> Vec<AppAction> {
         let counts = ScopeCounts {
             all: self.session.records().len(),
             filtered: self.filtered_records().len(),
             selected: usize::from(self.requests.selected.is_some()),
         };
         let lang = self.language();
-        let target = SaveTarget::from_save(&self.dialogs.save, lang);
         self.session
             .body_saving
             .bulk
-            .show(context, counts, &target, lang)
+            .show(context, counts, &self.dialogs.save, lang)
     }
 
     pub(crate) fn apply_bulk_action(&mut self, action: BulkAction) {
@@ -476,7 +417,7 @@ mod tests {
         }
     }
 
-    fn render_dialog(target: &SaveTarget, lang: Language) -> Vec<egui::epaint::ClippedShape> {
+    fn render_dialog(save: &SaveControls, lang: Language) -> Vec<egui::epaint::ClippedShape> {
         let ctx = egui::Context::default();
         let mut controls = BulkControls::default();
         controls.open();
@@ -493,7 +434,7 @@ mod tests {
                 ..Default::default()
             };
             let mut output = ctx.run_ui(input, |ui| {
-                let _ = controls.show(ui.ctx(), counts, target, lang);
+                let _ = controls.show(ui.ctx(), counts, save, lang);
             });
             output.textures_delta.clear();
             shapes = output.shapes;
@@ -523,46 +464,6 @@ mod tests {
     }
 
     #[test]
-    fn save_target_shows_folder_preview_for_existing_directory() {
-        let dir = std::env::temp_dir();
-        let mut save = SaveControls::new();
-        save.set_directory(dir.display().to_string());
-
-        let target = SaveTarget::from_save(&save, Language::English);
-        let expected = format!(
-            "{}{}",
-            dir.join(format!("{BODIES_FOLDER_PREFIX}-<time>")).display(),
-            std::path::MAIN_SEPARATOR
-        );
-        assert_eq!(target.path_display, expected);
-        assert_eq!(target.error, None);
-        assert!(target.can_save());
-    }
-
-    #[test]
-    fn save_target_reports_error_for_missing_directory() {
-        let missing = std::env::temp_dir().join("http-inspector-missing-bulk-save-dir");
-        let mut save = SaveControls::new();
-        save.set_directory(missing.display().to_string());
-
-        for lang in [Language::English, Language::Korean] {
-            let target = SaveTarget::from_save(&save, lang);
-            assert_eq!(target.path_display, missing.display().to_string());
-            assert_eq!(target.error, Some(lang.save().directory_invalid_short));
-            assert!(!target.can_save());
-        }
-
-        save.set_directory(String::new());
-        let empty = SaveTarget::from_save(&save, Language::English);
-        assert_eq!(empty.path_display, "");
-        assert_eq!(
-            empty.error,
-            Some(Language::English.save().directory_invalid_short)
-        );
-        assert!(!empty.can_save());
-    }
-
-    #[test]
     fn save_button_enabled_tracks_directory_validity() {
         let ctx = egui::Context::default();
         let mut enabled_state = (false, true);
@@ -580,11 +481,9 @@ mod tests {
     #[test]
     fn dialog_renders_destination_manifest_privacy_and_error_states() {
         for lang in [Language::English, Language::Korean] {
-            let valid = SaveTarget {
-                path_display: format!("/tmp/{BODIES_FOLDER_PREFIX}-<time>/"),
-                error: None,
-            };
-            let shapes = render_dialog(&valid, lang);
+            let mut save = SaveControls::new();
+            save.set_directory(std::env::temp_dir().display().to_string());
+            let shapes = render_dialog(&save, lang);
             assert!(
                 shapes
                     .iter()
@@ -602,63 +501,12 @@ mod tests {
                     .any(|s| has_text(&s.shape, privacy_notice(lang)))
             );
 
-            let invalid = SaveTarget {
-                path_display: "/no/such/folder".to_owned(),
-                error: Some(lang.save().directory_invalid_short),
-            };
-            let shapes = render_dialog(&invalid, lang);
+            save.set_directory(String::new());
+            let shapes = render_dialog(&save, lang);
             assert!(
                 shapes
                     .iter()
                     .any(|s| has_text(&s.shape, lang.save().directory_invalid_short))
-            );
-        }
-    }
-
-    fn collect_text_bounds(shape: &egui::Shape, min_x: &mut f32, max_x: &mut f32) {
-        match shape {
-            egui::Shape::Text(text) => {
-                let rect = text.visual_bounding_rect();
-                if rect.is_finite() && rect.width() > 0.0 {
-                    *min_x = min_x.min(rect.min.x);
-                    *max_x = max_x.max(rect.max.x);
-                }
-            }
-            egui::Shape::Vec(items) => {
-                for item in items {
-                    collect_text_bounds(item, min_x, max_x);
-                }
-            }
-            _ => {}
-        }
-    }
-
-    #[test]
-    fn long_destination_path_elides_middle_and_keeps_final_folder_within_modal_width() {
-        let long_segments = "nested-save-directory-segment/".repeat(6);
-        let full_path = format!("/very/long/{long_segments}{BODIES_FOLDER_PREFIX}-<time>/");
-        let max_modal_width = Layout::BODY_EXPORT_WIDTH.fit(640.0);
-        for lang in [Language::English, Language::Korean] {
-            let target = SaveTarget {
-                path_display: full_path.clone(),
-                error: None,
-            };
-            let shapes = render_dialog(&target, lang);
-            let tail = format!("{BODIES_FOLDER_PREFIX}-<time>/");
-            assert!(
-                shapes
-                    .iter()
-                    .any(|s| has_text(&s.shape, &tail) && has_text(&s.shape, "…")),
-                "{lang:?}: expected middle-elided path keeping {tail}"
-            );
-            let (mut min_x, mut max_x) = (f32::INFINITY, f32::NEG_INFINITY);
-            for clipped in &shapes {
-                collect_text_bounds(&clipped.shape, &mut min_x, &mut max_x);
-            }
-            assert!(
-                max_x - min_x <= max_modal_width + 2.0,
-                "{lang:?}: rendered dialog text width {} exceeded {max_modal_width}",
-                max_x - min_x
             );
         }
     }
