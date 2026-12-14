@@ -1,10 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
   <title>HTTP Inspector</title>
-  <rect x="16" y="16" width="224" height="224" rx="48" fill="#1d3557"/>
-  <g fill="none" stroke-linecap="round" stroke-linejoin="round" stroke-width="14">
-    <path d="M50 72h100m-22-22 22 22-22 22" stroke="#8ecae6"/>
-    <path d="M150 118H50m22 22-22-22 22-22" stroke="#ffb703"/>
-    <circle cx="150" cy="156" r="36" stroke="#f1faee" stroke-width="16" fill="#1d3557"/>
-    <path d="M176 182l28 28" stroke="#f1faee" stroke-width="20"/>
-  </g>
+  <rect x="16" y="16" width="224" height="224" rx="48" fill="#000"/>
+  <path fill="#fff" d="M84 92h20l-36 36 36 36H84l-36-36z M172 92h-20l36 36-36 36h20l36-36z"/>
+  <circle cx="128" cy="128" r="22" fill="none" stroke="#fff" stroke-width="16"/>
 </svg>

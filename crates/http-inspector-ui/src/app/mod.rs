@@ -28,8 +28,13 @@ use http_inspector_app::exchange::Exchange;
 pub(super) use http_inspector_app::session::MAX_RECORDS;
 pub(crate) fn main() -> eframe::Result {
     init_tracing();
+    let icon = eframe::icon_data::from_png_bytes(include_bytes!(
+        "../../../../assets/icons/http-inspector-256.png"
+    ))
+    .map_err(|error| eframe::Error::AppCreation(Box::new(error)))?;
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
+            .with_icon(icon)
             .with_inner_size(Layout::WINDOW)
             .with_min_inner_size(Layout::MIN_WINDOW),
         ..eframe::NativeOptions::default()
