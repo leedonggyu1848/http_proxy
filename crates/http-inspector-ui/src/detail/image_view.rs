@@ -115,7 +115,13 @@ impl ImagePanel {
         self.hex.finish_frame();
     }
 
-    pub(super) fn show(&mut self, ui: &mut egui::Ui, body: &ImageBody<'_>, lang: Language) {
+    pub(super) fn show(
+        &mut self,
+        ui: &mut egui::Ui,
+        body: &ImageBody<'_>,
+        file_hex: &mut bool,
+        lang: Language,
+    ) {
         let ImageBody {
             record: exchange,
             snapshot,
@@ -125,42 +131,11 @@ impl ImagePanel {
         } = *body;
         let record = exchange.id();
         let unavailable = i18n::detail::image_unavailable_reason(lang, snapshot);
-        let key = BodyKey {
-            record,
-            observed_bytes: snapshot.observed_bytes(),
-            lifecycle: snapshot.lifecycle(),
-        };
-        if unavailable.is_none()
-            && self
-                .cached
-                .as_ref()
-                .is_none_or(|(cached, _)| *cached != key)
-        {
-            let loaded = load(ui.ctx(), record, snapshot.bytes(), encodings, declared);
-            self.cached = Some((key, loaded));
-        }
-        let loaded = self
-            .cached
-            .as_ref()
-            .filter(|(cached, _)| unavailable.is_none() && *cached == key)
-            .map(|(_, loaded)| loaded);
+        let loaded = cached_load(&mut self.cached, ui.ctx(), body, unavailable.is_none());
         let svg = loaded.and_then(|loaded| loaded.format).unwrap_or(declared) == ImageFormat::Svg;
 
-        let mut view = self
-            .view
-            .filter(|(selected, _)| *selected == record)
-            .map_or(View::Image, |(_, view)| view);
-        if view == View::Source && !svg {
-            view = View::Image;
-        }
-        let detail = lang.detail();
-        ui.horizontal_wrapped(|ui| {
-            ui.selectable_value(&mut view, View::Image, detail.image);
-            if svg {
-                ui.selectable_value(&mut view, View::Source, detail.source);
-            }
-            ui.selectable_value(&mut view, View::Hex, "Hex");
-        });
+        let mut view = initial_view(self.view, record, svg, *file_hex);
+        view_toggle(ui, &mut view, svg, lang);
         if let Some(format) = loaded.and_then(|loaded| loaded.format)
             && let Some(text) = i18n::detail::image_mismatch(lang, declared, format)
         {
@@ -196,8 +171,68 @@ impl ImagePanel {
                 }
             }
         }
-        self.view = Some((record, view));
+        *file_hex = view == View::Hex;
+        if view != View::Hex {
+            self.view = Some((record, view));
+        }
     }
+}
+
+fn initial_view(
+    saved: Option<(RecordId, View)>,
+    record: RecordId,
+    svg: bool,
+    file_hex: bool,
+) -> View {
+    let mut view = if file_hex {
+        View::Hex
+    } else {
+        saved
+            .filter(|(selected, _)| *selected == record)
+            .map_or(View::Image, |(_, view)| view)
+    };
+    if view == View::Source && !svg {
+        view = View::Image;
+    }
+    view
+}
+
+fn cached_load<'a>(
+    cached: &'a mut Option<(BodyKey, Loaded)>,
+    ctx: &egui::Context,
+    body: &ImageBody<'_>,
+    available: bool,
+) -> Option<&'a Loaded> {
+    let key = BodyKey {
+        record: body.record.id(),
+        observed_bytes: body.snapshot.observed_bytes(),
+        lifecycle: body.snapshot.lifecycle(),
+    };
+    if available && cached.as_ref().is_none_or(|(entry, _)| *entry != key) {
+        let loaded = load(
+            ctx,
+            key.record,
+            body.snapshot.bytes(),
+            body.encodings,
+            body.declared,
+        );
+        *cached = Some((key, loaded));
+    }
+    cached
+        .as_ref()
+        .filter(|(entry, _)| available && *entry == key)
+        .map(|(_, loaded)| loaded)
+}
+
+fn view_toggle(ui: &mut egui::Ui, view: &mut View, svg: bool, lang: Language) {
+    let detail = lang.detail();
+    ui.horizontal_wrapped(|ui| {
+        ui.selectable_value(view, View::Image, detail.image);
+        if svg {
+            ui.selectable_value(view, View::Source, detail.source);
+        }
+        ui.selectable_value(view, View::Hex, "Hex");
+    });
 }
 
 /// Draws the decoded image or its error; returns the view a button asked for.

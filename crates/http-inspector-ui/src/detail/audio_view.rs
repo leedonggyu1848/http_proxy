@@ -72,7 +72,6 @@ enum View {
 #[derive(Default)]
 pub(crate) struct AudioPanel {
     clip: Option<(ClipKey, ClipState)>,
-    view: Option<(RecordId, View)>,
     playback: Option<Playback>,
     /// Where playback starts or resumes; follows the player while it plays.
     position: Duration,
@@ -98,7 +97,13 @@ pub(super) struct AudioBody<'a> {
 }
 
 impl AudioPanel {
-    pub(super) fn show(&mut self, ui: &mut egui::Ui, body: &AudioBody<'_>, lang: Language) {
+    pub(super) fn show(
+        &mut self,
+        ui: &mut egui::Ui,
+        body: &AudioBody<'_>,
+        file_hex: &mut bool,
+        lang: Language,
+    ) {
         self.shown = true;
         let key = ClipKey::of(body.record.id(), body.snapshot);
         if self.clip.as_ref().is_none_or(|(cached, _)| *cached != key) {
@@ -107,10 +112,7 @@ impl AudioPanel {
         }
         self.poll();
 
-        let mut view = self
-            .view
-            .filter(|(record, _)| *record == key.record)
-            .map_or(View::Player, |(_, view)| view);
+        let mut view = if *file_hex { View::Hex } else { View::Player };
         let detail = lang.detail();
         ui.horizontal(|ui| {
             controls::ghost_style(ui);
@@ -142,7 +144,7 @@ impl AudioPanel {
                 self.show_player(ui, lang);
             }
         }
-        self.view = Some((key.record, view));
+        *file_hex = view == View::Hex;
     }
 
     /// Stops playback unless the body was shown since the last call, so it

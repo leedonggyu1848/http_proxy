@@ -1,8 +1,9 @@
 //! Detail panel tests: audio player, full-body store loading, and row view.
 
 use super::support::{
-    DrawnText, fetch_via_proxy, render_frame, render_until, response_complete, run_app_frame,
-    serve_response, start_proxy_with_store, test_app, text_top, wait_for_record,
+    DrawnText, click, detail_items, fetch_via_proxy, render_frame, render_until,
+    render_until_matching, response_complete, run_app_frame, serve_response,
+    start_proxy_with_store, test_app, text_top, wait_for_record,
 };
 use crate::app::{InspectorApp, Layout};
 use crate::detail::detail_tabs::DetailTab;
@@ -491,5 +492,210 @@ fn idle_row_view_requests_no_repaint_and_keeps_its_accessible_name()
         stack.extend(node.children().iter().copied());
     }
     assert!(found, "the first row is a descendant of the named body");
+    Ok(())
+}
+
+fn click_detail_label(
+    app: &mut InspectorApp,
+    drawn: &[DrawnText],
+    label: &str,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let item = detail_items(drawn, Layout::WINDOW[0])
+        .into_iter()
+        .find(|item| item.text == label)
+        .ok_or_else(|| format!("missing detail label {label:?}"))?;
+    click(app, Layout::WINDOW, item.rect.center());
+    Ok(())
+}
+
+fn has_hex_prefix(drawn: &[DrawnText], prefix: &str) -> bool {
+    drawn
+        .iter()
+        .any(|item| item.text.starts_with("00000000") && item.text.contains(prefix))
+}
+
+struct FileHexFixture {
+    app: InspectorApp,
+    image_a: http_inspector_app::exchange::RecordId,
+    image_b: http_inspector_app::exchange::RecordId,
+    audio_c: http_inspector_app::exchange::RecordId,
+    svg_d: http_inspector_app::exchange::RecordId,
+    text_t: http_inspector_app::exchange::RecordId,
+}
+
+fn file_hex_fixture() -> Result<FileHexFixture, Box<dyn std::error::Error>> {
+    use http::header::CONTENT_TYPE;
+    use http::{HeaderValue, Method, StatusCode};
+    use http_inspector_app::exchange::{BodyLifecycle, ExchangeBuilder, ResponseFixture};
+
+    const BMP: &[u8] = include_bytes!("../../../../../tests/fixtures/images/rgb24.bmp");
+    const GIF: &[u8] = include_bytes!("../../../../../tests/fixtures/images/animated.gif");
+    const MP3: &[u8] = include_bytes!("../../../../../tests/fixtures/audio/tone.mp3");
+    const SVG: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" width="4" height="4"><rect width="4" height="4" fill="red"/></svg>"#;
+
+    let respond = |path: &str, media: &'static str, body: &[u8]| {
+        ExchangeBuilder::http(Method::GET, format!("http://fixture.test/{path}"))?.respond(
+            ResponseFixture::new(StatusCode::OK)
+                .header(CONTENT_TYPE, HeaderValue::from_static(media))
+                .body(body, BodyLifecycle::Complete),
+        )
+    };
+    let image_a = respond("a.bmp", "image/bmp", BMP)?;
+    let image_b = respond("b.gif", "image/gif", GIF)?;
+    let audio_c = respond("tone.mp3", "audio/mpeg", MP3)?;
+    let svg_d = respond("icon.svg", "image/svg+xml", SVG)?;
+    let text_t = respond("notes.txt", "text/plain", b"plain text")?;
+    let ids = (
+        image_a.id(),
+        image_b.id(),
+        audio_c.id(),
+        svg_d.id(),
+        text_t.id(),
+    );
+
+    let mut app = test_app(egui::Context::default());
+    app.detail.tab = DetailTab::Body;
+    for record in [image_a, image_b, audio_c, svg_d, text_t] {
+        let _evicted = app.session.service.records_mut().push(record);
+    }
+    Ok(FileHexFixture {
+        app,
+        image_a: ids.0,
+        image_b: ids.1,
+        audio_c: ids.2,
+        svg_d: ids.3,
+        text_t: ids.4,
+    })
+}
+
+fn has_mp3_hex(drawn: &[DrawnText]) -> bool {
+    has_hex_prefix(drawn, "49 44 33") || has_hex_prefix(drawn, "ff fb")
+}
+
+#[test]
+fn file_hex_view_persists_across_image_audio_and_text_packets()
+-> Result<(), Box<dyn std::error::Error>> {
+    use http_inspector_app::content::format::ViewMode;
+
+    let mut fx = file_hex_fixture()?;
+    let initial_body_mode = fx.app.detail.body_mode;
+    assert_eq!(initial_body_mode, ViewMode::Pretty);
+
+    fx.app.requests.selected = Some(fx.image_a);
+    let drawn = render_until_matching(
+        &mut fx.app,
+        |drawn| drawn.iter().any(|item| item.text.starts_with("BMP")),
+        "image A default view",
+    )?;
+    assert!(!has_hex_prefix(&drawn, "42 4d"));
+
+    click_detail_label(&mut fx.app, &drawn, "Hex")?;
+    let drawn = render_until_matching(
+        &mut fx.app,
+        |drawn| has_hex_prefix(drawn, "42 4d"),
+        "image A hex view",
+    )?;
+    assert!(!drawn.iter().any(|item| item.text.starts_with("BMP")));
+    assert_eq!(fx.app.detail.body_mode, initial_body_mode);
+
+    fx.app.requests.selected = Some(fx.image_b);
+    let drawn = render_until_matching(
+        &mut fx.app,
+        |drawn| has_hex_prefix(drawn, "47 49 46 38"),
+        "image B kept in hex view",
+    )?;
+    assert!(!drawn.iter().any(|item| item.text.starts_with("GIF")));
+
+    fx.app.requests.selected = Some(fx.audio_c);
+    let drawn = render_until_matching(&mut fx.app, has_mp3_hex, "audio C kept in hex view")?;
+    assert!(text_top(&drawn, "Play").is_err());
+
+    fx.app.requests.selected = Some(fx.text_t);
+    render_until(&mut fx.app, "Pretty")?;
+    assert!(!fx.app.detail.widgets.holds_audio());
+
+    fx.app.requests.selected = Some(fx.image_a);
+    let drawn = render_until_matching(
+        &mut fx.app,
+        |drawn| has_hex_prefix(drawn, "42 4d"),
+        "image A still in hex after text",
+    )?;
+
+    click_detail_label(&mut fx.app, &drawn, "Image")?;
+    render_until_matching(
+        &mut fx.app,
+        |drawn| drawn.iter().any(|item| item.text.starts_with("BMP")),
+        "image A back to image view",
+    )?;
+
+    fx.app.requests.selected = Some(fx.image_b);
+    let drawn = render_until_matching(
+        &mut fx.app,
+        |drawn| drawn.iter().any(|item| item.text.starts_with("GIF")),
+        "image B back to default image view",
+    )?;
+    assert!(!has_hex_prefix(&drawn, "47 49 46 38"));
+
+    fx.app.requests.selected = Some(fx.audio_c);
+    let drawn = render_until(&mut fx.app, "Play")?;
+    assert!(!has_mp3_hex(&drawn));
+    assert_eq!(fx.app.detail.body_mode, initial_body_mode);
+    Ok(())
+}
+
+#[test]
+fn file_hex_view_starts_from_audio_and_clears_on_svg_source_or_audio()
+-> Result<(), Box<dyn std::error::Error>> {
+    let mut fx = file_hex_fixture()?;
+    let initial_body_mode = fx.app.detail.body_mode;
+
+    fx.app.requests.selected = Some(fx.audio_c);
+    let drawn = render_until(&mut fx.app, "Play")?;
+    click_detail_label(&mut fx.app, &drawn, "Hex")?;
+    render_until_matching(&mut fx.app, has_mp3_hex, "audio C switched to hex")?;
+
+    fx.app.requests.selected = Some(fx.image_a);
+    render_until_matching(
+        &mut fx.app,
+        |drawn| has_hex_prefix(drawn, "42 4d"),
+        "image A kept in hex after audio hex",
+    )?;
+
+    fx.app.requests.selected = Some(fx.svg_d);
+    let drawn = render_until_matching(
+        &mut fx.app,
+        |drawn| has_hex_prefix(drawn, "3c 73 76 67"),
+        "svg D kept in hex view",
+    )?;
+    click_detail_label(&mut fx.app, &drawn, "Source")?;
+    render_until_matching(
+        &mut fx.app,
+        |drawn| drawn.iter().any(|item| item.text.contains("<svg")),
+        "svg D source view",
+    )?;
+
+    fx.app.requests.selected = Some(fx.image_a);
+    let drawn = render_until_matching(
+        &mut fx.app,
+        |drawn| drawn.iter().any(|item| item.text.starts_with("BMP")),
+        "non-svg image A falls back to image after svg source",
+    )?;
+    assert!(text_top(&drawn, "Source").is_err());
+    assert!(!has_hex_prefix(&drawn, "42 4d"));
+
+    fx.app.requests.selected = Some(fx.audio_c);
+    let drawn = render_until(&mut fx.app, "Play")?;
+    click_detail_label(&mut fx.app, &drawn, "Hex")?;
+    let drawn = render_until_matching(&mut fx.app, has_mp3_hex, "audio C hex before Audio click")?;
+    click_detail_label(&mut fx.app, &drawn, "Audio")?;
+    render_until(&mut fx.app, "Play")?;
+
+    fx.app.requests.selected = Some(fx.image_a);
+    render_until_matching(
+        &mut fx.app,
+        |drawn| drawn.iter().any(|item| item.text.starts_with("BMP")),
+        "image A default after clearing via Audio",
+    )?;
+    assert_eq!(fx.app.detail.body_mode, initial_body_mode);
     Ok(())
 }
