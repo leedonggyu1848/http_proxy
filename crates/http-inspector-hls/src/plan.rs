@@ -275,19 +275,7 @@ fn is_matching_chrome_ts_request(record: &Exchange, segment_urls: &HashSet<HlsUr
     let Ok(url) = HlsUrl::parse_absolute(record.request().target()) else {
         return false;
     };
-    if !segment_urls.contains(&url) {
-        return false;
-    }
-    if url.is_ts_segment() {
-        return true;
-    }
-    matches!(
-        record.outcome(),
-        Outcome::Response(response)
-            if response
-                .media_type()
-                .is_some_and(|mt| mt.essence().eq_ignore_ascii_case("video/mp2t"))
-    )
+    segment_urls.contains(&url)
 }
 
 fn build_reference_request(record: &Exchange, url: HlsUrl) -> ReferenceRequest {
