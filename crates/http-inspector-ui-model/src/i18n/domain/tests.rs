@@ -238,6 +238,11 @@ fn localize_hls_segment_failure_matches_download_error_translations() {
             segment_name: "seg7.ts".to_owned(),
             detail: "missing file".to_owned(),
         },
+        HlsDownloadError::NotMpegTs {
+            segment_index: 7,
+            segment_number: 8,
+            segment_name: "seg8.image".to_owned(),
+        },
         HlsDownloadError::TlsSetup("bad root".to_owned()),
         HlsDownloadError::Io("disk full".to_owned()),
     ];

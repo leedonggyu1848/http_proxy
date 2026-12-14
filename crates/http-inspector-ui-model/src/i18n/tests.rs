@@ -282,6 +282,7 @@ const HLS_SEGMENT_FAILURE_SAMPLES: &[&str] = &[
     "Network error on segment #4 (seg004.ts): connection reset",
     "Decoding failed on segment #5 (seg005.ts): invalid gzip",
     "Cached segment #6 (seg006.ts) could not be read: permission denied",
+    "Segment #7 (seg007.image) is not MPEG-TS: no 0x47 sync pattern found",
     "TLS setup failed: certificate error",
     "File write failed: disk full",
 ];
