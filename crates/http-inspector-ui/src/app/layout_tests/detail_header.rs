@@ -8,8 +8,8 @@ use super::support::{
 use crate::app::{InspectorApp, Layout};
 use crate::i18n::{Language, LanguageSettings, domain};
 use eframe::egui::{self, Event, Modifiers, PointerButton, Pos2};
-use http::{Method, StatusCode};
-use http_inspector_app::exchange::{Exchange, ExchangeBuilder, ResponseFixture};
+use http::{HeaderName, HeaderValue, Method, StatusCode};
+use http_inspector_app::exchange::{BodyLifecycle, Exchange, ExchangeBuilder, ResponseFixture};
 use http_inspector_app::replay::ReplayError;
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
@@ -23,6 +23,111 @@ fn sample_http_record() -> Result<Exchange, Box<dyn std::error::Error>> {
         ExchangeBuilder::http(Method::GET, "http://fixture.test/items")?
             .respond(ResponseFixture::new(StatusCode::OK))?,
     )
+}
+
+fn hls_playlist_record() -> Result<Exchange, Box<dyn std::error::Error>> {
+    let response = ResponseFixture::new(StatusCode::OK)
+        .header(
+            HeaderName::from_static("content-type"),
+            HeaderValue::from_static("application/vnd.apple.mpegurl"),
+        )
+        .body(
+            b"#EXTM3U\n#EXTINF:4.0,\nseg0.ts\n#EXT-X-ENDLIST\n".to_vec(),
+            BodyLifecycle::Complete,
+        );
+    Ok(ExchangeBuilder::http(Method::GET, "http://fixture.test/index.m3u8")?.respond(response)?)
+}
+
+#[test]
+fn hls_action_uses_full_and_compact_labels_at_supported_sizes() -> TestResult {
+    for language in [Language::English, Language::Korean] {
+        for (size, stacked) in [
+            (Layout::WINDOW, false),
+            ([1160.0, 600.0], false),
+            ([800.0, 600.0], true),
+            (Layout::MIN_WINDOW, true),
+        ] {
+            let mut app = test_app(egui::Context::default());
+            app.layout.language = LanguageSettings::fixed(language);
+            let record = hls_playlist_record()?;
+            assert!(http_inspector_app::hls::is_hls_playlist_record(&record));
+            app.requests.selected = Some(record.id());
+            let _evicted = app.session.service.records_mut().push(record);
+
+            if stacked {
+                let list = render_settled(&mut app, size);
+                click(&mut app, size, find_center(&list, "/index.m3u8")?);
+            }
+            let drawn = render_settled(&mut app, size);
+            let full = language.detail().hls_media;
+            let compact = language.detail().hls_media_compact;
+            let use_full = stacked || (size[0] > 1200.0 && language == Language::Korean);
+            let expected = if use_full { full } else { compact };
+            let hls = drawn
+                .iter()
+                .find(|item| item.text == expected)
+                .ok_or_else(|| {
+                    format!(
+                        "missing HLS button {expected:?} at {size:?}: {:?}",
+                        drawn.iter().map(|item| &item.text).collect::<Vec<_>>()
+                    )
+                })?;
+            assert!(hls.rect.right() <= size[0]);
+            assert!(
+                !drawn
+                    .iter()
+                    .any(|item| item.text.starts_with("HLS") && item.text.ends_with('…'))
+            );
+            if !use_full {
+                assert!(!drawn.iter().any(|item| item.text == full));
+            }
+            let resend = if use_full {
+                language.shared().edit_and_resend
+            } else {
+                language.shared().edit_and_resend_compact
+            };
+            let resend_y = text_center_y(&drawn, resend)?;
+            assert!((hls.rect.center().y - resend_y).abs() < 4.0);
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn compact_hls_action_keeps_full_accessibility_name_and_tooltip() -> TestResult {
+    for language in [Language::English, Language::Korean] {
+        let mut app = test_app(egui::Context::default());
+        app.layout.language = LanguageSettings::fixed(language);
+        let record = hls_playlist_record()?;
+        app.requests.selected = Some(record.id());
+        let _evicted = app.session.service.records_mut().push(record);
+
+        let size = if language == Language::English {
+            Layout::WINDOW
+        } else {
+            [1160.0, 600.0]
+        };
+        let drawn = render_settled(&mut app, size);
+        let button = find_center(&drawn, language.detail().hls_media_compact).map_err(|error| {
+            format!(
+                "{error}: {:?}",
+                drawn.iter().map(|item| &item.text).collect::<Vec<_>>()
+            )
+        })?;
+        let labels = collect_accesskit_button_labels(&mut app, size)?;
+        assert!(
+            labels
+                .iter()
+                .any(|label| label == language.detail().hls_media)
+        );
+        let hovered = hover_text(&mut app, size, button);
+        assert!(
+            hovered
+                .iter()
+                .any(|item| item.text == language.detail().hls_media)
+        );
+    }
+    Ok(())
 }
 
 #[test]
