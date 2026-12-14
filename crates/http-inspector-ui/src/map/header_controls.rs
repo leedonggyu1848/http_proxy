@@ -284,8 +284,6 @@ impl MapPanel {
                     action
                 },
             );
-            menu.response
-                .on_hover_text(save.target_tooltip(text_cat.export, lang));
             menu.inner.flatten()
         })
         .inner

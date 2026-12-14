@@ -270,7 +270,7 @@ impl SaveControls {
         ui.separator();
         if ui
             .add(controls::menu_item(text.save_window_png))
-            .on_hover_text(self.target_tooltip(text.tooltips.save_window_png, lang))
+            .on_hover_text(text.tooltips.save_window_png)
             .clicked()
         {
             actions.push(SaveMenuAction::SavePng);
@@ -278,7 +278,7 @@ impl SaveControls {
         }
         if ui
             .add_enabled(log_available, controls::menu_item(text.save_all_logs))
-            .on_hover_text(self.target_tooltip(text.tooltips.save_all_logs, lang))
+            .on_hover_text(text.tooltips.save_all_logs)
             .clicked()
         {
             actions.push(SaveMenuAction::SaveLogs);
@@ -301,15 +301,6 @@ impl SaveControls {
             ui.close();
         }
         actions
-    }
-
-    pub(crate) fn target_tooltip(&self, description: &str, lang: Language) -> String {
-        format!(
-            "{} — {}: {}",
-            description.trim_end_matches('.'),
-            lang.save().current_directory,
-            self.directory_text()
-        )
     }
 
     fn set_status(&mut self, result: SaveCompletion) {
