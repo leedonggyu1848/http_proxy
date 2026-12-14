@@ -1,5 +1,6 @@
 //! Draws prepared body text and trees and manages widget selection and scrolling.
 
+mod autoscroll;
 mod gutter;
 mod layout;
 mod loader;
@@ -256,6 +257,13 @@ fn render_inline(
     // Screen readers and the AT-SPI driver read the text from this node;
     // nothing visible inside the pane names it.
     egui::Response::clone(&output.response).accessible_name(side_title(side, lang));
+    autoscroll::follow_drag(
+        ui,
+        ui.clip_rect(),
+        output.response.dragged(),
+        egui::Vec2b::new(false, true),
+        output.response.rect,
+    );
     if let Some(hit) = scroll {
         scroll_to_hit(ui, &output, &job.text, hit);
     }
@@ -385,6 +393,7 @@ fn render_visible_rows(
     let text_color = theme::text_in_theme(ui.ctx(), style.theme);
     let palette = SyntaxPalette::for_theme(style.theme);
     area.show_rows(ui, row_height, text.row_count(), |ui, rows| {
+        let first_row = rows.start;
         #[cfg(test)]
         {
             view.laid_out_rows = rows.clone();
@@ -423,6 +432,7 @@ fn render_visible_rows(
             ui.max_rect().left() + gutter_width,
             egui::Rangef::new(top, bottom),
         );
+        follow_rows_drag(ui, first_row, text.row_count(), row_height);
     });
 }
 
@@ -434,7 +444,7 @@ fn render_numbered_lines(
     lines: &[LayoutJob],
     pane: Pane,
     scroll_to: Option<usize>,
-) {
+) -> egui::scroll_area::ScrollAreaOutput<()> {
     let row_height = TypeScale::DATA_LINE_HEIGHT;
     let mut area = pane.rows_area();
     if let Some(line) = scroll_to {
@@ -442,6 +452,7 @@ fn render_numbered_lines(
     }
     let gutter_width = gutter::width(ui, lines.len());
     area.show_rows(ui, row_height, lines.len(), |ui, rows| {
+        let first_row = rows.start;
         let top = ui.cursor().top();
         let mut bottom = top;
         for number in rows {
@@ -463,5 +474,30 @@ fn render_numbered_lines(
             ui.max_rect().left() + gutter_width,
             egui::Rangef::new(top, bottom),
         );
+        follow_rows_drag(ui, first_row, lines.len(), row_height);
+    })
+}
+
+#[expect(
+    clippy::cast_precision_loss,
+    reason = "row offsets beyond f32 precision differ by less than one row"
+)]
+fn follow_rows_drag(ui: &egui::Ui, first_row: usize, total_rows: usize, row_height: f32) {
+    let viewport = ui.clip_rect();
+    let dragging = ui.input(|input| {
+        input.pointer.primary_down()
+            && input
+                .pointer
+                .press_origin()
+                .is_some_and(|origin| viewport.contains(origin))
     });
+    let row_stride = row_height + ui.spacing().item_spacing.y;
+    let content_top = (first_row as f32).mul_add(-row_stride, ui.max_rect().top());
+    let content_bottom =
+        (total_rows as f32).mul_add(row_stride, content_top) - ui.spacing().item_spacing.y;
+    let content = egui::Rect::from_min_max(
+        egui::pos2(ui.min_rect().left(), content_top),
+        egui::pos2(ui.min_rect().right(), content_bottom),
+    );
+    autoscroll::follow_drag(ui, viewport, dragging, egui::Vec2b::TRUE, content);
 }
