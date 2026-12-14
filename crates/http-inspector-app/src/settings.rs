@@ -1,4 +1,4 @@
-//! Saved UI preferences: theme, language, and the body store limit.
+//! Saved UI preferences: theme, language, body store limit, and save directory.
 //!
 //! [`Settings`] resolves the settings directory once and reads and writes the
 //! preference files inside it. The UI keeps the value and never touches the
@@ -8,7 +8,7 @@ use std::ffi::OsString;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use http_inspector_settings::{body_store, language, paths, port, theme};
+use http_inspector_settings::{body_store, language, paths, port, save_directory, theme};
 
 pub use http_inspector_settings::body_store::MAX_LIMIT_MIB;
 pub use http_inspector_settings::language::LanguageSetting;
@@ -117,6 +117,23 @@ impl Settings {
     pub fn save_body_store_limit_mib(&self, limit_mib: u64) -> Result<(), SaveError> {
         let directory = self.directory().ok_or(SaveError::DirectoryUnavailable)?;
         body_store::save_limit_mib(directory, limit_mib).map_err(SaveError::Write)
+    }
+
+    /// The saved output directory, when one is stored.
+    #[must_use]
+    pub fn save_directory(&self) -> Option<PathBuf> {
+        self.directory()
+            .and_then(save_directory::load_save_directory)
+    }
+
+    /// Saves the output directory.
+    ///
+    /// # Errors
+    /// Fails without a settings directory, when `path` is not a valid absolute
+    /// single-line UTF-8 path, or when the file cannot be written.
+    pub fn save_save_directory(&self, path: &Path) -> Result<(), SaveError> {
+        let directory = self.directory().ok_or(SaveError::DirectoryUnavailable)?;
+        save_directory::save_save_directory(directory, path).map_err(SaveError::Write)
     }
 }
 
