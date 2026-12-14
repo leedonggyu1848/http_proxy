@@ -2,6 +2,7 @@
 //! Child modules share helpers through `support`.
 
 mod alignment;
+mod autoscroll;
 mod cache;
 mod copy;
 mod loader;
