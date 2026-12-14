@@ -1,7 +1,9 @@
 //! The `Export HAR` window: which records, what to include, and where to save.
 
+use crate::dialogs::save::SaveControls;
 use crate::i18n::{self, Language};
 use crate::style::tokens::Layout;
+use crate::workbench::controls;
 use crate::workbench::field::{self, Field};
 use std::path::PathBuf;
 
@@ -28,6 +30,7 @@ pub(crate) struct HarExport {
 
 pub(crate) enum HarAction {
     Close,
+    Browse,
     Export(HarExport),
 }
 
@@ -52,17 +55,25 @@ impl ScopeCounts {
 pub(crate) struct HarDialog {
     open: bool,
     path: String,
+    default_file_name: String,
     scope: HarScope,
     options: HarOptions,
     query_keys: String,
+    browse_pending: bool,
 }
 
 impl HarDialog {
     /// Opens with a new path and safe defaults while retaining the query keys.
     pub(crate) fn open(&mut self, path: String) {
+        let default_file_name = std::path::Path::new(&path)
+            .file_name()
+            .and_then(std::ffi::OsStr::to_str)
+            .unwrap_or("http-inspector.har")
+            .to_owned();
         *self = Self {
             open: true,
             path,
+            default_file_name,
             query_keys: std::mem::take(&mut self.query_keys),
             ..Self::default()
         };
@@ -74,6 +85,23 @@ impl HarDialog {
 
     pub(crate) const fn close(&mut self) {
         self.open = false;
+        self.browse_pending = false;
+    }
+
+    pub(crate) const fn browse_started(&mut self) {
+        self.browse_pending = true;
+    }
+
+    pub(crate) fn browse_finished(&mut self, directory: Option<&std::path::Path>) {
+        if !self.open || !self.browse_pending {
+            return;
+        }
+        self.browse_pending = false;
+        if let Some(directory) = directory {
+            self.path = path_in_directory(directory, &self.path, &self.default_file_name)
+                .display()
+                .to_string();
+        }
     }
 
     /// Shows the form and reports what the user chose.
@@ -81,7 +109,7 @@ impl HarDialog {
         &mut self,
         context: &egui::Context,
         counts: ScopeCounts,
-        busy: bool,
+        save: &SaveControls,
         escape_enabled: bool,
         lang: Language,
     ) -> Option<HarAction> {
@@ -104,7 +132,9 @@ impl HarDialog {
             .vscroll(true)
             .collapsible(false)
             .resizable(false)
-            .show(context, |ui| action = self.contents(ui, counts, busy, lang));
+            .show(context, |ui| {
+                action = self.contents(ui, counts, save, lang);
+            });
         let escaped = escape_enabled && context.input(|input| input.key_pressed(egui::Key::Escape));
         action.or_else(|| (!open || escaped).then_some(HarAction::Close))
     }
@@ -113,7 +143,7 @@ impl HarDialog {
         &mut self,
         ui: &mut egui::Ui,
         counts: ScopeCounts,
-        busy: bool,
+        save: &SaveControls,
         lang: Language,
     ) -> Option<HarAction> {
         let text = lang.har();
@@ -143,37 +173,62 @@ impl HarDialog {
         .on_hover_text(text.tooltips.query_keys);
         ui.separator();
         ui.label(text.file_label);
-        let path_width = Layout::HAR_PATH_WIDTH.fit(ui.available_width());
-        let _ = field::single_line(
-            ui,
-            &mut self.path,
-            Field::new(path_width).hint(text.path_hint).monospace(),
-            |_| {},
-        )
-        .on_hover_text(text.tooltips.path_no_overwrite);
-        let count = counts.of(self.scope);
-        let ready = count > 0 && !self.path.trim().is_empty() && !busy;
-        let export_label = i18n::dialogs::har::export_button(lang, count);
-        ui.horizontal_wrapped(|ui| {
-            let export = ui
-                .add_enabled(ready, egui::Button::new(export_label))
-                .clicked();
-            let cancel = ui.button(lang.shared().cancel).clicked();
-            if export {
-                Some(HarAction::Export(HarExport {
-                    scope: self.scope,
-                    options: HarOptions {
-                        redacted_query_keys: parse_query_keys(&self.query_keys),
-                        ..self.options.clone()
-                    },
-                    path: PathBuf::from(self.path.trim()),
-                }))
+        let mut browse = false;
+        ui.horizontal(|ui| {
+            let browse_reserve = if save.picker_available() {
+                controls::button_width(ui, lang.save().browse) + ui.spacing().item_spacing.x
             } else {
-                cancel.then_some(HarAction::Close)
+                0.0
+            };
+            let path_width = Layout::HAR_PATH_WIDTH.fit(ui.available_width() - browse_reserve);
+            let _ = field::single_line(
+                ui,
+                &mut self.path,
+                Field::new(path_width).hint(text.path_hint).monospace(),
+                |_| {},
+            )
+            .on_hover_text(text.tooltips.path_no_overwrite);
+            if save.picker_available() && save.browse_button(ui, lang).clicked() {
+                browse = true;
             }
-        })
-        .inner
+        });
+        let count = counts.of(self.scope);
+        let ready = count > 0 && !self.path.trim().is_empty() && !save.is_busy();
+        let export_label = i18n::dialogs::har::export_button(lang, count);
+        let action = ui
+            .horizontal_wrapped(|ui| {
+                let export = ui
+                    .add_enabled(ready, egui::Button::new(export_label))
+                    .clicked();
+                let cancel = ui.button(lang.shared().cancel).clicked();
+                if export {
+                    Some(HarAction::Export(HarExport {
+                        scope: self.scope,
+                        options: HarOptions {
+                            redacted_query_keys: parse_query_keys(&self.query_keys),
+                            ..self.options.clone()
+                        },
+                        path: PathBuf::from(self.path.trim()),
+                    }))
+                } else {
+                    cancel.then_some(HarAction::Close)
+                }
+            })
+            .inner;
+        action.or_else(|| browse.then_some(HarAction::Browse))
     }
+}
+
+fn path_in_directory(directory: &std::path::Path, current: &str, default_name: &str) -> PathBuf {
+    let current = current.trim();
+    let name = if current.ends_with(std::path::MAIN_SEPARATOR) {
+        None
+    } else {
+        std::path::Path::new(current).file_name()
+    }
+    .filter(|name| !name.is_empty())
+    .unwrap_or_else(|| std::ffi::OsStr::new(default_name));
+    directory.join(name)
 }
 
 fn parse_query_keys(input: &str) -> Vec<String> {
@@ -192,6 +247,7 @@ mod tests {
     #[test]
     fn escape_reports_close_without_changing_the_window_state() {
         let mut dialog = HarDialog::default();
+        let save = SaveControls::new();
         dialog.open("fixture.har".to_owned());
         let context = egui::Context::default();
         let input = egui::RawInput {
@@ -211,7 +267,7 @@ mod tests {
                     all: 1,
                     filtered: 1,
                 },
-                false,
+                &save,
                 true,
                 Language::English,
             );
@@ -247,5 +303,36 @@ mod tests {
         assert_eq!(dialog.scope, HarScope::All);
         assert_eq!(dialog.options, HarOptions::default());
         assert_eq!(dialog.query_keys, "access_token, sig");
+    }
+
+    #[test]
+    fn selected_folder_keeps_filename_and_supplies_default_when_empty() {
+        let mut dialog = HarDialog::default();
+        dialog.open("/old/record.har".into());
+        dialog.browse_pending = true;
+        dialog.browse_finished(Some(std::path::Path::new("/new")));
+        assert_eq!(dialog.path, "/new/record.har");
+        dialog.path.clear();
+        dialog.browse_pending = true;
+        dialog.browse_finished(Some(std::path::Path::new("/new")));
+        assert_eq!(dialog.path, "/new/record.har");
+    }
+
+    #[test]
+    fn cancelling_folder_selection_keeps_the_path() {
+        let mut dialog = HarDialog::default();
+        dialog.open("/old/record.har".into());
+        dialog.browse_started();
+        dialog.browse_finished(None);
+        assert_eq!(dialog.path, "/old/record.har");
+        assert!(!dialog.browse_pending);
+    }
+
+    #[test]
+    fn folder_result_without_a_pending_har_browse_is_ignored() {
+        let mut dialog = HarDialog::default();
+        dialog.open("/old/record.har".into());
+        dialog.browse_finished(Some(std::path::Path::new("/new")));
+        assert_eq!(dialog.path, "/old/record.har");
     }
 }

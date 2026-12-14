@@ -14,6 +14,7 @@ use http_inspector_app::hls::{
 use http_inspector_app::storage::Storage;
 
 use super::background_task::{BackgroundTask, TaskPoll};
+use super::save::{SaveControls, SaveMenuAction};
 use crate::i18n::{Language, domain};
 use crate::style::theme::Palette;
 use crate::style::tokens::{Layout, Space, TypeScale};
@@ -30,13 +31,14 @@ use segments::render_segments_section;
 use variants::render_variants_table;
 use widgets::primary_button;
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub(crate) enum HlsAction {
     SelectVariant(usize),
     Refresh,
     Download,
     CancelDownload,
     Close,
+    SaveMenu(SaveMenuAction),
 }
 
 enum HlsInspectFailure {
@@ -285,12 +287,16 @@ impl HlsDialog {
         &self,
         context: &egui::Context,
         escape_enabled: bool,
+        save: &SaveControls,
         lang: Language,
-    ) -> Option<HlsAction> {
+    ) -> Vec<HlsAction> {
         if !self.is_open() {
-            return None;
+            return Vec::new();
         }
-        let mut action = self.handle_keyboard(context);
+        let mut actions = self
+            .handle_keyboard(context)
+            .into_iter()
+            .collect::<Vec<_>>();
         let viewport = context.content_rect();
         let width = Layout::HLS_DIALOG_WIDTH.fit(viewport.width());
         let max_height = Layout::HLS_DIALOG_HEIGHT.fit(viewport.height());
@@ -316,18 +322,29 @@ impl HlsDialog {
             }
 
             ui.separator();
-            if let Some(body_action) = self.render_body(ui, lang) {
-                action = Some(body_action);
-            }
+            actions.extend(self.render_body(ui, lang));
             ui.separator();
+            if self.is_downloading() {
+                save.directory_summary(ui, lang);
+            } else {
+                ui.label(lang.save().save_directory);
+                actions.extend(
+                    save.directory_field(ui, lang, "hls-download-directory")
+                        .into_iter()
+                        .map(HlsAction::SaveMenu),
+                );
+            }
             if let Some(footer_action) = self.render_footer(ui, lang) {
-                action = Some(footer_action);
+                actions.push(footer_action);
             }
         });
 
         let escaped = escape_enabled
             && (modal.should_close() || context.input(|input| input.key_pressed(Key::Escape)));
-        action.or_else(|| escaped.then_some(HlsAction::Close))
+        if escaped {
+            actions.push(HlsAction::Close);
+        }
+        actions
     }
 
     fn handle_keyboard(&self, context: &egui::Context) -> Option<HlsAction> {

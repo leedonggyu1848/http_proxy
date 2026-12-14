@@ -86,7 +86,7 @@ impl SaveControls {
             .on_disabled_hover_text(self.browse_disabled_tooltip(lang))
     }
 
-    pub(super) fn browse_button(&self, ui: &mut egui::Ui, lang: Language) -> egui::Response {
+    pub(crate) fn browse_button(&self, ui: &mut egui::Ui, lang: Language) -> egui::Response {
         let tooltips = &lang.save().tooltips;
         controls::ghost_scope(ui, |ui| {
             ui.add_enabled(

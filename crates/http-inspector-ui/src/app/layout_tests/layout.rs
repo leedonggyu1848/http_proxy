@@ -600,13 +600,14 @@ fn har_frame(
         ..Default::default()
     };
     let mut output = ctx.run_ui(input, |ui| {
+        let save = crate::dialogs::save::SaveControls::new();
         action = har.show(
             ui.ctx(),
             har_dialog::ScopeCounts {
                 all: 12,
                 filtered: 6,
             },
-            false,
+            &save,
             true,
             lang,
         );

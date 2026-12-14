@@ -49,9 +49,10 @@ fn make_dialog_with_plan(
 }
 
 fn run_frame(ctx: &egui::Context, dialog: &HlsDialog) {
+    let save = SaveControls::new();
     for lang in [Language::English, Language::Korean] {
         let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
-            let _ = dialog.show(ui.ctx(), true, lang);
+            let _ = dialog.show(ui.ctx(), true, &save, lang);
         });
         out.textures_delta.clear();
     }
@@ -165,12 +166,13 @@ fn escape_reports_close_action() -> Result<(), Box<dyn std::error::Error>> {
         }],
         ..egui::RawInput::default()
     };
-    let mut action = None;
+    let mut action = Vec::new();
+    let save = SaveControls::new();
     let mut out = ctx.run_ui(input, |ui| {
-        action = dialog.show(ui.ctx(), true, Language::English);
+        action = dialog.show(ui.ctx(), true, &save, Language::English);
     });
     out.textures_delta.clear();
-    assert_eq!(action, Some(HlsAction::Close));
+    assert_eq!(action, [HlsAction::Close]);
     Ok(())
 }
 

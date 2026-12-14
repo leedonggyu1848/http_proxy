@@ -22,7 +22,7 @@ use super::state::{HlsSessionError, SessionError};
 use super::{InspectorApp, MainView};
 use crate::dialogs::{
     browser_panel::BrowserAction, bulk_save::BulkAction, ca_panel, har_dialog,
-    hls_dialog::HlsAction, replay_panel::ReplayAction,
+    hls_dialog::HlsAction, replay_panel::ReplayAction, save::BrowseSource,
 };
 use crate::i18n::LanguagePreference;
 use crate::map::{MapAction, MapExportFormat};
@@ -85,7 +85,13 @@ impl InspectorApp {
                 .update_filters(self.session.records(), context);
         }
         self.detail.curl.expire_notice();
-        self.dialogs.save.poll();
+        if let Some(result) = self.dialogs.save.poll()
+            && result.source == BrowseSource::HarPath
+        {
+            self.dialogs
+                .har
+                .browse_finished(result.directory.as_deref());
+        }
         self.dialogs.save.expire_notice();
         self.dialogs.hls.poll(context);
         self.session.body_saving.poll(context);
@@ -161,7 +167,7 @@ impl InspectorApp {
                     self.dialogs.ca_panel.start(action, directory, context);
                 }
             }
-            AppAction::Har(action) => self.apply_har_action(context, action),
+            AppAction::Har(action) => self.apply_har_action(context, frame, action),
             AppAction::Replay(action) => self.detail.apply_replay(action, self.session.capture()),
             AppAction::ConfirmBodySave(choice) => {
                 self.session
@@ -191,7 +197,7 @@ impl InspectorApp {
             AppAction::BodyMode(mode) => self.detail.body_mode = mode,
             AppAction::OpenReplay(id) => self.open_replay_record(id),
             AppAction::OpenHls(id) => self.open_hls(context, id),
-            AppAction::Hls(action) => self.apply_hls_action(context, action),
+            AppAction::Hls(action) => self.apply_hls_action(context, frame, action),
             AppAction::CopyText(text) => context.copy_text(text),
             AppAction::CopyCurl(id) => {
                 if let Some(record) = self.record(id).cloned() {
@@ -264,7 +270,11 @@ impl InspectorApp {
         action: SaveMenuAction,
     ) {
         match action {
-            SaveMenuAction::Browse => self.dialogs.save.start_browse(context, frame),
+            SaveMenuAction::Browse => {
+                self.dialogs
+                    .save
+                    .start_browse(context, frame, BrowseSource::SaveDirectory);
+            }
             SaveMenuAction::EditDirectory(directory) => {
                 self.dialogs.save.edit_directory(directory);
             }
@@ -326,7 +336,12 @@ impl InspectorApp {
         self.dialogs.hls.open(record, records, store, context);
     }
 
-    fn apply_hls_action(&mut self, context: &egui::Context, action: HlsAction) {
+    fn apply_hls_action(
+        &mut self,
+        context: &egui::Context,
+        frame: &eframe::Frame,
+        action: HlsAction,
+    ) {
         match action {
             HlsAction::SelectVariant(index) => self.dialogs.hls.select_variant(index),
             HlsAction::Refresh => {
@@ -348,6 +363,7 @@ impl InspectorApp {
             },
             HlsAction::CancelDownload => self.dialogs.hls.cancel_download(),
             HlsAction::Close => self.dialogs.hls.close(),
+            HlsAction::SaveMenu(action) => self.apply_save_menu(context, frame, action),
         }
     }
 
@@ -393,10 +409,27 @@ impl InspectorApp {
         )
     }
 
-    fn apply_har_action(&mut self, context: &egui::Context, action: har_dialog::HarAction) {
-        self.dialogs.har.close();
-        if let har_dialog::HarAction::Export(export) = action {
-            self.export_har(context, export);
+    fn apply_har_action(
+        &mut self,
+        context: &egui::Context,
+        frame: &eframe::Frame,
+        action: har_dialog::HarAction,
+    ) {
+        match action {
+            har_dialog::HarAction::Browse => {
+                if self
+                    .dialogs
+                    .save
+                    .start_browse(context, frame, BrowseSource::HarPath)
+                {
+                    self.dialogs.har.browse_started();
+                }
+            }
+            har_dialog::HarAction::Close => self.dialogs.har.close(),
+            har_dialog::HarAction::Export(export) => {
+                self.dialogs.har.close();
+                self.export_har(context, export);
+            }
         }
     }
 

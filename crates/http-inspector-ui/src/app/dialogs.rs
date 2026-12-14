@@ -37,13 +37,7 @@ impl InspectorApp {
             actions.extend(
                 self.dialogs
                     .har
-                    .show(
-                        context,
-                        counts,
-                        self.dialogs.save.is_busy(),
-                        !body_dialog_open,
-                        lang,
-                    )
+                    .show(context, counts, &self.dialogs.save, !body_dialog_open, lang)
                     .map(AppAction::Har),
             );
         }
@@ -53,7 +47,8 @@ impl InspectorApp {
             actions.extend(
                 self.dialogs
                     .hls
-                    .show(context, !body_dialog_open, lang)
+                    .show(context, !body_dialog_open, &self.dialogs.save, lang)
+                    .into_iter()
                     .map(AppAction::Hls),
             );
         }

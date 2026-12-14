@@ -76,11 +76,23 @@ pub(crate) enum SaveMenuAction {
     SaveBodies,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum BrowseSource {
+    SaveDirectory,
+    HarPath,
+}
+
+pub(crate) struct BrowseResult {
+    pub(crate) source: BrowseSource,
+    pub(crate) directory: Option<PathBuf>,
+}
+
 pub(crate) struct SaveControls {
     directory: String,
     last_committed: Option<PathBuf>,
     settings: Settings,
     picker: Option<BackgroundTask<Option<PathBuf>>>,
+    picker_source: BrowseSource,
     picker_available: bool,
     pending: Option<BackgroundTask<PathBuf>>,
     status: Option<ResultNotice<SaveCompletion>>,
@@ -102,6 +114,7 @@ impl SaveControls {
             last_committed: initial,
             settings,
             picker: None,
+            picker_source: BrowseSource::SaveDirectory,
             picker_available: directory_picker::available(),
             pending: None,
             status: None,
@@ -178,6 +191,10 @@ impl SaveControls {
 
     pub(crate) fn directory_text(&self) -> &str {
         &self.directory
+    }
+
+    pub(crate) const fn picker_available(&self) -> bool {
+        self.picker_available
     }
 
     pub(crate) fn save_logs(&mut self, capture: &Capture) {
@@ -330,19 +347,20 @@ impl SaveControls {
             .map(|_| lang.save().directory_invalid_short)
     }
 
-    pub(crate) fn poll(&mut self) {
-        self.poll_browse();
+    pub(crate) fn poll(&mut self) -> Option<BrowseResult> {
+        let selected_directory = self.poll_browse();
         let Some(task) = &self.pending else {
-            return;
+            return selected_directory;
         };
         let result = match task.poll() {
             TaskPoll::Ready(Ok(path)) => Ok(path),
             TaskPoll::Ready(Err(error)) => Err(SaveFailure::from_io(error)),
-            TaskPoll::Pending => return,
+            TaskPoll::Pending => return selected_directory,
             TaskPoll::Disconnected => Err(SaveFailure::WorkerStopped),
         };
         self.pending = None;
         self.set_status(result);
+        selected_directory
     }
 
     /// Returns the chosen save directory when it exists.
