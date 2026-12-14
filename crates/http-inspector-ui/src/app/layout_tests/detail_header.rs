@@ -25,6 +25,84 @@ fn sample_http_record() -> Result<Exchange, Box<dyn std::error::Error>> {
     )
 }
 
+#[test]
+fn long_url_keeps_headers_visible_at_supported_sizes() -> TestResult {
+    for size in [
+        Layout::WINDOW,
+        Layout::MIN_WINDOW,
+        NARROWEST_SPLIT,
+        [800.0, 600.0],
+    ] {
+        let mut app = test_app(egui::Context::default());
+        app.layout.language = LanguageSettings::fixed(Language::English);
+        let url = format!("http://fixture.test/items/{}", "a".repeat(3000));
+        let record = ExchangeBuilder::http(Method::GET, url)?
+            .respond(ResponseFixture::new(StatusCode::OK))?;
+        app.requests.selected = Some(record.id());
+        let _evicted = app.session.service.records_mut().push(record);
+
+        if size[0] <= Layout::STACKED_LAYOUT_MAX_WIDTH {
+            let list = render_settled(&mut app, size);
+            let path = list
+                .iter()
+                .find(|item| item.text.starts_with("/items/"))
+                .ok_or("long URL row is missing")?;
+            click(&mut app, size, path.rect.center());
+        }
+        let drawn = render_settled(&mut app, size);
+        let request_y = text_center_y(&drawn, Language::English.shared().request)?;
+        assert!(request_y < size[1], "request headers hidden at {size:?}");
+    }
+    Ok(())
+}
+
+#[test]
+fn request_line_context_menu_offers_copy_url_in_both_languages() -> TestResult {
+    for language in [Language::English, Language::Korean] {
+        let mut app = test_app(egui::Context::default());
+        app.layout.language = LanguageSettings::fixed(language);
+        let record = sample_http_record()?;
+        app.requests.selected = Some(record.id());
+        let _evicted = app.session.service.records_mut().push(record);
+
+        let drawn = render_settled(&mut app, Layout::WINDOW);
+        let line = drawn
+            .iter()
+            .find(|item| item.text.contains("http://fixture.test/items"))
+            .ok_or("request line is missing")?;
+        let pos = line.rect.center();
+        let _ = render_frame(&mut app, Layout::WINDOW, vec![Event::PointerMoved(pos)]);
+        let _ = render_frame(
+            &mut app,
+            Layout::WINDOW,
+            vec![Event::PointerButton {
+                pos,
+                button: PointerButton::Secondary,
+                pressed: true,
+                modifiers: Modifiers::NONE,
+            }],
+        );
+        let _ = render_frame(
+            &mut app,
+            Layout::WINDOW,
+            vec![Event::PointerButton {
+                pos,
+                button: PointerButton::Secondary,
+                pressed: false,
+                modifiers: Modifiers::NONE,
+            }],
+        );
+        let settled = render_settled(&mut app, Layout::WINDOW);
+        assert!(
+            settled
+                .iter()
+                .any(|item| item.text == language.detail().copy_url),
+            "missing Copy URL menu item for {language:?}"
+        );
+    }
+    Ok(())
+}
+
 fn click(app: &mut InspectorApp, size: [f32; 2], pos: Pos2) {
     let _ = render_frame(app, size, vec![Event::PointerMoved(pos)]);
     let _ = render_frame(

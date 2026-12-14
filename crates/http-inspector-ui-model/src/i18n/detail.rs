@@ -14,6 +14,7 @@ use super::{Language, domain};
 define_catalog! {
     pub struct DetailText {
         request_details,
+        copy_url,
         headers,
         body,
         timing,
@@ -76,6 +77,7 @@ define_catalog! {
     }
     en = {
         request_details: "Request details",
+        copy_url: "Copy URL",
         headers: "Headers",
         body: "Body",
         timing: "Timing",
@@ -138,6 +140,7 @@ define_catalog! {
     }
     ko = {
         request_details: "요청 상세",
+        copy_url: "URL 복사",
         headers: "헤더",
         body: "본문",
         timing: "타이밍",
