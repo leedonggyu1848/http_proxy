@@ -331,14 +331,27 @@ fn header_actions(
         }
     };
     let hls = |ui: &mut egui::Ui, actions: &mut Vec<AppAction>| {
-        if http_inspector_app::hls::is_hls_playlist_record(record)
-            && ui
-                .add(controls::ghost(
-                    lang.detail().hls_media,
-                    Layout::PANE_BUTTON_HEIGHT,
-                ))
-                .clicked()
-        {
+        if !http_inspector_app::hls::is_hls_playlist_record(record) {
+            return;
+        }
+        let full_label = lang.detail().hls_media;
+        let visible_label = if compact {
+            lang.detail().hls_media_compact
+        } else {
+            full_label
+        };
+        let response = ui.add(controls::ghost(visible_label, Layout::PANE_BUTTON_HEIGHT));
+        if compact {
+            ui.ctx().accesskit_node_builder(response.id, |node| {
+                node.set_label(full_label);
+            });
+        }
+        let response = if compact {
+            response.on_hover_text(full_label)
+        } else {
+            response
+        };
+        if response.clicked() {
             actions.push(AppAction::OpenHls(record.id()));
         }
     };
@@ -371,7 +384,12 @@ fn header_actions_width(ui: &egui::Ui, record: &Exchange, lang: Language, compac
         .map(|label| controls::button_width(ui, label) + ui.spacing().item_spacing.x)
         .sum();
     if http_inspector_app::hls::is_hls_playlist_record(record) {
-        width += controls::button_width(ui, lang.detail().hls_media) + ui.spacing().item_spacing.x;
+        let hls_label = if compact {
+            lang.detail().hls_media_compact
+        } else {
+            lang.detail().hls_media
+        };
+        width += controls::button_width(ui, hls_label) + ui.spacing().item_spacing.x;
     }
     width
 }
