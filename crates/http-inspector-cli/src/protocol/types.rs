@@ -145,6 +145,6 @@ pub(crate) struct ExportRequest {
 pub(crate) struct HlsRequest {
     pub(crate) id: RecordRef,
     pub(crate) variant: Option<usize>,
-    /// Absolute destination of the merged `.ts` file; `None` only inspects.
+    /// Absolute destination of the merged `.ts` or `.mp4` file; `None` only inspects.
     pub(crate) output: Option<PathBuf>,
 }

@@ -122,3 +122,19 @@ fn chunked_writes_give_the_same_result() {
         assert!(result.is_ok());
     }
 }
+
+#[test]
+fn rejects_invalid_or_truncated_fmp4_boxes() -> TestResult {
+    for bytes in [
+        b"<html>error</html>".as_slice(),
+        b"\0\0\0\x08moof",
+        b"\0\0\0\x08moof\0\0\0\x0amdatX",
+        b"\0\0\0\x08moof\0\0\0\0mdatX",
+    ] {
+        let mut file = tempfile::tempfile()?;
+        file.write_all(bytes)?;
+        assert!(!valid_fmp4(&mut file, 0, bytes.len() as u64, false)?);
+        assert!(!valid_fmp4(&mut file, 0, bytes.len() as u64, true)?);
+    }
+    Ok(())
+}

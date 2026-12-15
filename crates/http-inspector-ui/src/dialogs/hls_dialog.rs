@@ -1,4 +1,4 @@
-//! Modal dialog for inspecting a captured HLS playlist and downloading MPEG-TS segments.
+//! Modal dialog for inspecting a captured HLS playlist and downloading MPEG-TS and fMP4 segments.
 
 use std::io;
 use std::net::SocketAddr;
@@ -448,7 +448,16 @@ impl HlsDialog {
 
         let mut action = None;
         ui.horizontal_wrapped(|ui| {
-            let download_resp = primary_button(ui, text.download_ts, can_download);
+            let label = if self
+                .selected_entry()
+                .and_then(HlsVariantEntry::media)
+                .is_some_and(|plan| plan.playlist.init_map.is_some())
+            {
+                text.download_mp4
+            } else {
+                text.download_ts
+            };
+            let download_resp = primary_button(ui, label, can_download);
             if download_resp.clicked() {
                 action = Some(HlsAction::Download);
             }

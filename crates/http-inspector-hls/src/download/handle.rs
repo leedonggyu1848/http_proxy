@@ -66,7 +66,7 @@ impl Drop for HlsDownloadHandle {
     }
 }
 
-/// Starts downloading missing segments and merging all segments in playlist order into one `.ts` file.
+/// Starts downloading missing segments and merging all segments in playlist order into one media file.
 pub fn start_hls_download(
     config: HlsDownloadConfig,
     notify: impl Fn() + Send + Sync + 'static,

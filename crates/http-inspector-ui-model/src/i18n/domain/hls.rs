@@ -16,8 +16,8 @@ pub fn hls_unsupported_feature(lang: Language, feature: &UnsupportedHlsFeature) 
         },
         UnsupportedHlsFeature::InitMap => lang
             .pick(
-                "fMP4 initialization map (#EXT-X-MAP)",
-                "fMP4 초기화 맵(#EXT-X-MAP)",
+                "invalid or changing initialization map (#EXT-X-MAP)",
+                "잘못되었거나 중간에 바뀐 초기화 맵(#EXT-X-MAP)",
             )
             .to_owned(),
         UnsupportedHlsFeature::ByteRange => lang
@@ -62,8 +62,8 @@ pub fn hls_blocked_reason(lang: Language, reason: &HlsBlockedReason) -> String {
             .to_owned(),
         HlsBlockedReason::MissingChromeSegmentRequest => lang
             .pick(
-                "No Chrome .ts segment request captured for this quality. Play this quality in Chrome, then refresh.",
-                "이 화질의 Chrome .ts 세그먼트 요청이 아직 캡처되지 않았습니다. Chrome에서 이 화질을 재생한 뒤 새로고침하세요.",
+                "No Chrome segment request captured for this quality. Play this quality in Chrome, then refresh.",
+                "이 화질의 Chrome 세그먼트 요청이 아직 캡처되지 않았습니다. Chrome에서 이 화질을 재생한 뒤 새로고침하세요.",
             )
             .to_owned(),
     }
@@ -168,6 +168,7 @@ fn hls_download_error_en(error: &HlsDownloadError) -> String {
         } => format!(
             "Segment #{segment_number} ({segment_name}) is not MPEG-TS: no 0x47 sync pattern found"
         ),
+        HlsDownloadError::InvalidFmp4(name) => format!("Invalid fMP4 segment ({name})"),
         HlsDownloadError::TlsSetup(detail) => format!("TLS setup failed: {detail}"),
         HlsDownloadError::Io(detail) => format!("File write failed: {detail}"),
     }
@@ -225,6 +226,7 @@ fn hls_download_error_ko(error: &HlsDownloadError) -> String {
         } => format!(
             "세그먼트 #{segment_number}({segment_name})는 MPEG-TS가 아닙니다: 0x47 동기 패턴을 찾지 못했습니다"
         ),
+        HlsDownloadError::InvalidFmp4(name) => format!("fMP4 세그먼트 형식 오류({name})"),
         HlsDownloadError::TlsSetup(detail) => format!("TLS 설정 실패: {detail}"),
         HlsDownloadError::Io(detail) => format!("파일 쓰기 실패: {detail}"),
     }

@@ -1,4 +1,4 @@
-//! RFC 8216 HLS playlist parser for multivariant (master) and MPEG-TS media playlists.
+//! RFC 8216 HLS playlist parser for multivariant (master) and media playlists.
 
 use std::fmt;
 
@@ -77,6 +77,8 @@ pub struct MediaPlaylist {
     pub target_duration_secs: Option<f64>,
     pub media_sequence: u64,
     pub end_list: bool,
+    /// A single shared fMP4 initialization section, excluded from media duration.
+    pub init_map: Option<Box<MediaSegment>>,
     pub segments: Vec<MediaSegment>,
     pub unsupported: Option<UnsupportedHlsFeature>,
 }
@@ -100,7 +102,7 @@ pub struct MediaSegment {
     pub url: HlsUrl,
 }
 
-/// HLS feature that this MPEG-TS-first implementation intentionally rejects.
+/// HLS feature that this downloader intentionally rejects.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum UnsupportedHlsFeature {
     Encrypted(String),
@@ -115,7 +117,7 @@ impl fmt::Display for UnsupportedHlsFeature {
             Self::Encrypted(method) => {
                 write!(f, "encrypted segments (#EXT-X-KEY METHOD={method})")
             }
-            Self::InitMap => f.write_str("fMP4 initialization map (#EXT-X-MAP)"),
+            Self::InitMap => f.write_str("invalid or changing initialization map (#EXT-X-MAP)"),
             Self::ByteRange => f.write_str("byte-range segments (#EXT-X-BYTERANGE)"),
             Self::NonMpegTsSegment(ext) => {
                 write!(f, "non-MPEG-TS segment (.{ext})")
@@ -187,6 +189,7 @@ struct PendingSegment {
 struct ParseState<'a> {
     base_url: &'a HlsUrl,
     variants: Vec<VariantStream>,
+    init_map: Option<Box<MediaSegment>>,
     segments: Vec<MediaSegment>,
     pending_variant: Option<PendingVariant>,
     pending_segment: Option<PendingSegment>,
@@ -201,6 +204,7 @@ impl<'a> ParseState<'a> {
         Self {
             base_url,
             variants: Vec::new(),
+            init_map: None,
             segments: Vec::new(),
             pending_variant: None,
             pending_segment: None,
@@ -234,10 +238,49 @@ impl<'a> ParseState<'a> {
             if let Some(method) = extract_encryption_method(attrs) {
                 self.set_unsupported(UnsupportedHlsFeature::Encrypted(method));
             }
-        } else if line.starts_with("#EXT-X-MAP:") {
-            self.set_unsupported(UnsupportedHlsFeature::InitMap);
+        } else if let Some(attrs) = line.strip_prefix("#EXT-X-MAP:") {
+            self.handle_map(attrs, line_no)?;
         } else if line.starts_with("#EXT-X-BYTERANGE:") {
             self.set_unsupported(UnsupportedHlsFeature::ByteRange);
+        }
+        Ok(())
+    }
+
+    fn handle_map(&mut self, attrs: &str, line: usize) -> Result<(), PlaylistParseError> {
+        let attrs = parse_attribute_list(attrs);
+        if attrs.iter().any(|(key, _)| key == "BYTERANGE") {
+            self.set_unsupported(UnsupportedHlsFeature::ByteRange);
+            return Ok(());
+        }
+        let mut uris = attrs.into_iter().filter(|(key, _)| key == "URI");
+        let Some((_, raw_uri)) = uris.next() else {
+            self.set_unsupported(UnsupportedHlsFeature::InitMap);
+            return Ok(());
+        };
+        let url =
+            self.base_url
+                .resolve(&raw_uri)
+                .map_err(|source| PlaylistParseError::InvalidUri {
+                    line,
+                    raw: raw_uri.clone(),
+                    source,
+                })?;
+        if uris.next().is_some()
+            || self
+                .init_map
+                .as_ref()
+                .map_or(!self.segments.is_empty(), |init| init.url != url)
+        {
+            self.set_unsupported(UnsupportedHlsFeature::InitMap);
+        } else if self.init_map.is_none() {
+            self.init_map = Some(Box::new(MediaSegment {
+                index: 0,
+                media_sequence: self.media_sequence,
+                duration_secs: 0.0,
+                title: None,
+                raw_uri,
+                url,
+            }));
         }
         Ok(())
     }
@@ -272,7 +315,9 @@ impl<'a> ParseState<'a> {
                     source,
                 }
             })?;
-            if let Some(ext) = non_ts_extension(&url) {
+            if self.init_map.is_none()
+                && let Some(ext) = non_ts_extension(&url)
+            {
                 self.set_unsupported(UnsupportedHlsFeature::NonMpegTsSegment(ext));
             }
             let index = self.segments.len();
@@ -302,6 +347,7 @@ impl<'a> ParseState<'a> {
                 target_duration_secs: self.target_duration_secs,
                 media_sequence: self.media_sequence,
                 end_list: self.end_list,
+                init_map: self.init_map,
                 segments: self.segments,
                 unsupported: self.unsupported,
             }));

@@ -1,4 +1,4 @@
-//! HLS playlist inspection, Chrome `.ts` segment gating, and MPEG-TS media downloading.
+//! HLS playlist inspection, Chrome segment gating, and MPEG-TS and fMP4 downloading.
 
 #![forbid(unsafe_code)]
 

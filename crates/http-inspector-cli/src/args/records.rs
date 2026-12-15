@@ -50,7 +50,7 @@ pub(crate) enum RecordsCommand {
         after_help = "Examples:\n  http-proxy records endpoints --filter 'host:api.example.test' --json\n  http-proxy records endpoints --filter 'host:api.example.test' --format openapi > api.json"
     )]
     Endpoints(EndpointsArgs),
-    /// Inspect a captured HLS playlist, or download a variant as one `.ts` file.
+    /// Inspect a captured HLS playlist, or download a variant as one `.ts` or `.mp4` file.
     #[command(
         after_help = "Examples:\n  http-proxy records hls 12\n  http-proxy records hls 12 --variant 1 --output video.ts"
     )]
@@ -105,7 +105,7 @@ pub(crate) struct HlsArgs {
     /// Variant index from the inspection; defaults to the app's choice.
     #[arg(long)]
     pub(crate) variant: Option<usize>,
-    /// Download the variant into this new `.ts` file; an existing file is never overwritten.
+    /// Download the variant into this new `.ts` or `.mp4` file; an existing file is never overwritten.
     #[arg(long)]
     pub(crate) output: Option<PathBuf>,
 }

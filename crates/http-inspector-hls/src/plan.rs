@@ -1,4 +1,4 @@
-//! Session-level HLS inspection: matching variants, cached segments, and Chrome `.ts` reference requests.
+//! Session-level HLS inspection: matching variants, cached segments, and Chrome reference requests.
 
 mod model;
 
@@ -182,16 +182,27 @@ fn build_media_plan(
     session_records: &[&Exchange],
     body_store: Option<&BodyStore>,
 ) -> MediaDownloadPlan {
-    let segment_urls: HashSet<HlsUrl> = playlist.segments.iter().map(|s| s.url.clone()).collect();
+    let mut segment_urls: HashSet<HlsUrl> =
+        playlist.segments.iter().map(|s| s.url.clone()).collect();
     let reference = find_reference_request(session_records, &segment_urls);
+    // A shared init file alone cannot identify which quality Chrome played.
+    if let Some(init) = &playlist.init_map {
+        segment_urls.insert(init.url.clone());
+    }
     let cached_by_url = collect_cached_segments(session_records, &segment_urls, body_store);
     let origin_headers = collect_same_origin_headers(session_records, &segment_urls);
 
-    let mut segments = Vec::with_capacity(playlist.segments.len());
+    let mut segments =
+        Vec::with_capacity(playlist.segments.len() + usize::from(playlist.init_map.is_some()));
     let mut cached_count = 0usize;
     let mut missing_count = 0usize;
 
-    for segment in &playlist.segments {
+    for segment in playlist
+        .init_map
+        .as_deref()
+        .into_iter()
+        .chain(&playlist.segments)
+    {
         let source = cached_by_url.get(&segment.url).map_or_else(
             || {
                 missing_count += 1;
@@ -204,14 +215,13 @@ fn build_media_plan(
                 SegmentSource::Cached(cached.clone())
             },
         );
-        segments.push(SegmentPlan {
-            segment: segment.clone(),
-            source,
-        });
+        let mut segment = segment.clone();
+        segment.index = segments.len();
+        segments.push(SegmentPlan { segment, source });
     }
 
     let blocked = compute_blocked_reason(&playlist, reference.as_ref());
-    let suggested_file_name = suggested_output_filename(source_url, &playlist.url, variant_label);
+    let suggested_file_name = suggested_output_filename(source_url, &playlist, variant_label);
 
     MediaDownloadPlan {
         playlist,
@@ -246,7 +256,7 @@ fn find_reference_request(
 ) -> Option<ReferenceRequest> {
     let mut fallback: Option<(&Exchange, HlsUrl)> = None;
     for &record in session_records.iter().rev() {
-        if !is_matching_chrome_ts_request(record, segment_urls) {
+        if !is_matching_chrome_segment_request(record, segment_urls) {
             continue;
         }
         let Ok(url) = HlsUrl::parse_absolute(record.request().target()) else {
@@ -265,7 +275,7 @@ fn find_reference_request(
     fallback.map(|(record, url)| build_reference_request(record, url))
 }
 
-fn is_matching_chrome_ts_request(record: &Exchange, segment_urls: &HashSet<HlsUrl>) -> bool {
+fn is_matching_chrome_segment_request(record: &Exchange, segment_urls: &HashSet<HlsUrl>) -> bool {
     if record.replay_of().is_some() || record.request().method() != Method::GET {
         return false;
     }
@@ -297,7 +307,7 @@ fn collect_same_origin_headers(
 ) -> HashMap<Origin, SafeRequestHeaders> {
     let mut by_origin = HashMap::new();
     for &record in session_records.iter().rev() {
-        if !is_matching_chrome_ts_request(record, segment_urls) {
+        if !is_matching_chrome_segment_request(record, segment_urls) {
             continue;
         }
         let Ok(url) = HlsUrl::parse_absolute(record.request().target()) else {
@@ -419,23 +429,28 @@ fn read_playlist_text(
 
 fn suggested_output_filename(
     source_url: &HlsUrl,
-    media_url: &HlsUrl,
+    playlist: &MediaPlaylist,
     variant_label: Option<&str>,
 ) -> String {
     let base_stem = source_url
         .last_path_segment()
-        .or_else(|| media_url.last_path_segment())
+        .or_else(|| playlist.url.last_path_segment())
         .map(|seg| seg.rsplit_once('.').map_or(seg, |(stem, _)| stem))
         .and_then(body_store::sanitize_file_name)
         .unwrap_or_else(|| "hls-stream".to_owned());
 
+    let ext = if playlist.init_map.is_some() {
+        "mp4"
+    } else {
+        "ts"
+    };
     let candidate = match variant_label.and_then(body_store::sanitize_file_name) {
         Some(label) if !label.eq_ignore_ascii_case(&base_stem) => {
-            format!("{base_stem}-{label}.ts")
+            format!("{base_stem}-{label}.{ext}")
         }
-        _ => format!("{base_stem}.ts"),
+        _ => format!("{base_stem}.{ext}"),
     };
-    body_store::sanitize_file_name(&candidate).unwrap_or_else(|| "hls-stream.ts".to_owned())
+    body_store::sanitize_file_name(&candidate).unwrap_or_else(|| format!("hls-stream.{ext}"))
 }
 
 #[cfg(test)]
