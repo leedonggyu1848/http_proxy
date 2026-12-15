@@ -1,4 +1,4 @@
-//! End-to-end integration tests for HLS playlist inspection and MPEG-TS download (#141).
+//! End-to-end integration tests for HLS playlist inspection and MPEG-TS/fMP4 downloads.
 
 use std::collections::HashMap;
 use std::io::Write as _;
@@ -687,9 +687,9 @@ async fn cancels_in_flight_download_and_leaves_no_output_file() -> TestResult {
     Ok(())
 }
 
-/// Unsupported HLS features (AES-128 encryption, fMP4 init map) are blocked explicitly.
+/// Unsupported HLS features (AES-128 encryption, byte ranges) are blocked explicitly.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn blocks_encrypted_and_fmp4_playlists() -> TestResult {
+async fn blocks_encrypted_and_byte_range_playlists() -> TestResult {
     let mut routes = HashMap::new();
     routes.insert(
         "/enc/index.m3u8".to_owned(),
@@ -703,7 +703,7 @@ async fn blocks_encrypted_and_fmp4_playlists() -> TestResult {
         "/fmp4/index.m3u8".to_owned(),
         MockRoute::ok(
             "application/vnd.apple.mpegurl",
-            b"#EXTM3U\n#EXT-X-MAP:URI=\"init.mp4\"\n#EXTINF:4.0,\nseg0.m4s\n#EXT-X-ENDLIST\n"
+            b"#EXTM3U\n#EXT-X-MAP:URI=\"init.mp4\",BYTERANGE=\"120@0\"\n#EXTINF:4.0,\nseg0.m4s\n#EXT-X-ENDLIST\n"
                 .to_vec(),
         ),
     );
@@ -754,7 +754,7 @@ async fn blocks_encrypted_and_fmp4_playlists() -> TestResult {
     assert_eq!(
         fmp4_variant.blocked_reason(),
         Some(HlsBlockedReason::Unsupported(
-            UnsupportedHlsFeature::InitMap
+            UnsupportedHlsFeature::ByteRange
         ))
     );
 
@@ -883,5 +883,68 @@ async fn rejects_non_mpeg_ts_segment_and_leaves_no_output_file() -> TestResult {
         other => return Err(format!("expected NotMpegTs failure, got {other:?}").into()),
     }
     assert!(std::fs::read_dir(out_dir.path())?.next().is_none());
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn merges_fmp4_init_and_mixed_sources_in_order() -> TestResult {
+    let init = b"\0\0\0\x0cftypiso6\0\0\0\x08moov".to_vec();
+    let first = b"\0\0\0\x08styp\0\0\0\x08moof\0\0\0\x09mdatA".to_vec();
+    let second = b"\0\0\0\x08moof\0\0\0\x09mdatB".to_vec();
+    let playlist = b"#EXTM3U\n#EXT-X-MAP:URI=\"../init.mp4\"\n#EXTINF:1,\n0.m4s\n#EXTINF:1,\n1.m4s\n#EXT-X-ENDLIST\n";
+    let routes = HashMap::from([
+        (
+            "/v/index.m3u8".to_owned(),
+            MockRoute::ok("application/vnd.apple.mpegurl", playlist.to_vec()),
+        ),
+        (
+            "/init.mp4".to_owned(),
+            MockRoute::ok("video/mp4", init.clone()),
+        ),
+        (
+            "/v/0.m4s".to_owned(),
+            MockRoute::ok("video/mp4", first.clone()),
+        ),
+        (
+            "/v/1.m4s".to_owned(),
+            MockRoute::ok("video/mp4", second.clone()),
+        ),
+    ]);
+    let (upstream, _state) = spawn_mock_hls_server(routes).await?;
+    let mut proxy = ProxyHandle::start(ProxyConfig::loopback(0))?;
+    let chrome = [("User-Agent", CHROME_UA)];
+    let media = get_via_proxy(&mut proxy, upstream, "/v/index.m3u8", &chrome).await?;
+    let map = get_via_proxy(&mut proxy, upstream, "/init.mp4", &chrome).await?;
+    let map_only = inspect_hls_session(&media, &[media.clone(), map], None)?;
+    assert_eq!(
+        map_only
+            .variants
+            .first()
+            .ok_or("missing variant")?
+            .blocked_reason(),
+        Some(HlsBlockedReason::MissingChromeSegmentRequest)
+    );
+    let cached = get_via_proxy(&mut proxy, upstream, "/v/1.m4s", &chrome).await?;
+    let session = inspect_hls_session(&media, &[media.clone(), cached], None)?;
+    let plan = session
+        .variants
+        .first()
+        .and_then(|v| v.media())
+        .ok_or("missing plan")?
+        .clone();
+    assert_eq!((plan.cached_count, plan.missing_count), (1, 2));
+    let dir = TempDir::new()?;
+    let config = HlsDownloadConfig::new(plan, dir.path().to_path_buf(), None);
+    let handle = start_hls_download(config, || {})?;
+    let outcome = tokio::task::spawn_blocking(move || handle.wait()).await?;
+    let HlsDownloadOutcome::Completed(summary) = outcome else {
+        return Err(format!("expected completed, got {outcome:?}").into());
+    };
+    assert_eq!(
+        summary.path.extension().and_then(|ext| ext.to_str()),
+        Some("mp4")
+    );
+    assert_eq!(std::fs::read(summary.path)?, [init, first, second].concat());
+    proxy.stop()?;
     Ok(())
 }

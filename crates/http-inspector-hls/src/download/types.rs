@@ -156,6 +156,8 @@ pub enum HlsDownloadError {
     },
     #[error("MP4 conversion failed (FFmpeg): {0}")]
     Conversion(String),
+    #[error("Invalid fMP4 segment ({0})")]
+    InvalidFmp4(String),
     #[error("TLS setup failed: {0}")]
     TlsSetup(String),
     #[error("File write failed: {0}")]

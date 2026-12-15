@@ -50,7 +50,7 @@ pub(crate) enum RecordsCommand {
         after_help = "Examples:\n  http-proxy records endpoints --filter 'host:api.example.test' --json\n  http-proxy records endpoints --filter 'host:api.example.test' --format openapi > api.json"
     )]
     Endpoints(EndpointsArgs),
-    /// Inspect a captured HLS playlist, or download a variant as MP4 (requires `FFmpeg`) or TS.
+    /// Inspect a captured HLS playlist, or download a variant as MP4 (TS conversion requires `FFmpeg`).
     #[command(
         after_help = "Examples:\n  http-proxy records hls 12\n  http-proxy records hls 12 --variant 1 --output video.mp4"
     )]

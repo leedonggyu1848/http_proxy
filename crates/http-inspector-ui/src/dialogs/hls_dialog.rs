@@ -1,4 +1,4 @@
-//! Modal dialog for inspecting a captured HLS playlist and downloading MPEG-TS segments.
+//! Modal dialog for inspecting a captured HLS playlist and downloading MPEG-TS and fMP4 segments.
 
 use std::io;
 use std::net::SocketAddr;

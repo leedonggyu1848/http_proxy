@@ -1,8 +1,8 @@
-//! Playlist-order merge of cached and fetched segments into one `.ts` output,
+//! Playlist-order merge of cached and fetched segments into one media output,
 //! decoding cached bodies within a size bound.
 
 use std::fs::File;
-use std::io::{self, Write as _};
+use std::io::{self, Read as _, Seek as _, SeekFrom, Write as _};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 
@@ -116,34 +116,112 @@ impl<W: io::Write> io::Write for TsSyncWriter<'_, W> {
     }
 }
 
-fn write_segment_bytes(
+// Check top-level ISO BMFF boxes in the temporary output. Skip payloads by
+// seeking so even large mdat boxes need no extra buffering or second copy.
+fn valid_fmp4(file: &mut File, start: u64, end: u64, init: bool) -> io::Result<bool> {
+    let mut pos = start;
+    let mut header = false;
+    let mut complete = false;
+    while pos < end {
+        if end - pos < 8 {
+            return Ok(false);
+        }
+        file.seek(SeekFrom::Start(pos))?;
+        let mut size = [0; 4];
+        let mut kind = [0; 4];
+        file.read_exact(&mut size)?;
+        file.read_exact(&mut kind)?;
+        let (length, minimum) = match u32::from_be_bytes(size) {
+            // An open-ended box would swallow subsequent segments.
+            0 => return Ok(false),
+            1 if end - pos >= 16 => {
+                let mut extended = [0; 8];
+                file.read_exact(&mut extended)?;
+                (u64::from_be_bytes(extended), 16)
+            }
+            n => (u64::from(n), 8),
+        };
+        if length < minimum || length > end - pos {
+            return Ok(false);
+        }
+        match &kind {
+            b"ftyp" if init => header = true,
+            b"moov" if init && header => complete = true,
+            b"moof" if !init && !header => header = true,
+            b"mdat" if !init && header => {
+                header = false;
+                complete = true;
+            }
+            b"ftyp" | b"moov" | b"moof" | b"mdat" => return Ok(false),
+            _ => {}
+        }
+        pos += length;
+    }
+    file.seek(SeekFrom::Start(end))?;
+    Ok(complete && (init || !header))
+}
+
+fn copy_segment(
     seg: &SegmentPlan,
     config: &HlsDownloadConfig,
     work_dir: &TempDir,
     writer: &mut impl io::Write,
-) -> Result<(u64, SegmentStatus), HlsDownloadError> {
-    let mut ts_writer = TsSyncWriter::new(writer);
-    let copied = match &seg.source {
+) -> io::Result<u64> {
+    match &seg.source {
         SegmentSource::Cached(cached) => {
-            copy_cached_segment(cached, config.body_store.as_ref(), &mut ts_writer)
+            copy_cached_segment(cached, config.body_store.as_ref(), writer)
         }
         SegmentSource::Fetch { .. } => {
             let path = segment_temp_path(work_dir.path(), seg.segment.index);
-            copy_file_to(&path, &mut ts_writer)
+            copy_file_to(&path, writer)
         }
+    }
+}
+
+fn write_segment_bytes(
+    seg: &SegmentPlan,
+    config: &HlsDownloadConfig,
+    work_dir: &TempDir,
+    writer: &mut io::BufWriter<&mut File>,
+    start: u64,
+) -> Result<(u64, SegmentStatus), HlsDownloadError> {
+    let result = if config.plan.playlist.init_map.is_some() {
+        let copied = copy_segment(seg, config, work_dir, writer);
+        if let Ok(bytes) = copied {
+            writer
+                .flush()
+                .map_err(|e| HlsDownloadError::Io(e.to_string()))?;
+            if !valid_fmp4(
+                writer.get_mut(),
+                start,
+                start + bytes,
+                seg.segment.index == 0,
+            )
+            .map_err(|e| HlsDownloadError::Io(e.to_string()))?
+            {
+                return Err(HlsDownloadError::InvalidFmp4(segment_display_name(seg)));
+            }
+        }
+        copied
+    } else {
+        let mut ts_writer = TsSyncWriter::new(writer);
+        let result =
+            copy_segment(seg, config, work_dir, &mut ts_writer).and_then(|_| ts_writer.finish());
+        if ts_writer.rejected {
+            return Err(HlsDownloadError::NotMpegTs {
+                segment_index: seg.segment.index,
+                segment_number: seg.segment.index + 1,
+                segment_name: segment_display_name(seg),
+            });
+        }
+        result
     };
-    let result = copied.and_then(|_| ts_writer.finish());
     let status = match &seg.source {
         SegmentSource::Cached(_) => SegmentStatus::Cached,
         SegmentSource::Fetch { .. } => SegmentStatus::Done,
     };
     match result {
         Ok(written) => Ok((written, status)),
-        Err(_) if ts_writer.rejected => Err(HlsDownloadError::NotMpegTs {
-            segment_index: seg.segment.index,
-            segment_number: seg.segment.index + 1,
-            segment_name: segment_display_name(seg),
-        }),
         Err(error) => Err(match &seg.source {
             SegmentSource::Cached(_) => HlsDownloadError::CacheRead {
                 segment_index: seg.segment.index,
@@ -183,7 +261,7 @@ pub(super) fn merge_segments_in_order(
             if shared.cancelled.load(Ordering::Acquire) {
                 return HlsDownloadOutcome::Cancelled;
             }
-            match write_segment_bytes(seg, config, work_dir, &mut writer) {
+            match write_segment_bytes(seg, config, work_dir, &mut writer, total_bytes) {
                 Ok((bytes, final_status)) => {
                     total_bytes = total_bytes.saturating_add(bytes);
                     merged_count += 1;
@@ -301,7 +379,7 @@ fn copy_file_to(path: &Path, output: &mut impl io::Write) -> io::Result<u64> {
 }
 
 pub(super) fn segment_temp_path(dir: &Path, index: usize) -> PathBuf {
-    dir.join(format!("seg_{index:06}.ts"))
+    dir.join(format!("seg_{index:06}.part"))
 }
 
 pub(super) fn segment_display_name(seg: &SegmentPlan) -> String {

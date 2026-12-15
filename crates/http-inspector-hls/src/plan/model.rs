@@ -108,13 +108,13 @@ impl fmt::Display for HlsBlockedReason {
             Self::Unsupported(feature) => write!(f, "Unsupported HLS stream: {feature}."),
             Self::NoSegments => f.write_str("Media playlist lists no segments."),
             Self::MissingChromeSegmentRequest => f.write_str(
-                "No Chrome .ts segment request captured for this quality. Play this quality in Chrome, then refresh.",
+                "No Chrome segment request captured for this quality. Play this quality in Chrome, then refresh.",
             ),
         }
     }
 }
 
-/// The Chrome `.ts` segment request that unlocks downloading for a media playlist.
+/// The Chrome segment request that unlocks downloading for a media playlist.
 #[derive(Clone, Debug)]
 pub struct ReferenceRequest {
     pub record_id: RecordId,

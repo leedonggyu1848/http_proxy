@@ -271,7 +271,7 @@ fn download_target(
     }
     // The app's downloader picks a free name in the directory. Give it a
     // hidden staging name; `publish_exact` then moves the file to `output`.
-    media.convert_to_mp4 = !output
+    media.convert_to_mp4 &= !output
         .extension()
         .is_some_and(|ext| ext.eq_ignore_ascii_case("ts"));
     media.suggested_file_name = format!(".{}.partial", name.to_string_lossy());

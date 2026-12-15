@@ -67,7 +67,7 @@ fn parses_media_playlist_with_relative_ts_segments() -> Result<(), Box<dyn std::
 }
 
 #[test]
-fn flags_encrypted_fmp4_and_non_ts_playlists_as_unsupported()
+fn accepts_mapped_fmp4_and_blocks_encryption_and_unmapped_m4s()
 -> Result<(), Box<dyn std::error::Error>> {
     let base = HlsUrl::parse_absolute("https://example.test/index.m3u8")?;
 
@@ -90,7 +90,12 @@ fn flags_encrypted_fmp4_and_non_ts_playlists_as_unsupported()
     let Playlist::Media(media_fmp4) = parse_playlist(&base, fmp4)? else {
         return Err("expected media".into());
     };
-    assert_eq!(media_fmp4.unsupported, Some(UnsupportedHlsFeature::InitMap));
+    assert_eq!(media_fmp4.unsupported, None);
+    assert_eq!(
+        media_fmp4.init_map.ok_or("missing init map")?.url,
+        base.resolve("init.mp4")?
+    );
+    assert_eq!(media_fmp4.segments.len(), 1);
 
     let m4s = "#EXTM3U\n#EXTINF:4.0,\nseg0.m4s\n";
     let Playlist::Media(media_m4s) = parse_playlist(&base, m4s)? else {
@@ -144,6 +149,30 @@ fn allows_disguised_extensions_and_blocks_known_non_ts_containers()
             Some(UnsupportedHlsFeature::NonMpegTsSegment(ext.to_owned())),
             "{name}"
         );
+    }
+    Ok(())
+}
+
+#[test]
+fn accepts_repeated_map_but_rejects_changes_and_missing_uri()
+-> Result<(), Box<dyn std::error::Error>> {
+    let base = HlsUrl::parse_absolute("https://example.test/v/index.m3u8")?;
+    for (attrs, supported) in [
+        (r#"URI="./init.mp4""#, true),
+        (r#"URI="next.mp4""#, false),
+        ("", false),
+    ] {
+        let text = format!(
+            "#EXTM3U\n#EXT-X-MAP:URI=\"init.mp4\"\n#EXTINF:2,\n0.m4s\n#EXT-X-MAP:{attrs}\n#EXTINF:2,\n1.m4s\n"
+        );
+        let Playlist::Media(media) = parse_playlist(&base, &text)? else {
+            return Err("expected media".into());
+        };
+        assert_eq!(
+            media.unsupported,
+            (!supported).then_some(UnsupportedHlsFeature::InitMap)
+        );
+        assert_eq!(media.segments.len(), 2);
     }
     Ok(())
 }
