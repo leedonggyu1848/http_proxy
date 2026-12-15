@@ -161,3 +161,86 @@ fn standalone_field_completion_accepts_enter_and_tab_after_a_phrase() {
         assert!(!drawn.iter().any(|item| item.text == "status:2xx"));
     }
 }
+
+#[test]
+fn longest_scope_and_error_leave_the_query_editable() -> Result<(), &'static str> {
+    use crate::i18n::{Language, LanguageSettings, domain};
+    use http_inspector_app::analysis::search::{MatchOptions, SearchScope};
+    for lang in [Language::English, Language::Korean] {
+        let mut app = test_app(egui::Context::default());
+        app.layout.language = LanguageSettings::fixed(lang);
+        let scope = SearchScope::ResponseBody;
+        let query = "users[";
+        app.requests.search.search_now(
+            (
+                query,
+                scope,
+                MatchOptions {
+                    regex: true,
+                    ..Default::default()
+                },
+            ),
+            app.session.records(),
+            &app.context.clone(),
+        );
+        for width in [
+            Layout::MIN_WINDOW[0],
+            1_080.0,
+            Layout::TOOLBAR_ONE_ROW_MIN_WIDTH,
+            Layout::WINDOW[0],
+        ] {
+            let size = [width, Layout::MIN_WINDOW[1]];
+            let drawn = render_settled(&mut app, size);
+            let find = |label: &str| {
+                drawn
+                    .iter()
+                    .find(|item| item.text == label)
+                    .map(|item| item.rect)
+            };
+            let input = find(query).ok_or("query hidden")?;
+            let error = find(lang.detail().invalid_filter).ok_or("error hidden")?;
+            let menu = find(&crate::workbench::text::menu_label(domain::search_scope(
+                lang, scope,
+            )))
+            .ok_or("scope hidden")?;
+            assert!(
+                input.width() >= 35.0
+                    && input.right() <= error.left()
+                    && error.right() <= menu.left(),
+                "{width}: {input:?} {error:?} {menu:?}"
+            );
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn clearing_a_query_keeps_typing_in_the_filter() -> Result<(), &'static str> {
+    let mut app = test_app(egui::Context::default());
+    let empty = render_settled(&mut app, Layout::WINDOW);
+    assert!(!empty.iter().any(|item| item.text == "×"));
+    type_request_filter(&mut app, "test");
+    let drawn = render_settled(&mut app, Layout::WINDOW);
+    let clear = drawn
+        .iter()
+        .find(|item| item.text == "×")
+        .ok_or("missing clear action")?;
+    super::support::click(&mut app, Layout::WINDOW, clear.rect.center());
+    let cleared = render_settled(&mut app, Layout::WINDOW);
+    assert!(
+        !cleared
+            .iter()
+            .any(|item| item.text == "×" || item.text == "test")
+    );
+    let _ = render_frame(
+        &mut app,
+        Layout::WINDOW,
+        vec![egui::Event::Text("next".into())],
+    );
+    assert!(
+        render_settled(&mut app, Layout::WINDOW)
+            .iter()
+            .any(|item| item.text == "next")
+    );
+    Ok(())
+}

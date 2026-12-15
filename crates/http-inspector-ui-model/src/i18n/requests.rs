@@ -1,7 +1,6 @@
 //! Request list, filter bar, outcome, timing, and overview timeline text catalog.
 
 use std::fmt::Write as _;
-use std::net::SocketAddr;
 
 use http_inspector_app::analysis::outcome;
 use http_inspector_app::exchange::{Exchange, Outcome, TunnelPreview, TunnelState};
@@ -28,6 +27,7 @@ define_catalog! {
         copy_proxy_url_action,
         copy_http_proxy_env_action,
         no_requests_stopped,
+        waiting_for_requests,
         filter_by_value,
         exclude_value,
         start_time,
@@ -66,12 +66,13 @@ define_catalog! {
         request_outcome: "Request outcome",
         map_filter: "Map filter",
         clear_map_filter: "Clear map filter",
-        no_requests_match: "No requests match the filter",
+        no_requests_match: "No matching requests",
         search_full_bodies: "Search full bodies",
         back_to_requests: "← Requests",
         copy_proxy_url_action: "Copy proxy URL",
         copy_http_proxy_env_action: "Copy HTTP_PROXY variables",
-        no_requests_stopped: "No requests · proxy stopped",
+        no_requests_stopped: "No requests",
+        waiting_for_requests: "Waiting for requests",
         filter_by_value: "Filter by value",
         exclude_value: "Exclude value",
         start_time: "Started",
@@ -110,12 +111,13 @@ define_catalog! {
         request_outcome: "요청 결과",
         map_filter: "맵 필터",
         clear_map_filter: "맵 필터 해제",
-        no_requests_match: "필터와 일치하는 요청이 없습니다",
+        no_requests_match: "일치하는 요청 없음",
         search_full_bodies: "전체 본문 검색",
         back_to_requests: "← 요청",
         copy_proxy_url_action: "프록시 URL 복사",
         copy_http_proxy_env_action: "HTTP_PROXY 환경 변수 복사",
-        no_requests_stopped: "요청 없음 · 프록시 중지됨",
+        no_requests_stopped: "요청 없음",
+        waiting_for_requests: "요청 대기 중",
         filter_by_value: "이 값으로 필터링",
         exclude_value: "이 값 제외",
         start_time: "시작 시각",
@@ -179,15 +181,6 @@ pub fn map_retention_label(
                 format!("({retained}건 일치)")
             }
         }
-    }
-}
-
-/// Empty-list prompt while the proxy is listening on `address`.
-#[must_use]
-pub fn empty_list_running(lang: Language, address: SocketAddr) -> String {
-    match lang {
-        Language::English => format!("No requests yet · proxy http://{address}"),
-        Language::Korean => format!("요청 없음 · 프록시 http://{address}"),
     }
 }
 

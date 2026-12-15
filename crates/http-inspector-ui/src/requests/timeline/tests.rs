@@ -27,12 +27,9 @@ fn frame(
         ..Default::default()
     };
     let mut output = context.run_ui(input, |ui| {
-        rect = egui::Rect::from_min_size(
-            ui.cursor().min,
-            egui::vec2(ui.available_width(), Layout::TIMELINE_HEIGHT),
-        );
         let bars = aggregate_bars(timeline, ui.available_width());
         result = widget.show(ui, timeline, &bars, selection, Language::English);
+        rect = widget.last_rect.unwrap_or(egui::Rect::NOTHING);
     });
     output.textures_delta.clear();
     (result, rect)
@@ -135,6 +132,7 @@ fn drag_selects_moves_resizes_and_clears_range() {
         &mut time,
         Vec::new(),
     );
+    assert_eq!(rect.height(), Layout::TIMELINE_MIN_HEIGHT);
     let point = |second: f32| {
         egui::pos2(
             rect.left() + rect.width() * second / 6.0,
@@ -276,6 +274,10 @@ fn dense_capture_aggregates_to_visible_lanes() {
     let timeline = OverviewTimeline::from_spans(origin, &spans)
         .unwrap_or_else(|| unreachable!("fixture has spans"));
     assert_eq!(timeline.lane_count(), 2_000);
+    assert_eq!(
+        OverviewTimelineWidget::height(&timeline),
+        Layout::TIMELINE_MAX_HEIGHT
+    );
     assert_eq!(timeline.bars().len(), 2_000);
     assert_eq!(aggregate_bars(&timeline, 1_280.0).len(), 16);
 }

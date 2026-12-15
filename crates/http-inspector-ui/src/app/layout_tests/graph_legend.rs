@@ -1158,7 +1158,7 @@ fn graph_legend_narrow_window_keeps_minimum_canvas_without_overlap()
     let narrow_text = collect_text_shapes(&out.shapes);
     let overflow = narrow_text
         .iter()
-        .find(|item| item.text == "☰ ▼")
+        .find(|item| item.text == "Actions ▼")
         .ok_or_else(|| {
             format!(
                 "compact graph actions: {:?}",

@@ -306,8 +306,11 @@ impl MapPanel {
                 controls::ghost_style(ui);
                 if compact_graph_actions {
                     self.graph_hidden_status(ui, lang);
-                    let menu =
-                        controls::ghost_menu(ui, "☰ ▼", Layout::PANE_BUTTON_HEIGHT, |ui| {
+                    let menu = controls::ghost_menu(
+                        ui,
+                        crate::workbench::text::menu_label(lang.map().graph_actions),
+                        Layout::PANE_BUTTON_HEIGHT,
+                        |ui| {
                             self.graph_actions(ui, lang);
                             let export = Self::export_menu(ui, map, save, lang);
                             let clear = ui
@@ -315,9 +318,10 @@ impl MapPanel {
                                 .clicked()
                                 .then_some(MapAction::ClearAll);
                             export.or(clear)
-                        });
+                        },
+                    );
                     ui.ctx().accesskit_node_builder(menu.response.id, |node| {
-                        node.set_label(lang.map().graph);
+                        node.set_label(lang.map().graph_actions);
                     });
                     return menu.inner.flatten();
                 }

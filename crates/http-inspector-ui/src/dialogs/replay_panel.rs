@@ -107,9 +107,21 @@ impl ReplayPanel {
             .default_height(Layout::REPLAY_DIALOG.y.min(max_height))
             .max_width(max_width)
             .max_height(max_height)
-            .vscroll(true)
             .show(context, |ui| {
-                self.contents(ui, proxy_running, latest, lang, &mut actions);
+                ui.spacing_mut().interact_size.y = Layout::PANE_BUTTON_HEIGHT;
+                egui::Panel::bottom("replay-actions")
+                    .resizable(false)
+                    .frame(egui::Frame::NONE.inner_margin(egui::Margin {
+                        top: Layout::PANE_ROW_MARGIN.top,
+                        ..Default::default()
+                    }))
+                    .show(ui, |ui| self.send_ui(ui, proxy_running, lang, &mut actions));
+                egui::ScrollArea::vertical()
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
+                        self.contents(ui, lang, &mut actions);
+                        self.comparison_ui(ui, latest, lang);
+                    });
             });
         if !open {
             actions.push(ReplayAction::Close);
@@ -117,14 +129,7 @@ impl ReplayPanel {
         actions
     }
 
-    fn contents(
-        &mut self,
-        ui: &mut egui::Ui,
-        proxy_running: bool,
-        latest: Option<&Exchange>,
-        lang: Language,
-        actions: &mut Vec<ReplayAction>,
-    ) {
+    fn contents(&mut self, ui: &mut egui::Ui, lang: Language, actions: &mut Vec<ReplayAction>) {
         let text = lang.replay();
         let orig_id = self.draft.original.id().value();
         ui.label(i18n::dialogs::replay::original_label(lang, orig_id));
@@ -174,8 +179,6 @@ impl ReplayPanel {
             }
         });
         self.body_ui(ui, lang, actions);
-        self.send_ui(ui, proxy_running, lang, actions);
-        self.comparison_ui(ui, latest, lang);
     }
 
     fn query_ui(&mut self, ui: &mut egui::Ui, lang: Language) {
@@ -279,6 +282,13 @@ impl ReplayPanel {
                     !running && approved && proxy_running,
                     egui::Button::new(text.send),
                 )
+                .on_disabled_hover_text(if !proxy_running {
+                    text.tooltips.start_proxy_first
+                } else if running {
+                    text.tooltips.sending
+                } else {
+                    text.confirm_state_change
+                })
                 .clicked()
             {
                 actions.push(ReplayAction::Send);

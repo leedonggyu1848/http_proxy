@@ -173,8 +173,14 @@ fn map_host_query_is_edited_in_toolbar_and_kept_across_views()
     app.layout.main_view = MainView::Map;
     let drawn = render_settled(&mut app, Layout::WINDOW);
     assert!(drawn.iter().any(|item| item.text == "api.example"));
-    app.handle_map_action(&app.context.clone(), MapAction::SetHostQuery(String::new()));
+    let clear = drawn
+        .iter()
+        .find(|item| item.text == "×")
+        .ok_or("missing host filter clear action")?;
+    super::support::click(&mut app, Layout::WINDOW, clear.rect.center());
     assert_eq!(app.map.panel.host_query(), "");
+    let _ = super::support::render_frame(&mut app, Layout::WINDOW, vec![Event::Text("cdn".into())]);
+    assert_eq!(app.map.panel.host_query(), "cdn");
     Ok(())
 }
 

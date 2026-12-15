@@ -417,7 +417,11 @@ fn summary_row(
         );
         if !actions_in_header {
             let full_width = header_actions_width(ui, record, lang, false);
-            let compact = use_compact_action_labels(ui.available_width(), full_width);
+            let remaining = ui.available_rect_before_wrap().width();
+            let compact = use_compact_action_labels(remaining, full_width);
+            if compact && remaining < header_actions_width(ui, record, lang, true) {
+                ui.end_row();
+            }
             header_actions(ui, record, lang, compact, actions);
         }
         if let Some(original) = record.replay_of()

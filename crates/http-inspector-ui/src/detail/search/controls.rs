@@ -11,7 +11,7 @@ use crate::i18n::{self, Language, domain};
 use crate::requests::filter_menu::field_term;
 use crate::style::{
     fonts,
-    tokens::{Layout, Space, StrokeWidth, ThemeTokens},
+    tokens::{Layout, StrokeWidth, ThemeTokens},
 };
 use crate::workbench::controls;
 use crate::workbench::field::{self, Field};
@@ -39,15 +39,13 @@ impl RequestSearch {
         if !dialog_open && ui.input_mut(|input| input.consume_shortcut(&FOCUS_FILTER)) {
             ui.memory_mut(|memory| memory.request_focus(id));
         }
-        let mut clear = false;
-        let can_clear = !settings.text.is_empty();
         let field = Field::new(width)
             .hint(if regex {
                 detail.filter_regex
             } else {
-                detail.filter
+                detail.filter_requests
             })
-            .search_icon()
+            .search(lang.detail().tooltips.clear_filter)
             .monospace()
             .error(if self.regex_error().is_some() {
                 Some(detail.invalid_filter)
@@ -70,12 +68,7 @@ impl RequestSearch {
             &mut settings.text,
             field,
             |ui| {
-                let height = 2.0f32.mul_add(-Space::XS, Layout::INPUT_HEIGHT);
-                clear = ui
-                    .add_enabled(can_clear, controls::ghost("×", height))
-                    .accessible_name(detail.tooltips.clear_filter)
-                    .on_hover_text(detail.tooltips.clear_filter)
-                    .clicked();
+                let height = Layout::PANE_BUTTON_HEIGHT;
                 filter_help(ui, height, lang);
                 options(ui, &mut settings.scope, &mut settings.options, lang);
             },
@@ -94,9 +87,6 @@ impl RequestSearch {
                     .response
             },
         );
-        if clear {
-            settings.text.clear();
-        }
         self.filter_tooltip(ui, response, diagnostics, lang);
         (&settings != self.settings()).then_some(settings)
     }
@@ -203,7 +193,7 @@ fn options(
 ) {
     let tooltips = &lang.detail().tooltips;
     controls::ghost_scope(ui, |ui| {
-        let height = 2.0f32.mul_add(-Space::XS, Layout::INPUT_HEIGHT);
+        let height = Layout::PANE_BUTTON_HEIGHT;
         toggle(
             ui,
             &mut match_options.regex,
@@ -239,6 +229,7 @@ fn options(
 
 fn toggle(ui: &mut egui::Ui, value: &mut bool, label: &str, hover: &str, height: f32) {
     if controls::ghost_toggle(ui, *value, label, height)
+        .accessible_name(hover)
         .on_hover_text(hover)
         .clicked()
     {

@@ -12,7 +12,7 @@ HTTPS 복호화는 사용 권한이 있는 트래픽에만 사용한다.
 2. 툴바의 `HTTPS off ▼`를 눌러 메뉴에서 **Decrypt HTTPS**를 선택한다. 프록시가 실행 중이면 이 항목은 비활성이다.
 3. 툴바 표시가 `HTTPS on ▼`으로 바뀐다. 다시 메뉴를 열면 **Decrypt HTTPS** 아래에 CA 상태가 보인다. **CA details** 하위 메뉴에서 `root-ca.pem` 경로와 SHA-256 지문을 확인하고 복사할 수 있다. CA는 프록시를 시작하기 전에도 생성된다.
 4. 툴바 오른쪽의 **Start**를 누른다.
-5. 같은 자리에 나타나는 **Open Browser** 메뉴에서 브라우저를 누른다. CA를 자동으로 등록한 뒤 검사 전용 비공개 창이 열린다.
+5. 같은 자리에 나타나는 **Browser** 메뉴에서 브라우저를 누른다. CA를 자동으로 등록한 뒤 검사 전용 비공개 창이 열린다.
 
 처음 **Decrypt HTTPS**를 켜면 권한이 있는 트래픽에만 사용하라는 경고를 툴바 아래에 한 번 표시한다. **Dismiss**로 닫는다.
 
@@ -31,12 +31,12 @@ CA 상태는 HTTPS 메뉴의 `CA` 줄에 점과 짧은 문구로 표시한다. �
 ## 검사 브라우저 열기
 
 1. HTTPS의 URL, 헤더와 본문을 확인하려면 프록시를 중지하고 **Decrypt HTTPS**를 선택한 뒤 **Start**를 누른다.
-2. 툴바 오른쪽의 **Open Browser** 메뉴에서 설치된 Firefox, Chrome 또는 Chromium을 누른다. 앱은 기본 브라우저를 자동으로 선택하지 않는다. 각 항목에 마우스를 올리면 CA 등록 방식을 안내한다.
+2. 툴바 오른쪽의 **Browser** 메뉴에서 설치된 Firefox, Chrome 또는 Chromium을 누른다. 앱은 기본 브라우저를 자동으로 선택하지 않는다. 각 항목에 마우스를 올리면 CA 등록 방식을 안내한다.
 3. 앱이 프록시를 설정한 검사 전용 프로필로 비공개 창을 연다. HTTPS 복호화를 켰으면 공개 CA도 자동으로 등록한다. Firefox에는 NSS `certutil`이 필요하다. Linux의 Chrome·Chromium도 NSS를 사용한다. macOS의 Chrome·Chromium은 로그인 키체인을 사용한다.
 4. 열린 브라우저에서 확인할 사이트에 접속한다. HTTP Inspector의 요청 목록에서 트래픽을 확인한다.
-5. 검사를 마치면 브라우저 창을 닫거나 **Open Browser** 자리에 표시되는 **Close browser**를 누른다. 프록시 메뉴의 **Stop**을 누르거나 앱을 종료해도 앱에서 연 검사 브라우저를 종료한다.
+5. 검사를 마치면 브라우저 창을 닫거나 **Browser** 자리에 표시되는 **Close browser**를 누른다. 프록시 메뉴의 **Stop**을 누르거나 앱을 종료해도 앱에서 연 검사 브라우저를 종료한다.
 
-**Open Browser** 메뉴의 **Refresh browsers**는 `PATH`에서 Firefox, Firefox ESR, Google Chrome의 Stable·Beta·Dev, Chromium 실행 파일을 다시 찾는다. macOS에서는 `/Applications`와 `~/Applications`의 브라우저 앱도 찾는다. 같은 실행 파일의 별칭은 하나만 표시한다. Firefox Snap도 지원한다. Flatpak 브라우저와 Chromium Snap은 지원하지 않는다.
+**Browser** 메뉴의 **Refresh browsers**는 `PATH`에서 Firefox, Firefox ESR, Google Chrome의 Stable·Beta·Dev, Chromium 실행 파일을 다시 찾는다. macOS에서는 `/Applications`와 `~/Applications`의 브라우저 앱도 찾는다. 같은 실행 파일의 별칭은 하나만 표시한다. Firefox Snap도 지원한다. Flatpak 브라우저와 Chromium Snap은 지원하지 않는다.
 
 매번 새 검사 프로필을 만들며 브라우저 프로세스가 종료되면 삭제한다. 기존 개인 프로필의 쿠키와 로그인 상태는 가져오지 않는다. Firefox Snap의 임시 프로필은 `$HOME/snap/firefox/common` 아래에 만든다. 앱이 강제 종료되면 임시 프로필이 남을 수 있다. 비공개 창을 사용해도 HTTP Inspector의 요청 기록과 전체 로그는 남는다.
 
@@ -78,7 +78,7 @@ HTTPS를 복호화하려면 **Decrypt HTTPS**를 켜고 **Register CA**를 누�
 
 macOS에서는 CA를 `~/Library/Application Support/http-inspector/ca/`에 저장한다. `XDG_DATA_HOME`은 사용하지 않는다. CA 디렉터리는 `0700`, 개인키 파일은 `0600` 권한으로 생성한다.
 
-**Open Browser**는 앱 번들 안 실행 파일을 새 검사 프로필로 직접 실행한다. 기존 브라우저 창은 그대로 유지한다. Firefox 검사 창에서 HTTPS를 복호화하려면 Homebrew NSS(`brew install nss`)가 필요하다. Chrome 검사 창에는 NSS가 필요하지 않다.
+**Browser**는 앱 번들 안 실행 파일을 새 검사 프로필로 직접 실행한다. 기존 브라우저 창은 그대로 유지한다. Firefox 검사 창에서 HTTPS를 복호화하려면 Homebrew NSS(`brew install nss`)가 필요하다. Chrome 검사 창에는 NSS가 필요하지 않다.
 
 서명, 공증과 `.dmg` 배포는 지원하지 않는다. 시스템 키체인과 시스템 프록시 설정은 변경하지 않는다.
 

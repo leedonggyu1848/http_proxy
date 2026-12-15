@@ -20,7 +20,7 @@ use crate::style::tokens::{Layout, Radius, Space, StrokeWidth, ThemeTokens};
 pub(crate) struct Field<'a> {
     width: f32,
     hint: &'a str,
-    search_icon: bool,
+    clear_label: Option<&'a str>,
     monospace: bool,
     password: bool,
     error: Option<&'a str>,
@@ -38,7 +38,7 @@ impl<'a> Field<'a> {
         Self {
             width,
             hint: "",
-            search_icon: false,
+            clear_label: None,
             monospace: false,
             password: false,
             error: None,
@@ -52,9 +52,9 @@ impl<'a> Field<'a> {
         self
     }
 
-    /// Shows a magnifier at the left end, as the label of a filter input.
-    pub(crate) const fn search_icon(mut self) -> Self {
-        self.search_icon = true;
+    /// Shows a magnifier and a clear action when the filter has text.
+    pub(crate) const fn search(mut self, clear_label: &'a str) -> Self {
+        self.clear_label = Some(clear_label);
         self
     }
 
@@ -115,7 +115,7 @@ pub(crate) fn single_line_with<'a>(
     ui.painter()
         .rect_filled(rect, Radius::CONTROL, palette.surfaces.input);
     let mut content = rect.shrink2(egui::vec2(Space::SM, 0.0));
-    if field.search_icon {
+    if field.clear_label.is_some() {
         paint_magnifier(
             ui,
             content.left() + Layout::ICON_SMALL / 2.0,
@@ -130,6 +130,19 @@ pub(crate) fn single_line_with<'a>(
     );
     child.shrink_clip_rect(content);
     child.spacing_mut().item_spacing.x = Space::XS;
+    // Keep focus and cursor state when the clear button appears or disappears.
+    let edit_id = child.next_auto_id().with("filter-input");
+    let clear = field.clear_label.is_some_and(|label| {
+        !text.is_empty()
+            && child
+                .add(super::controls::ghost("×", Layout::PANE_BUTTON_HEIGHT))
+                .accessible_name(label)
+                .on_hover_text(label)
+                .clicked()
+    });
+    if clear {
+        text.clear();
+    }
     trailing(&mut child);
     if let Some(short) = field.error {
         let error = ThemeTokens::for_theme(ui.ctx().theme()).status.error;
@@ -152,10 +165,17 @@ pub(crate) fn single_line_with<'a>(
         .align(egui::Align2::LEFT_CENTER)
         .min_size(egui::vec2(0.0, content.height()))
         .desired_width(child.available_width());
+    if field.clear_label.is_some() {
+        edit = edit.id(edit_id);
+    }
     if let Some(layouter) = layouter {
         edit = edit.layouter(layouter);
     }
-    let response = show(&mut child, edit);
+    let mut response = show(&mut child, edit);
+    if clear {
+        response.mark_changed();
+        response.request_focus();
+    }
     paint_border(
         ui,
         rect,

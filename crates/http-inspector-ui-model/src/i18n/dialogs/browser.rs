@@ -3,10 +3,8 @@
 define_catalog! {
     pub struct BrowserText {
         close_browser,
-        browser_open,
         opening_browser,
         open_browser_menu,
-        open_browser_compact,
         no_browsers_found,
         refresh_browsers,
     }
@@ -18,10 +16,8 @@ define_catalog! {
     }
     en = {
         close_browser: "Close browser",
-        browser_open: "Browser open",
         opening_browser: "Opening browser…",
-        open_browser_menu: "Open Browser ▼",
-        open_browser_compact: "Browser ▼",
+        open_browser_menu: "Browser ▼",
         no_browsers_found: "No Firefox or Chrome found on PATH.",
         refresh_browsers: "Refresh browsers",
     }
@@ -33,10 +29,8 @@ define_catalog! {
     }
     ko = {
         close_browser: "브라우저 닫기",
-        browser_open: "브라우저 열림",
         opening_browser: "브라우저 여는 중…",
-        open_browser_menu: "브라우저 열기 ▼",
-        open_browser_compact: "브라우저 ▼",
+        open_browser_menu: "브라우저 ▼",
         no_browsers_found: "PATH에서 Firefox 또는 Chrome을 찾지 못했습니다.",
         refresh_browsers: "브라우저 목록 새로고침",
     }

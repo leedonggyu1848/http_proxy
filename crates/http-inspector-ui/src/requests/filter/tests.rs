@@ -33,15 +33,15 @@ fn endpoint_evictions_are_marked_as_estimates_even_at_zero() {
 }
 
 #[test]
-fn empty_list_explains_the_next_step() {
-    let address = std::net::SocketAddr::from(([127, 0, 0, 1], 18080));
-    assert!(
-        empty_list_text(0, Some(address), Language::English).contains("http://127.0.0.1:18080")
-    );
-    assert!(empty_list_text(0, None, Language::English).contains("stopped"));
-    assert!(empty_list_text(3, Some(address), Language::English).contains("match the filter"));
-    assert!(empty_list_text(0, Some(address), Language::Korean).contains("http://127.0.0.1:18080"));
-    assert!(empty_list_text(0, None, Language::Korean).contains("중지됨"));
+fn empty_list_distinguishes_waiting_from_filtered_without_repeating_proxy_state() {
+    for lang in [Language::English, Language::Korean] {
+        let text = lang.requests();
+        assert_eq!(empty_list_text(0, true, lang), text.waiting_for_requests);
+        assert_eq!(empty_list_text(0, false, lang), text.no_requests_stopped);
+        for running in [false, true] {
+            assert_eq!(empty_list_text(3, running, lang), text.no_requests_match);
+        }
+    }
 }
 
 #[test]

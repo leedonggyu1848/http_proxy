@@ -125,7 +125,7 @@ impl InspectorApp {
             self.requests.time_range = change.value();
             ui.ctx().request_repaint();
         }
-        crate::style::tokens::Layout::TIMELINE_HEIGHT
+        crate::requests::timeline::OverviewTimelineWidget::height(timeline)
     }
 
     pub(super) fn back_to_request_list(&mut self, ctx: &egui::Context) {

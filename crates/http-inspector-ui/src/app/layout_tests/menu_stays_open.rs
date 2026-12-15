@@ -393,7 +393,7 @@ fn map_edges_menu_stays_open_on_checkbox_toggle_in_wide_and_narrow_widths()
         "Map Edges menu should close when clicking outside"
     );
 
-    // Narrow layout (< 520px): Edges is nested inside the ☰ ▼ menu.
+    // Narrow layout (< 520px): Edges is nested inside the Actions ▼ menu.
     let narrow = [480.0, Layout::MIN_WINDOW[1]];
     let mut drawn = Vec::new();
     for _ in 0..4 {
@@ -401,7 +401,7 @@ fn map_edges_menu_stays_open_on_checkbox_toggle_in_wide_and_narrow_widths()
         let out = run_app_frame(&mut app, narrow, time, Vec::new());
         drawn = collect_text_shapes(&out.shapes);
     }
-    let overflow_btn = text_center(&drawn, "☰ ▼")?;
+    let overflow_btn = text_center(&drawn, "Actions ▼")?;
     let drawn = click_point(&mut app, narrow, &mut time, overflow_btn);
     let nested_edges_btn = text_center(&drawn, &edges_label)?;
     let drawn = click_point(&mut app, narrow, &mut time, nested_edges_btn);
@@ -425,7 +425,7 @@ fn map_edges_menu_stays_open_on_checkbox_toggle_in_wide_and_narrow_widths()
     );
     assert!(
         has_text(&drawn, &edges_label),
-        "Outer ☰ menu should not close when toggling a checkbox inside nested Edges"
+        "Outer Actions menu should not close when toggling a checkbox inside nested Edges"
     );
     Ok(())
 }

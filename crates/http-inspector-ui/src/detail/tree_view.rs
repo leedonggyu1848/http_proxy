@@ -5,7 +5,7 @@
 use crate::detail::highlight;
 use crate::style::fonts;
 use crate::style::theme::{self, Palette, SyntaxPalette, Theme};
-use crate::style::tokens::Layout;
+use crate::style::tokens::{Layout, Space};
 use crate::workbench::field::{self, Field};
 use crate::workbench::{controls, tree};
 use eframe::egui::{self, FontId, text::LayoutJob};
@@ -182,23 +182,36 @@ impl TreeView {
         copied
     }
 
-    /// Expand all, Collapse all, and the key filter, in one pane row.
+    /// Keep both actions together when the search field needs its own row.
     fn controls(&mut self, ui: &mut egui::Ui, lang: crate::i18n::Language) {
         let shared = lang.shared();
         egui::Frame::new()
             .inner_margin(Layout::PANE_ROW_MARGIN)
             .show(ui, |ui| {
-                ui.horizontal(|ui| {
+                ui.horizontal_wrapped(|ui| {
                     controls::ghost_style(ui);
                     let mut query = self.query.clone();
-                    let width = Layout::TREE_SEARCH_WIDTH.fit(ui.available_width());
+                    let actions = [(shared.expand_all, true), (shared.collapse_all, false)];
+                    let reserved: f32 = actions
+                        .iter()
+                        .map(|(label, _)| {
+                            controls::button_width(ui, label) + ui.spacing().item_spacing.x
+                        })
+                        .sum();
+                    let room = ui.available_width() - reserved - Space::XS;
+                    let width = Layout::TREE_SEARCH_WIDTH.fit(room);
+                    let wrap = width > room;
+                    let width = if wrap { ui.available_width() } else { width };
                     let field = Field::new(width)
                         .hint(lang.detail().filter_keys)
-                        .search_icon();
+                        .search(lang.detail().tooltips.clear_filter);
                     if field::single_line(ui, &mut query, field, |_| {}).changed() {
                         self.search(&query);
                     }
-                    for (label, open) in [(shared.expand_all, true), (shared.collapse_all, false)] {
+                    if wrap {
+                        ui.end_row();
+                    }
+                    for (label, open) in actions {
                         if ui
                             .add(controls::ghost(label, Layout::PANE_BUTTON_HEIGHT))
                             .clicked()

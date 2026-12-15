@@ -36,14 +36,13 @@ impl Default for BrowserPanel {
 }
 
 impl BrowserPanel {
-    /// The toolbar's browser control: the Open Browser menu, or the open
+    /// The toolbar's browser control: the Browser menu, or the open
     /// session and its Close button. The menu is disabled while the proxy
     /// is stopped. Laid out right to left, so the button comes first.
     pub(crate) fn toolbar(
         &self,
         ui: &mut egui::Ui,
         running: bool,
-        compact: bool,
         decrypt: bool,
         lang: Language,
     ) -> Option<BrowserAction> {
@@ -55,25 +54,19 @@ impl BrowserPanel {
                     text.close_browser,
                     Layout::TOOLBAR_BUTTON_HEIGHT,
                 ))
-                .on_hover_text(text.tooltips.profile)
                 .clicked()
             });
-            if self.opened {
-                ui.label(text.browser_open);
-            } else {
-                ui.label(text.opening_browser);
-                ui.spinner();
+            if !self.opened {
+                ui.spinner()
+                    .accessible_name(text.opening_browser)
+                    .on_hover_text(text.opening_browser);
             }
             return close.then_some(BrowserAction::Close);
         }
         ui.add_enabled_ui(running, |ui| {
             let menu = controls::ghost_menu(
                 ui,
-                if compact {
-                    text.open_browser_compact
-                } else {
-                    text.open_browser_menu
-                },
+                text.open_browser_menu,
                 Layout::TOOLBAR_BUTTON_HEIGHT,
                 |ui| self.menu(ui, decrypt, lang),
             );

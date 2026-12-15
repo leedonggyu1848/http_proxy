@@ -387,6 +387,12 @@ fn dialogs_fit_minimum_window_without_text_overlap() -> Result<(), Box<dyn std::
         drawn = collect_text_shapes(&output.shapes);
     }
     assert_no_text_overlap(&drawn, viewport, "replay-panel@640x420");
+    for label in ["Send", "Reset", "Compare with original"] {
+        assert!(
+            drawn.iter().any(|item| item.text == label),
+            "missing {label}"
+        );
+    }
 
     // Bulk body save modal at 640x420 (default and long path, valid and invalid).
     let long_segment = "nested-save-directory-segment/".repeat(7);
