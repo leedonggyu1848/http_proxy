@@ -169,6 +169,7 @@ fn hls_download_error_en(error: &HlsDownloadError) -> String {
             "Segment #{segment_number} ({segment_name}) is not MPEG-TS: no 0x47 sync pattern found"
         ),
         HlsDownloadError::TlsSetup(detail) => format!("TLS setup failed: {detail}"),
+        HlsDownloadError::Conversion(detail) => format!("MP4 conversion failed (FFmpeg): {detail}"),
         HlsDownloadError::Io(detail) => format!("File write failed: {detail}"),
     }
 }
@@ -226,6 +227,7 @@ fn hls_download_error_ko(error: &HlsDownloadError) -> String {
             "세그먼트 #{segment_number}({segment_name})는 MPEG-TS가 아닙니다: 0x47 동기 패턴을 찾지 못했습니다"
         ),
         HlsDownloadError::TlsSetup(detail) => format!("TLS 설정 실패: {detail}"),
+        HlsDownloadError::Conversion(detail) => format!("MP4 변환 실패 (FFmpeg): {detail}"),
         HlsDownloadError::Io(detail) => format!("파일 쓰기 실패: {detail}"),
     }
 }

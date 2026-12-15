@@ -9,7 +9,7 @@ define_catalog! {
         worker_disconnected,
         heading,
         inspecting_playlist,
-        download_ts,
+        download_mp4,
         refresh,
         close,
         media_playlists,
@@ -34,6 +34,7 @@ define_catalog! {
         seg_missing,
         phase_downloading,
         phase_merging,
+        phase_converting,
         phase_finishing,
         download_cancelled,
     }
@@ -41,7 +42,7 @@ define_catalog! {
         worker_disconnected: "HLS inspection worker stopped unexpectedly",
         heading: "HLS media",
         inspecting_playlist: "Inspecting playlist…",
-        download_ts: "Download .ts",
+        download_mp4: "Download MP4",
         refresh: "Refresh",
         close: "Close",
         media_playlists: "Media playlists",
@@ -66,6 +67,7 @@ define_catalog! {
         seg_missing: "Missing",
         phase_downloading: "Downloading",
         phase_merging: "Merging",
+        phase_converting: "Converting to MP4",
         phase_finishing: "Finishing",
         download_cancelled: "Download cancelled. No file was saved.",
     }
@@ -73,7 +75,7 @@ define_catalog! {
         worker_disconnected: "HLS 검사 작업자가 예기치 않게 중지되었습니다",
         heading: "HLS 미디어",
         inspecting_playlist: "재생목록 검사 중…",
-        download_ts: ".ts 다운로드",
+        download_mp4: "MP4 다운로드",
         refresh: "새로고침",
         close: "닫기",
         media_playlists: "미디어 재생목록",
@@ -98,6 +100,7 @@ define_catalog! {
         seg_missing: "누락",
         phase_downloading: "다운로드 중",
         phase_merging: "병합 중",
+        phase_converting: "MP4 변환 중",
         phase_finishing: "마무리 중",
         download_cancelled: "다운로드가 취소되어 파일이 저장되지 않았습니다.",
     }
@@ -168,7 +171,7 @@ pub fn live_segments_summary(lang: Language, counts: LiveSegmentCounts) -> Strin
     parts.join(" · ")
 }
 
-/// Completion line after saving the merged `.ts` file.
+/// Completion line after saving the MP4 file.
 #[must_use]
 pub fn saved_file(lang: Language, file_name: &str, total_bytes: u64) -> String {
     let size = ByteSize::new(total_bytes);

@@ -153,7 +153,7 @@ fn export_outputs() -> Value {
                         "suggested_file_name": "string"},
                     "can_download": "boolean", "blocked": "string or null"}]},
             "with --output (NDJSON)": {
-                "progress": {"phase": "downloading | merging | finished", "total_segments": "integer",
+                "progress": {"phase": "downloading | merging | converting | finished", "total_segments": "integer",
                     "completed_segments": "integer", "reused_segments": "integer",
                     "downloaded_segments": "integer", "downloaded_bytes": "integer"},
                 "completed": {"path": "string", "total_bytes": "integer", "total_segments": "integer",

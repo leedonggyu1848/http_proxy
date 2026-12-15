@@ -2,6 +2,7 @@
 
 mod handle;
 mod merge;
+mod mp4;
 mod progress;
 mod segments;
 mod types;

@@ -448,7 +448,7 @@ impl HlsDialog {
 
         let mut action = None;
         ui.horizontal_wrapped(|ui| {
-            let download_resp = primary_button(ui, text.download_ts, can_download);
+            let download_resp = primary_button(ui, text.download_mp4, can_download);
             if download_resp.clicked() {
                 action = Some(HlsAction::Download);
             }

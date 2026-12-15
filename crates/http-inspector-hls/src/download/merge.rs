@@ -163,6 +163,7 @@ pub(super) fn merge_segments_in_order(
     config: &HlsDownloadConfig,
     work_dir: &TempDir,
     shared: &SharedProgress,
+    notify: &dyn Fn(),
 ) -> HlsDownloadOutcome {
     let mut temp_output = match NamedTempFile::new_in(&config.output_directory) {
         Ok(file) => file,
@@ -208,6 +209,21 @@ pub(super) fn merge_segments_in_order(
         return HlsDownloadOutcome::Failed(HlsDownloadError::Io(error.to_string()));
     }
 
+    if config.plan.convert_to_mp4 {
+        shared.set_phase(super::types::HlsDownloadPhase::Converting);
+        notify();
+        match super::mp4::convert(&temp_output, work_dir, &shared.cancelled) {
+            Ok(Some((file, size))) => {
+                temp_output = file;
+                total_bytes = size;
+            }
+            Ok(None) => return HlsDownloadOutcome::Cancelled,
+            Err(error) => return HlsDownloadOutcome::Failed(error),
+        }
+    }
+    if shared.cancelled.load(Ordering::Acquire) {
+        return HlsDownloadOutcome::Cancelled;
+    }
     let path = match body_store::persist_unique_file(
         temp_output,
         &config.output_directory,

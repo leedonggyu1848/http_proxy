@@ -57,6 +57,7 @@ impl HlsDownloadConfig {
 pub enum HlsDownloadPhase {
     Downloading,
     Merging,
+    Converting,
     Finished,
 }
 
@@ -87,7 +88,7 @@ pub struct HlsDownloadProgress {
     pub segment_statuses: Vec<SegmentStatus>,
 }
 
-/// Summary of a successfully merged and published `.ts` file.
+/// Summary of a successfully published media file.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct HlsDownloadSummary {
     pub path: PathBuf,
@@ -97,7 +98,7 @@ pub struct HlsDownloadSummary {
     pub downloaded_segments: usize,
 }
 
-/// Reason an HLS download failed before producing a complete `.ts` file.
+/// Reason an HLS download failed before producing a complete media file.
 #[derive(Clone, Debug, Eq, PartialEq, Error)]
 pub enum HlsDownloadError {
     #[error("{0}")]
@@ -153,6 +154,8 @@ pub enum HlsDownloadError {
         segment_number: usize,
         segment_name: String,
     },
+    #[error("MP4 conversion failed (FFmpeg): {0}")]
+    Conversion(String),
     #[error("TLS setup failed: {0}")]
     TlsSetup(String),
     #[error("File write failed: {0}")]

@@ -220,6 +220,7 @@ fn build_media_plan(
         missing_count,
         reference,
         blocked,
+        convert_to_mp4: true,
         suggested_file_name,
     }
 }
@@ -431,11 +432,11 @@ fn suggested_output_filename(
 
     let candidate = match variant_label.and_then(body_store::sanitize_file_name) {
         Some(label) if !label.eq_ignore_ascii_case(&base_stem) => {
-            format!("{base_stem}-{label}.ts")
+            format!("{base_stem}-{label}.mp4")
         }
-        _ => format!("{base_stem}.ts"),
+        _ => format!("{base_stem}.mp4"),
     };
-    body_store::sanitize_file_name(&candidate).unwrap_or_else(|| "hls-stream.ts".to_owned())
+    body_store::sanitize_file_name(&candidate).unwrap_or_else(|| "hls-stream.mp4".to_owned())
 }
 
 #[cfg(test)]

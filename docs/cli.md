@@ -244,7 +244,9 @@ http-proxy proxy stop
 
 ### `http-proxy records hls`
 
-`records hls ID [--variant N] [--output PATH]`. 앱의 HLS 창과 같은 코드로 캡처한 `.m3u8` 재생목록을 확인하고 선택한 화질을 하나의 `.ts` 파일로 받는다.
+`records hls ID [--variant N] [--output PATH]`. 앱의 HLS 창과 같은 코드로 캡처한 `.m3u8` 재생목록을 확인하고 선택한 화질을 하나의 MP4 파일로 받는다.
+
+예를 들어 `http-proxy records hls 12 --output video.mp4`는 TS 조각을 순서대로 합친 뒤 PATH에 있는 FFmpeg로 영상과 음성을 재인코딩 없이 MP4에 담는다. FFmpeg가 없거나 코덱이 호환되지 않으면 변환에 실패하고 임시 파일을 지운다. 출력 경로가 `.ts`로 끝나면 FFmpeg 없이 병합한 TS를 저장한다.
 
 - `--output`이 없으면 화질 목록(`variants`: `index`, `quality`, `bandwidth`, `resolution`, `state`, 세그먼트 수, `can_download`, `blocked`)과 기본 화질(`default_variant`)을 출력한다.
 - `--output PATH`면 `--variant`(기본은 앱이 고르는 화질)를 받아 PATH에 저장한다. 진행은 NDJSON `progress` 이벤트(단계, 전체·완료·재사용·받은 세그먼트 수, 받은 바이트)로, 끝은 `completed`(경로, 전체 바이트, 세그먼트 수)로 알린다. 실패하면 오류 줄로 끝난다.
