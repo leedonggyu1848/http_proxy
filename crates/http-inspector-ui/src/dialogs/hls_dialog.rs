@@ -448,16 +448,7 @@ impl HlsDialog {
 
         let mut action = None;
         ui.horizontal_wrapped(|ui| {
-            let label = if self
-                .selected_entry()
-                .and_then(HlsVariantEntry::media)
-                .is_some_and(|plan| plan.playlist.init_map.is_some())
-            {
-                text.download_mp4
-            } else {
-                text.download_ts
-            };
-            let download_resp = primary_button(ui, label, can_download);
+            let download_resp = primary_button(ui, text.download_mp4, can_download);
             if download_resp.clicked() {
                 action = Some(HlsAction::Download);
             }

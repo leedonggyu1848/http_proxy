@@ -147,5 +147,5 @@ fn run_download_job(
     shared.set_phase(HlsDownloadPhase::Merging);
     notify();
 
-    merge_segments_in_order(config, &work_dir, shared)
+    merge_segments_in_order(config, &work_dir, shared, notify.as_ref())
 }

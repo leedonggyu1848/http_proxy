@@ -132,7 +132,7 @@ fn renders_blocked_ready_failed_and_cancelled_states_without_panicking()
     ready.last_result = Some(FinishedDownload {
         variant_index: 0,
         outcome: HlsDownloadOutcome::Completed(HlsDownloadSummary {
-            path: PathBuf::from("/tmp/master-720p.ts"),
+            path: PathBuf::from("/tmp/master-720p.mp4"),
             total_bytes: 12_345,
             total_segments: 2,
             reused_segments: 1,

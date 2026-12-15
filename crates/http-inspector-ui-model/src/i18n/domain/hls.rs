@@ -170,6 +170,7 @@ fn hls_download_error_en(error: &HlsDownloadError) -> String {
         ),
         HlsDownloadError::InvalidFmp4(name) => format!("Invalid fMP4 segment ({name})"),
         HlsDownloadError::TlsSetup(detail) => format!("TLS setup failed: {detail}"),
+        HlsDownloadError::Conversion(detail) => format!("MP4 conversion failed (FFmpeg): {detail}"),
         HlsDownloadError::Io(detail) => format!("File write failed: {detail}"),
     }
 }
@@ -228,6 +229,7 @@ fn hls_download_error_ko(error: &HlsDownloadError) -> String {
         ),
         HlsDownloadError::InvalidFmp4(name) => format!("fMP4 세그먼트 형식 오류({name})"),
         HlsDownloadError::TlsSetup(detail) => format!("TLS 설정 실패: {detail}"),
+        HlsDownloadError::Conversion(detail) => format!("MP4 변환 실패 (FFmpeg): {detail}"),
         HlsDownloadError::Io(detail) => format!("파일 쓰기 실패: {detail}"),
     }
 }

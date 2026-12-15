@@ -224,6 +224,7 @@ fn build_media_plan(
     let suggested_file_name = suggested_output_filename(source_url, &playlist, variant_label);
 
     MediaDownloadPlan {
+        convert_to_mp4: playlist.init_map.is_none(),
         playlist,
         segments,
         cached_count,
@@ -439,18 +440,13 @@ fn suggested_output_filename(
         .and_then(body_store::sanitize_file_name)
         .unwrap_or_else(|| "hls-stream".to_owned());
 
-    let ext = if playlist.init_map.is_some() {
-        "mp4"
-    } else {
-        "ts"
-    };
     let candidate = match variant_label.and_then(body_store::sanitize_file_name) {
         Some(label) if !label.eq_ignore_ascii_case(&base_stem) => {
-            format!("{base_stem}-{label}.{ext}")
+            format!("{base_stem}-{label}.mp4")
         }
-        _ => format!("{base_stem}.{ext}"),
+        _ => format!("{base_stem}.mp4"),
     };
-    body_store::sanitize_file_name(&candidate).unwrap_or_else(|| format!("hls-stream.{ext}"))
+    body_store::sanitize_file_name(&candidate).unwrap_or_else(|| "hls-stream.mp4".to_owned())
 }
 
 #[cfg(test)]
