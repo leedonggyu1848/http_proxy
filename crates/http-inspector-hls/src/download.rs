@@ -1,4 +1,4 @@
-//! Concurrent HLS segment downloader, cache reuser, and playlist-order `.ts` merger.
+//! Concurrent HLS segment downloader, cache reuser, and playlist-order media merger.
 
 mod handle;
 mod merge;

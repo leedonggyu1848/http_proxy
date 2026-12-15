@@ -10,6 +10,7 @@ define_catalog! {
         heading,
         inspecting_playlist,
         download_ts,
+        download_mp4,
         refresh,
         close,
         media_playlists,
@@ -42,6 +43,7 @@ define_catalog! {
         heading: "HLS media",
         inspecting_playlist: "Inspecting playlist…",
         download_ts: "Download .ts",
+        download_mp4: "Download .mp4",
         refresh: "Refresh",
         close: "Close",
         media_playlists: "Media playlists",
@@ -74,6 +76,7 @@ define_catalog! {
         heading: "HLS 미디어",
         inspecting_playlist: "재생목록 검사 중…",
         download_ts: ".ts 다운로드",
+        download_mp4: ".mp4 다운로드",
         refresh: "새로고침",
         close: "닫기",
         media_playlists: "미디어 재생목록",
@@ -168,7 +171,7 @@ pub fn live_segments_summary(lang: Language, counts: LiveSegmentCounts) -> Strin
     parts.join(" · ")
 }
 
-/// Completion line after saving the merged `.ts` file.
+/// Completion line after saving the merged media file.
 #[must_use]
 pub fn saved_file(lang: Language, file_name: &str, total_bytes: u64) -> String {
     let size = ByteSize::new(total_bytes);
