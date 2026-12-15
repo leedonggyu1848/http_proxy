@@ -103,15 +103,15 @@ pub(crate) struct EndpointFieldColumns {
 pub(crate) struct Layout;
 
 impl Layout {
-    pub(crate) const TIMELINE_HEIGHT: f32 = 76.0;
-    pub(crate) const TIMELINE_RULER_HEIGHT: f32 = 18.0;
+    pub(crate) const TIMELINE_MAX_HEIGHT: f32 = 76.0;
+    pub(crate) const TIMELINE_MIN_HEIGHT: f32 = 42.0;
+    pub(crate) const TIMELINE_RULER_HEIGHT: f32 = Self::PANE_BUTTON_HEIGHT;
     pub(crate) const TIMELINE_BAR_HEIGHT: f32 = 3.0;
     pub(crate) const TIMELINE_HANDLE_WIDTH: f32 = 2.0;
     pub(crate) const TIMELINE_HANDLE_HIT: f32 = 8.0;
     pub(crate) const TIMELINE_MIN_SELECTION_PX: f32 = 4.0;
     pub(crate) const TIMELINE_MIN_BAR_WIDTH: f32 = 2.0;
     pub(crate) const TIMELINE_LANE_GAP: f32 = 2.0;
-    pub(crate) const TIMELINE_BAR_TOP_INSET: f32 = 2.0;
     pub(crate) const TIMELINE_TICK_MIN_SPACING: f32 = 90.0;
     pub(crate) const TIMELINE_TICK_LABEL_INSET: f32 = 3.0;
     pub(crate) const TIMELINE_RESET_WIDTH: f32 = 94.0;
@@ -153,9 +153,9 @@ impl Layout {
     /// Default share of the window width given to the primary pane (the
     /// request list or the URL tree).
     pub(crate) const PRIMARY_PANE_FRACTION: f32 = 0.62;
-    /// Narrowest window that fits the toolbar on one row. Narrower windows
+    /// Leave room for a body scope, an inline error and an editable query. Narrower windows
     /// move the view switch and the filter to a second toolbar row.
-    pub(crate) const TOOLBAR_ONE_ROW_MIN_WIDTH: f32 = 1_080.0;
+    pub(crate) const TOOLBAR_ONE_ROW_MIN_WIDTH: f32 = 1_200.0;
     /// Padding of a one-line row inside a pane, such as the Map filter row.
     pub(crate) const PANE_ROW_MARGIN: egui::Margin = egui::Margin::symmetric(12, 4);
     /// Padding around the request line at the top of the inspector.
@@ -298,7 +298,7 @@ impl Layout {
     pub(crate) const TOOLBAR_POPOVER_HEIGHT: SizeLimit = SizeLimit::new(80.0, 160.0, f32::INFINITY);
     pub(crate) const BODY_CONFIRM_WIDTH: SizeLimit = SizeLimit::new(48.0, 240.0, 420.0);
     pub(crate) const BODY_SETTINGS_WIDTH: SizeLimit = SizeLimit::new(48.0, 220.0, 380.0);
-    pub(crate) const TREE_SEARCH_WIDTH: SizeLimit = SizeLimit::new(0.0, 100.0, 180.0);
+    pub(crate) const TREE_SEARCH_WIDTH: SizeLimit = SizeLimit::new(0.0, 120.0, 180.0);
     pub(crate) const DETAIL_KEY_WIDTH: SizeLimit = SizeLimit::new(0.0, 72.0, 180.0);
     /// Narrowest map detail pane that lays the node summary out in two
     /// key-value columns instead of one.

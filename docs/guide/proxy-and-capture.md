@@ -65,4 +65,4 @@ http_proxy=http://127.0.0.1:8080 https_proxy=http://127.0.0.1:8080 curl http://e
 - UDP를 사용하는 HTTP/3(QUIC). 브라우저는 첫 방문 뒤 HTTP/3으로 전환할 수 있다.
 - 이 프록시를 거치지 않고 VPN이나 다른 프록시로 직접 보낸 통신
 
-**Open Browser**로 연 검사 브라우저는 QUIC을 끈다. 프록시 변수를 따르지 않는 프로그램은 **Open Terminal**로 연 셸에서도 캡처되지 않는다. 직접 실행하는 Chrome에는 [HTTPS 복호화와 검사 브라우저](https.md#직접-실행한-chrome에서-http3-막기)의 예처럼 `--disable-quic`을 추가한다.
+**Browser**로 연 검사 브라우저는 QUIC을 끈다. 프록시 변수를 따르지 않는 프로그램은 **Open Terminal**로 연 셸에서도 캡처되지 않는다. 직접 실행하는 Chrome에는 [HTTPS 복호화와 검사 브라우저](https.md#직접-실행한-chrome에서-http3-막기)의 예처럼 `--disable-quic`을 추가한다.

@@ -554,6 +554,12 @@ fn terminal_focus_keeps_ctrl_for_shell_but_allows_macos_cmd_view_switch()
     let ctrl = egui::Modifiers::CTRL | egui::Modifiers::COMMAND;
     let mac_cmd = egui::Modifiers::MAC_CMD | egui::Modifiers::COMMAND;
 
+    press_shortcut(&mut app, size, &mut time, ctrl, egui::Key::F);
+    assert!(
+        app.terminal.has_focus(&context),
+        "Ctrl+F belongs to the shell"
+    );
+
     // Linux/Windows Ctrl+2 stays with the focused terminal.
     press_shortcut(&mut app, size, &mut time, ctrl, egui::Key::Num2);
     assert_eq!(

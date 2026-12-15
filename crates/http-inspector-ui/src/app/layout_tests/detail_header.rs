@@ -404,3 +404,44 @@ fn connect_record_disables_resend_with_reason_tooltip() -> TestResult {
     }
     Ok(())
 }
+
+#[test]
+fn minimum_detail_width_keeps_both_action_groups_together() -> TestResult {
+    use crate::detail::detail_tabs::DetailTab;
+    use http_inspector_app::content::format::ViewMode;
+
+    for language in [Language::English, Language::Korean] {
+        let mut app = test_app(egui::Context::default());
+        app.layout.language = LanguageSettings::fixed(language);
+        app.layout.detail_share = 0.0;
+        app.detail.tab = DetailTab::Body;
+        app.detail.body_mode = ViewMode::Tree;
+        let record = ExchangeBuilder::http(Method::GET, "http://fixture.test/items")?.respond(
+            ResponseFixture::new(StatusCode::OK)
+                .header(
+                    http::header::CONTENT_TYPE,
+                    HeaderValue::from_static("application/json"),
+                )
+                .body(br#"{"items":[1,2]}"#.to_vec(), BodyLifecycle::Complete),
+        )?;
+        app.requests.selected = Some(record.id());
+        let _ = app.session.service.records_mut().push(record);
+        let shared = language.shared();
+        let drawn = super::support::render_until(&mut app, shared.collapse_all)?;
+        for (left, right) in [
+            (
+                shared.edit_and_resend_compact,
+                language.copy_curl().copy_as_curl_compact,
+            ),
+            (shared.expand_all, shared.collapse_all),
+        ] {
+            let first = find_center(&drawn, left)?;
+            let last = find_center(&drawn, right)?;
+            assert!(
+                first.x < last.x && (first.y - last.y).abs() < 4.0,
+                "{left} {first:?}, {right} {last:?}"
+            );
+        }
+    }
+    Ok(())
+}

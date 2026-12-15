@@ -88,6 +88,7 @@ impl MapPanel {
                 self.direction.arrow(),
                 Layout::PANE_BUTTON_HEIGHT,
             ))
+            .accessible_name(direction)
             .on_hover_text(direction)
             .clicked()
         {

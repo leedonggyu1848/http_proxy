@@ -25,7 +25,7 @@ pub(crate) fn tab_list<R>(
             .accessibility_role(accesskit::Role::TabList)
             .accessibility_label(label),
         |ui| {
-            ui.spacing_mut().item_spacing.x = Space::LG;
+            ui.spacing_mut().item_spacing.x = Space::MD;
             add(ui)
         },
     )
@@ -37,12 +37,16 @@ pub(crate) fn tab_list<R>(
 /// `text.secondary` until hovered.
 pub(crate) fn text_tab(ui: &mut egui::Ui, selected: bool, label: &str) -> egui::Response {
     let palette = Palette::of(ui);
-    let galley = ui
-        .painter()
-        .layout_no_wrap(label.to_owned(), fonts::control(), palette.text);
+    let galley = ui.painter().layout_no_wrap(
+        label.to_owned(),
+        fonts::control(),
+        egui::Color32::PLACEHOLDER,
+    );
     let height = ui.available_height().max(galley.size().y);
-    let (rect, response) =
-        ui.allocate_exact_size(egui::vec2(galley.size().x, height), egui::Sense::click());
+    let (rect, response) = ui.allocate_exact_size(
+        egui::vec2(galley.size().x.max(Layout::PANE_BUTTON_HEIGHT), height),
+        egui::Sense::click(),
+    );
     announce_tab(ui, &response, selected, label);
     if ui.is_rect_visible(rect) {
         let color = if selected || response.hovered() {
@@ -50,11 +54,15 @@ pub(crate) fn text_tab(ui: &mut egui::Ui, selected: bool, label: &str) -> egui::
         } else {
             palette.secondary
         };
-        let text_pos = egui::pos2(rect.left(), rect.center().y - galley.size().y / 2.0);
+        let text_pos = rect.center() - galley.size() / 2.0;
         ui.painter().galley(text_pos, galley, color);
-        if selected {
-            paint_active_bar(ui, rect.x_range(), rect.bottom() - StrokeWidth::STRUCTURAL);
-        }
+        paint_active_bar(
+            ui,
+            &response,
+            selected,
+            rect.x_range(),
+            rect.bottom() - StrokeWidth::STRUCTURAL,
+        );
         if response.has_focus() {
             paint_focus_ring(ui, rect.expand2(egui::vec2(Space::XS, -Space::XXS)));
         }
@@ -109,11 +117,13 @@ fn segment(
     corners: egui::CornerRadius,
 ) -> egui::Response {
     let palette = Palette::of(ui);
-    let galley = ui
-        .painter()
-        .layout_no_wrap(text.to_owned(), fonts::control(), palette.text);
+    let galley = ui.painter().layout_no_wrap(
+        text.to_owned(),
+        fonts::control(),
+        egui::Color32::PLACEHOLDER,
+    );
     let size = egui::vec2(
-        2.0f32.mul_add(Space::MD, galley.size().x),
+        2.0f32.mul_add(Space::SM, galley.size().x),
         Layout::TOOLBAR_BUTTON_HEIGHT,
     );
     let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
@@ -122,8 +132,6 @@ fn segment(
         if selected {
             ui.painter()
                 .rect_filled(rect, corners, palette.surfaces.selected);
-            let inset = rect.shrink2(egui::vec2(Space::SM, 0.0));
-            paint_active_bar(ui, inset.x_range(), rect.bottom());
         } else if response.hovered() {
             ui.painter()
                 .rect_filled(rect, corners, palette.surfaces.hover);
@@ -133,6 +141,8 @@ fn segment(
         } else {
             palette.secondary
         };
+        let inset = rect.shrink2(egui::vec2(Space::XS, 0.0));
+        paint_active_bar(ui, &response, selected, inset.x_range(), rect.bottom());
         ui.painter()
             .galley(rect.center() - galley.size() / 2.0, galley, color);
         if response.has_focus() {
@@ -165,7 +175,22 @@ fn announce_tab(ui: &egui::Ui, response: &egui::Response, selected: bool, label:
 
 /// The 2px `accent.primary` bar that marks an active tab or toggle, ending
 /// at `bottom`.
-fn paint_active_bar(ui: &egui::Ui, x_range: egui::Rangef, bottom: f32) {
+fn paint_active_bar(
+    ui: &egui::Ui,
+    response: &egui::Response,
+    selected: bool,
+    x_range: egui::Rangef,
+    bottom: f32,
+) {
+    // Drop the previous marker immediately. Only the new selection grows.
+    let progress = ui
+        .ctx()
+        .animate_bool_responsive(response.id.with("active-bar"), selected);
+    if !selected {
+        return;
+    }
+    let half = x_range.span() * progress / 2.0;
+    let x_range = (x_range.center() - half)..=(x_range.center() + half);
     let accent = ThemeTokens::for_theme(ui.ctx().theme()).accent.primary;
     let bar = egui::Rect::from_x_y_ranges(x_range, (bottom - Layout::SELECTION_BAR_WIDTH)..=bottom);
     ui.painter().rect_filled(bar, 0.0, accent);
@@ -212,10 +237,8 @@ pub(crate) fn ghost_toggle(
         node.set_label(label);
         node.set_toggled(accesskit::Toggled::from(on));
     });
-    if on {
-        let inset = response.rect.shrink2(egui::vec2(Space::XS, 0.0));
-        paint_active_bar(ui, inset.x_range(), response.rect.bottom());
-    }
+    let inset = response.rect.shrink2(egui::vec2(Space::XS, 0.0));
+    paint_active_bar(ui, &response, on, inset.x_range(), response.rect.bottom());
     response
 }
 
@@ -275,7 +298,7 @@ pub(crate) fn checkbox_width(ui: &egui::Ui, text: &str) -> f32 {
 pub(crate) fn segmented_width<'a>(ui: &egui::Ui, labels: impl IntoIterator<Item = &'a str>) -> f32 {
     labels
         .into_iter()
-        .map(|label| 2.0f32.mul_add(Space::MD, text_width(ui, label)))
+        .map(|label| 2.0f32.mul_add(Space::SM, text_width(ui, label)))
         .sum()
 }
 
@@ -330,6 +353,46 @@ fn ghost_menu_with_config<R>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tab_marker_grows_without_moving_the_hit_target() -> Result<(), &'static str> {
+        let ctx = egui::Context::default();
+        ctx.global_style_mut(|style| style.animation_time = crate::style::tokens::Motion::STATE);
+        let capture = |frame: u32, selected| {
+            let mut hit = egui::Rect::NOTHING;
+            let input = egui::RawInput {
+                time: Some(f64::from(frame) / 60.0),
+                ..Default::default()
+            };
+            let mut output = ctx.run_ui(input, |ui| {
+                hit = text_tab(ui, selected, "All").rect;
+            });
+            output.textures_delta.clear();
+            let accent = ThemeTokens::for_theme(ctx.theme()).accent.primary;
+            let marker = output.shapes.iter().find_map(|shape| match &shape.shape {
+                egui::Shape::Rect(rect) if rect.fill == accent => Some(rect.rect),
+                _ => None,
+            });
+            (hit, marker)
+        };
+        let (hit, initial) = capture(0, false);
+        assert!(hit.width() >= Layout::PANE_BUTTON_HEIGHT);
+        assert!(initial.is_none());
+        let (active_hit, first) = capture(1, true);
+        assert_eq!(hit, active_hit);
+        let first = first.ok_or("missing initial marker")?;
+        assert!(first.width() > 0.0 && first.width() < hit.width());
+        for frame in 2..=6 {
+            let _ = capture(frame, true);
+        }
+        let (_, settled) = capture(7, true);
+        assert_eq!(
+            settled.ok_or("missing settled marker")?.x_range(),
+            hit.x_range()
+        );
+        assert!(capture(8, false).1.is_none());
+        Ok(())
+    }
 
     #[test]
     fn only_the_outer_segments_are_rounded() {

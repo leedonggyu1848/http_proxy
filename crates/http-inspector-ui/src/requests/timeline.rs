@@ -185,7 +185,21 @@ struct Drag {
     hit: SelectionHit,
 }
 
+fn visible_lanes(timeline: &OverviewTimeline) -> u8 {
+    u8::try_from(timeline.lane_count())
+        .unwrap_or(u8::MAX)
+        .clamp(1, Layout::TIMELINE_MAX_VISIBLE_LANES)
+}
+
 impl OverviewTimelineWidget {
+    /// Reserve enough space to drag a range even on a single lane.
+    pub(crate) fn height(timeline: &OverviewTimeline) -> f32 {
+        let step = Layout::TIMELINE_BAR_HEIGHT + Layout::TIMELINE_LANE_GAP;
+        f32::from(visible_lanes(timeline))
+            .mul_add(step, Layout::TIMELINE_RULER_HEIGHT)
+            .clamp(Layout::TIMELINE_MIN_HEIGHT, Layout::TIMELINE_MAX_HEIGHT)
+    }
+
     #[expect(
         clippy::too_many_lines,
         reason = "selection input and painting share one allocated response"
@@ -199,7 +213,7 @@ impl OverviewTimelineWidget {
         lang: Language,
     ) -> Option<SelectionChange> {
         let (rect, response) = ui.allocate_exact_size(
-            egui::vec2(ui.available_width(), Layout::TIMELINE_HEIGHT),
+            egui::vec2(ui.available_width(), Self::height(timeline)),
             egui::Sense::click_and_drag(),
         );
         #[cfg(test)]
@@ -329,10 +343,43 @@ fn selection_hit(
     ))
 }
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "ruler, bars, selection, and separator share one painter"
-)]
+fn paint_ticks(
+    painter: &egui::Painter,
+    timeline: &OverviewTimeline,
+    ruler: egui::Rect,
+    show_reset: bool,
+    tokens: &ThemeTokens,
+) {
+    let label_end = ruler.right()
+        - if show_reset {
+            Layout::TIMELINE_RESET_WIDTH
+        } else {
+            0.0
+        };
+    let mut max_ticks = 2_u8;
+    while max_ticks < 8 && ruler.width() >= Layout::TIMELINE_TICK_MIN_SPACING * f32::from(max_ticks)
+    {
+        max_ticks += 1;
+    }
+    for tick in timeline.ticks(usize::from(max_ticks)) {
+        let x = tick.frac.mul_add(ruler.width(), ruler.left());
+        let label = painter.layout_no_wrap(tick.label, fonts::status(), tokens.text.secondary);
+        let left = x + Layout::TIMELINE_TICK_LABEL_INSET;
+        if left + label.size().x > label_end {
+            break;
+        }
+        let top = ruler.center().y - label.size().y / 2.0;
+        painter.galley(egui::pos2(left, top), label, tokens.text.secondary);
+        painter.line_segment(
+            [
+                egui::pos2(x, ruler.bottom() - Layout::TIMELINE_TICK_LABEL_INSET),
+                egui::pos2(x, ruler.bottom()),
+            ],
+            egui::Stroke::new(StrokeWidth::STRUCTURAL, tokens.borders.structural),
+        );
+    }
+}
+
 fn paint(
     ui: &egui::Ui,
     timeline: &OverviewTimeline,
@@ -353,9 +400,8 @@ fn paint(
             tokens.surfaces.pane
         },
     );
-    if let Some(range) = selection
-        && let Some((left, right)) = timeline.selection_fractions(range)
-    {
+    let fractions = selection.and_then(|range| timeline.selection_fractions(range));
+    if let Some((left, right)) = fractions {
         let left = left.mul_add(canvas.width(), canvas.left());
         let right = right.mul_add(canvas.width(), canvas.left());
         let selected_rect = egui::Rect::from_x_y_ranges(left..=right, canvas.y_range());
@@ -365,48 +411,18 @@ fn paint(
             tokens.surfaces.pane.blend(tokens.surfaces.selected),
         );
     }
-    let mut max_ticks = 2_u8;
-    while max_ticks < 8 && ruler.width() >= Layout::TIMELINE_TICK_MIN_SPACING * f32::from(max_ticks)
-    {
-        max_ticks += 1;
-    }
-    for tick in timeline.ticks(usize::from(max_ticks)) {
-        let x = tick.frac.mul_add(ruler.width(), ruler.left());
-        if selection.is_some()
-            && x > ruler.right() - Layout::TIMELINE_RESET_WIDTH - Layout::TIMELINE_TICK_LABEL_INSET
-        {
-            continue;
-        }
-        painter.text(
-            egui::pos2(x + Layout::TIMELINE_TICK_LABEL_INSET, ruler.center().y),
-            egui::Align2::LEFT_CENTER,
-            tick.label,
-            fonts::status(),
-            tokens.text.secondary,
-        );
-        painter.line_segment(
-            [
-                egui::pos2(x, ruler.bottom() - Layout::TIMELINE_TICK_LABEL_INSET),
-                egui::pos2(x, ruler.bottom()),
-            ],
-            egui::Stroke::new(StrokeWidth::STRUCTURAL, tokens.borders.structural),
-        );
-    }
-    let visible_lanes = u8::try_from(
-        timeline
-            .lane_count()
-            .clamp(1, usize::from(Layout::TIMELINE_MAX_VISIBLE_LANES)),
-    )
-    .unwrap_or(Layout::TIMELINE_MAX_VISIBLE_LANES);
+    paint_ticks(&painter, timeline, ruler, selection.is_some(), &tokens);
+    let visible_lanes = visible_lanes(timeline);
     let lane_count = f32::from(visible_lanes);
     let lane_step =
         (canvas.height() / lane_count).min(Layout::TIMELINE_BAR_HEIGHT + Layout::TIMELINE_LANE_GAP);
     let bar_height = lane_step.clamp(1.0, Layout::TIMELINE_BAR_HEIGHT);
+    let top = canvas.center().y - f32::midpoint((lane_count - 1.0) * lane_step, bar_height);
     for bar in bars {
         let start = bar.start_frac.mul_add(canvas.width(), canvas.left());
         let end = bar.end_frac.mul_add(canvas.width(), canvas.left());
         let lane = bar.lane % visible_lanes;
-        let y = f32::from(lane).mul_add(lane_step, canvas.top() + Layout::TIMELINE_BAR_TOP_INSET);
+        let y = f32::from(lane).mul_add(lane_step, top);
         let bar_rect = egui::Rect::from_min_size(
             egui::pos2(start, y),
             egui::vec2(
@@ -433,9 +449,7 @@ fn paint(
         };
         painter.rect_filled(bar_rect, 0.0, color);
     }
-    if let Some(range) = selection
-        && let Some((left, right)) = timeline.selection_fractions(range)
-    {
+    if let Some((left, right)) = fractions {
         for frac in <[f32; 2]>::from((left, right)) {
             let x = frac.mul_add(canvas.width(), canvas.left());
             painter.rect_filled(

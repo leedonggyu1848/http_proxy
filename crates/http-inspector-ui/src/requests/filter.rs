@@ -189,7 +189,10 @@ impl ListView<'_> {
 
     fn empty_list(&self, ui: &mut egui::Ui, actions: &mut Vec<AppAction>) {
         let captured = self.records.len();
-        let message = weak_wrapped_galley(ui, empty_list_text(captured, self.proxy, self.lang));
+        let message = weak_wrapped_galley(
+            ui,
+            empty_list_text(captured, self.proxy.is_some(), self.lang).to_owned(),
+        );
         let copy_address = empty_list_copy_address(captured, self.proxy);
         let notice =
             empty_list_coverage_notice(captured, self.requests.search.search_coverage(), self.lang)
@@ -410,14 +413,14 @@ fn empty_list_copy_address(captured: usize, proxy: Option<SocketAddr>) -> Option
     proxy.filter(|_| captured == 0)
 }
 
-/// One line for a list without rows: why it is empty and, while capturing,
-/// the proxy address to point a client at.
-fn empty_list_text(captured: usize, proxy: Option<std::net::SocketAddr>, lang: Language) -> String {
+const fn empty_list_text(captured: usize, running: bool, lang: Language) -> &'static str {
     let text = lang.requests();
-    match proxy {
-        _ if captured > 0 => text.no_requests_match.to_owned(),
-        Some(address) => requests::empty_list_running(lang, address),
-        None => text.no_requests_stopped.to_owned(),
+    if captured > 0 {
+        text.no_requests_match
+    } else if running {
+        text.waiting_for_requests
+    } else {
+        text.no_requests_stopped
     }
 }
 

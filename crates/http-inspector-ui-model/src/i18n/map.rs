@@ -12,6 +12,7 @@ define_catalog! {
     pub struct MapText {
         map_view,
         graph,
+        graph_actions,
         filter_hosts,
         fold_ids,
         relayout,
@@ -122,6 +123,7 @@ define_catalog! {
     en = {
         map_view: "Map view",
         graph: "Graph",
+        graph_actions: "Actions",
         filter_hosts: "Filter hosts",
         fold_ids: "Fold IDs",
         relayout: "Relayout",
@@ -232,6 +234,7 @@ define_catalog! {
     ko = {
         map_view: "맵 보기",
         graph: "그래프",
+        graph_actions: "작업",
         filter_hosts: "호스트 필터",
         fold_ids: "ID 접기",
         relayout: "다시 배치",

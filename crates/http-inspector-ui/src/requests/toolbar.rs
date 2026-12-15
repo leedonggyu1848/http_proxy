@@ -7,7 +7,7 @@ use crate::map::MapAction;
 use crate::style::theme::Palette;
 use crate::style::{
     fonts, indicator,
-    tokens::{Layout, Space, StrokeWidth, Tone, TypeScale},
+    tokens::{Layout, Space, StrokeWidth, Tone},
 };
 use crate::terminal::TerminalAction;
 use crate::workbench::field::{self, Field};
@@ -70,7 +70,7 @@ fn session_error_text(error: &SessionError, lang: Language) -> String {
 }
 
 impl InspectorApp {
-    /// The toolbar: app name, proxy and HTTPS state, the view switch, the
+    /// The toolbar: proxy and HTTPS state, the view switch, the
     /// request filter, the Save and Settings menus, and the Start/Stop
     /// toggle, the one Primary button. Windows narrower than [`Layout::TOOLBAR_ONE_ROW_MIN_WIDTH`]
     /// move the view switch and the filter to a second row.
@@ -93,16 +93,13 @@ impl InspectorApp {
             (top, Some(bottom))
         };
         let mut row = chrome::row(ui, top, chrome::Inset::BAR, "toolbar");
-        row.spacing_mut().item_spacing.x = Space::MD;
-        if one_row {
-            title(&mut row);
-            chrome::separator(&mut row);
-        }
+        row.spacing_mut().item_spacing.x = Space::SM;
         self.proxy_indicator(&mut row, actions);
         self.https_indicator(&mut row, actions);
         row.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             self.proxy_toggle(ui, actions);
-            self.browser_button(ui, one_row, actions);
+            chrome::separator(ui);
+            self.browser_button(ui, actions);
             self.terminal_button(ui, actions);
             self.settings_menu(ui, actions);
             actions.extend(
@@ -139,7 +136,7 @@ impl InspectorApp {
         });
         if let Some(bottom) = bottom {
             let mut row = chrome::row(ui, bottom, chrome::Inset::BAR, "toolbar-second-row");
-            row.spacing_mut().item_spacing.x = Space::MD;
+            row.spacing_mut().item_spacing.x = Space::SM;
             self.view_switch(&mut row, actions);
             let width = row.available_width();
             self.filter_input(&mut row, width, dialog_open, actions);
@@ -182,21 +179,47 @@ impl InspectorApp {
         actions: &mut Vec<AppAction>,
     ) {
         let lang = self.language();
+        // Each view keeps its own cursor when the toolbar moves between rows.
+        let id = egui::Id::unique(match self.layout.main_view {
+            MainView::Requests => "request-filter",
+            MainView::Map => "host-filter",
+        });
+        if !dialog_open && !egui::Popup::is_any_open(ui.ctx()) {
+            let shortcut = if self.terminal.has_focus(ui.ctx()) {
+                egui::KeyboardShortcut::new(egui::Modifiers::MAC_CMD, egui::Key::F)
+            } else {
+                field::FOCUS_FILTER
+            };
+            if ui.input_mut(|input| input.consume_shortcut(&shortcut)) {
+                ui.memory_mut(|memory| memory.request_focus(id));
+            }
+        }
         if self.layout.main_view == MainView::Requests {
             actions.extend(
                 self.requests
                     .search
-                    .controls(ui, width, self.session.records(), dialog_open, lang)
+                    .controls(ui, width, self.session.records(), id, lang)
                     .map(AppAction::Search),
             );
         } else {
             let mut query = self.map.host_query().to_owned();
             let field = Field::new(width)
                 .hint(lang.map().filter_hosts)
-                .search_icon()
+                .search(lang.detail().tooltips.clear_filter)
                 .monospace();
-            let response = field::single_line(ui, &mut query, field, |_| {});
-            response.accessible_name(lang.map().filter_hosts);
+            field::single_line_with(
+                ui,
+                &mut query,
+                field,
+                |_| {},
+                None,
+                |ui, edit| ui.add(edit.id(id)),
+            )
+            .accessible_name(lang.map().filter_hosts)
+            .on_hover_text(crate::i18n::detail::focus_filter(
+                lang,
+                &ui.ctx().format_shortcut(&field::FOCUS_FILTER),
+            ));
             if query != self.map.host_query() {
                 actions.push(AppAction::Map(MapAction::SetHostQuery(query)));
             }
@@ -362,15 +385,20 @@ impl InspectorApp {
         let width = toggle_width(ui, lang);
         let button = controls::primary(ui, toggle_label(running, lang))
             .min_size(egui::vec2(width, Layout::TOOLBAR_BUTTON_HEIGHT));
-        if ui.add(button).clicked() {
+        let response = ui
+            .add(button)
+            .on_hover_cursor(egui::CursorIcon::PointingHand);
+        if response.has_focus() || response.is_pointer_button_down_on() {
+            controls::paint_focus_ring(ui, response.rect.expand(StrokeWidth::FOCUS_RING));
+        }
+        if response.clicked() {
             actions.push(toggle_action(running));
         }
     }
 
-    /// Open Browser, a Ghost button next to the toggle. It stays visible
-    /// while the proxy is stopped, disabled with the reason as tooltip. A
-    /// narrow window uses the short label to leave room for the rest.
-    fn browser_button(&self, ui: &mut egui::Ui, one_row: bool, actions: &mut Vec<AppAction>) {
+    /// Browser menu, a Ghost button next to the toggle. It stays visible
+    /// while the proxy is stopped, disabled with the reason as tooltip.
+    fn browser_button(&self, ui: &mut egui::Ui, actions: &mut Vec<AppAction>) {
         let capture = self.session.capture();
         actions.extend(
             self.dialogs
@@ -378,7 +406,6 @@ impl InspectorApp {
                 .toolbar(
                     ui,
                     capture.is_running(),
-                    !one_row,
                     capture.ca_directory().is_some() && capture.https_inspection(),
                     self.language(),
                 )
@@ -515,16 +542,6 @@ fn view_tooltip(ctx: &egui::Context, view: MainView, lang: Language) -> String {
 /// Width the view switch takes, so the toolbar can center it.
 fn view_switch_width(ui: &egui::Ui, lang: Language) -> f32 {
     controls::segmented_width(ui, VIEWS.iter().map(|&view| view_label(view, lang)))
-}
-
-/// The app name at the left end of the toolbar.
-fn title(ui: &mut egui::Ui) {
-    ui.label(
-        egui::RichText::new(http_inspector_app::exchange::APP_NAME)
-            .font(fonts::panel_title())
-            .extra_letter_spacing(TypeScale::PANEL_TITLE_TRACKING)
-            .strong(),
-    );
 }
 
 /// One notice: [`Layout::STATUS_BAR_HEIGHT`] or taller when it wraps.

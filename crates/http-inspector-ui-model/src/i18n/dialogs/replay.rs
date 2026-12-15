@@ -31,6 +31,8 @@ define_catalog! {
         preview_updating,
     }
     tooltips: pub struct ReplayTooltips {
+        start_proxy_first,
+        sending,
         headers_hint,
         send_toggle_hint,
     }
@@ -47,14 +49,14 @@ define_catalog! {
         form_fields: "Form fields (URL-encoded)",
         add_field: "Add field",
         body_file_hint: "Body file path",
-        load_complete_body_file: "Load complete body file",
+        load_complete_body_file: "Load body file",
         capture_incomplete_warning: "Capture incomplete; load the full body file, and capture again for omitted headers.",
         confirm_state_change: "I confirm this request may change server state",
         skip_confirmation: "Do not ask again while this editor is open",
         send: "Send",
-        reset_to_original: "Reset to original",
+        reset_to_original: "Reset",
         compare_with_original: "Compare with original",
-        send_to_compare: "Send a request to compare its captured result.",
+        send_to_compare: "No replay yet",
         name_hint: "Name",
         value_hint: "Value",
         add_header: "Add header",
@@ -62,11 +64,13 @@ define_catalog! {
         preview_updating: "[Preview is updating]",
     }
     en_tooltips = {
+        start_proxy_first: "Start the proxy to resend.",
+        sending: "Sending…",
         headers_hint: "Cookies are written as Cookie: name=value; name2=value2, hop-by-hop headers are removed, and Content-Length is recalculated.",
         send_toggle_hint: "Turn off to leave it out without deleting",
     }
     ko = {
-        update_host_from_url: "URL에 맞춰 Host 자동 갱신",
+        update_host_from_url: "Host 자동 갱신",
         headers: "헤더",
         cookies: "쿠키",
         add_cookie: "쿠키 추가",
@@ -78,14 +82,14 @@ define_catalog! {
         form_fields: "폼 필드 (URL 인코딩)",
         add_field: "필드 추가",
         body_file_hint: "본문 파일 경로",
-        load_complete_body_file: "전체 본문 파일 불러오기",
+        load_complete_body_file: "본문 파일 불러오기",
         capture_incomplete_warning: "캡처가 불완전하므로 전체 본문 파일을 불러오고, 누락된 헤더는 다시 캡처하세요.",
         confirm_state_change: "이 요청이 서버 상태를 변경할 수 있음을 확인했습니다",
         skip_confirmation: "이 편집기가 열려 있는 동안 다시 묻지 않기",
         send: "전송",
-        reset_to_original: "원본으로 되돌리기",
+        reset_to_original: "원본 복원",
         compare_with_original: "원본과 비교",
-        send_to_compare: "요청을 전송하면 캡처된 결과를 원본과 비교합니다.",
+        send_to_compare: "재전송 결과 없음",
         name_hint: "이름",
         value_hint: "값",
         add_header: "헤더 추가",
@@ -93,6 +97,8 @@ define_catalog! {
         preview_updating: "[미리보기 업데이트 중]",
     }
     ko_tooltips = {
+        start_proxy_first: "재전송하려면 프록시를 시작하세요.",
+        sending: "전송 중…",
         headers_hint: "쿠키는 Cookie: name=value; name2=value2 형식으로 쓰며 hop-by-hop 헤더는 제거되고 Content-Length는 자동 계산됩니다.",
         send_toggle_hint: "끄면 삭제하지 않고 전송에서 제외",
     }
