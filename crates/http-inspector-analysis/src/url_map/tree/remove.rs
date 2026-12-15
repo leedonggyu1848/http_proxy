@@ -84,6 +84,9 @@ impl UrlMap {
 
         self.graph.finish_removal(&touched_hosts, topology_changed);
         self.refresh_extrema_and_prune(&affected_nodes, &extrema_dirty);
+        // Pruning frees slots and recomputes extrema outside the ancestor walk,
+        // so cached projections must rebuild instead of refreshing stats.
+        self.structure_changed_at = self.version.saturating_add(1);
         self.bump_version();
         removed_count
     }

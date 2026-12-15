@@ -19,6 +19,7 @@ pub use key::{RequestScope, ViewNodeKey};
 
 /// Projected tree node after optional ID folding, filtering, and sorting.
 #[derive(Clone, Debug)]
+#[cfg_attr(test, derive(PartialEq))]
 pub struct ViewNode {
     /// Stable node key across updates.
     pub key: ViewNodeKey,

@@ -1,5 +1,7 @@
 //! Sort keys and filters applied to the projected URL map tree.
 
+use std::cmp::Ordering;
+
 use crate::url_map::stats::NodeStats;
 use http_inspector_content::{detect, format::BodyFormat};
 use http_inspector_exchange::MediaType;
@@ -14,13 +16,24 @@ pub enum TreeSortField {
     Requests,
     /// Total errors (`4xx + 5xx + failed`) in the node's subtree.
     Errors,
+    /// Share of completed HTTP attempts that failed.
+    ErrorRate,
+    /// Average observed request duration.
+    Average,
     /// Total transferred bytes in the node's subtree.
     Bytes,
 }
 
 impl TreeSortField {
     /// All selectable sort fields in toolbar order.
-    pub const ALL: [Self; 4] = [Self::Name, Self::Requests, Self::Errors, Self::Bytes];
+    pub const ALL: [Self; 6] = [
+        Self::Name,
+        Self::Requests,
+        Self::Errors,
+        Self::ErrorRate,
+        Self::Average,
+        Self::Bytes,
+    ];
 
     /// Display name shown in the sort selector.
     #[must_use]
@@ -29,6 +42,8 @@ impl TreeSortField {
             Self::Name => "Name",
             Self::Requests => "Requests",
             Self::Errors => "Errors",
+            Self::ErrorRate => "Error rate",
+            Self::Average => "Avg time",
             Self::Bytes => "Size",
         }
     }
@@ -52,6 +67,37 @@ impl SortDirection {
             Self::Asc => Self::Desc,
             Self::Desc => Self::Asc,
         }
+    }
+
+    /// Apply the chosen direction without reversing the stable tie-breaker.
+    #[must_use]
+    pub const fn apply(self, ordering: Ordering) -> Ordering {
+        match self {
+            Self::Asc => ordering,
+            Self::Desc => ordering.reverse(),
+        }
+    }
+
+    /// Missing samples always follow measured values, even in descending order.
+    #[must_use]
+    pub fn compare_optional<T: Ord>(self, left: Option<T>, right: Option<T>) -> Ordering {
+        match (left, right) {
+            (Some(a), Some(b)) => self.apply(a.cmp(&b)),
+            (None, Some(_)) => Ordering::Greater,
+            (Some(_), None) => Ordering::Less,
+            (None, None) => Ordering::Equal,
+        }
+    }
+
+    /// Compare (errors, completed attempts) without rounding either fraction.
+    #[must_use]
+    pub fn compare_error_rates(self, left: (u64, u64), right: (u64, u64)) -> Ordering {
+        let (a, n) = left;
+        let (b, m) = right;
+        self.compare_optional(
+            (n != 0).then_some(u128::from(a) * u128::from(m)),
+            (m != 0).then_some(u128::from(b) * u128::from(n)),
+        )
     }
 
     /// Compact arrow indicator.

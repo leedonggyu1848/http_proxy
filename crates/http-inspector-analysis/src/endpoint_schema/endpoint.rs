@@ -1,6 +1,7 @@
 //! Per-endpoint (path node + method) aggregate of request and response structure.
 
 use std::collections::BTreeMap;
+use std::time::Duration;
 
 use super::body::{BodyAnalysis, BodySchema};
 use super::value::{TypeCounts, ValueShape, bump};
@@ -51,6 +52,8 @@ pub enum ResponseObservation {
 /// credential or body value.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct EndpointObservation {
+    /// Time from request start to completion, when known.
+    pub duration: Option<Duration>,
     /// ID-like path segments by position (0 = first segment after the origin).
     pub path_ids: Vec<(usize, IdKind)>,
     /// Query parameter names (raw, as in the URL map) with their value shape.
@@ -100,10 +103,64 @@ pub struct ResponseKey {
     pub content_type: String,
 }
 
+/// Counts independent of the number of response body groups retained.
+/// Merging raw samples keeps folded IDs weighted by their actual traffic.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct EndpointMetrics {
+    requests: u64,
+    errors: u64,
+    timed: u64,
+    total_micros: u128,
+}
+
+impl EndpointMetrics {
+    const fn record(&mut self, observation: &EndpointObservation) {
+        self.requests = self.requests.saturating_add(1);
+        if matches!(
+            observation.response,
+            ResponseObservation::Missing | ResponseObservation::Received { status: 400.., .. }
+        ) {
+            self.errors = self.errors.saturating_add(1);
+        }
+        if let Some(duration) = observation.duration {
+            self.timed = self.timed.saturating_add(1);
+            self.total_micros = self.total_micros.saturating_add(duration.as_micros());
+        }
+    }
+
+    /// Combine observations across raw nodes of a projected endpoint.
+    pub const fn merge(&mut self, other: Self) {
+        self.requests = self.requests.saturating_add(other.requests);
+        self.errors = self.errors.saturating_add(other.errors);
+        self.timed = self.timed.saturating_add(other.timed);
+        self.total_micros = self.total_micros.saturating_add(other.total_micros);
+    }
+
+    #[must_use]
+    pub const fn requests(self) -> u64 {
+        self.requests
+    }
+
+    /// 4xx, 5xx and requests without a response.
+    #[must_use]
+    pub const fn errors(self) -> u64 {
+        self.errors
+    }
+
+    /// Ignore observations with no timing, including when every sample is missing.
+    #[must_use]
+    pub fn average_duration(self) -> Option<Duration> {
+        let micros = self.total_micros.checked_div(u128::from(self.timed))?;
+        Some(Duration::from_micros(
+            u64::try_from(micros).unwrap_or(u64::MAX),
+        ))
+    }
+}
+
 /// Accumulated structure of every request to one path and method.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct EndpointSchema {
-    requests: u64,
+    metrics: EndpointMetrics,
     path_ids: BTreeMap<usize, BTreeMap<IdKind, u64>>,
     query: BTreeMap<String, ParamStats>,
     omitted_query: u64,
@@ -120,7 +177,7 @@ pub struct EndpointSchema {
 impl EndpointSchema {
     /// Adds one observed exchange.
     pub fn record(&mut self, observation: &EndpointObservation) {
-        self.requests = self.requests.saturating_add(1);
+        self.metrics.record(observation);
         for &(position, kind) in &observation.path_ids {
             bump(self.path_ids.entry(position).or_default(), kind, 1);
         }
@@ -148,7 +205,7 @@ impl EndpointSchema {
 
     /// Adds every observation of `other`, as when ID folding joins two paths.
     pub fn merge(&mut self, other: &Self) {
-        self.requests = self.requests.saturating_add(other.requests);
+        self.metrics.merge(other.metrics);
         for (&position, kinds) in &other.path_ids {
             let target = self.path_ids.entry(position).or_default();
             for (&kind, &count) in kinds {
@@ -184,7 +241,13 @@ impl EndpointSchema {
     /// Requests observed.
     #[must_use]
     pub const fn requests(&self) -> u64 {
-        self.requests
+        self.metrics.requests()
+    }
+
+    /// Lightweight counters for map listings, without the body schemas.
+    #[must_use]
+    pub const fn metrics(&self) -> EndpointMetrics {
+        self.metrics
     }
 
     /// ID formats seen at each path position.
@@ -356,6 +419,7 @@ mod tests {
 
     fn observation(status: u16, response: &str) -> EndpointObservation {
         EndpointObservation {
+            duration: None,
             path_ids: vec![(1, IdKind::Integer)],
             query: vec![
                 ("page".to_owned(), ValueShape::of_text("2")),
@@ -378,6 +442,35 @@ mod tests {
                 },
             },
         }
+    }
+
+    #[test]
+    fn folded_metrics_count_errors_beyond_the_body_cap_and_weight_timed_samples() {
+        let mut first = EndpointSchema::default();
+        for status in 200..232 {
+            first.record(&observation(status, "{}"));
+        }
+        assert_eq!(first.metrics().average_duration(), None);
+        let mut slow = observation(503, "{}");
+        slow.duration = Some(Duration::from_millis(400));
+        first.record(&slow);
+        assert!(first.omitted_groups() > 0);
+        let mut second = EndpointSchema::default();
+        for status in [200, 302, 404] {
+            let mut fast = observation(status, "{}");
+            fast.duration = Some(Duration::from_millis(20));
+            second.record(&fast);
+        }
+        let mut missing = observation(200, "{}");
+        missing.response = ResponseObservation::Missing;
+        second.record(&missing);
+        first.merge(&second);
+        assert_eq!(first.metrics().requests(), 37);
+        assert_eq!(first.metrics().errors(), 3);
+        assert_eq!(
+            first.metrics().average_duration(),
+            Some(Duration::from_millis(115))
+        );
     }
 
     #[test]

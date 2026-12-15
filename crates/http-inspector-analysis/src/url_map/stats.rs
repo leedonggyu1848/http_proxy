@@ -100,6 +100,14 @@ impl StatusCounts {
             .saturating_add(self.failed)
     }
 
+    /// Completed HTTP attempts. Pending requests and opaque tunnels have no HTTP outcome.
+    #[must_use]
+    pub const fn completed_http(self) -> u64 {
+        self.s2xx
+            .saturating_add(self.s3xx)
+            .saturating_add(self.errors())
+    }
+
     /// Returns the sum of all settled and unsettled status buckets.
     #[must_use]
     pub const fn total(self) -> u64 {
@@ -460,6 +468,12 @@ impl NodeStats {
                     .then_with(|| right_name.cmp(left_name))
             })
             .map(|(name, _)| name.as_str())
+    }
+
+    /// Sorting uses the same microsecond precision as the endpoint table.
+    pub(super) fn avg_duration_micros(&self) -> Option<u128> {
+        self.duration_sum_micros
+            .checked_div(u128::from(self.duration_samples))
     }
 
     /// Returns the average observed duration in milliseconds, if any sample exists.

@@ -12,7 +12,7 @@ mod segmented;
 
 use eframe::egui::{self, RichText};
 use http::Method;
-use http_inspector_app::analysis::endpoint_schema::EndpointSchema;
+use http_inspector_app::analysis::endpoint_schema::{EndpointSchema, EndpointSchemas};
 use http_inspector_app::analysis::url_map::{RequestScope, ViewNodeKey};
 
 use super::MapAction;
@@ -27,9 +27,12 @@ use crate::workbench::controls;
 pub(super) fn show(
     ui: &mut egui::Ui,
     selected: Option<SelectedEndpoint<'_>>,
-    skipped: u64,
+    schemas: &EndpointSchemas,
     lang: Language,
 ) -> Option<MapAction> {
+    let skipped = schemas
+        .skipped_requests()
+        .saturating_add(schemas.omitted_endpoints());
     if selected.is_none() && skipped == 0 {
         return None;
     }
@@ -50,21 +53,24 @@ pub(super) fn show(
         });
     }
     if let Some(selected) = selected {
-        action = render_document(ui, selected.key, selected.method, selected.schema, lang);
+        action = render_document(ui, selected, lang);
     }
     action
 }
 
 fn render_document(
     ui: &mut egui::Ui,
-    key: &ViewNodeKey,
-    method: &str,
-    schema: &EndpointSchema,
+    SelectedEndpoint {
+        key,
+        method,
+        schema,
+        paths,
+    }: SelectedEndpoint<'_>,
     lang: Language,
 ) -> Option<MapAction> {
     let salt = format!("{}#{method}", key.display_url());
     let action = render_doc_header(ui, key, method, lang);
-    render_evidence(ui, schema, lang);
+    render_evidence(ui, schema, paths, lang);
     doc::show_parameters(ui, key, schema, lang);
     doc::show_request_body(ui, key, method, schema, &salt, lang);
     doc::show_responses(ui, key, method, schema, &salt, lang);
@@ -132,13 +138,14 @@ fn render_doc_header(
     })
 }
 
-fn render_evidence(ui: &mut egui::Ui, schema: &EndpointSchema, lang: Language) {
+fn render_evidence(ui: &mut egui::Ui, schema: &EndpointSchema, paths: usize, lang: Language) {
     let summary = i18n::map::endpoint_evidence(
         lang,
         schema.requests(),
         schema.structured_bodies(),
         schema.excluded_bodies(),
         schema.missing_responses(),
+        paths,
     );
     padded_block(ui, 0.0, Space::XS, |ui| {
         ui.add(

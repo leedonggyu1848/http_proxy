@@ -7,7 +7,7 @@
 //! responses). ID folding in the Map view merges endpoint aggregates the
 //! same way it merges path nodes.
 //!
-//! Privacy invariant: only names, types and counts are stored. Query values,
+//! Privacy invariant: only names, types, counts and aggregated timings are stored. Query values,
 //! header values, cookies, credentials and body field values are classified
 //! where they are read ([`observe_exchange`]) and never kept.
 //!
@@ -30,8 +30,9 @@ mod value;
 pub use analyzer::SchemaAnalyzer;
 pub use body::{BodyAnalysis, BodyParse, BodySchema, ExclusionReason, PartStats};
 pub use endpoint::{
-    BodyObservation, EndpointObservation, EndpointSchema, MAX_BODY_GROUPS, MAX_HEADER_NAMES,
-    MAX_QUERY_PARAMS, NO_CONTENT_TYPE, ParamStats, ResponseKey, ResponseObservation,
+    BodyObservation, EndpointMetrics, EndpointObservation, EndpointSchema, MAX_BODY_GROUPS,
+    MAX_HEADER_NAMES, MAX_QUERY_PARAMS, NO_CONTENT_TYPE, ParamStats, ResponseKey,
+    ResponseObservation,
 };
 pub use multipart::{Boundary, MAX_PARTS, PartObservation, parse_parts};
 pub use observe::{MAX_ANALYZED_BODY_BYTES, observe_exchange};

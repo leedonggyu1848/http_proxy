@@ -31,8 +31,12 @@ impl MapPanel {
             selection: self.graph_selection.clone(),
             viewport: self.viewport,
             tree_offset: self.tree_offset,
-            endpoint: if self.selected.is_some() || self.graph_selection.hosts.len() > 1 {
-                self.endpoint_cache.selected_endpoint.clone()
+            // Tree view without a selected node lists every endpoint.
+            endpoint: if self.selected.is_some()
+                || self.graph_selection.hosts.len() > 1
+                || self.sub_view == MapSubView::Tree
+            {
+                self.endpoint_cache.selected_endpoint()
             } else {
                 None
             },

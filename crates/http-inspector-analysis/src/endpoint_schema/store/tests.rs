@@ -368,3 +368,27 @@ fn capped_multipart_deletion_preserves_original_ingestion_order_over_record_id_o
     assert_ne!(schemas.merged(&[node]), by_record_id.merged(&[node]));
     Ok(())
 }
+
+#[test]
+fn removing_an_endpoint_invalidates_cached_membership() -> Result<(), Box<dyn Error>> {
+    let mut map = UrlMap::new();
+    let mut schemas = EndpointSchemas::new();
+    let (keep, first) = record_json_post(&mut map, &mut schemas, "http://api.test/keep", "{}")?;
+    let _ = record_json_post(&mut map, &mut schemas, "http://api.test/keep", "{}")?;
+    let (_, gone) = record_json_post(&mut map, &mut schemas, "http://api.test/gone", "{}")?;
+
+    // Shrinking an endpoint keeps the cached node and method pairs valid.
+    let version = schemas.version();
+    assert!(schemas.remove_records(&HashSet::from([first])));
+    assert!(schemas.same_endpoints_since(version));
+    assert_eq!(
+        schemas.get(keep, "POST").map(EndpointSchema::requests),
+        Some(1)
+    );
+
+    // Dropping the last record removes the endpoint, so cached rows must rebuild.
+    let version = schemas.version();
+    assert!(schemas.remove_records(&HashSet::from([gone])));
+    assert!(!schemas.same_endpoints_since(version));
+    Ok(())
+}

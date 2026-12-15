@@ -26,6 +26,69 @@ fn obs(url: &str, status: StatusBucket, ct: &str, bytes: u64) -> ObservedInput {
 }
 
 #[test]
+fn refreshing_existing_paths_matches_a_full_projection_for_every_order() {
+    let repeated = "https://shop.test/users/101/orders";
+    for fold_ids in [true, false] {
+        let filter = TreeFilter {
+            fold_ids,
+            ..TreeFilter::default()
+        };
+        for sort in TreeSortField::ALL {
+            for direction in [SortDirection::Asc, SortDirection::Desc] {
+                let mut map = UrlMap::new();
+                for url in [
+                    repeated,
+                    "https://shop.test/users/202/orders",
+                    "https://shop.test/users/list",
+                    "https://shop.test/cart",
+                    "https://static.test/js",
+                ] {
+                    let _ = map.observe(obs(url, StatusBucket::S2xx, "application/json", 10));
+                }
+                let version = map.version();
+                let mut roots = build_view_roots(&map, &filter, sort, direction);
+                let mut update = obs(repeated, StatusBucket::S5xx, "text/plain", 100);
+                update.duration = Some(Duration::from_millis(530));
+                update.method = Method::POST;
+                let _ = map.observe(update);
+                assert!(map.refresh_view_stats(&mut roots, version, &filter, sort, direction));
+                assert_eq!(roots, build_view_roots(&map, &filter, sort, direction));
+            }
+        }
+    }
+}
+
+#[test]
+fn refreshing_requires_a_rebuild_when_paths_can_enter_or_leave_the_tree() {
+    let mut map = UrlMap::new();
+    let url = "https://shop.test/users";
+    let _ = map.observe(obs(url, StatusBucket::S2xx, "application/json", 10));
+    let version = map.version();
+    let filter = TreeFilter::default();
+    let sort = TreeSortField::Name;
+    let direction = SortDirection::Asc;
+    let mut roots = build_view_roots(&map, &filter, sort, direction);
+    let original = roots.clone();
+    let _ = map.observe(obs(url, StatusBucket::S5xx, "text/plain", 80));
+    let filtered = TreeFilter {
+        status: StatusFilter::S5xx,
+        ..filter.clone()
+    };
+    assert!(!map.refresh_view_stats(&mut roots, version, &filtered, sort, direction));
+    let _ = map.observe(obs(
+        "https://shop.test/cart",
+        StatusBucket::S2xx,
+        "text/plain",
+        10,
+    ));
+    assert!(!map.refresh_view_stats(&mut roots, version, &filter, sort, direction));
+    assert_eq!(roots, original);
+    let before_clear = map.version();
+    map.clear();
+    assert!(!map.refresh_view_stats(&mut roots, before_clear, &filter, sort, direction));
+}
+
+#[test]
 fn folds_sibling_ids_and_merges_descendants_when_enabled() {
     let mut map = UrlMap::new();
     let _ = map.observe(obs(
@@ -272,4 +335,45 @@ fn compound_filter_drops_empty_parent_nodes_unless_direct_matches() {
     let roots = build_view_roots(&map, &compound, TreeSortField::Name, SortDirection::Asc);
     assert_eq!(roots.len(), 1);
     assert!(roots.first().is_some_and(|root| root.children.is_empty()));
+}
+
+#[test]
+fn rate_and_average_order_subtrees_by_observed_samples_with_unknowns_last() {
+    let mut map = UrlMap::new();
+    for (host, status, time) in [
+        ("busy", StatusBucket::S5xx, Some(10)),
+        ("busy", StatusBucket::S2xx, Some(90)),
+        ("rare", StatusBucket::S4xx, Some(30)),
+        ("rare", StatusBucket::Pending, None),
+        ("rare", StatusBucket::Tunnel, None),
+        ("unknown", StatusBucket::Pending, None),
+    ] {
+        let mut sample = obs(&format!("https://{host}.test/api"), status, "text/plain", 1);
+        sample.duration = time.map(Duration::from_millis);
+        let _ = map.observe(sample);
+    }
+    let hosts = |sort, direction| {
+        build_view_roots(&map, &TreeFilter::default(), sort, direction)
+            .iter()
+            .map(|node| node.key.origin.host().to_owned())
+            .collect::<Vec<_>>()
+    };
+    let rare_first = ["rare.test", "busy.test", "unknown.test"];
+    let busy_first = ["busy.test", "rare.test", "unknown.test"];
+    assert_eq!(
+        hosts(TreeSortField::ErrorRate, SortDirection::Desc),
+        rare_first
+    );
+    assert_eq!(
+        hosts(TreeSortField::ErrorRate, SortDirection::Asc),
+        busy_first
+    );
+    assert_eq!(
+        hosts(TreeSortField::Average, SortDirection::Desc),
+        busy_first
+    );
+    assert_eq!(
+        hosts(TreeSortField::Average, SortDirection::Asc),
+        rare_first
+    );
 }

@@ -287,7 +287,7 @@ fn narrow_graph_header_uses_short_actions_and_keeps_url() -> TestResult {
             }
         }
         assert!(labels.iter().any(|label| label == map.show_in_tree));
-        assert!(labels.iter().any(|label| label == map.show_in_requests));
+        assert!(labels.iter().any(|label| label == map.subtree_requests));
     }
     Ok(())
 }

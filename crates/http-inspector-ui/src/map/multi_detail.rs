@@ -133,21 +133,20 @@ pub(super) fn show(
             edge_section(ui, &aggregate, EdgeGroup::Internal, input.lang);
             edge_section(ui, &aggregate, EdgeGroup::Incoming, input.lang);
             edge_section(ui, &aggregate, EdgeGroup::Outgoing, input.lang);
-            if let Some(next) = endpoint_table::show(
+            selected = endpoint_table::show(
                 ui,
                 &TableContext {
                     scope: TableScope::Hosts(input.hosts),
                     rows: cache.rows(),
+                    revision: cache.revision(),
                     selected,
                     shortcuts_allowed: input.shortcuts_allowed,
                     lang: input.lang,
                 },
                 table,
-            ) {
-                selected = Some(next);
-            }
-            let doc = cache.sync_selected_multi(input.roots, selected, input.schemas, input.stamp);
-            action = endpoint_view::show(ui, doc, input.schemas.skipped_requests(), input.lang);
+            );
+            let doc = cache.sync_selected(selected, input.schemas);
+            action = endpoint_view::show(ui, doc, input.schemas, input.lang);
         });
     (action, clicked_host)
 }

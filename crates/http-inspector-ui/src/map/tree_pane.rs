@@ -4,7 +4,9 @@
 use std::time::Duration;
 
 use eframe::egui::{self, Key, RichText};
-use http_inspector_app::analysis::url_map::{NodeStats, RowKind, UrlMap, ViewNodeKey, VisibleRow};
+use http_inspector_app::analysis::url_map::{
+    NodeStats, RowKind, TreeSortField, UrlMap, ViewNodeKey, VisibleRow,
+};
 
 use super::MapPanel;
 use crate::i18n::{self, Language};
@@ -74,7 +76,13 @@ pub(super) fn show(
                 continue;
             };
             let is_selected = panel.selected.as_ref() == Some(&row.key);
-            let outcome = render_row(ui, row, is_selected, lang);
+            let related = panel.endpoint_cache.selected_key().is_some_and(|key| {
+                key == &row.key
+                    || (!row.expansion.is_expanded()
+                        && key.origin == row.key.origin
+                        && key.path.starts_with(&row.key.path))
+            });
+            let outcome = render_row(ui, row, is_selected, related, panel.sort, lang);
             if outcome.toggled {
                 toggle_key = Some((row.key.clone(), !row.expansion.is_expanded()));
             }
@@ -114,12 +122,14 @@ fn render_row(
     ui: &mut egui::Ui,
     row: &VisibleRow,
     is_selected: bool,
+    related: bool,
+    sort: TreeSortField,
     lang: Language,
 ) -> RowOutcome {
     let palette = Palette::of(ui);
     let age = row.created_at.elapsed();
     let fading = age < NEW_NODE_HIGHLIGHT;
-    if fading && !is_selected {
+    if fading && !is_selected && !related {
         let rect = egui::Rect::from_min_size(
             ui.cursor().min,
             egui::vec2(ui.available_width(), Layout::TREE_ROW_HEIGHT),
@@ -133,6 +143,8 @@ fn render_row(
     }
     let mark = if is_selected {
         tree::Mark::Selected
+    } else if related {
+        tree::Mark::Highlighted
     } else {
         tree::Mark::None
     };
@@ -145,18 +157,12 @@ fn render_row(
             ))
             .mark(mark)
             .clickable(),
-        |ui| {
-            ui.add(
-                egui::Label::new(format_row_label(row, &palette))
-                    .wrap_mode(egui::TextWrapMode::Extend)
-                    .selectable(false),
-            );
-            render_row_metrics(ui, row, &palette, lang);
-        },
+        |ui| render_row_metrics(ui, row, &palette, sort, lang),
     );
-    let response = shown
-        .response
-        .on_hover_text(status_breakdown(&row.subtree, lang));
+    let response = shown.response.on_hover_ui(|ui| {
+        ui.monospace(row.key.display_url());
+        ui.label(status_breakdown(&row.subtree, lang));
+    });
     let clicked = response.clicked() && !shown.toggled;
     let toggled = shown.toggled || (response.double_clicked() && row.expansion.is_expandable());
     RowOutcome {
@@ -182,25 +188,41 @@ fn format_row_label(row: &VisibleRow, palette: &Palette) -> RichText {
 
 /// Party and tunnel markers, methods, failures, and the request count,
 /// right to left from the row's right edge.
-fn render_row_metrics(ui: &mut egui::Ui, row: &VisibleRow, palette: &Palette, lang: Language) {
+fn render_row_metrics(
+    ui: &mut egui::Ui,
+    row: &VisibleRow,
+    palette: &Palette,
+    sort: TreeSortField,
+    lang: Language,
+) {
     let stats = &row.subtree;
     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
         ui.add_space(Space::SM);
         let data = |text: String, color| RichText::new(text).font(fonts::data()).color(color);
         column(
             ui,
+            Layout::MAP_COUNT_WIDTH,
             data(
                 i18n::map::request_total(lang, stats.request_count),
                 palette.text,
             ),
         );
         let errors = stats.status.errors();
-        let errors_text = if errors > 0 {
-            data(i18n::map::error_total(lang, errors), palette.error)
-        } else {
-            RichText::new("")
-        };
-        column(ui, errors_text);
+        let metric = sort_metric(stats, sort);
+        if metric.is_none()
+            || ui.available_width()
+                >= Layout::MAP_LABEL_MIN_WIDTH + Layout::MAP_COUNT_WIDTH + Layout::MAP_METRIC_WIDTH
+        {
+            let errors_text = if errors > 0 {
+                data(i18n::map::error_total(lang, errors), palette.error)
+            } else {
+                RichText::new("")
+            };
+            column(ui, Layout::MAP_COUNT_WIDTH, errors_text);
+        }
+        if let Some(metric) = metric {
+            column(ui, Layout::MAP_METRIC_WIDTH, data(metric, palette.text));
+        }
         let mut methods: Vec<String> = stats
             .methods
             .names()
@@ -212,11 +234,19 @@ fn render_row_metrics(ui: &mut egui::Ui, row: &VisibleRow, palette: &Palette, la
         if total_methods > MAX_METHODS {
             methods.push(format!("+{}", total_methods - MAX_METHODS));
         }
-        ui.add(
-            egui::Label::new(data(methods.join(" "), palette.secondary))
-                .wrap_mode(egui::TextWrapMode::Extend)
-                .selectable(false),
-        );
+        let methods = methods.join(" ");
+        let room = |ui: &egui::Ui, value: &str, font| {
+            let width = ui
+                .painter()
+                .layout_no_wrap(value.to_owned(), font, palette.secondary)
+                .size()
+                .x;
+            ui.available_width()
+                >= width + ui.spacing().item_spacing.x + Layout::MAP_LABEL_MIN_WIDTH
+        };
+        if !methods.is_empty() && room(ui, &methods, fonts::data()) {
+            ui.add(egui::Label::new(data(methods, palette.secondary)).selectable(false));
+        }
         let shared = lang.shared();
         let mut markers = Vec::new();
         if stats.has_tunnel {
@@ -225,29 +255,53 @@ fn render_row_metrics(ui: &mut egui::Ui, row: &VisibleRow, palette: &Palette, la
         if stats.is_third_party() {
             markers.push(shared.third_party);
         }
-        if !markers.is_empty() {
+        let markers = markers.join(" · ");
+        if !markers.is_empty() && room(ui, &markers, fonts::control()) {
             ui.add(
                 egui::Label::new(
-                    RichText::new(markers.join(" · "))
+                    RichText::new(markers)
                         .font(fonts::control())
                         .color(palette.secondary),
                 )
                 .selectable(false),
             );
         }
+        ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+            ui.add(
+                egui::Label::new(format_row_label(row, palette))
+                    .truncate()
+                    .selectable(false),
+            );
+        });
     });
 }
 
 /// Methods listed in a row before the rest are counted as `+N`.
 const MAX_METHODS: usize = 4;
 
-/// A right-aligned column of [`Layout::MAP_COUNT_WIDTH`].
-fn column(ui: &mut egui::Ui, text: RichText) {
+/// Display the selected metric alongside traffic without repeating counts.
+fn sort_metric(stats: &NodeStats, sort: TreeSortField) -> Option<String> {
+    match sort {
+        TreeSortField::ErrorRate => Some(http_inspector_ui_model::endpoint_view::error_rate(
+            stats.status.errors(),
+            stats.status.completed_http(),
+        )),
+        TreeSortField::Average => Some(
+            stats
+                .avg_duration_ms()
+                .map_or_else(|| "—".to_owned(), text::milliseconds),
+        ),
+        TreeSortField::Bytes => Some(text::byte_count(stats.total_bytes)),
+        TreeSortField::Name | TreeSortField::Requests | TreeSortField::Errors => None,
+    }
+}
+
+fn column(ui: &mut egui::Ui, width: f32, text: RichText) {
     ui.allocate_ui_with_layout(
-        egui::vec2(Layout::MAP_COUNT_WIDTH, Layout::TREE_ROW_HEIGHT),
+        egui::vec2(width, Layout::TREE_ROW_HEIGHT),
         egui::Layout::right_to_left(egui::Align::Center),
         |ui| {
-            ui.add(egui::Label::new(text).selectable(false));
+            ui.add(egui::Label::new(text).truncate().selectable(false));
         },
     );
 }

@@ -108,6 +108,47 @@ impl EdgeVisibility {
     }
 }
 
+/// Cache one tree projection. Only a rebuild changes which raw paths a row can represent.
+#[derive(Default)]
+struct Projection {
+    roots: Vec<ViewNode>,
+    version: Option<u64>,
+    filter: TreeFilter,
+    sort: TreeSortField,
+    direction: SortDirection,
+    generation: u64,
+}
+
+impl Projection {
+    /// Returns whether the flattened rows also need refreshing.
+    fn sync(
+        &mut self,
+        map: &UrlMap,
+        filter: &TreeFilter,
+        sort: TreeSortField,
+        direction: SortDirection,
+    ) -> bool {
+        let same_options =
+            self.filter == *filter && self.sort == sort && self.direction == direction;
+        if same_options && self.version == Some(map.version()) {
+            return false;
+        }
+        if !same_options
+            || !self.version.is_some_and(|version| {
+                map.refresh_view_stats(&mut self.roots, version, filter, sort, direction)
+            })
+        {
+            self.roots = build_view_roots(map, filter, sort, direction);
+            self.generation = self.generation.wrapping_add(1);
+            self.filter.clone_from(filter);
+            self.sort = sort;
+            self.direction = direction;
+        }
+        self.version = Some(map.version());
+        true
+    }
+}
+
 /// UI state and cached view projection for the URL Map tab.
 pub(super) struct MapPanel {
     pub(super) sub_view: MapSubView,
@@ -116,20 +157,12 @@ pub(super) struct MapPanel {
     pub(super) direction: SortDirection,
     pub(super) selected: Option<ViewNodeKey>,
     expanded_overrides: HashMap<ViewNodeKey, bool>,
-    cached_roots: Vec<ViewNode>,
+    projection: Projection,
     cached_rows: Vec<VisibleRow>,
-    cached_version: u64,
-    cached_filter: TreeFilter,
-    cached_sort: TreeSortField,
-    cached_direction: SortDirection,
     graph_match_version: u64,
     graph_match_query: String,
     graph_matching_hosts: HashSet<String>,
-    unfiltered_roots: Vec<ViewNode>,
-    unfiltered_version: u64,
-    unfiltered_filter: TreeFilter,
-    unfiltered_sort: TreeSortField,
-    unfiltered_direction: SortDirection,
+    unfiltered: Projection,
     rows_dirty: bool,
     tree_offset: egui::Vec2,
     restore_tree_offset: Option<egui::Vec2>,
@@ -149,7 +182,6 @@ pub(super) struct MapPanel {
     detail_match_cache: RecordMatchCache,
     endpoint_cache: endpoint_cache::EndpointCache,
     endpoint_table: endpoint_table::EndpointTableState,
-    projection_generation: u64,
 }
 
 impl Default for MapPanel {
@@ -189,20 +221,12 @@ impl MapPanel {
             direction: SortDirection::Asc,
             selected: None,
             expanded_overrides: HashMap::new(),
-            cached_roots: Vec::new(),
+            projection: Projection::default(),
             cached_rows: Vec::new(),
-            cached_version: u64::MAX,
-            cached_filter: TreeFilter::default(),
-            cached_sort: TreeSortField::Name,
-            cached_direction: SortDirection::Asc,
             graph_match_version: u64::MAX,
             graph_match_query: String::new(),
             graph_matching_hosts: HashSet::new(),
-            unfiltered_roots: Vec::new(),
-            unfiltered_version: u64::MAX,
-            unfiltered_filter: TreeFilter::default(),
-            unfiltered_sort: TreeSortField::Name,
-            unfiltered_direction: SortDirection::Asc,
+            unfiltered: Projection::default(),
             rows_dirty: true,
             tree_offset: egui::Vec2::ZERO,
             restore_tree_offset: None,
@@ -222,7 +246,6 @@ impl MapPanel {
             detail_match_cache: RecordMatchCache::default(),
             endpoint_cache: endpoint_cache::EndpointCache::default(),
             endpoint_table: endpoint_table::EndpointTableState::default(),
-            projection_generation: 0,
         }
     }
 
@@ -230,18 +253,15 @@ impl MapPanel {
     pub(super) fn clear(&mut self) {
         self.selected = None;
         self.expanded_overrides.clear();
-        self.cached_roots.clear();
+        self.projection = Projection::default();
         self.cached_rows.clear();
-        self.unfiltered_roots.clear();
-        self.cached_version = u64::MAX;
+        self.unfiltered = Projection::default();
         self.graph_match_version = u64::MAX;
         self.graph_matching_hosts.clear();
-        self.unfiltered_version = u64::MAX;
         self.rows_dirty = true;
         self.detail_match_cache.clear();
         self.endpoint_cache.clear();
         self.endpoint_table.clear();
-        self.projection_generation = self.projection_generation.wrapping_add(1);
         self.tree_offset = egui::Vec2::ZERO;
         self.restore_tree_offset = None;
         self.keyboard_scroll_to = None;
@@ -267,24 +287,12 @@ impl MapPanel {
 
     /// Rebuilds the cached projected tree and flattened rows only when inputs changed.
     pub(super) fn ensure_projection(&mut self, map: &UrlMap) {
-        let needs_rebuild = self.cached_version != map.version()
-            || self.cached_filter != self.filter
-            || self.cached_sort != self.sort
-            || self.cached_direction != self.direction;
-
-        if needs_rebuild {
-            self.cached_roots = build_view_roots(map, &self.filter, self.sort, self.direction);
-            self.cached_version = map.version();
-            self.cached_filter = self.filter.clone();
-            self.cached_sort = self.sort;
-            self.cached_direction = self.direction;
-            self.projection_generation = self.projection_generation.wrapping_add(1);
-            self.rows_dirty = true;
-        }
-
+        self.rows_dirty |= self
+            .projection
+            .sync(map, &self.filter, self.sort, self.direction);
         if self.rows_dirty {
             let overrides = &self.expanded_overrides;
-            self.cached_rows = flatten_visible(&self.cached_roots, &|key, depth| {
+            self.cached_rows = flatten_visible(&self.projection.roots, &|key, depth| {
                 overrides.get(key).copied().unwrap_or(depth == 0)
             });
             self.rows_dirty = false;
@@ -296,18 +304,8 @@ impl MapPanel {
             fold_ids: self.filter.fold_ids,
             ..TreeFilter::default()
         };
-        if self.unfiltered_version != map.version()
-            || self.unfiltered_filter != filter
-            || self.unfiltered_sort != self.sort
-            || self.unfiltered_direction != self.direction
-        {
-            self.unfiltered_roots = build_view_roots(map, &filter, self.sort, self.direction);
-            self.unfiltered_version = map.version();
-            self.unfiltered_filter = filter;
-            self.unfiltered_sort = self.sort;
-            self.unfiltered_direction = self.direction;
-            self.projection_generation = self.projection_generation.wrapping_add(1);
-        }
+        self.unfiltered
+            .sync(map, &filter, self.sort, self.direction);
     }
 
     /// The pane header of the tree or graph pane: the Tree
@@ -430,25 +428,50 @@ impl MapPanel {
         let hidden = self
             .selected
             .as_ref()
-            .is_some_and(|key| find_view_node(&self.cached_roots, key).is_none());
-        if hidden {
+            .is_some_and(|key| find_view_node(&self.projection.roots, key).is_none());
+        if hidden && self.sub_view == MapSubView::Tree {
+            self.selected = None;
+            self.graph_selection.hosts.clear();
+        } else if hidden {
             self.ensure_unfiltered_projection(input.map);
         }
-        let selected_node = self.selected.as_ref().and_then(|key| {
-            find_view_node(&self.cached_roots, key)
-                .or_else(|| find_view_node(&self.unfiltered_roots, key))
-        });
+        let unfiltered = hidden && self.sub_view == MapSubView::Graph;
+        let projection = if unfiltered {
+            &self.unfiltered
+        } else {
+            &self.projection
+        };
+        let selected_node = self
+            .selected
+            .as_ref()
+            .and_then(|key| find_view_node(&projection.roots, key));
         let mut endpoints = detail_pane::Endpoints {
             cache: &mut self.endpoint_cache,
             table: &mut self.endpoint_table,
             schemas: input.schemas,
             stamp: endpoint_cache::ProjectionStamp {
-                generation: self.projection_generation,
-                unfiltered: hidden,
+                generation: projection.generation,
+                unfiltered,
             },
             shortcuts_allowed: input.shortcuts_allowed,
         };
-        let (action, show_in_tree_clicked, command) = detail_pane::show(
+        if self.sub_view == MapSubView::Tree && selected_node.is_none() {
+            let selected = endpoints.cache.sync_overview(
+                &self.projection.roots,
+                endpoints.schemas,
+                endpoints.stamp,
+            );
+            if !endpoints.cache.rows().is_empty() {
+                let (action, reveal) =
+                    detail_pane::overview(ui, selected, &mut endpoints, input.lang);
+                if let Some(key) = reveal {
+                    self.reveal_endpoint(key);
+                    ui.ctx().request_repaint();
+                }
+                return action;
+            }
+        }
+        let (action, navigation, command) = detail_pane::show(
             ui,
             &detail_pane::DetailSelection {
                 node: selected_node,
@@ -465,7 +488,11 @@ impl MapPanel {
         if let Some(command) = command {
             self.apply_graph_command(input.map, command);
         }
-        if show_in_tree_clicked
+        if matches!(navigation, Some(detail_header::Navigation::Overview)) {
+            self.selected = None;
+            self.graph_selection.hosts.clear();
+            ui.ctx().request_repaint();
+        } else if matches!(navigation, Some(detail_header::Navigation::Tree))
             && let Some(host) = self
                 .selected
                 .as_ref()
@@ -474,6 +501,16 @@ impl MapPanel {
             return Some(MapAction::Navigate(MapDestination::ShowInTree(host)));
         }
         action
+    }
+
+    fn reveal_endpoint(&mut self, key: ViewNodeKey) {
+        self.graph_selection.replace([key.origin.host().to_owned()]);
+        let mut ancestor = key.clone();
+        while ancestor.path.pop().is_some() {
+            self.set_expanded(ancestor.clone(), true);
+        }
+        self.selected = Some(key);
+        self.reveal_selected = true;
     }
 
     fn show_multi_detail_pane(
@@ -495,10 +532,10 @@ impl MapPanel {
             &multi_detail::MultiInput {
                 graph: input.map.graph(),
                 hosts: &self.graph_selection.hosts,
-                roots: &self.unfiltered_roots,
+                roots: &self.unfiltered.roots,
                 schemas: input.schemas,
                 stamp: endpoint_cache::ProjectionStamp {
-                    generation: self.projection_generation,
+                    generation: self.unfiltered.generation,
                     unfiltered: true,
                 },
                 shortcuts_allowed: input.shortcuts_allowed,
@@ -717,7 +754,8 @@ impl MapPanel {
     fn select_host(&mut self, map: &UrlMap, host: &str) {
         self.ensure_unfiltered_projection(map);
         if let Some(root) = self
-            .unfiltered_roots
+            .unfiltered
+            .roots
             .iter()
             .find(|root| root.key.origin.host() == host)
         {
@@ -726,7 +764,8 @@ impl MapPanel {
     }
 
     fn first_root_for_host(&self, host: &str) -> Option<ViewNodeKey> {
-        self.cached_roots
+        self.projection
+            .roots
             .iter()
             .find(|root| root.key.origin.host() == host)
             .map(|root| root.key.clone())
@@ -739,7 +778,7 @@ impl MapPanel {
 
     fn set_all_expanded(&mut self, expanded: bool) {
         let mut keys = HashSet::new();
-        collect_branch_keys(&self.cached_roots, &mut keys);
+        collect_branch_keys(&self.projection.roots, &mut keys);
         for key in keys {
             let _ = self.expanded_overrides.insert(key, expanded);
         }

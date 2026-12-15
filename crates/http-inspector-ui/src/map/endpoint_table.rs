@@ -1,15 +1,14 @@
-//! Virtualized endpoint table for the Map detail pane (D1, D2, D4, D9, D15, D18, D21, D23).
-//!
-//! Lists every `(method, path)` endpoint under the selected URL map node with a
-//! sticky header, fixed row height, selection bar, and keyboard navigation when
-//! focused. Hidden when the selected node has one or zero endpoints.
-//!
-//! Privacy invariant: only HTTP methods, normalized relative path patterns, and
-//! aggregated request/error counts are rendered here.
+//! Searchable, virtualized endpoint rows for the tree and graph detail panes.
+//! Rows contain normalized paths and aggregate metrics only.
+
+mod controls;
 
 use eframe::egui;
 use http_inspector_app::analysis::url_map::ViewNodeKey;
-use http_inspector_ui_model::endpoint_view::{EndpointRow, relative_path};
+use http_inspector_ui_model::endpoint_view::{
+    EndpointFilter, EndpointOrder, EndpointRow, error_rate, relative_path,
+};
+use http_inspector_ui_model::target_view::middle_ellipsis;
 
 use crate::i18n::Language;
 use crate::requests::request_table::MethodTone;
@@ -22,20 +21,25 @@ use crate::workbench::table_rows::{
 
 const ROW_LEAD: f32 = Layout::SELECTION_BAR_WIDTH + Space::S;
 
-/// Focus and page-step state for the detail pane's endpoint table.
 #[derive(Default)]
 pub(super) struct EndpointTableState {
     focused_row: Option<egui::Id>,
     page_rows: usize,
+    scope: Option<egui::Id>,
+    revision: Option<u64>,
+    overview: EndpointFilter,
+    local: EndpointFilter,
+    /// Source row indices in visible order, rebuilt on data or control changes only.
+    indices: Vec<usize>,
+    shared_prefix_bytes: usize,
+    position: Option<usize>,
 }
 
 impl EndpointTableState {
-    pub(super) const fn clear(&mut self) {
-        self.focused_row = None;
-        self.page_rows = 0;
+    pub(super) fn clear(&mut self) {
+        *self = Self::default();
     }
 
-    /// Surrenders keyboard focus if an endpoint row currently holds it.
     pub(super) fn clear_focus(&mut self, ctx: &egui::Context) {
         if let Some(id) = self.focused_row.take()
             && ctx.memory(|memory| memory.has_focus(id))
@@ -44,23 +48,27 @@ impl EndpointTableState {
         }
     }
 
-    /// Returns whether an endpoint table row currently holds keyboard focus.
     pub(super) fn has_focus(&self, ctx: &egui::Context) -> bool {
         self.focused_row
             .is_some_and(|id| ctx.memory(|memory| memory.has_focus(id)))
     }
+
+    fn source(&self) -> Option<usize> {
+        self.position.and_then(|i| self.indices.get(i).copied())
+    }
 }
 
-/// Frame-local inputs for rendering the endpoint table.
 pub(super) struct TableContext<'a> {
     pub(super) scope: TableScope<'a>,
     pub(super) rows: &'a [EndpointRow],
+    pub(super) revision: u64,
     pub(super) selected: Option<usize>,
     pub(super) shortcuts_allowed: bool,
     pub(super) lang: Language,
 }
 
 pub(super) enum TableScope<'a> {
+    Overview,
     Node(&'a ViewNodeKey),
     Hosts(&'a std::collections::BTreeSet<String>),
 }
@@ -68,6 +76,7 @@ pub(super) enum TableScope<'a> {
 impl TableScope<'_> {
     fn id(&self) -> egui::Id {
         match self {
+            Self::Overview => egui::Id::unique("map-endpoint-overview"),
             Self::Node(key) => egui::Id::unique(("map-endpoint-node", key)),
             Self::Hosts(hosts) => egui::Id::unique(("map-endpoint-hosts", hosts)),
         }
@@ -76,36 +85,127 @@ impl TableScope<'_> {
     fn display(&self, row: &EndpointRow) -> String {
         match self {
             Self::Node(key) => relative_path(key, &row.key),
-            Self::Hosts(_) => row.key.display_url(),
+            Self::Overview | Self::Hosts(_) => row.key.display_url(),
         }
     }
 }
 
-/// Renders the virtualized endpoint table when `ctx.rows.len() > 1`.
-/// Returns the newly selected row index if the user clicked or pressed a nav key.
+/// The overview header already displays the selected origin. Drop it from the
+/// rows only when it is shared by all matches, including rows outside the viewport.
+fn overview_prefix_bytes(rows: &[EndpointRow], indices: &[usize]) -> usize {
+    let mut origins = indices
+        .iter()
+        .filter_map(|&index| rows.get(index))
+        .map(|row| &row.key.origin);
+    let Some(first) = origins.next() else {
+        return 0;
+    };
+    let mut same_origin = true;
+    for other in origins {
+        if other.scheme() != first.scheme() {
+            return 0;
+        }
+        same_origin &= other == first;
+    }
+    if same_origin {
+        first.to_string().len()
+    } else {
+        first.scheme().len() + "://".len()
+    }
+}
+
+/// Returns the selected source index, or None when no endpoint matches.
 pub(super) fn show(
     ui: &mut egui::Ui,
     ctx: &TableContext<'_>,
     state: &mut EndpointTableState,
 ) -> Option<usize> {
+    let scope_changed = state.scope != Some(ctx.scope.id());
+    if scope_changed {
+        state.clear_focus(ui.ctx());
+        state.scope = Some(ctx.scope.id());
+        state.local = EndpointFilter::default();
+        state.revision = None;
+    }
     if ctx.rows.is_empty() || (ctx.rows.len() == 1 && matches!(ctx.scope, TableScope::Node(_))) {
         state.clear_focus(ui.ctx());
-        return None;
+        return ctx.selected;
     }
-
-    let (mut next_selection, scroll_to) = apply_keyboard(ui, ctx, state);
-    let active = next_selection.or(ctx.selected);
-
-    let scroll_gutter = if ctx.rows.len() > Layout::ENDPOINT_TABLE_MAX_ROWS {
+    ui.spacing_mut().item_spacing.y = 0.0;
+    let filter = match ctx.scope {
+        TableScope::Overview => &mut state.overview,
+        _ => &mut state.local,
+    };
+    let compact = ui.available_width() < Layout::SUMMARY_TWO_COLUMN_MIN_WIDTH;
+    let (changed, enter) = controls::filters(ui, filter, compact, ctx.lang);
+    let refreshed = state.revision != Some(ctx.revision) || changed;
+    if refreshed {
+        state.indices = filter.indices(ctx.rows);
+        state.shared_prefix_bytes = if matches!(ctx.scope, TableScope::Overview) {
+            overview_prefix_bytes(ctx.rows, &state.indices)
+        } else {
+            0
+        };
+        state.revision = Some(ctx.revision);
+    }
+    let count = if state.indices.len() == ctx.rows.len() {
+        ctx.rows.len().to_string()
+    } else {
+        format!("{}/{}", state.indices.len(), ctx.rows.len())
+    };
+    let gutter = if state.indices.len() > Layout::ENDPOINT_TABLE_MAX_ROWS {
         ui.spacing().scroll.allocated_width()
     } else {
         0.0
     };
-    let cols = ColumnGeometry::for_width(ui.available_width(), scroll_gutter);
+    let cols = ColumnGeometry::for_width(ui.available_width(), gutter, compact, filter.order);
+    let sorted = controls::header(ui, &cols, &count, filter, ctx.lang);
+    if sorted {
+        state.indices = filter.indices(ctx.rows);
+    }
+    if state.indices.is_empty() {
+        state.clear_focus(ui.ctx());
+        state.position = None;
+        ui.add_space(Space::SM);
+        ui.vertical_centered(|ui| {
+            ui.weak(ctx.lang.map().endpoint_no_match);
+        });
+        ui.add_space(Space::SM);
+        return None;
+    }
+    let old_position = state.position;
+    if changed || sorted {
+        state.position = Some(0);
+    } else if refreshed || ctx.selected != state.source() {
+        state.position = state
+            .indices
+            .iter()
+            .position(|&source| Some(source) == ctx.selected)
+            .or(Some(0));
+    }
+    if enter && let Some(row) = state.source().and_then(|index| ctx.rows.get(index)) {
+        let id = row_id(&ctx.scope, row);
+        ui.memory_mut(|memory| memory.request_focus(id));
+        state.focused_row = Some(id);
+    }
+    let moved = apply_keyboard(ui, ctx, state);
+    let reveal = changed
+        || enter
+        || sorted
+        || scope_changed
+        || moved
+        || (old_position != state.position && state.has_focus(ui.ctx()));
+    paint_rows(ui, ctx, state, &cols, reveal);
+    state.source()
+}
 
-    ui.spacing_mut().item_spacing.y = 0.0;
-    paint_header(ui, &cols, ctx.rows.len(), ctx.lang);
-
+fn paint_rows(
+    ui: &mut egui::Ui,
+    ctx: &TableContext<'_>,
+    state: &mut EndpointTableState,
+    cols: &ColumnGeometry,
+    reveal: bool,
+) {
     #[expect(
         clippy::cast_precision_loss,
         reason = "ENDPOINT_TABLE_MAX_ROWS is a small constant (8)"
@@ -117,70 +217,82 @@ pub(super) fn show(
         .id_salt(scroll_salt)
         .max_height(max_height)
         .auto_shrink([false, true]);
-    if let Some(index) = scroll_to {
+    if reveal && let Some(index) = state.position {
         #[expect(
             clippy::cast_precision_loss,
-            reason = "clamped visible row count is at most ENDPOINT_TABLE_MAX_ROWS (8)"
+            reason = "clamped to ENDPOINT_TABLE_MAX_ROWS (8)"
         )]
-        let viewport_height =
-            ctx.rows.len().min(Layout::ENDPOINT_TABLE_MAX_ROWS) as f32 * Layout::TABLE_ROW_HEIGHT;
-        if let Some(offset) =
-            table_rows::target_scroll_offset(ui.ctx(), scroll_id, index, viewport_height)
-        {
+        let viewport_height = state.indices.len().min(Layout::ENDPOINT_TABLE_MAX_ROWS) as f32
+            * Layout::TABLE_ROW_HEIGHT;
+        if let Some(offset) = table_rows::target_scroll_offset(
+            ui.ctx(),
+            scroll_id,
+            index,
+            viewport_height.min(ui.available_height()),
+        ) {
             scroll = scroll.vertical_scroll_offset(offset).animated(false);
         }
     }
 
-    let output = scroll.show_rows(ui, Layout::TABLE_ROW_HEIGHT, ctx.rows.len(), |ui, range| {
-        ui.spacing_mut().item_spacing.y = 0.0;
-        for index in range {
-            let Some(row) = ctx.rows.get(index) else {
-                continue;
-            };
-            let id = row_id(&ctx.scope, row);
-            let outcome = paint_row(ui, id, &ctx.scope, row, &cols, active == Some(index));
-            if outcome.clicked {
-                next_selection = Some(index);
-                state.focused_row = Some(id);
-                ui.ctx().request_repaint();
-            } else if outcome.focused {
-                state.focused_row = Some(id);
+    let output = scroll.show_rows(
+        ui,
+        Layout::TABLE_ROW_HEIGHT,
+        state.indices.len(),
+        |ui, range| {
+            ui.spacing_mut().item_spacing.y = 0.0;
+            for index in range {
+                let Some(row) = state.indices.get(index).and_then(|&src| ctx.rows.get(src)) else {
+                    continue;
+                };
+                let response = paint_row(
+                    ui,
+                    ctx,
+                    row,
+                    cols,
+                    state.position == Some(index),
+                    state.shared_prefix_bytes,
+                );
+                if response.clicked() {
+                    state.position = Some(index);
+                    response.request_focus();
+                    ui.ctx().request_repaint();
+                }
+                if response.has_focus() {
+                    state.focused_row = Some(response.id);
+                }
             }
-        }
-    });
+        },
+    );
     #[expect(
         clippy::cast_possible_truncation,
         clippy::cast_sign_loss,
-        reason = "viewport height is nonnegative and UI-sized; a page counts full rows"
+        reason = "positive UI height divided by row height"
     )]
     let page_rows = (output.inner_rect.height() / Layout::TABLE_ROW_HEIGHT) as usize;
     state.page_rows = page_rows.max(1);
-
     paint_bottom_divider(ui, cols.width);
-    next_selection
 }
 
-fn apply_keyboard(
-    ui: &egui::Ui,
-    ctx: &TableContext<'_>,
-    state: &mut EndpointTableState,
-) -> (Option<usize>, Option<usize>) {
+fn apply_keyboard(ui: &egui::Ui, ctx: &TableContext<'_>, state: &mut EndpointTableState) -> bool {
     if ctx.shortcuts_allowed && state.has_focus(ui.ctx()) {
         let page = state.page_rows.max(1);
         if let Some(next) =
-            table_rows::take_selection_keys(ui, ctx.selected, ctx.rows.len(), page, |_| false)
-            && let Some(row) = ctx.rows.get(next)
+            table_rows::take_selection_keys(ui, state.position, state.indices.len(), page, |_| {
+                false
+            })
+            && let Some(row) = state.indices.get(next).and_then(|&src| ctx.rows.get(src))
         {
             let id = row_id(&ctx.scope, row);
             ui.memory_mut(|memory| memory.request_focus(id));
             state.focused_row = Some(id);
+            state.position = Some(next);
             ui.ctx().request_repaint();
-            return (Some(next), Some(next));
+            return true;
         }
     } else if state.focused_row.is_some() && !state.has_focus(ui.ctx()) {
         state.focused_row = None;
     }
-    (None, None)
+    false
 }
 
 fn row_id(scope: &TableScope<'_>, row: &EndpointRow) -> egui::Id {
@@ -191,144 +303,79 @@ struct ColumnGeometry {
     method: ColumnSpan,
     endpoint: ColumnSpan,
     requests: ColumnSpan,
-    errors: ColumnSpan,
+    errors: Option<ColumnSpan>,
+    rate: Option<ColumnSpan>,
+    average: Option<ColumnSpan>,
     width: f32,
 }
 
 impl ColumnGeometry {
-    fn for_width(available_width: f32, scroll_gutter: f32) -> Self {
+    fn for_width(width: f32, gutter: f32, compact: bool, order: EndpointOrder) -> Self {
         let cols = Layout::ENDPOINT_COLUMNS;
-        let gap = Space::S;
-        let right_pad = Space::SM + scroll_gutter;
-        let fixed =
-            gap.mul_add(3.0, ROW_LEAD + cols.method) + cols.requests + cols.errors + right_pad;
-        let width = available_width.max(fixed + cols.endpoint_min);
-
+        let mut right = width - Space::SM - gutter;
+        let mut take = |size| {
+            let span = ColumnSpan {
+                left: right - size,
+                right,
+            };
+            right = span.left - Space::S;
+            span
+        };
+        let average = (!compact || order == EndpointOrder::Average).then(|| take(cols.average));
+        let rate = (!compact || order == EndpointOrder::ErrorRate).then(|| take(cols.rate));
+        let errors = (!compact || (rate.is_none() && average.is_none())).then(|| take(cols.errors));
+        let requests = take(cols.requests);
         let method = ColumnSpan {
             left: ROW_LEAD,
             right: ROW_LEAD + cols.method,
         };
-        let errors_right = width - right_pad;
-        let errors = ColumnSpan {
-            left: errors_right - cols.errors,
-            right: errors_right,
-        };
-        let requests_right = errors.left - gap;
-        let requests = ColumnSpan {
-            left: requests_right - cols.requests,
-            right: requests_right,
-        };
-        let endpoint_left = method.right + gap;
         let endpoint = ColumnSpan {
-            left: endpoint_left,
-            right: (requests.left - gap).max(endpoint_left + cols.endpoint_min),
+            left: method.right + Space::S,
+            right: right.max(method.right + Space::S + cols.endpoint_min),
         };
         Self {
             method,
             endpoint,
             requests,
             errors,
+            rate,
+            average,
             width,
         }
     }
 }
 
-/// Sticky header on `surfaces.chrome` with a 1px `borders.structural` bottom line (D23).
-fn paint_header(ui: &mut egui::Ui, cols: &ColumnGeometry, row_count: usize, lang: Language) {
-    let palette = Palette::of(ui);
-    let text = lang.map();
-    let (rect, _) = ui.allocate_exact_size(
-        egui::vec2(cols.width, Layout::TABLE_HEADER_HEIGHT),
-        egui::Sense::hover(),
-    );
-    if !ui.is_rect_visible(rect) {
-        return;
-    }
-    let painter = ui.painter();
-    painter.rect_filled(rect, Radius::PANE, palette.surfaces.chrome);
-    painter.hline(
-        rect.x_range(),
-        rect.bottom() - StrokeWidth::STRUCTURAL / 2.0,
-        egui::Stroke::new(StrokeWidth::STRUCTURAL, palette.borders.structural),
-    );
-
-    let style = CellStyle {
-        font: fonts::column_header(),
-        color: palette.secondary,
-    };
-    let _ = paint_left(ui, rect, cols.method, text.endpoint_col_method, &style);
-    paint_endpoint_header(
-        ui,
-        rect,
-        cols.endpoint,
-        text.endpoint_col_endpoint,
-        row_count,
-    );
-    paint_right(ui, rect, cols.requests, text.endpoint_col_requests, &style);
-    paint_right(ui, rect, cols.errors, text.endpoint_col_errors, &style);
-}
-
-fn paint_endpoint_header(
-    ui: &egui::Ui,
-    row_rect: egui::Rect,
-    span: ColumnSpan,
-    label: &str,
-    row_count: usize,
-) {
-    let palette = Palette::of(ui);
-    let count_text = row_count.to_string();
-    let count_galley = ui
-        .painter()
-        .layout_no_wrap(count_text, fonts::status(), palette.secondary);
-    let count_space = count_galley.size().x + Space::XS;
-    let label_max = (span.width() - count_space).max(1.0);
-    let mut job = egui::text::LayoutJob::single_section(
-        label.to_owned(),
-        egui::TextFormat::simple(fonts::column_header(), palette.secondary),
-    );
-    job.wrap = egui::text::TextWrapping::truncate_at_width(label_max);
-    let label_galley = ui.painter().layout_job(job);
-    let label_width = label_galley.size().x;
-
-    let clip = cell_clip(row_rect, span);
-    let painter = ui.painter().with_clip_rect(ui.clip_rect().intersect(clip));
-    let label_pos = egui::pos2(
-        row_rect.left() + span.left,
-        row_rect.center().y - label_galley.size().y / 2.0,
-    );
-    painter.galley(label_pos, label_galley, palette.secondary);
-
-    let count_x = row_rect.left() + span.left + label_width + Space::XS;
-    if count_x + count_galley.size().x <= row_rect.left() + span.right {
-        let count_pos = egui::pos2(count_x, row_rect.center().y - count_galley.size().y / 2.0);
-        painter.galley(count_pos, count_galley, palette.secondary);
-    }
-}
-
-struct RowOutcome {
-    clicked: bool,
-    focused: bool,
-}
-
 fn paint_row(
     ui: &mut egui::Ui,
-    id: egui::Id,
-    scope: &TableScope<'_>,
+    ctx: &TableContext<'_>,
     row: &EndpointRow,
     cols: &ColumnGeometry,
     selected: bool,
-) -> RowOutcome {
+    shared_prefix_bytes: usize,
+) -> egui::Response {
     let (_, rect) = ui.allocate_space(egui::vec2(cols.width, Layout::TABLE_ROW_HEIGHT));
-    let response = ui.interact(rect, id, egui::Sense::click());
-    let clicked = response.clicked();
-    if clicked {
-        response.request_focus();
-    }
+    let response = ui.interact(rect, row_id(&ctx.scope, row), egui::Sense::click());
 
-    let rel_path = scope.display(row);
+    let rel_path = ctx.scope.display(row);
+    let map = ctx.lang.map();
+    let metrics = MetricText {
+        rate: error_rate(row.errors, row.requests),
+        average: row.average.map_or_else(
+            || "—".to_owned(),
+            |d| format!("{:.1}", d.as_secs_f64() * 1000.0),
+        ),
+    };
     let accessible = format!(
-        "{} {} · {} · {}",
-        row.method, rel_path, row.requests, row.errors
+        "{} {} · {} {} · {} {} ({}) · {} {}",
+        row.method,
+        rel_path,
+        map.endpoint_col_requests,
+        row.requests,
+        map.endpoint_col_errors,
+        row.errors,
+        metrics.rate,
+        map.endpoint_col_average,
+        metrics.average
     );
     response.widget_info(|| {
         egui::WidgetInfo::selected(
@@ -343,15 +390,21 @@ fn paint_row(
         node.set_selected(selected);
     });
 
-    let focused = response.has_focus();
     if ui.is_rect_visible(rect) {
         table_rows::paint_row_background(ui, rect, &response, selected);
-        let elided = paint_row_cells(ui, rect, row, &rel_path, cols);
-        if elided {
-            let _ = response.on_hover_text(&rel_path);
+        let path = rel_path.get(shared_prefix_bytes..).unwrap_or(&rel_path);
+        let path = if path.is_empty() { "/" } else { path };
+        let elided = paint_row_cells(ui, rect, row, path, cols, &metrics);
+        if elided || path != rel_path || cols.average.is_none() || cols.rate.is_none() {
+            return response.on_hover_text(accessible);
         }
     }
-    RowOutcome { clicked, focused }
+    response
+}
+
+struct MetricText {
+    rate: String,
+    average: String,
 }
 
 fn paint_row_cells(
@@ -360,6 +413,7 @@ fn paint_row_cells(
     row: &EndpointRow,
     rel_path: &str,
     cols: &ColumnGeometry,
+    metrics: &MetricText,
 ) -> bool {
     let palette = Palette::of(ui);
     let theme = ui.ctx().theme();
@@ -372,10 +426,49 @@ fn paint_row_cells(
         color: palette.text,
     };
     let _ = paint_left(ui, rect, cols.method, &row.method, &method_style);
-    let elided = paint_left(ui, rect, cols.endpoint, rel_path, &base);
+    let char_width = ui
+        .painter()
+        .layout_no_wrap("0".to_owned(), fonts::data(), palette.text)
+        .size()
+        .x;
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "positive column width in monospace characters"
+    )]
+    let max_chars = (cols.endpoint.width() / char_width) as usize;
+    let path = endpoint_label(rel_path, max_chars);
+    let elided = paint_left(ui, rect, cols.endpoint, &path, &base);
     paint_right(ui, rect, cols.requests, &row.requests.to_string(), &base);
-    paint_errors_cell(ui, rect, cols.errors, row.errors, &base);
-    elided
+    if let Some(span) = cols.errors {
+        paint_errors_cell(ui, rect, span, row.errors, &base);
+    }
+    if let Some(span) = cols.rate {
+        paint_right(ui, rect, span, &metrics.rate, &base);
+    }
+    if let Some(span) = cols.average {
+        paint_right(ui, rect, span, &metrics.average, &base);
+    }
+    elided || path != rel_path
+}
+
+/// Preserve the distinguishing path tail even when a host or prefix would fill the cell.
+fn endpoint_label(path: &str, budget: usize) -> std::borrow::Cow<'_, str> {
+    if let Some((_, tail)) = path.rsplit_once('/')
+        && path.chars().count() > budget
+        && tail.chars().count() + 5 > budget
+    {
+        if tail.chars().count() + 2 <= budget {
+            return std::borrow::Cow::Owned(format!("…/{tail}"));
+        }
+        let skip = tail
+            .chars()
+            .count()
+            .saturating_sub(budget.saturating_sub(1));
+        let suffix: String = tail.chars().skip(skip).collect();
+        return std::borrow::Cow::Owned(format!("…{suffix}"));
+    }
+    middle_ellipsis(path, budget)
 }
 
 /// Paints the right-aligned error count. Zero renders in default text color;

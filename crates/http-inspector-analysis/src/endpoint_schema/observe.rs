@@ -119,7 +119,9 @@ pub fn observe_exchange(exchange: &Exchange, bodies: &dyn BodySource) -> Endpoin
         | Outcome::Cancelled
         | Outcome::Incomplete => ResponseObservation::Missing,
     };
+    let timing = exchange.timing();
     EndpointObservation {
+        duration: timing.complete().or_else(|| timing.settled()),
         path_ids,
         query,
         headers: custom_header_names(request.headers()),

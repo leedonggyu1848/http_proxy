@@ -1,11 +1,16 @@
 //! Endpoint list for a projected URL map subtree.
 
 use std::collections::BTreeMap;
+use std::time::Duration;
 
-use http_inspector_app::analysis::endpoint_schema::{EndpointSchema, EndpointSchemas, method_rank};
-use http_inspector_app::analysis::url_map::{ViewNode, ViewNodeKey};
+use http_inspector_app::analysis::endpoint_schema::{
+    EndpointMetrics, EndpointSchemas, method_rank,
+};
+use http_inspector_app::analysis::url_map::{NodeId, ViewNode, ViewNodeKey};
 
 pub mod doc;
+mod listing;
+pub use listing::{EndpointFilter, EndpointOrder, error_rate};
 
 #[cfg(test)]
 mod tests;
@@ -15,8 +20,11 @@ mod tests;
 pub struct EndpointRow {
     pub key: ViewNodeKey,
     pub method: String,
+    /// Only raw paths on which this method was actually observed.
+    pub sources: Box<[NodeId]>,
     pub requests: u64,
     pub errors: u64,
+    pub average: Option<Duration>,
 }
 
 /// Rows ordered for display and default selection.
@@ -37,46 +45,94 @@ impl EndpointList {
 /// Counts endpoints on the selected node and its visible descendants.
 #[must_use]
 pub fn collect(node: &ViewNode, schemas: &EndpointSchemas) -> Vec<EndpointRow> {
+    collect_roots([node], schemas)
+}
+
+/// Collect every method once per visible path. Children hidden by a collapsed
+/// disclosure are still searchable, unlike paths removed by tree filters.
+pub fn collect_roots<'a>(
+    roots: impl IntoIterator<Item = &'a ViewNode>,
+    schemas: &EndpointSchemas,
+) -> Vec<EndpointRow> {
     let mut rows = Vec::new();
-    let mut stack = vec![node];
+    let mut stack: Vec<_> = roots.into_iter().collect();
     while let Some(current) = stack.pop() {
-        let mut methods: BTreeMap<&str, (u64, u64)> = BTreeMap::new();
-        for &id in &current.raw_node_ids {
-            for (method, schema) in schemas.node_endpoints(id) {
-                let totals = methods.entry(method).or_default();
-                totals.0 = totals.0.saturating_add(schema.requests());
-                totals.1 = totals.1.saturating_add(error_count(schema));
+        if let [id] = current.raw_node_ids.as_slice() {
+            for (method, schema) in schemas.node_endpoints(*id) {
+                rows.push(EndpointRow::new(
+                    current,
+                    method,
+                    Box::new([*id]),
+                    schema.metrics(),
+                ));
             }
-        }
-        for (method, (requests, errors)) in methods {
-            rows.push(EndpointRow {
-                key: current.key.clone(),
-                method: method.to_owned(),
-                requests,
-                errors,
-            });
+        } else {
+            let mut methods: BTreeMap<&str, (Vec<NodeId>, EndpointMetrics)> = BTreeMap::new();
+            for &id in &current.raw_node_ids {
+                for (method, schema) in schemas.node_endpoints(id) {
+                    let (sources, totals) = methods.entry(method).or_default();
+                    sources.push(id);
+                    totals.merge(schema.metrics());
+                }
+            }
+            for (method, (sources, totals)) in methods {
+                rows.push(EndpointRow::new(
+                    current,
+                    method,
+                    sources.into_boxed_slice(),
+                    totals,
+                ));
+            }
         }
         stack.extend(current.children.iter());
     }
-    rows.sort_by(|a, b| {
-        b.requests
-            .cmp(&a.requests)
-            .then_with(|| relative_path(&node.key, &a.key).cmp(&relative_path(&node.key, &b.key)))
-            .then_with(|| method_rank(&a.method).cmp(&method_rank(&b.method)))
-            .then_with(|| a.method.cmp(&b.method))
-    });
+    order_rows(&mut rows);
     rows
 }
 
-fn error_count(schema: &EndpointSchema) -> u64 {
-    // Omitted response groups can make this a lower bound.
-    schema
-        .responses()
-        .iter()
-        .filter(|(key, _)| key.status >= 400)
-        .fold(schema.missing_responses(), |sum, (_, body)| {
-            sum.saturating_add(body.bodies())
-        })
+impl EndpointRow {
+    fn new(
+        node: &ViewNode,
+        method: &str,
+        sources: Box<[NodeId]>,
+        metrics: EndpointMetrics,
+    ) -> Self {
+        Self {
+            key: node.key.clone(),
+            method: method.to_owned(),
+            sources,
+            requests: metrics.requests(),
+            errors: metrics.errors(),
+            average: metrics.average_duration(),
+        }
+    }
+}
+
+/// Refresh counters in place when no paths or methods have been added.
+pub fn refresh_metrics(rows: &mut [EndpointRow], schemas: &EndpointSchemas) {
+    for row in &mut *rows {
+        let mut totals = EndpointMetrics::default();
+        for &id in &row.sources {
+            if let Some(schema) = schemas.get(id, &row.method) {
+                totals.merge(schema.metrics());
+            }
+        }
+        row.requests = totals.requests();
+        row.errors = totals.errors();
+        row.average = totals.average_duration();
+    }
+    order_rows(rows);
+}
+
+fn order_rows(rows: &mut [EndpointRow]) {
+    // Comparing normalized keys avoids allocating path strings for every comparison.
+    rows.sort_by(|a, b| {
+        b.requests
+            .cmp(&a.requests)
+            .then_with(|| a.key.cmp(&b.key))
+            .then_with(|| method_rank(&a.method).cmp(&method_rank(&b.method)))
+            .then_with(|| a.method.cmp(&b.method))
+    });
 }
 
 /// Path relative to the selected node; its own endpoint is `/`.

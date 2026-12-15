@@ -72,6 +72,7 @@ impl UrlMap {
         self.next_generation = self.next_generation.wrapping_add(1);
         let index = self.free_slots.pop().unwrap_or(self.nodes.len());
         let id = NodeId { index, generation };
+        self.structure_changed_at = self.version.saturating_add(1);
         let slot = Box::new(NodeSlot {
             node: MapNode {
                 id,
@@ -83,6 +84,7 @@ impl UrlMap {
                 direct: NodeStats::default(),
                 subtree: NodeStats::default(),
                 created_at,
+                changed_at: self.structure_changed_at,
             },
             direct_meta: StatsBookkeeping::default(),
             subtree_meta: StatsBookkeeping::default(),
@@ -196,12 +198,15 @@ impl UrlMap {
         start: NodeId,
         mut visit: impl FnMut(&mut NodeSlot, bool),
     ) {
+        // Stamp every ancestor so unchanged branches can skip refreshing.
+        let version = self.version.saturating_add(1);
         let mut cursor = Some(start);
         let mut is_direct = true;
         while let Some(id) = cursor {
             let Some(slot) = self.slot_mut(id) else {
                 break;
             };
+            slot.node.changed_at = version;
             visit(slot, is_direct);
             cursor = slot.node.parent;
             is_direct = false;

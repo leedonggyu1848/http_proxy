@@ -35,6 +35,7 @@ impl MapPanel {
     pub(super) fn tree_controls(&mut self, ui: &mut egui::Ui, lang: Language) {
         let map = lang.map();
         let shared = lang.shared();
+        ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
         choice_menu(ui, &mut self.filter.status, &StatusFilter::ALL, |option| {
             domain::status_filter(lang, option)
         });
@@ -58,13 +59,23 @@ impl MapPanel {
             self.filter.fold_ids = !self.filter.fold_ids;
         }
         let sort = i18n::map::sort_label(lang, domain::tree_sort_field(lang, self.sort));
+        wrap_before(ui, &[&text::menu_label(&sort), self.direction.arrow()]);
         tree_menu(ui, &sort, |ui| {
             for option in TreeSortField::ALL {
-                ui.selectable_value(
-                    &mut self.sort,
-                    option,
-                    domain::tree_sort_field(lang, option),
-                );
+                if ui
+                    .selectable_value(
+                        &mut self.sort,
+                        option,
+                        domain::tree_sort_field(lang, option),
+                    )
+                    .changed()
+                {
+                    self.direction = if option == TreeSortField::Name {
+                        SortDirection::Asc
+                    } else {
+                        SortDirection::Desc
+                    };
+                }
             }
         });
         let direction = match self.direction {
@@ -82,6 +93,7 @@ impl MapPanel {
         {
             self.direction = self.direction.toggled();
         }
+        wrap_before(ui, &[shared.expand_all, shared.collapse_all]);
         for (label, expanded) in [(shared.expand_all, true), (shared.collapse_all, false)] {
             if ui
                 .add(controls::ghost(label, Layout::PANE_BUTTON_HEIGHT))
@@ -289,10 +301,7 @@ pub(super) enum GraphCommand {
 
 fn tree_menu(ui: &mut egui::Ui, label: &str, contents: impl FnOnce(&mut egui::Ui)) {
     let label = text::menu_label(label);
-    // The menu creates a child UI, so reserve a whole button before entering it.
-    if ui.available_rect_before_wrap().width() < controls::button_width(ui, &label) {
-        ui.end_row();
-    }
+    wrap_before(ui, &[&label]);
     let _ = controls::ghost_menu(ui, label, Layout::PANE_BUTTON_HEIGHT, contents);
 }
 
@@ -309,4 +318,17 @@ fn choice_menu<T: Copy + PartialEq>(
             ui.selectable_value(value, option, label(option));
         }
     });
+}
+
+// A menu owns a child UI, so wrap the group before that UI can inherit a sliver of width.
+fn wrap_before(ui: &mut egui::Ui, labels: &[&str]) {
+    let gap = ui.spacing().item_spacing.x;
+    let needed = labels
+        .iter()
+        .map(|label| controls::button_width(ui, label) + gap)
+        .sum::<f32>()
+        - gap;
+    if ui.available_rect_before_wrap().width() < needed && ui.max_rect().width() >= needed {
+        ui.end_row();
+    }
 }

@@ -76,6 +76,8 @@ pub(crate) struct RecentRequestColumns {
 pub(crate) struct EndpointColumns {
     pub(crate) method: f32,
     pub(crate) endpoint_min: f32,
+    pub(crate) rate: f32,
+    pub(crate) average: f32,
     pub(crate) requests: f32,
     pub(crate) errors: f32,
 }
@@ -200,6 +202,10 @@ impl Layout {
     pub(crate) const CHEVRON_SIZE: f32 = 12.0;
     /// Width of a right-aligned count column in a URL map tree row.
     pub(crate) const MAP_COUNT_WIDTH: f32 = 64.0;
+    /// Prefer the path to optional party and method labels on narrow tree rows.
+    pub(crate) const MAP_LABEL_MIN_WIDTH: f32 = 132.0;
+    /// Numeric sort values need space for their time or byte suffix.
+    pub(crate) const MAP_METRIC_WIDTH: f32 = 84.0;
     pub(crate) const GRAPH_CANVAS_MIN: f32 = 120.0;
     pub(crate) const GRAPH_CANVAS_PADDING: f32 = 56.0;
     pub(crate) const GRAPH_AXIS_MIN: f32 = 20.0;
@@ -317,8 +323,10 @@ impl Layout {
     /// Fixed and minimum column widths of the Map detail endpoint table.
     pub(crate) const ENDPOINT_COLUMNS: EndpointColumns = EndpointColumns {
         method: 52.0,
-        endpoint_min: 72.0,
-        requests: 54.0,
+        endpoint_min: 64.0,
+        rate: 54.0,
+        average: 60.0,
+        requests: 60.0,
         errors: 44.0,
     };
     /// Horizontal padding for endpoint document headings, notices, and controls.
