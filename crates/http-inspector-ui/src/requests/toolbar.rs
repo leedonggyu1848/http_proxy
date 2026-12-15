@@ -179,11 +179,26 @@ impl InspectorApp {
         actions: &mut Vec<AppAction>,
     ) {
         let lang = self.language();
+        // Each view keeps its own cursor when the toolbar moves between rows.
+        let id = egui::Id::unique(match self.layout.main_view {
+            MainView::Requests => "request-filter",
+            MainView::Map => "host-filter",
+        });
+        if !dialog_open && !egui::Popup::is_any_open(ui.ctx()) {
+            let shortcut = if self.terminal.has_focus(ui.ctx()) {
+                egui::KeyboardShortcut::new(egui::Modifiers::MAC_CMD, egui::Key::F)
+            } else {
+                field::FOCUS_FILTER
+            };
+            if ui.input_mut(|input| input.consume_shortcut(&shortcut)) {
+                ui.memory_mut(|memory| memory.request_focus(id));
+            }
+        }
         if self.layout.main_view == MainView::Requests {
             actions.extend(
                 self.requests
                     .search
-                    .controls(ui, width, self.session.records(), dialog_open, lang)
+                    .controls(ui, width, self.session.records(), id, lang)
                     .map(AppAction::Search),
             );
         } else {
@@ -192,8 +207,19 @@ impl InspectorApp {
                 .hint(lang.map().filter_hosts)
                 .search(lang.detail().tooltips.clear_filter)
                 .monospace();
-            let response = field::single_line(ui, &mut query, field, |_| {});
-            response.accessible_name(lang.map().filter_hosts);
+            field::single_line_with(
+                ui,
+                &mut query,
+                field,
+                |_| {},
+                None,
+                |ui, edit| ui.add(edit.id(id)),
+            )
+            .accessible_name(lang.map().filter_hosts)
+            .on_hover_text(crate::i18n::detail::focus_filter(
+                lang,
+                &ui.ctx().format_shortcut(&field::FOCUS_FILTER),
+            ));
             if query != self.map.host_query() {
                 actions.push(AppAction::Map(MapAction::SetHostQuery(query)));
             }

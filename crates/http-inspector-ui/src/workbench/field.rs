@@ -15,6 +15,9 @@ use crate::style::fonts;
 use crate::style::theme::Palette;
 use crate::style::tokens::{Layout, Radius, Space, StrokeWidth, ThemeTokens};
 
+pub(crate) const FOCUS_FILTER: egui::KeyboardShortcut =
+    egui::KeyboardShortcut::new(egui::Modifiers::COMMAND, egui::Key::F);
+
 /// How one input looks.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Field<'a> {

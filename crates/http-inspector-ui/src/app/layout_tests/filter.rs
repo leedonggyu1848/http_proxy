@@ -89,7 +89,7 @@ fn filter_key_event(key: egui::Key, modifiers: egui::Modifiers) -> egui::Event {
     }
 }
 
-fn type_request_filter(app: &mut InspectorApp, text: &str) {
+fn type_toolbar_filter(app: &mut InspectorApp, text: &str) {
     let _ = render_frame(
         app,
         Layout::WINDOW,
@@ -105,7 +105,7 @@ fn filter_completion_leaves_tab_to_focus_navigation_inside_a_quote() {
     let mut app = test_app(egui::Context::default());
     let _ = render_settled(&mut app, Layout::WINDOW);
     let phrase = r#""connection status:""#;
-    type_request_filter(&mut app, phrase);
+    type_toolbar_filter(&mut app, phrase);
     let _ = render_settled(&mut app, Layout::WINDOW);
     let filter_focus = app.context.memory(egui::Memory::focused);
     assert!(filter_focus.is_some());
@@ -144,7 +144,7 @@ fn standalone_field_completion_accepts_enter_and_tab_after_a_phrase() {
         let mut app = test_app(egui::Context::default());
         let _ = render_settled(&mut app, Layout::WINDOW);
         let phrase = r#""한글 status:""#;
-        type_request_filter(&mut app, &format!("{phrase} status:"));
+        type_toolbar_filter(&mut app, &format!("{phrase} status:"));
         let drawn = render_settled(&mut app, Layout::WINDOW);
         assert!(drawn.iter().any(|item| item.text == "status:2xx"));
 
@@ -219,7 +219,7 @@ fn clearing_a_query_keeps_typing_in_the_filter() -> Result<(), &'static str> {
     let mut app = test_app(egui::Context::default());
     let empty = render_settled(&mut app, Layout::WINDOW);
     assert!(!empty.iter().any(|item| item.text == "×"));
-    type_request_filter(&mut app, "test");
+    type_toolbar_filter(&mut app, "test");
     let drawn = render_settled(&mut app, Layout::WINDOW);
     let clear = drawn
         .iter()
@@ -243,4 +243,34 @@ fn clearing_a_query_keeps_typing_in_the_filter() -> Result<(), &'static str> {
             .any(|item| item.text == "next")
     );
     Ok(())
+}
+
+#[test]
+fn active_filter_keeps_keyboard_focus_when_the_toolbar_wraps() {
+    use crate::app::MainView;
+    for view in [MainView::Map, MainView::Requests] {
+        let mut app = test_app(egui::Context::default());
+        app.layout.main_view = view;
+        let _ = render_settled(&mut app, Layout::WINDOW);
+        type_toolbar_filter(&mut app, "api");
+        assert!(
+            render_settled(&mut app, Layout::WINDOW)
+                .iter()
+                .any(|item| item.text == "api"),
+            "filter shortcut in {view:?}"
+        );
+        for (size, input, expected) in [
+            (Layout::MIN_WINDOW, ".example", "api.example"),
+            (Layout::WINDOW, ".test", "api.example.test"),
+        ] {
+            let _ = render_settled(&mut app, size);
+            let _ = render_frame(&mut app, size, vec![egui::Event::Text(input.to_owned())]);
+            assert!(
+                render_settled(&mut app, size)
+                    .iter()
+                    .any(|item| item.text == expected),
+                "{view:?} lost focus at {size:?}"
+            );
+        }
+    }
 }

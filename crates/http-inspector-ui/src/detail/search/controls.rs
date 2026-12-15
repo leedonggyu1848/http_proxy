@@ -19,26 +19,19 @@ use crate::workbench::text;
 
 const MAX_SUGGESTIONS: usize = 32;
 
-const FOCUS_FILTER: egui::KeyboardShortcut =
-    egui::KeyboardShortcut::new(egui::Modifiers::COMMAND, egui::Key::F);
-
 impl RequestSearch {
     pub(crate) fn controls(
         &self,
         ui: &mut egui::Ui,
         width: f32,
         records: &RecordList<Exchange>,
-        dialog_open: bool,
+        id: egui::Id,
         lang: Language,
     ) -> Option<SearchSettings> {
         let detail = lang.detail();
         let mut settings = self.settings().clone();
         let diagnostics = self.parsed().diagnostics.as_slice();
         let regex = settings.options.regex;
-        let id = ui.make_persistent_id("request-filter");
-        if !dialog_open && ui.input_mut(|input| input.consume_shortcut(&FOCUS_FILTER)) {
-            ui.memory_mut(|memory| memory.request_focus(id));
-        }
         let field = Field::new(width)
             .hint(if regex {
                 detail.filter_regex
@@ -103,7 +96,7 @@ impl RequestSearch {
         } else if diagnostics.is_empty() {
             response.on_hover_text(i18n::detail::focus_filter(
                 lang,
-                &ui.ctx().format_shortcut(&FOCUS_FILTER),
+                &ui.ctx().format_shortcut(&field::FOCUS_FILTER),
             ));
         } else {
             response.on_hover_ui(|ui| {
