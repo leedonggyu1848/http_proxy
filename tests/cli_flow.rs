@@ -884,7 +884,11 @@ fn segment(number: u8) -> Vec<u8> {
 }
 
 /// Serves the playlist and segments for `count` requests, by path.
-fn serve_hls(listener: TcpListener, count: usize) -> thread::JoinHandle<std::io::Result<()>> {
+fn serve_hls(
+    listener: TcpListener,
+    count: usize,
+    [first, second]: [Vec<u8>; 2],
+) -> thread::JoinHandle<std::io::Result<()>> {
     thread::spawn(move || {
         for _ in 0..count {
             let (stream, _) = listener.accept()?;
@@ -903,9 +907,9 @@ fn serve_hls(listener: TcpListener, count: usize) -> thread::JoinHandle<std::io:
                     PLAYLIST.as_bytes().to_vec(),
                 )
             } else if request_line.contains("seg0.ts") {
-                ("video/mp2t", segment(0))
+                ("video/mp2t", first.clone())
             } else {
-                ("video/mp2t", segment(1))
+                ("video/mp2t", second.clone())
             };
             let mut writer = stream;
             write!(
@@ -931,6 +935,78 @@ fn get_as_chrome(proxy: SocketAddr, url: &str, host: SocketAddr) -> TestResult {
 }
 
 #[test]
+fn hls_remuxes_video_and_audio_into_mp4() -> TestResult {
+    if Command::new("ffmpeg").arg("-version").output().is_err() {
+        return Ok(());
+    }
+    let fixture = Command::new("ffmpeg")
+        .args([
+            "-v",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "color=size=64x64:rate=25",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine",
+            "-t",
+            "1",
+            "-c:v",
+            "mpeg2video",
+            "-c:a",
+            "aac",
+            "-f",
+            "mpegts",
+            "pipe:1",
+        ])
+        .output()?;
+    assert!(fixture.status.success(), "{fixture:?}");
+    let mut first = fixture.stdout;
+    // Keep the captured first segment within the daemon's body preview.
+    let second = first.split_off(188 * 3);
+    let sandbox = Sandbox::new()?;
+    let proxy = start(&sandbox)?;
+    let listener = TcpListener::bind("127.0.0.1:0")?;
+    let upstream = listener.local_addr()?;
+    let server = serve_hls(listener, 3, [first, second]);
+    for name in ["index.m3u8", "seg0.ts"] {
+        get_as_chrome(proxy, &format!("http://{upstream}/live/{name}"), upstream)?;
+    }
+    let playlist = sandbox.json(&["records", "wait", "--filter", "url:index.m3u8", "--json"])?;
+    sandbox.json(&["records", "wait", "--filter", "url:seg0.ts", "--json"])?;
+    let id = playlist["record"]["id"]
+        .as_u64()
+        .ok_or("no id")?
+        .to_string();
+    let directory = tempfile::tempdir()?;
+    let path = directory.path().join("video.mp4");
+    let download = sandbox.run(&[
+        "records",
+        "hls",
+        &id,
+        "--output",
+        path.to_str().ok_or("path")?,
+        "--json",
+    ])?;
+    assert!(download.status.success(), "{download:?}");
+    server.join().map_err(|_| "server panicked")??;
+    let events = String::from_utf8(download.stdout)?;
+    let last: Value = serde_json::from_str(events.lines().last().ok_or("no event")?)?;
+    assert_eq!(last["total_bytes"], fs::metadata(&path)?.len());
+    assert_eq!(names_in(directory.path())?, ["video.mp4"]);
+    assert_eq!(fs::read(&path)?.get(4..8), Some(b"ftyp".as_slice()));
+    let decode = Command::new("ffmpeg")
+        .args(["-v", "error", "-xerror", "-i"])
+        .arg(path)
+        .args(["-map", "0:v", "-map", "0:a", "-f", "null", "-"])
+        .output()?;
+    assert!(decode.status.success(), "{decode:?}");
+    Ok(())
+}
+
+#[test]
 fn hls_downloads_a_variant_into_a_new_file() -> TestResult {
     let sandbox = Sandbox::new()?;
     let proxy = start(&sandbox)?;
@@ -938,7 +1014,7 @@ fn hls_downloads_a_variant_into_a_new_file() -> TestResult {
     let upstream = listener.local_addr()?;
     // Playlist and first segment from "Chrome", then the second segment
     // fetched by the download itself.
-    let server = serve_hls(listener, 3);
+    let server = serve_hls(listener, 3, [segment(0), segment(1)]);
     get_as_chrome(
         proxy,
         &format!("http://{upstream}/live/index.m3u8"),

@@ -30,6 +30,7 @@ pub(super) fn render_progress_row(
     let phase_label = match progress.phase {
         HlsDownloadPhase::Downloading => hls.phase_downloading,
         HlsDownloadPhase::Merging => hls.phase_merging,
+        HlsDownloadPhase::Converting => hls.phase_converting,
         HlsDownloadPhase::Finished => hls.phase_finishing,
     };
     let tokens = ThemeTokens::for_theme(ui.ctx().theme());
@@ -71,7 +72,7 @@ pub(super) fn render_outcome_line(ui: &mut egui::Ui, outcome: &HlsDownloadOutcom
                 .path
                 .file_name()
                 .and_then(|name| name.to_str())
-                .unwrap_or("output.ts");
+                .unwrap_or("output.mp4");
             let text = i18n::dialogs::hls::saved_file(lang, file_name, summary.total_bytes);
             ui.add(egui::Label::new(RichText::new(text).color(palette.text)).wrap())
                 .on_hover_text(summary.path.display().to_string());

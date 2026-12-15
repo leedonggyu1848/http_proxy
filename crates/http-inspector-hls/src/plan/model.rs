@@ -163,6 +163,7 @@ pub struct MediaDownloadPlan {
     pub missing_count: usize,
     pub reference: Option<ReferenceRequest>,
     pub blocked: Option<HlsBlockedReason>,
+    pub convert_to_mp4: bool,
     pub suggested_file_name: String,
 }
 

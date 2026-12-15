@@ -475,7 +475,9 @@ async fn downloads_with_referer_reuses_cached_and_merges_out_of_order_relative_s
     let session_plan = inspect_hls_session(&master, &records, Some(&store))?;
     let variant = session_plan.variants.first().ok_or("missing variant")?;
     assert!(variant.can_download());
-    let media_plan = variant.media().ok_or("missing media plan")?.clone();
+    let mut media_plan = variant.media().ok_or("missing media plan")?.clone();
+    media_plan.convert_to_mp4 = false;
+    media_plan.suggested_file_name = "merged.ts".to_owned();
     assert_eq!((media_plan.cached_count, media_plan.missing_count), (1, 3));
     assert_safe_fetch_headers(
         media_plan.segments.get(1..).unwrap_or_default(),
@@ -772,6 +774,7 @@ fn png_prefix() -> Vec<u8> {
 /// and returns the download outcome plus the output directory.
 async fn download_disguised(
     routes: HashMap<String, MockRoute>,
+    mp4: bool,
 ) -> TestResult<(HlsDownloadOutcome, TempDir)> {
     let (upstream, _state) = spawn_mock_hls_server(routes).await?;
     let (_store_root, store, mut proxy) = start_proxy_with_store()?;
@@ -784,7 +787,11 @@ async fn download_disguised(
     let session_plan = inspect_hls_session(&media, &records, Some(&store))?;
     let variant = session_plan.variants.first().ok_or("missing variant")?;
     assert!(variant.can_download());
-    let media_plan = variant.media().ok_or("missing media plan")?.clone();
+    let mut media_plan = variant.media().ok_or("missing media plan")?.clone();
+    if !mp4 {
+        media_plan.convert_to_mp4 = false;
+        media_plan.suggested_file_name = "merged.ts".to_owned();
+    }
 
     let out_dir = TempDir::new()?;
     let handle = start_hls_download(
@@ -821,13 +828,33 @@ async fn merges_disguised_ts_segments_without_image_prefix() -> TestResult {
         MockRoute::ok("image/png", with_prefix(&ts1)),
     );
 
-    let (outcome, _out_dir) = download_disguised(routes).await?;
+    let (outcome, _out_dir) = download_disguised(routes, false).await?;
     let HlsDownloadOutcome::Completed(summary) = outcome else {
         return Err(format!("expected Completed outcome, got {outcome:?}").into());
     };
     let expected = [ts0, ts1].concat();
     assert_eq!(summary.total_bytes, expected.len() as u64);
     assert_eq!(std::fs::read(&summary.path)?, expected);
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn failed_mp4_conversion_leaves_no_output_file() -> TestResult {
+    // Sync bytes pass the merge check, but these packets contain no media streams.
+    let mut routes = HashMap::new();
+    routes.insert("/v/index.m3u8".to_owned(), disguised_playlist());
+    for name in ["/v/seg0.image", "/v/seg1.png"] {
+        routes.insert(
+            name.to_owned(),
+            MockRoute::ok("video/mp2t", fake_ts_packets(0x10, 4)),
+        );
+    }
+    let (outcome, out_dir) = download_disguised(routes, true).await?;
+    assert!(matches!(
+        outcome,
+        HlsDownloadOutcome::Failed(HlsDownloadError::Conversion(_))
+    ));
+    assert!(std::fs::read_dir(out_dir.path())?.next().is_none());
     Ok(())
 }
 
@@ -846,7 +873,7 @@ async fn rejects_non_mpeg_ts_segment_and_leaves_no_output_file() -> TestResult {
         MockRoute::ok("image/png", png_prefix()),
     );
 
-    let (outcome, out_dir) = download_disguised(routes).await?;
+    let (outcome, out_dir) = download_disguised(routes, false).await?;
     match outcome {
         HlsDownloadOutcome::Failed(HlsDownloadError::NotMpegTs {
             segment_number,
