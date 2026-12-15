@@ -105,7 +105,7 @@ pub(crate) struct HlsArgs {
     /// Variant index from the inspection; defaults to the app's choice.
     #[arg(long)]
     pub(crate) variant: Option<usize>,
-    /// Download the variant as MP4 or use a .ts path for raw MPEG-TS; an existing file is never overwritten.
+    /// Save to a new MP4 file. For MPEG-TS input, use a `.ts` path to skip conversion.
     #[arg(long)]
     pub(crate) output: Option<PathBuf>,
 }
