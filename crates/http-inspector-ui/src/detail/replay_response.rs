@@ -51,7 +51,7 @@ impl ResponseInspector {
                             .font(fonts::data())
                             .color(palette.status(tone)),
                     );
-                    if !record.outcome().is_in_flight() {
+                    if self.tab != Tab::Timing && !record.outcome().is_in_flight() {
                         let elapsed = outcome_view::elapsed_millis(record.elapsed());
                         ui.label(
                             egui::RichText::new(format!("{elapsed:.1} ms"))

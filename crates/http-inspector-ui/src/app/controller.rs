@@ -68,8 +68,8 @@ pub(crate) enum AppAction {
     DismissSaveNotice,
     DismissBodySaveNotice,
     DismissBulkSaveNotice,
-    SaveBody(RecordId, BodySide, SaveFormat),
-    PlanRanges(RecordId),
+    SaveBody(Exchange, BodySide, SaveFormat),
+    PlanRanges(Exchange),
     Range(RangeAction),
     Search(SearchSettings),
     StartDeepSearch,
@@ -213,12 +213,15 @@ impl InspectorApp {
             AppAction::DismissSaveNotice => self.dialogs.save.dismiss_notice(),
             AppAction::DismissBodySaveNotice => self.session.body_saving.dismiss_notice(),
             AppAction::DismissBulkSaveNotice => self.session.body_saving.dismiss_bulk_notice(),
-            AppAction::SaveBody(id, side, format) => self.save_body(id, side, format),
-            AppAction::PlanRanges(id) => {
-                if let Some(record) = self.record(id).cloned() {
-                    self.start_range_plan(&record);
-                }
+            AppAction::SaveBody(record, side, format) => {
+                self.session.body_saving.request(
+                    &record,
+                    side,
+                    format,
+                    self.dialogs.save.directory(),
+                );
             }
+            AppAction::PlanRanges(record) => self.start_range_plan(&record),
             AppAction::Range(action) => self.apply_range_action(action),
             AppAction::Map(MapAction::SaveMenu(action)) => {
                 self.apply_save_menu(context, frame, action);
@@ -232,14 +235,6 @@ impl InspectorApp {
             && let Err(error) = self.detail.open_replay(record)
         {
             self.report_error(SessionError::Replay(error));
-        }
-    }
-
-    fn save_body(&mut self, id: RecordId, side: BodySide, format: SaveFormat) {
-        if let Some(record) = self.record(id).cloned() {
-            self.session
-                .body_saving
-                .request(&record, side, format, self.dialogs.save.directory());
         }
     }
 

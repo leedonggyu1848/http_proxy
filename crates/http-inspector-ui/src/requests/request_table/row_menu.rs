@@ -49,7 +49,11 @@ pub(super) fn row_menu(
         if let Some(side) =
             save_body_items(ui, record, !menus.saving_body, menus.save_directory, lang)
         {
-            action = Some(AppAction::SaveBody(record.id(), side, SaveFormat::Decoded));
+            action = Some(AppAction::SaveBody(
+                record.clone(),
+                side,
+                SaveFormat::Decoded,
+            ));
             ui.close();
         }
     });

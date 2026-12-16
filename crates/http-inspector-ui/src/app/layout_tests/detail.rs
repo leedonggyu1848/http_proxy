@@ -734,7 +734,11 @@ fn replay_shows_each_response_without_opening_compare() -> Result<(), Box<dyn st
         loop {
             let (frame, _) = render_frame(&mut app, size, Vec::new());
             if frame.iter().any(|item| item.text.contains(expected)) {
-                assert!(frame.iter().any(|item| item.text.contains("200 OK")));
+                assert!(
+                    frame
+                        .iter()
+                        .any(|item| item.text.starts_with("200 OK · HTTP/"))
+                );
                 assert!(!frame.iter().any(|item| item.text.contains(previous)));
                 assert!(frame.iter().any(|item| item.text == "Timing"));
                 break;
@@ -786,7 +790,7 @@ fn replay_error_response_has_its_own_body_and_redacted_headers()
     assert!(drawn.iter().any(|item| item.text.contains("missing-order")));
     let status = drawn
         .iter()
-        .find(|item| item.text.contains("404 Not Found"))
+        .find(|item| item.text.starts_with("404 Not Found · HTTP/"))
         .ok_or("missing replay status")?;
     let response_header = drawn
         .iter()
@@ -814,6 +818,27 @@ fn replay_error_response_has_its_own_body_and_redacted_headers()
             .iter()
             .any(|item| item.text.contains("missing-order"))
     );
+    let timing = headers
+        .iter()
+        .find(|item| {
+            item.text == "Timing"
+                && item.rect.left() > response_header.rect.right()
+                && response_header
+                    .rect
+                    .y_range()
+                    .contains(item.rect.center().y)
+        })
+        .ok_or("missing response timing tab")?;
+    click(&mut app, size, timing.rect.center());
+    let times = render_settled(&mut app, size);
+    assert!(times.iter().any(|item| item.text == "Total"));
+    let beside_status = |item: &DrawnText| {
+        item.text.ends_with(" ms")
+            && item.rect.left() >= status.rect.right()
+            && status.rect.y_range().contains(item.rect.center().y)
+    };
+    assert!(drawn.iter().any(beside_status));
+    assert!(!times.iter().any(beside_status));
     assert_eq!(app.detail.tab, DetailTab::Headers);
     Ok(())
 }
