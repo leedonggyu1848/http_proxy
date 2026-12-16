@@ -1,26 +1,32 @@
 //! Manual replay editor. Sensitive inputs live only as long as the editor.
+use crate::AppAction;
+use crate::detail::detail_view::BodyControls;
+use crate::detail::replay_response::ResponseInspector;
 use crate::i18n::{self, Language, domain};
-use crate::style::{theme::Palette, tokens::Layout};
+use crate::style::{fonts, theme::Palette, tokens::Layout};
 use crate::workbench::field::{self as input, Field};
+use crate::workbench::{chrome, controls};
 use eframe::egui;
+use http_inspector_app::analysis::filter::RecordList;
 use http_inspector_app::capture::Capture;
-use http_inspector_app::content::{detect, format::BodyFormat};
-use http_inspector_app::exchange::MediaType;
 use http_inspector_app::replay::{
     ReplayBodyFileError, ReplayDraft, ReplayError, ReplayField, ReplayTask,
 };
 
-use http_inspector_app::exchange::{Exchange, RecordId, http_semantics::is_sensitive_header};
+use http_inspector_app::exchange::{
+    BodySide, Exchange, Outcome, RecordId, http_semantics::is_sensitive_header,
+};
 
 use std::path::Path;
 
 mod body_view;
 mod pairs;
+mod request;
 mod summary;
 
 use crate::i18n::dialogs::replay::{PairKind, remove_row_label, send_row_label};
 use body_view::BodyView;
-use pairs::{PairSyntax, PairTable, edit_query};
+use pairs::PairTable;
 use summary::summary;
 
 /// Bodies above this size are summarized instead of laid out in the text editor.
@@ -49,7 +55,26 @@ impl ReplayPanelError {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+enum RequestTab {
+    Headers,
+    Query,
+    Cookies,
+    Body,
+}
+
+pub(crate) struct ReplayView<'a> {
+    pub(crate) proxy_running: bool,
+    pub(crate) records: &'a RecordList<Exchange>,
+    pub(crate) body_controls: BodyControls<'a>,
+    pub(crate) lang: Language,
+}
+
 pub(crate) struct ReplayPanel {
+    request_tab: RequestTab,
+    response: ResponseInspector,
+    response_share: f32,
+    narrow_side: BodySide,
     draft: ReplayDraft,
     task: Option<ReplayTask>,
     error: Option<ReplayPanelError>,
@@ -72,6 +97,10 @@ impl ReplayPanel {
             body: BodyView::new(&draft.body),
             draft,
             task: None,
+            request_tab: RequestTab::Headers,
+            response: ResponseInspector::default(),
+            response_share: 0.5,
+            narrow_side: BodySide::Request,
             error: None,
             confirmed: false,
             skip_confirmation: false,
@@ -84,187 +113,151 @@ impl ReplayPanel {
         })
     }
 
-    pub(crate) fn original_id(&self) -> RecordId {
+    fn original_id(&self) -> RecordId {
         self.draft.original.id()
     }
 
     pub(crate) fn show(
         &mut self,
         context: &egui::Context,
-        proxy_running: bool,
-        latest: Option<&Exchange>,
-        lang: Language,
-    ) -> Vec<ReplayAction> {
+        view: &ReplayView<'_>,
+    ) -> Vec<AppAction> {
+        let lang = view.lang;
         let mut actions = Vec::new();
         let mut open = true;
         let viewport = context.content_rect();
         let max_width = Layout::REPLAY_WIDTH.fit(viewport.width());
         let max_height = Layout::REPLAY_HEIGHT.fit(viewport.height());
+        // A queued send has no exchange yet. Never fill that gap with an older replay.
+        let result = self
+            .task
+            .as_ref()
+            .map_or_else(
+                || {
+                    view.records
+                        .iter()
+                        .rev()
+                        .find(|item| item.replay_of() == Some(self.original_id()))
+                },
+                ReplayTask::exchange,
+            )
+            .cloned();
         egui::Window::new(lang.shared().edit_and_resend)
             .id(egui::Id::unique("edit-and-resend"))
             .open(&mut open)
-            .default_width(Layout::REPLAY_DIALOG.x.min(max_width))
-            .default_height(Layout::REPLAY_DIALOG.y.min(max_height))
+            .default_rect(egui::Rect::from_center_size(
+                viewport.center(),
+                Layout::REPLAY_DIALOG.min(egui::vec2(max_width, max_height)),
+            ))
+            .collapsible(false)
+            .min_width(Layout::MIN_TABLE_WIDTH.min(max_width))
             .max_width(max_width)
             .max_height(max_height)
             .show(context, |ui| {
                 ui.spacing_mut().interact_size.y = Layout::PANE_BUTTON_HEIGHT;
                 egui::Panel::bottom("replay-actions")
                     .resizable(false)
-                    .frame(egui::Frame::NONE.inner_margin(egui::Margin {
-                        top: Layout::PANE_ROW_MARGIN.top,
-                        ..Default::default()
-                    }))
-                    .show(ui, |ui| self.send_ui(ui, proxy_running, lang, &mut actions));
-                egui::ScrollArea::vertical()
-                    .auto_shrink([false, false])
+                    .frame(
+                        egui::Frame::NONE
+                            .fill(Palette::of(ui).surfaces.chrome)
+                            .inner_margin(Layout::PANE_ROW_MARGIN),
+                    )
                     .show(ui, |ui| {
-                        self.contents(ui, lang, &mut actions);
-                        self.comparison_ui(ui, latest, lang);
+                        self.send_ui(ui, view.proxy_running, result.is_some(), lang, &mut actions);
                     });
+                if self.compare
+                    && let Some(record) = result.as_ref()
+                {
+                    egui::ScrollArea::vertical()
+                        .id_salt("replay-compare")
+                        .auto_shrink([false, false])
+                        .show(ui, |ui| self.comparison_ui(ui, record, lang));
+                } else {
+                    self.panes(ui, view, result.as_ref(), &mut actions);
+                }
             });
+        self.response.finish_frame();
         if !open {
-            actions.push(ReplayAction::Close);
+            actions.push(AppAction::Replay(ReplayAction::Close));
         }
         actions
     }
 
-    fn contents(&mut self, ui: &mut egui::Ui, lang: Language, actions: &mut Vec<ReplayAction>) {
-        let text = lang.replay();
-        let orig_id = self.draft.original.id().value();
-        ui.label(i18n::dialogs::replay::original_label(lang, orig_id));
-        ui.horizontal(|ui| {
-            egui::ComboBox::from_id_salt("replay-method")
-                .selected_text(&self.draft.method)
-                .show_ui(ui, |ui| {
-                    for method in ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"] {
-                        ui.selectable_value(&mut self.draft.method, method.to_owned(), method);
+    fn panes(
+        &mut self,
+        ui: &mut egui::Ui,
+        view: &ReplayView<'_>,
+        result: Option<&Exchange>,
+        actions: &mut Vec<AppAction>,
+    ) {
+        let lang = view.lang;
+        if ui.available_width() >= Layout::STACKED_LAYOUT_MAX_WIDTH {
+            let mut share = self.response_share;
+            crate::app::split_panes(
+                ui,
+                ui.available_height(),
+                &mut share,
+                ("replay-panes", "split", "request", "response"),
+                lang,
+                |left, right| {
+                    self.request_ui(left, lang, actions);
+                    self.response_ui(right, view, result, actions);
+                },
+            );
+            self.response_share = share;
+        } else {
+            chrome::pane_header(ui, "replay-side", |ui| {
+                controls::tab_list(ui, lang.shared().edit_and_resend, |ui| {
+                    for (side, label) in [
+                        (BodySide::Request, lang.shared().request),
+                        (BodySide::Response, lang.shared().response),
+                    ] {
+                        if controls::text_tab(ui, self.narrow_side == side, label).clicked() {
+                            self.narrow_side = side;
+                        }
                     }
                 });
-            let url_width = Layout::REPLAY_URL_WIDTH.fit(ui.available_width());
-            let _ = input::single_line(
-                ui,
-                &mut self.draft.url,
-                Field::new(url_width).hint("URL").monospace(),
-                |_| {},
-            );
-        });
-        self.query_ui(ui, lang);
-        ui.checkbox(&mut self.draft.automatic_host, text.update_host_from_url);
-        ui.strong(text.headers)
-            .on_hover_text(text.tooltips.headers_hint);
-        fields(ui, &mut self.draft.headers, lang);
-        ui.collapsing(text.cookies, |ui| {
-            let is_cookie = |field: &ReplayField| field.name.eq_ignore_ascii_case("cookie");
-            let count = self.draft.headers.iter().filter(|f| is_cookie(f)).count();
-            self.cookies.resize_with(count, PairTable::default);
-            let cookies = self.draft.headers.iter_mut().filter(|f| is_cookie(f));
-            for (index, (field, table)) in cookies.zip(&mut self.cookies).enumerate() {
-                ui.push_id(("cookie", index), |ui| {
-                    table.show(
-                        ui,
-                        &mut field.value,
-                        PairSyntax::Cookie,
-                        PairKind::Cookie,
-                        lang,
-                    );
-                });
-            }
-            if ui.button(text.add_cookie_header).clicked() {
-                self.draft.headers.push(ReplayField {
-                    enabled: true,
-                    name: "cookie".to_owned(),
-                    value: String::new(),
-                });
-            }
-        });
-        self.body_ui(ui, lang, actions);
-    }
-
-    fn query_ui(&mut self, ui: &mut egui::Ui, lang: Language) {
-        let text = lang.replay();
-        ui.collapsing(text.query_params, |ui| {
-            edit_query(&mut self.draft.url, |query| {
-                self.query
-                    .show(ui, query, PairSyntax::UrlEncoded, PairKind::Query, lang)
             });
-        });
-    }
-
-    fn body_ui(&mut self, ui: &mut egui::Ui, lang: Language, actions: &mut Vec<ReplayAction>) {
-        let text = lang.replay();
-        ui.strong(text.body);
-        let body_format = self
-            .draft
-            .headers
-            .iter()
-            .find(|field| field.enabled && field.name.eq_ignore_ascii_case("content-type"))
-            .and_then(|field| MediaType::parse(&field.value))
-            .and_then(|media_type| detect::from_content_type(Some(&media_type)))
-            .map(|detection| detection.format);
-        if body_format == Some(BodyFormat::Json) {
-            match self.body.json_error(&self.draft.body) {
-                None => {
-                    ui.label(text.valid_json);
-                }
-                Some(error) => {
-                    ui.colored_label(crate::style::theme::Palette::of(ui).warning, error);
-                }
+            if self.narrow_side == BodySide::Response {
+                self.response_ui(ui, view, result, actions);
+            } else {
+                self.request_ui(ui, lang, actions);
             }
         }
-        let mut edited = false;
-        if let Some(body_text) = &mut self.body.text {
-            if body_format == Some(BodyFormat::Form) {
-                ui.collapsing(text.form_fields, |ui| {
-                    edited |=
-                        self.form
-                            .show(ui, body_text, PairSyntax::UrlEncoded, PairKind::Form, lang);
-                });
-            }
-            edited |= input::multi_line(ui, body_text, 6).changed();
+    }
+
+    fn response_ui(
+        &mut self,
+        ui: &mut egui::Ui,
+        view: &ReplayView<'_>,
+        result: Option<&Exchange>,
+        actions: &mut Vec<AppAction>,
+    ) {
+        if let Some(record) = result {
+            self.response
+                .show(ui, record, view.body_controls, view.lang, actions);
         } else {
-            ui.label(self.non_editable_body_note(lang));
+            let lang = view.lang;
+            let state = match &self.task {
+                None => lang.replay().send_to_compare.to_owned(),
+                Some(task) if task.is_finished() => {
+                    crate::requests::outcome_view::outcome_text(&Outcome::Cancelled, lang).0
+                }
+                Some(_) => lang.replay().tooltips.sending.to_owned(),
+            };
+            ui.centered_and_justified(|ui| {
+                ui.label(egui::RichText::new(state).color(Palette::of(ui).secondary));
+            });
         }
-        if edited && let Some(body_text) = &self.body.text {
-            self.draft.body = body_text.clone().into();
-            self.body.json = None;
-            self.body_source = None;
-        }
-        ui.horizontal_wrapped(|ui| {
-            let file_width = Layout::REPLAY_FILE_WIDTH.fit(ui.available_width());
-            let _ = input::single_line(
-                ui,
-                &mut self.file,
-                Field::new(file_width).hint(text.body_file_hint).monospace(),
-                |_| {},
-            );
-            if ui.button(text.load_complete_body_file).clicked() {
-                actions.push(ReplayAction::LoadBody);
-            }
-        });
-        if self.draft.body_missing {
-            ui.colored_label(
-                crate::style::theme::Palette::of(ui).warning,
-                text.capture_incomplete_warning,
-            );
-        }
-    }
-
-    fn non_editable_body_note(&self, lang: Language) -> String {
-        i18n::dialogs::replay::body_summary(
-            lang,
-            self.draft.body.len(),
-            EDITABLE_BODY_BYTES,
-            self.body_source.as_deref(),
-        )
     }
 
     fn send_ui(
         &mut self,
         ui: &mut egui::Ui,
         proxy_running: bool,
+        has_result: bool,
         lang: Language,
-        actions: &mut Vec<ReplayAction>,
+        actions: &mut Vec<AppAction>,
     ) {
         let text = lang.replay();
         if self.draft.needs_confirmation() && !self.skip_confirmation {
@@ -280,7 +273,7 @@ impl ReplayPanel {
             if ui
                 .add_enabled(
                     !running && approved && proxy_running,
-                    egui::Button::new(text.send),
+                    controls::primary(ui, text.send),
                 )
                 .on_disabled_hover_text(if !proxy_running {
                     text.tooltips.start_proxy_first
@@ -291,19 +284,44 @@ impl ReplayPanel {
                 })
                 .clicked()
             {
-                actions.push(ReplayAction::Send);
+                actions.push(AppAction::Replay(ReplayAction::Send));
             }
             if running && ui.button(lang.shared().cancel).clicked() {
-                actions.push(ReplayAction::Cancel);
+                actions.push(AppAction::Replay(ReplayAction::Cancel));
             }
             if ui.button(text.reset_to_original).clicked() {
-                actions.push(ReplayAction::Reset);
+                actions.push(AppAction::Replay(ReplayAction::Reset));
             }
-            ui.checkbox(&mut self.compare, text.compare_with_original);
+            controls::ghost_scope(ui, |ui| {
+                if ui
+                    .add_enabled_ui(has_result, |ui| {
+                        controls::ghost_toggle(
+                            ui,
+                            self.compare,
+                            text.compare_with_original,
+                            Layout::PANE_BUTTON_HEIGHT,
+                        )
+                    })
+                    .inner
+                    .on_disabled_hover_text(text.send_to_compare)
+                    .clicked()
+                {
+                    self.compare = !self.compare;
+                }
+            });
+            ui.label(
+                egui::RichText::new(i18n::dialogs::replay::original_label(
+                    lang,
+                    self.original_id().value(),
+                ))
+                .font(fonts::status())
+                .color(Palette::of(ui).secondary),
+            );
         });
         if let Some(error) = &self.error {
-            ui.colored_label(
-                crate::style::theme::Palette::of(ui).error,
+            crate::style::indicator::dot_label(
+                ui,
+                crate::style::tokens::Tone::Danger,
                 error.localized(lang),
             );
         }
@@ -322,11 +340,21 @@ impl ReplayPanel {
             ReplayAction::Send => match capture.replay(&self.draft) {
                 Some(Ok(task)) => {
                     self.task = Some(task);
+                    self.narrow_side = BodySide::Response;
+                    self.compare = false;
+                    self.response = ResponseInspector::default();
                     self.error = None;
                     self.confirmed = false;
                 }
-                Some(Err(error)) => self.error = Some(ReplayPanelError::Replay(error)),
-                None => {}
+                Some(Err(error)) => {
+                    self.narrow_side = BodySide::Request;
+                    self.compare = false;
+                    if matches!(error, ReplayError::IncompleteCapture) {
+                        self.request_tab = RequestTab::Body;
+                    }
+                    self.error = Some(ReplayPanelError::Replay(error));
+                }
+                None => self.error = Some(ReplayPanelError::Replay(ReplayError::ProxyNotRunning)),
             },
             ReplayAction::Cancel => {
                 if let Some(task) = &self.task {
@@ -338,6 +366,13 @@ impl ReplayPanel {
                     self.body = BodyView::new(&draft.body);
                     self.body_source = None;
                     self.draft = draft;
+                    self.confirmed = false;
+                    self.error = None;
+                    self.compare = false;
+                    self.narrow_side = BodySide::Request;
+                    self.query = PairTable::default();
+                    self.form = PairTable::default();
+                    self.cookies.clear();
                 }
                 Err(error) => self.error = Some(ReplayPanelError::Replay(error)),
             },
@@ -345,43 +380,42 @@ impl ReplayPanel {
         }
     }
 
-    fn comparison_ui(&self, ui: &mut egui::Ui, latest: Option<&Exchange>, lang: Language) {
-        if self.compare {
-            let original = &self.draft.original;
-            if let Some(result) = latest {
-                ui.columns(2, |columns| {
-                    for (column, record) in columns.iter_mut().zip([original, result]) {
-                        column.strong(format!(
+    fn comparison_ui(&self, ui: &mut egui::Ui, result: &Exchange, lang: Language) {
+        let original = &self.draft.original;
+        let before = summary(original, lang);
+        let after = summary(result, lang);
+        ui.columns(2, |columns| {
+            for (column, (record, text, other)) in columns
+                .iter_mut()
+                .zip([(original, &before, &after), (result, &after, &before)])
+            {
+                chrome::pane_header(column, "comparison", |ui| {
+                    ui.label(
+                        egui::RichText::new(format!(
                             "#{} · {:.1} ms",
                             record.id().value(),
                             record.elapsed().as_secs_f64() * 1000.0
-                        ));
-                        let original_text = summary(
-                            if record.id() == original.id() {
-                                result
-                            } else {
-                                original
-                            },
-                            lang,
-                        );
-                        let text = summary(record, lang);
-                        for (index, line) in text.lines().enumerate() {
-                            let changed = original_text.lines().nth(index) != Some(line);
-                            column.colored_label(
-                                if changed {
-                                    crate::style::theme::Palette::of(column).warning
-                                } else {
-                                    Palette::of(column).text
-                                },
-                                line,
-                            );
-                        }
-                    }
+                        ))
+                        .font(fonts::data()),
+                    );
                 });
-            } else {
-                ui.label(lang.replay().send_to_compare);
+                let mut other_lines = other.lines();
+                let palette = Palette::of(column);
+                for line in text.lines() {
+                    let color = if other_lines.next() == Some(line) {
+                        palette.text
+                    } else {
+                        palette.warning
+                    };
+                    column.add(
+                        egui::Label::new(
+                            egui::RichText::new(line).font(fonts::data()).color(color),
+                        )
+                        .wrap(),
+                    );
+                }
             }
-        }
+        });
     }
 }
 

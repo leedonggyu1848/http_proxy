@@ -33,7 +33,38 @@ pub(crate) struct DetailWidgets {
     websocket: websocket_tab::WebSocketPanel,
 }
 
+#[derive(Clone, Copy)]
+pub(crate) struct BodyControls<'a> {
+    pub(crate) saving: &'a BodySaving,
+    pub(crate) save: &'a SaveControls,
+}
+
 impl DetailWidgets {
+    pub(super) const fn body_panel<'a>(
+        &'a mut self,
+        record: RecordId,
+        controls: BodyControls<'a>,
+        mode: ViewMode,
+        search: Option<&'a Query>,
+        lang: Language,
+    ) -> BodyPanel<'a> {
+        BodyPanel {
+            record,
+            cache: &mut self.body,
+            image: &mut self.image,
+            audio: &mut self.audio,
+            binary: &mut self.binary,
+            hex: &mut self.hex,
+            file_hex: &mut self.file_hex,
+            saving: controls.saving,
+            save: controls.save,
+            mode,
+            search,
+            copied: None,
+            lang,
+        }
+    }
+
     /// Whether the WebSocket frames table currently holds keyboard focus.
     pub(crate) fn websocket_has_focus(&self, ctx: &egui::Context) -> bool {
         self.websocket.has_focus(ctx)
@@ -152,22 +183,17 @@ impl DetailView<'_> {
                         (None, filter)
                     }
                     DetailTab::Body => {
-                        let mut panel = BodyPanel {
-                            record: record.id(),
-                            cache: &mut widgets.body,
-                            image: &mut widgets.image,
-                            audio: &mut widgets.audio,
-                            binary: &mut widgets.binary,
-                            hex: &mut widgets.hex,
-                            file_hex: &mut widgets.file_hex,
-                            saving: self.body_saving,
-                            save: self.save,
-                            mode: body_mode,
+                        let mut panel = widgets.body_panel(
+                            record.id(),
+                            BodyControls {
+                                saving: self.body_saving,
+                                save: self.save,
+                            },
+                            body_mode,
                             search,
-                            copied: None,
                             lang,
-                        };
-                        body_tab::show(ui, record, &mut panel, actions);
+                        );
+                        body_tab::show(ui, record, body_tab::Scope::Exchange, &mut panel, actions);
                         body_mode = panel.mode;
                         (panel.copied, None)
                     }

@@ -19,7 +19,7 @@ use crate::dialogs::{
     copy_curl::CurlCopy,
     har_dialog::HarDialog,
     hls_dialog::HlsDialog,
-    replay_panel::{ReplayAction, ReplayPanel},
+    replay_panel::{ReplayAction, ReplayPanel, ReplayView},
     save::SaveControls,
 };
 use crate::i18n::{Language, LanguageSettings};
@@ -218,18 +218,25 @@ impl DetailState {
     pub(super) fn show_replay(
         &mut self,
         context: &egui::Context,
-        proxy_running: bool,
-        records: &RecordList<Exchange>,
+        session: &SessionState,
+        save: &SaveControls,
         lang: Language,
-    ) -> Vec<ReplayAction> {
+    ) -> Vec<crate::AppAction> {
         let Some(panel) = self.replay.as_mut() else {
             return Vec::new();
         };
-        let latest = records
-            .iter()
-            .rev()
-            .find(|record| record.replay_of() == Some(panel.original_id()));
-        panel.show(context, proxy_running, latest, lang)
+        panel.show(
+            context,
+            &ReplayView {
+                proxy_running: session.capture().is_running(),
+                records: session.records(),
+                body_controls: crate::detail::detail_view::BodyControls {
+                    saving: &session.body_saving,
+                    save,
+                },
+                lang,
+            },
+        )
     }
 
     pub(super) fn apply_replay(&mut self, action: ReplayAction, capture: &Capture) {

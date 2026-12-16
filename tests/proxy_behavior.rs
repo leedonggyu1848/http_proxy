@@ -712,6 +712,8 @@ async fn replays_edited_headers_and_cookie_with_link_and_redaction() -> Result<(
     let replay_record = timeout(TEST_TIMEOUT, proxy.receive())
         .await?
         .ok_or("missing replay")?;
+    let live = task.exchange().ok_or("missing live replay")?;
+    assert_eq!(live.id(), replay_record.id());
     assert_eq!(replay_record.replay_of(), Some(record.id()));
     assert_ne!(replay_record.id(), record.id());
     assert!(
@@ -723,7 +725,7 @@ async fn replays_edited_headers_and_cookie_with_link_and_redaction() -> Result<(
             .any(|field| field.name() == "cookie" && field.value() == "[REDACTED]")
     );
     assert!(
-        matches!(settled_within(&replay_record, TEST_TIMEOUT).await?, Outcome::Response(response) if response.status() == 201)
+        matches!(settled_within(live, TEST_TIMEOUT).await?, Outcome::Response(response) if response.status() == 201)
     );
     assert!(record.replay_of().is_none());
     assert_replay_validation(&mut draft, proxy.local_addr());

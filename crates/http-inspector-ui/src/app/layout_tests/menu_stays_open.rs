@@ -710,3 +710,67 @@ fn body_save_menu_shows_directory_and_confirmation_updates_save_directory()
     assert_eq!(std::fs::read_dir(updated_dir.path())?.count(), 2);
     Ok(())
 }
+
+#[test]
+#[expect(
+    clippy::disallowed_methods,
+    clippy::disallowed_types,
+    reason = "serves a loopback replay and checks its saved bytes in a temporary directory"
+)]
+fn replay_save_uses_the_displayed_response_after_clearing_the_session()
+-> Result<(), Box<dyn std::error::Error>> {
+    use crate::dialogs::replay_panel::ReplayAction;
+    use http_inspector_app::exchange::{BodyLifecycle, BodySide, ExchangeBuilder, ResponseFixture};
+    use std::net::TcpListener;
+
+    let (_store, mut app, _) = start_proxy_with_store(16)?;
+    let destination = tempfile::tempdir()?;
+    app.dialogs
+        .save
+        .set_directory(destination.path().display().to_string());
+    let listener = TcpListener::bind("127.0.0.1:0")?;
+    let url = format!("http://{}/saved-replay", listener.local_addr()?);
+    let server = std::thread::spawn(move || -> std::io::Result<()> {
+        let (mut conn, _) = listener.accept()?;
+        serve_response(&mut conn, "text/plain", None, b"replayed content")
+    });
+    let original = ExchangeBuilder::http(http::Method::GET, url)?
+        .request_body(Vec::new(), BodyLifecycle::Complete)
+        .respond(ResponseFixture::new(http::StatusCode::NO_CONTENT))?;
+    app.detail.open_replay(original)?;
+    app.detail
+        .apply_replay(ReplayAction::Send, app.session.capture());
+    let storage = app.session.body_saving.storage().clone();
+    let id = wait_for_record(&mut app, "/saved-replay", "stored", |record| {
+        response_complete(record)
+            && storage
+                .body(record.id(), BodySide::Response)
+                .is_some_and(|body| body.lifecycle() == BodyLifecycle::Complete)
+    })?;
+    server.join().map_err(|_| "replay origin failed")??;
+    app.clear_session();
+    assert!(app.session.service.record(id).is_none());
+
+    let size = Layout::WINDOW;
+    let drawn = render_settled(&mut app, size);
+    let mut time = app.context.input(|input| input.time);
+    let save = drawn
+        .iter()
+        .filter(|item| item.text == "Save ▼")
+        .max_by(|a, b| a.rect.top().total_cmp(&b.rect.top()))
+        .ok_or("missing replay Save menu")?;
+    let drawn = click_point(&mut app, size, &mut time, save.rect.center());
+    let decoded = text_center(&drawn, "Decoded")?;
+    let _ = click_point(&mut app, size, &mut time, decoded);
+    let drawn = render_settled(&mut app, size);
+    let confirm = text_center(&drawn, "Save")?;
+    time = app.context.input(|input| input.time);
+    let _ = click_point(&mut app, size, &mut time, confirm);
+    wait_body_save_idle(&mut app, size, &mut time);
+    let file = std::fs::read_dir(destination.path())?
+        .next()
+        .ok_or("missing replay file")??;
+    assert_eq!(std::fs::read(file.path())?, b"replayed content");
+    app.stop_proxy();
+    Ok(())
+}

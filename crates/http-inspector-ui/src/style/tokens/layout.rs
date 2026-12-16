@@ -346,5 +346,5 @@ impl Layout {
     /// Narrowest value column of a key-value row before it wraps under a
     /// very long key.
     pub(crate) const DETAIL_VALUE_MIN_WIDTH: f32 = 48.0;
-    pub(crate) const REPLAY_DIALOG: egui::Vec2 = egui::vec2(650.0, 600.0);
+    pub(crate) const REPLAY_DIALOG: egui::Vec2 = egui::vec2(1080.0, 600.0);
 }

@@ -20,14 +20,7 @@ impl InspectorApp {
         ));
         actions.extend(
             self.detail
-                .show_replay(
-                    context,
-                    self.session.capture().is_running(),
-                    self.session.records(),
-                    lang,
-                )
-                .into_iter()
-                .map(AppAction::Replay),
+                .show_replay(context, &self.session, &self.dialogs.save, lang),
         );
         if self.dialogs.har.is_open() {
             let counts = har_dialog::ScopeCounts {

@@ -236,14 +236,14 @@ impl BodySaving {
                                 .clicked()
                             {
                                 ui.close();
-                                return Some(AppAction::SaveBody(record.id(), side, format));
+                                return Some(AppAction::SaveBody(record.clone(), side, format));
                             }
                         }
                         if side == BodySide::Response
                             && super::range_merge::menu_items(ui, record, lang)
                         {
                             ui.close();
-                            return Some(AppAction::PlanRanges(record.id()));
+                            return Some(AppAction::PlanRanges(record.clone()));
                         }
                         None
                     },

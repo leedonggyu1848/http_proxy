@@ -374,6 +374,7 @@ fn dialogs_fit_minimum_window_without_text_overlap() -> Result<(), Box<dyn std::
     let ctx = egui::Context::default();
     fonts::configure_fonts(&ctx);
     let mut replay = replay_panel::ReplayPanel::new(sample)?;
+    let app = test_app(ctx.clone());
     let mut drawn = Vec::new();
     for _ in 0..3 {
         let input = egui::RawInput {
@@ -381,7 +382,18 @@ fn dialogs_fit_minimum_window_without_text_overlap() -> Result<(), Box<dyn std::
             ..Default::default()
         };
         let mut output = ctx.run_ui(input, |ui| {
-            let _ = replay.show(ui.ctx(), false, None, crate::i18n::Language::English);
+            let _ = replay.show(
+                ui.ctx(),
+                &replay_panel::ReplayView {
+                    proxy_running: false,
+                    records: app.session.records(),
+                    body_controls: crate::detail::detail_view::BodyControls {
+                        saving: &app.session.body_saving,
+                        save: &app.dialogs.save,
+                    },
+                    lang: crate::i18n::Language::English,
+                },
+            );
         });
         output.textures_delta.clear();
         drawn = collect_text_shapes(&output.shapes);

@@ -51,6 +51,39 @@ mod tests {
         ReplayDraft::new(writer.exchange().clone())
     }
 
+    #[tokio::test]
+    async fn each_replay_tracks_its_own_capture_even_when_the_queue_is_full()
+    -> Result<(), Box<dyn Error>> {
+        use http_inspector_exchange::Outcome;
+        use std::time::Duration;
+        use tokio::{net::TcpListener, time::timeout};
+
+        let server = TcpListener::bind("127.0.0.1:0").await?;
+        let draft = sample_draft(&format!("http://{}/example", server.local_addr()?))?;
+        let proxy = ProxyHandle::start(ProxyConfig::loopback(0).with_event_capacity(1))?;
+        let limit = Duration::from_secs(5);
+        let first = proxy.replay(&draft)?;
+        let _first_connection = timeout(limit, server.accept()).await??;
+        let second = proxy.replay(&draft)?;
+        let _second_connection = timeout(limit, server.accept()).await??;
+        let first_record = first.exchange().ok_or("first capture missing")?;
+        let second_record = second.exchange().ok_or("second capture missing")?;
+        assert_ne!(first_record.id(), second_record.id());
+        assert_eq!(proxy.dropped_records(), 1);
+        second.cancel();
+        timeout(limit, async {
+            while !second.is_finished() {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await?;
+        assert!(matches!(second_record.outcome(), Outcome::Cancelled));
+        assert!(first_record.outcome().is_in_flight());
+        first.cancel();
+        proxy.stop()?;
+        Ok(())
+    }
+
     #[test]
     fn replay_reports_https_inspection_disabled_and_stopped_proxy() -> Result<(), Box<dyn Error>> {
         let mut proxy = ProxyHandle::start(ProxyConfig::loopback(0))?;

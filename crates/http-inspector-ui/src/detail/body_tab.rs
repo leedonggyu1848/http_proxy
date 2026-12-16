@@ -44,22 +44,32 @@ pub(super) struct BodyPanel<'a> {
     pub(super) lang: Language,
 }
 
+#[derive(Clone, Copy)]
+pub(super) enum Scope {
+    Exchange,
+    Response,
+}
+
 pub(super) fn show(
     ui: &mut egui::Ui,
     record: &Exchange,
+    scope: Scope,
     panel: &mut BodyPanel<'_>,
     actions: &mut Vec<AppAction>,
 ) {
     let request = record.request();
-    let request_body = request.body().map(|body| {
-        Body::new(
-            panel,
-            BodySide::Request,
-            body,
-            request.headers(),
-            request.media_type(),
-        )
-    });
+    let request_body = match scope {
+        Scope::Exchange => request.body().map(|body| {
+            Body::new(
+                panel,
+                BodySide::Request,
+                body,
+                request.headers(),
+                request.media_type(),
+            )
+        }),
+        Scope::Response => None,
+    };
     let response = match record.outcome() {
         Outcome::Response(response) => Some(response),
         _ => None,
@@ -82,13 +92,15 @@ pub(super) fn show(
         let has_tree = mode_bodies.iter().any(|body| has_tree(body.media_type));
         view_mode_row(ui, &mut panel.mode, has_tree, panel.lang);
     }
-    actions.extend(section(
-        ui,
-        record,
-        panel,
-        BodySide::Request,
-        request_body.as_ref(),
-    ));
+    if matches!(scope, Scope::Exchange) {
+        actions.extend(section(
+            ui,
+            record,
+            panel,
+            BodySide::Request,
+            request_body.as_ref(),
+        ));
+    }
     if response.is_some() {
         actions.extend(section(
             ui,
