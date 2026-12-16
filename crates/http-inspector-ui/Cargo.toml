@@ -34,6 +34,7 @@ raw-window-handle.workspace = true
 flate2.workspace = true
 tempfile.workspace = true
 tokio.workspace = true
+vt100.workspace = true
 http-inspector-app = { workspace = true, features = ["test-support"] }
 
 [lints]

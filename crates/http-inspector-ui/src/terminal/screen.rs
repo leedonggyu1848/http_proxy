@@ -113,13 +113,41 @@ impl Canvas<'_> {
     }
 
     fn text(&self, row: u16, col: u16, text: &str, color: egui::Color32) {
+        let font = fonts::data();
+        if matches!(text, "✔" | "✘" | "✓" | "✗")
+            && !self.ui.fonts_mut(|fonts| fonts.has_glyphs(&font, text))
+        {
+            self.draw_mark(row, col, text, color);
+            return;
+        }
         self.ui.painter().text(
             self.metrics.origin(self.rect, row, col),
             egui::Align2::LEFT_TOP,
             text,
-            fonts::data(),
+            font,
             color,
         );
+    }
+
+    fn draw_mark(&self, row: u16, col: u16, text: &str, color: egui::Color32) {
+        let width = if matches!(text, "✔" | "✘") {
+            StrokeWidth::ICON
+        } else {
+            StrokeWidth::STRUCTURAL
+        };
+        let stroke = egui::Stroke::new(width, color);
+        let cell = self.metrics.rect(self.rect, row, col, 1);
+        let side = cell.width().min(cell.height()) - width;
+        let square = egui::Rect::from_center_size(cell.center(), egui::Vec2::splat(side));
+        let painter = self.ui.painter();
+        if matches!(text, "✔" | "✓") {
+            let bend = square.left_bottom() + egui::vec2(side / 3.0, 0.0);
+            painter.line_segment([square.left_center(), bend], stroke);
+            painter.line_segment([bend, square.right_top()], stroke);
+        } else {
+            painter.line_segment([square.left_top(), square.right_bottom()], stroke);
+            painter.line_segment([square.left_bottom(), square.right_top()], stroke);
+        }
     }
 
     /// A run of cells in one style starting at `col`.
@@ -178,14 +206,28 @@ impl Canvas<'_> {
 
     fn cursor(&self, screen: &Screen, focused: bool) {
         let (row, col) = screen.cursor_position();
+        // vt100 may leave the cursor one column past the edge until the next write wraps.
+        let col = col.min(screen.size().1.get() - 1);
+        let col = if screen
+            .cell(row, col)
+            .is_some_and(Cell::is_wide_continuation)
+        {
+            col.saturating_sub(1)
+        } else {
+            col
+        };
+        let Some(cell) = screen.cell(row, col) else {
+            return;
+        };
+        let cols = if cell.is_wide() { 2 } else { 1 };
         if focused {
-            self.fill(row, col, 1, self.palette.text);
-            if let Some(cell) = screen.cell(row, col).filter(|cell| cell.has_contents()) {
+            self.fill(row, col, cols, self.palette.text);
+            if cell.has_contents() {
                 self.text(row, col, cell.contents(), self.palette.surfaces.pane);
             }
         } else {
             self.ui.painter().rect_stroke(
-                self.metrics.rect(self.rect, row, col, 1),
+                self.metrics.rect(self.rect, row, col, cols),
                 0.0,
                 egui::Stroke::new(StrokeWidth::STRUCTURAL, self.palette.secondary),
                 egui::StrokeKind::Inside,
@@ -217,20 +259,4 @@ fn foreground(cell: &Cell, palette: &Palette) -> egui::Color32 {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn grid_counts_whole_cells_and_keeps_one() {
-        let metrics = CellMetrics {
-            width: 7.0,
-            height: 15.0,
-        };
-        let size = metrics.grid(egui::vec2(700.0, 150.0));
-        assert_eq!((size.rows(), size.cols()), (10, 100));
-        let size = metrics.grid(egui::vec2(6.0, 14.9));
-        assert_eq!((size.rows(), size.cols()), (1, 1));
-        let size = metrics.grid(egui::vec2(706.9, 164.0));
-        assert_eq!((size.rows(), size.cols()), (10, 100));
-    }
-}
+mod tests;
