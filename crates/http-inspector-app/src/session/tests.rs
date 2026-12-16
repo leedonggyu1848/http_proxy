@@ -14,6 +14,8 @@ use super::*;
 use crate::capture::CaptureNotice;
 use crate::storage::{SaveBody, SaveFormat, Storage};
 
+mod selective_delete;
+
 fn fixture(path: &str) -> Result<Exchange, Box<dyn Error>> {
     Ok(ExchangeBuilder::http(Method::GET, format!("http://fixture.test/{path}"))?.in_flight()?)
 }
