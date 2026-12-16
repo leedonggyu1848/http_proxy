@@ -9,7 +9,7 @@ pub(super) use activity::Activity;
 pub(super) use viewport::GraphViewport;
 
 use super::{EdgeVisibility, graph_selection::GraphSelection, header_controls::GraphCommand};
-use crate::i18n::{self, Language};
+use crate::i18n::{self, Language, map::GraphMenuItem};
 use crate::style::fonts;
 use crate::style::tokens::{Layout, Radius, Space, StrokeWidth, ThemeTokens};
 use crate::workbench::controls;
@@ -38,13 +38,26 @@ pub(super) struct GraphView<'a> {
 pub(super) enum MenuChoice {
     Command(GraphCommand),
     ShowAll,
-    Requests { excluded: bool },
+    HideInRequests,
+    ShowInRequests,
+}
+
+/// Context menu state kept between frames.
+#[derive(Default)]
+pub(super) struct GraphMenu {
+    /// Hosts the open menu acts on, fixed when it opened; empty for blank
+    /// canvas.
+    pub(super) target: BTreeSet<String>,
+    /// The blank-canvas menu with **Show all** was open last frame.
+    pub(super) show_all_open: bool,
 }
 
 /// What one graph frame changed.
 pub(super) struct GraphOutcome {
     pub(super) selection_changed: bool,
     pub(super) menu: Option<MenuChoice>,
+    /// The blank-canvas menu, which holds **Show all**, is open.
+    pub(super) show_all_menu_open: bool,
 }
 
 /// The pointer's purpose is fixed when a drag begins.
@@ -150,6 +163,7 @@ pub(super) fn show(
         return GraphOutcome {
             selection_changed: previous != selection.hosts,
             menu: None,
+            show_all_menu_open: false,
         };
     }
 
@@ -220,7 +234,7 @@ pub(super) fn show(
         selection,
         drag_finished,
     );
-    let menu = context_menu(
+    let (menu, show_all_menu_open) = context_menu(
         &response,
         layout,
         canvas_nodes,
@@ -252,6 +266,7 @@ pub(super) fn show(
     GraphOutcome {
         selection_changed: previous != selection.hosts,
         menu,
+        show_all_menu_open,
     }
 }
 
@@ -333,6 +348,7 @@ fn handle_selection_click(
 /// Opens the canvas context menu on a secondary click. A selected node keeps
 /// the whole selection as the target, another node replaces the selection,
 /// and blank canvas only offers **Show all** while domains are hidden.
+/// Also reports whether the blank-canvas menu is open.
 fn context_menu(
     response: &egui::Response,
     layout: &ForceLayout,
@@ -340,7 +356,7 @@ fn context_menu(
     selection: &mut GraphSelection,
     target: &mut BTreeSet<String>,
     view: &GraphView<'_>,
-) -> Option<MenuChoice> {
+) -> (Option<MenuChoice>, bool) {
     let opened = response.secondary_clicked();
     if opened {
         let host = response
@@ -350,54 +366,48 @@ fn context_menu(
             .map(|node| node.host.clone());
         *target = selection.context_target(host);
     }
+    let has_hidden = !selection.hidden_hosts.is_empty();
     let open = if opened {
-        Some(egui::SetOpenCommand::Bool(
-            !target.is_empty() || !selection.hidden_hosts.is_empty(),
-        ))
+        Some(egui::SetOpenCommand::Bool(!target.is_empty() || has_hidden))
     } else if response.clicked() {
         Some(egui::SetOpenCommand::Bool(false))
     } else {
         None
     };
-    egui::Popup::context_menu(response)
+    let shown = egui::Popup::context_menu(response)
         .open_memory(open)
-        .show(|ui| menu_items(ui, target, !selection.hidden_hosts.is_empty(), view))
-        .and_then(|shown| shown.inner)
+        .show(|ui| {
+            controls::ghost_style(ui);
+            if target.is_empty() {
+                show_all_item(ui, view.lang)
+            } else {
+                node_items(ui, target.len(), view)
+            }
+        });
+    let blank_open = shown.is_some() && target.is_empty();
+    (shown.and_then(|shown| shown.inner), blank_open)
 }
 
-fn menu_items(
-    ui: &mut egui::Ui,
-    target: &BTreeSet<String>,
-    has_hidden: bool,
-    view: &GraphView<'_>,
-) -> Option<MenuChoice> {
+fn show_all_item(ui: &mut egui::Ui, lang: Language) -> Option<MenuChoice> {
+    if ui.add(controls::menu_item(lang.map().show_all)).clicked() {
+        ui.close();
+        return Some(MenuChoice::ShowAll);
+    }
+    None
+}
+
+fn node_items(ui: &mut egui::Ui, count: usize, view: &GraphView<'_>) -> Option<MenuChoice> {
     let lang = view.lang;
-    let text = lang.map();
-    controls::ghost_style(ui);
-    let mut items = Vec::new();
-    if !target.is_empty() {
-        items.push((
-            text.isolate,
-            MenuChoice::Command(GraphCommand::Isolate),
-            true,
-        ));
-        items.push((
-            text.hide_selected,
-            MenuChoice::Command(GraphCommand::Hide),
-            true,
-        ));
-    }
-    if has_hidden {
-        items.push((text.show_all, MenuChoice::ShowAll, true));
-    }
-    if !target.is_empty() {
-        for (label, excluded) in [(text.filter_requests, false), (text.exclude_requests, true)] {
-            items.push((label, MenuChoice::Requests { excluded }, view.field_filters));
-        }
-    }
-    for (label, choice, enabled) in items {
+    for item in GraphMenuItem::ALL {
+        let (choice, enabled) = match item {
+            GraphMenuItem::HideInGraph => (MenuChoice::Command(GraphCommand::Hide), true),
+            GraphMenuItem::ShowOnly => (MenuChoice::Command(GraphCommand::Isolate), true),
+            GraphMenuItem::HideInRequests => (MenuChoice::HideInRequests, view.field_filters),
+            GraphMenuItem::ShowInRequests => (MenuChoice::ShowInRequests, true),
+        };
+        let label = i18n::map::graph_menu_label(lang, item, count);
         if ui
-            .add_enabled(enabled, controls::menu_item(label))
+            .add_enabled(enabled, controls::menu_item(label.as_str()))
             .on_disabled_hover_text(lang.requests().tooltips.field_filter_needs_text)
             .clicked()
         {

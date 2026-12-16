@@ -61,6 +61,9 @@ pub(super) enum MapAction {
     ShowInRequests(RequestScope),
     /// Append a field term to the Requests filter and switch to it.
     AppendRequestFilter(String),
+    /// Show only requests matching a field term, clearing filters that could
+    /// hide them, and switch to Requests.
+    ShowRequestsOnly(String),
     /// Select a specific retained exchange and switch to the Requests view.
     SelectRequest(RecordId),
     /// Save an exported representation into the configured `Save directory`.
@@ -143,8 +146,7 @@ pub(super) struct MapPanel {
     viewport: GraphViewport,
     edge_visibility: EdgeVisibility,
     graph_selection: graph_selection::GraphSelection,
-    /// Hosts the graph context menu acts on, fixed when it opened.
-    graph_menu_target: std::collections::BTreeSet<String>,
+    graph_menu: graph_pane::GraphMenu,
     drag_mode: Option<graph_pane::DragMode>,
     space_pan: graph_pane::SpacePanState,
     fit_selection: graph_pane::FitRequest,
@@ -218,7 +220,7 @@ impl MapPanel {
             viewport: GraphViewport::default(),
             edge_visibility: EdgeVisibility::default(),
             graph_selection: graph_selection::GraphSelection::default(),
-            graph_menu_target: std::collections::BTreeSet::new(),
+            graph_menu: graph_pane::GraphMenu::default(),
             drag_mode: None,
             space_pan: graph_pane::SpacePanState::default(),
             fit_selection: graph_pane::FitRequest::None,
@@ -551,16 +553,20 @@ impl MapPanel {
                 space_pan: &mut self.space_pan,
                 viewport: &mut self.viewport,
                 fit_selection: &mut self.fit_selection,
-                menu_target: &mut self.graph_menu_target,
+                menu_target: &mut self.graph_menu.target,
             },
         );
+        self.graph_menu.show_all_open = outcome.show_all_menu_open;
         if outcome.selection_changed {
             self.sync_graph_detail(map);
         }
+        let term = |excluded| {
+            crate::requests::filter_menu::exact_hosts_term(&self.graph_menu.target, excluded)
+        };
         match outcome.menu? {
             graph_pane::MenuChoice::Command(command) => {
                 self.graph_selection
-                    .replace(self.graph_menu_target.iter().cloned());
+                    .replace(self.graph_menu.target.iter().cloned());
                 self.apply_graph_command(map, command);
                 None
             }
@@ -568,9 +574,12 @@ impl MapPanel {
                 self.graph_selection.show_all();
                 None
             }
-            graph_pane::MenuChoice::Requests { excluded } => Some(MapAction::AppendRequestFilter(
-                crate::requests::filter_menu::exact_hosts_term(&self.graph_menu_target, excluded),
-            )),
+            graph_pane::MenuChoice::HideInRequests => {
+                Some(MapAction::AppendRequestFilter(term(true)))
+            }
+            graph_pane::MenuChoice::ShowInRequests => {
+                Some(MapAction::ShowRequestsOnly(term(false)))
+            }
         }
     }
 

@@ -396,6 +396,11 @@ impl InspectorApp {
                 self.requests.search.append_filter(&term);
                 ctx.request_repaint();
             }
+            MapAction::ShowRequestsOnly(term) => {
+                self.switch_view(MainView::Requests);
+                self.requests.show_only(&term);
+                ctx.request_repaint();
+            }
             MapAction::SelectRequest(id) => self.open_request_link(id),
             MapAction::Export(format) => {
                 let content = self.map_export_text(format);

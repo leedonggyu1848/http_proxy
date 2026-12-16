@@ -7,7 +7,7 @@ use super::graph_legend::{
 };
 use super::support::{DrawnText, collect_text_shapes, run_app_frame};
 use crate::app::{InspectorApp, Layout, MainView};
-use crate::i18n::{Language, LanguageSettings};
+use crate::i18n::{Language, LanguageSettings, map::GraphMenuItem};
 use eframe::egui;
 use std::collections::BTreeSet;
 
@@ -76,20 +76,27 @@ fn labels(drawn: &[DrawnText]) -> BTreeSet<&str> {
     drawn.iter().map(|item| item.text.as_str()).collect()
 }
 
+/// Clicks the lowest drawn `label`. The detail header above the graph can
+/// also show **Show in Requests**; the menu opens below the pointer.
 fn click_label(
     app: &mut InspectorApp,
     time: &mut f64,
     drawn: &[DrawnText],
     label: &str,
 ) -> TestResult {
-    let pos = drawn
-        .iter()
-        .find(|item| item.text == label)
+    let pos = lowest(drawn, label)
         .ok_or_else(|| format!("missing {label}"))?
-        .rect
         .center();
     click_point(app, SIZE, time, pos);
     Ok(())
+}
+
+fn lowest(drawn: &[DrawnText], label: &str) -> Option<egui::Rect> {
+    drawn
+        .iter()
+        .filter(|item| item.text == label)
+        .map(|item| item.rect)
+        .max_by(|a, b| a.top().total_cmp(&b.top()))
 }
 
 fn menu_open(app: &InspectorApp) -> bool {
@@ -125,6 +132,10 @@ fn settled_canvas(
     })
 }
 
+fn item(lang: Language, item: GraphMenuItem, count: usize) -> String {
+    crate::i18n::map::graph_menu_label(lang, item, count)
+}
+
 fn hosts(names: &[&str]) -> BTreeSet<String> {
     names.iter().map(|&name| name.to_owned()).collect()
 }
@@ -137,23 +148,23 @@ fn select_app_and_api(app: &mut InspectorApp, time: &mut f64, canvas: &Canvas) {
 /// An unselected node becomes the only target; Escape closes the menu and
 /// keeps that selection.
 fn check_single_node_menu(app: &mut InspectorApp, time: &mut f64, canvas: &Canvas, lang: Language) {
-    let text = lang.map();
     let drawn = secondary_click(app, time, canvas.app_node);
     assert!(menu_open(app), "{lang:?}");
     assert_eq!(
         app.map.panel.graph_selected_hosts(),
         &hosts(&["app.example.test"])
     );
-    let shown = labels(&drawn);
-    for label in [
-        text.isolate,
-        text.hide_selected,
-        text.filter_requests,
-        text.exclude_requests,
-    ] {
-        assert!(shown.contains(label), "{lang:?}: missing {label}");
-    }
-    assert!(!shown.contains(text.show_all), "{lang:?}");
+    // Items follow the issue order from top to bottom.
+    let tops: Vec<f32> = GraphMenuItem::ALL
+        .into_iter()
+        .map(|entry| {
+            let label = item(lang, entry, 1);
+            lowest(&drawn, &label).map_or(f32::NAN, |rect| rect.top())
+        })
+        .collect();
+    assert!(tops.iter().all(|top| top.is_finite()), "{lang:?}: {tops:?}");
+    assert!(tops.is_sorted_by(|a, b| a < b), "{lang:?}: {tops:?}");
+    assert!(!labels(&drawn).contains(lang.map().show_all), "{lang:?}");
     press_escape(app, time);
     assert!(!menu_open(app), "{lang:?}");
     assert_eq!(
@@ -162,8 +173,9 @@ fn check_single_node_menu(app: &mut InspectorApp, time: &mut f64, canvas: &Canva
     );
 }
 
-/// A selected node targets the whole selection; blank canvas then offers
-/// only Show all, and nothing once no domain is hidden.
+/// A selected node targets the whole selection with its count in each label;
+/// blank canvas then offers only Show all, and nothing once no domain is
+/// hidden.
 fn check_group_hide_and_blank_menu(
     app: &mut InspectorApp,
     time: &mut f64,
@@ -175,28 +187,63 @@ fn check_group_hide_and_blank_menu(
     let drawn = secondary_click(app, time, canvas.api_node);
     let both = hosts(&["api.example.test", "app.example.test"]);
     assert_eq!(app.map.panel.graph_selected_hosts(), &both);
-    click_label(app, time, &drawn, text.hide_selected)?;
+    let shown = labels(&drawn);
+    for entry in GraphMenuItem::ALL {
+        assert!(
+            shown.contains(item(lang, entry, 2).as_str()),
+            "{lang:?}: {entry:?}"
+        );
+    }
+    click_label(
+        app,
+        time,
+        &drawn,
+        &item(lang, GraphMenuItem::HideInGraph, 2),
+    )?;
     assert!(!menu_open(app));
     assert_eq!(app.map.panel.graph_hidden_hosts(), &both);
     assert!(app.map.panel.graph_selected_hosts().is_empty());
 
-    let drawn = secondary_click(app, time, canvas.blank);
+    let before = collect_text_shapes(&settle_graph_frames(app, SIZE, time, 1).shapes);
+    let hidden_label = crate::i18n::map::hidden_domains(lang, 2);
+    let hidden_rect = |drawn: &[DrawnText]| {
+        drawn
+            .iter()
+            .find(|shape| shape.text == hidden_label)
+            .map(|shape| shape.rect)
+    };
+    let header_show_all = before
+        .iter()
+        .find(|shape| shape.text == text.show_all)
+        .map(|shape| shape.rect)
+        .ok_or("missing header Show all")?;
+    let _ = secondary_click(app, time, canvas.blank);
+    let drawn = collect_text_shapes(&settle_graph_frames(app, SIZE, time, 1).shapes);
     assert!(menu_open(app), "{lang:?}");
     let shown = labels(&drawn);
-    for label in [text.isolate, text.filter_requests, text.exclude_requests] {
-        assert!(
-            !shown.contains(label),
-            "{lang:?}: blank canvas offered {label}"
-        );
+    for entry in GraphMenuItem::ALL {
+        for count in [1, 2] {
+            let label = item(lang, entry, count);
+            assert!(
+                !shown.contains(label.as_str()),
+                "{lang:?}: blank canvas offered {label}"
+            );
+        }
     }
-    // The header also shows Show all; the menu's copy is the lower one.
-    let menu_show_all = drawn
+    // The header copy keeps its space but is not drawn while the menu shows
+    // Show all, so the hidden count does not move.
+    let show_alls: Vec<_> = drawn
         .iter()
-        .filter(|item| item.text == text.show_all)
-        .max_by(|a, b| a.rect.top().total_cmp(&b.rect.top()))
-        .map(|item| item.rect.center())
+        .filter(|shape| shape.text == text.show_all)
+        .collect();
+    assert_eq!(show_alls.len(), 1, "{lang:?}");
+    let menu_show_all = show_alls
+        .first()
+        .map(|shape| shape.rect)
         .ok_or("missing menu Show all")?;
-    click_point(app, SIZE, time, menu_show_all);
+    assert_ne!(menu_show_all, header_show_all);
+    assert_eq!(hidden_rect(&drawn), hidden_rect(&before), "{lang:?}");
+    click_point(app, SIZE, time, menu_show_all.center());
     assert!(app.map.panel.graph_hidden_hosts().is_empty());
 
     let _ = secondary_click(app, time, canvas.blank);
@@ -217,7 +264,7 @@ fn check_replace_and_isolate(
         app.map.panel.graph_selected_hosts(),
         &hosts(&["cdn.tracker.net"])
     );
-    click_label(app, time, &drawn, lang.map().isolate)?;
+    click_label(app, time, &drawn, &item(lang, GraphMenuItem::ShowOnly, 1))?;
     let hidden = app.map.panel.graph_hidden_hosts();
     assert!(!hidden.contains("cdn.tracker.net"), "{hidden:?}");
     assert!(hidden.contains("app.example.test"), "{hidden:?}");
@@ -305,8 +352,96 @@ fn shown_targets(app: &mut InspectorApp, time: &mut f64) -> Vec<String> {
         .collect()
 }
 
+fn filter_text_shown(app: &mut InspectorApp, time: &mut f64, text: &str) -> bool {
+    *time += 0.05;
+    let drawn = collect_text_shapes(&run_app_frame(app, SIZE, *time, Vec::new()).shapes);
+    labels(&drawn).contains(text)
+}
+
+fn back_to_graph(app: &mut InspectorApp, time: &mut f64) {
+    app.layout.main_view = MainView::Map;
+    let _ = settle_graph_frames(app, SIZE, time, 2);
+}
+
 #[test]
-fn context_menu_filters_and_excludes_requests_for_all_target_hosts() -> TestResult {
+fn show_in_requests_shows_all_targets_despite_conflicting_prior_filters() -> TestResult {
+    use http_inspector_app::analysis::filter::RecordFilter;
+    use http_inspector_app::analysis::search::{MatchOptions, SearchScope};
+
+    let mut app = seeded_graph_app()?;
+    push_requests(&mut app)?;
+    let context = app.context.clone();
+    // Each prior filter alone would hide some target requests.
+    app.requests.search.search_now(
+        (
+            "method:DELETE -host:=app.example.test",
+            SearchScope::All,
+            MatchOptions::default(),
+        ),
+        app.session.records(),
+        &context,
+    );
+    app.requests.record_filter = RecordFilter::Responses;
+    let lang = Language::English;
+    let mut time = 1.0;
+    let canvas = settled_canvas(&mut app, &mut time)?;
+    app.layout.main_view = MainView::Requests;
+    assert_eq!(shown_targets(&mut app, &mut time), Vec::<String>::new());
+    back_to_graph(&mut app, &mut time);
+
+    select_app_and_api(&mut app, &mut time, &canvas);
+    let drawn = secondary_click(&mut app, &mut time, canvas.app_node);
+    click_label(
+        &mut app,
+        &mut time,
+        &drawn,
+        &item(lang, GraphMenuItem::ShowInRequests, 2),
+    )?;
+    assert_eq!(app.layout.main_view, MainView::Requests);
+    assert_eq!(app.requests.record_filter, RecordFilter::All);
+    assert!(filter_text_shown(
+        &mut app,
+        &mut time,
+        "host:=api.example.test,=app.example.test"
+    ));
+    assert_eq!(
+        shown_targets(&mut app, &mut time),
+        [
+            "https://app.example.test/dashboard",
+            "http://app.example.test:8443/alt",
+            "https://app.example.test/save",
+            "https://api.example.test/v1",
+        ]
+    );
+
+    // Regex mode would read the term as a pattern, so Show turns it off.
+    let regex = MatchOptions {
+        regex: true,
+        ..MatchOptions::default()
+    };
+    app.requests.search.search_now(
+        ("zzz", SearchScope::All, regex),
+        app.session.records(),
+        &context,
+    );
+    back_to_graph(&mut app, &mut time);
+    let drawn = secondary_click(&mut app, &mut time, canvas.cdn_node);
+    click_label(
+        &mut app,
+        &mut time,
+        &drawn,
+        &item(lang, GraphMenuItem::ShowInRequests, 1),
+    )?;
+    assert!(app.requests.search.field_menu_enabled());
+    assert_eq!(
+        shown_targets(&mut app, &mut time),
+        ["https://cdn.tracker.net/sdk.js"]
+    );
+    Ok(())
+}
+
+#[test]
+fn hide_in_requests_appends_a_reversible_exclusion_for_all_targets() -> TestResult {
     use http_inspector_app::analysis::search::{MatchOptions, SearchScope};
 
     let mut app = seeded_graph_app()?;
@@ -317,60 +452,28 @@ fn context_menu_filters_and_excludes_requests_for_all_target_hosts() -> TestResu
         app.session.records(),
         &context,
     );
-    let text = Language::English.map();
+    let lang = Language::English;
     let mut time = 1.0;
     let canvas = settled_canvas(&mut app, &mut time)?;
 
     select_app_and_api(&mut app, &mut time, &canvas);
     let drawn = secondary_click(&mut app, &mut time, canvas.app_node);
-    click_label(&mut app, &mut time, &drawn, text.filter_requests)?;
+    click_label(
+        &mut app,
+        &mut time,
+        &drawn,
+        &item(lang, GraphMenuItem::HideInRequests, 2),
+    )?;
     assert_eq!(app.layout.main_view, MainView::Requests);
-    let union = "method:GET host:=api.example.test,=app.example.test";
-    time += 0.05;
-    let drawn = collect_text_shapes(&run_app_frame(&mut app, SIZE, time, Vec::new()).shapes);
-    assert!(
-        labels(&drawn).contains(union),
-        "missing filter text {union}"
-    );
+    assert!(filter_text_shown(
+        &mut app,
+        &mut time,
+        "method:GET -host:=api.example.test,=app.example.test"
+    ));
+    // Lookalike and longer domains stay; the earlier term still applies.
     assert_eq!(
         shown_targets(&mut app, &mut time),
         [
-            "https://app.example.test/dashboard",
-            "http://app.example.test:8443/alt",
-            "https://api.example.test/v1",
-        ]
-    );
-
-    // Exclusion keeps the earlier terms and only removes the target domain.
-    app.layout.main_view = MainView::Map;
-    let _ = settle_graph_frames(&mut app, SIZE, &mut time, 2);
-    let drawn = secondary_click(&mut app, &mut time, canvas.app_node);
-    click_label(&mut app, &mut time, &drawn, text.exclude_requests)?;
-    assert_eq!(app.layout.main_view, MainView::Requests);
-    let appended = format!("{union} -host:=api.example.test,=app.example.test");
-    time += 0.05;
-    let drawn = collect_text_shapes(&run_app_frame(&mut app, SIZE, time, Vec::new()).shapes);
-    assert!(labels(&drawn).contains(appended.as_str()));
-    assert_eq!(shown_targets(&mut app, &mut time), Vec::<String>::new());
-    Ok(())
-}
-
-#[test]
-fn exclude_requests_keeps_lookalike_domains_and_regex_mode_disables_filters() -> TestResult {
-    use http_inspector_app::analysis::search::{MatchOptions, SearchScope};
-
-    let mut app = seeded_graph_app()?;
-    push_requests(&mut app)?;
-    let text = Language::English.map();
-    let mut time = 1.0;
-    let canvas = settled_canvas(&mut app, &mut time)?;
-
-    let drawn = secondary_click(&mut app, &mut time, canvas.app_node);
-    click_label(&mut app, &mut time, &drawn, text.exclude_requests)?;
-    assert_eq!(
-        shown_targets(&mut app, &mut time),
-        [
-            "https://api.example.test/v1",
             "https://myapp.example.test/",
             "https://app.example.test.evil/",
             "https://cdn.tracker.net/sdk.js",
@@ -378,7 +481,15 @@ fn exclude_requests_keeps_lookalike_domains_and_regex_mode_disables_filters() ->
         ]
     );
 
-    let context = app.context.clone();
+    // Deleting the appended term restores the earlier list.
+    app.requests.search.search_now(
+        ("method:GET", SearchScope::All, MatchOptions::default()),
+        app.session.records(),
+        &context,
+    );
+    assert_eq!(shown_targets(&mut app, &mut time).len(), 7);
+
+    // In regex mode the exclusion item is disabled and changes nothing.
     let regex = MatchOptions {
         regex: true,
         ..MatchOptions::default()
@@ -388,19 +499,19 @@ fn exclude_requests_keeps_lookalike_domains_and_regex_mode_disables_filters() ->
         app.session.records(),
         &context,
     );
-    app.layout.main_view = MainView::Map;
-    let _ = settle_graph_frames(&mut app, SIZE, &mut time, 2);
+    back_to_graph(&mut app, &mut time);
     let drawn = secondary_click(&mut app, &mut time, canvas.cdn_node);
-    click_label(&mut app, &mut time, &drawn, text.filter_requests)?;
+    click_label(
+        &mut app,
+        &mut time,
+        &drawn,
+        &item(lang, GraphMenuItem::HideInRequests, 1),
+    )?;
     assert_eq!(app.layout.main_view, MainView::Map);
     app.layout.main_view = MainView::Requests;
-    time += 0.05;
-    let drawn = collect_text_shapes(&run_app_frame(&mut app, SIZE, time, Vec::new()).shapes);
-    assert!(labels(&drawn).contains("api"), "regex text stays unchanged");
-    assert!(
-        !drawn
-            .iter()
-            .any(|item| item.text.contains("cdn.tracker.net"))
+    assert_eq!(
+        shown_targets(&mut app, &mut time),
+        ["https://api.example.test/v1"]
     );
     Ok(())
 }
