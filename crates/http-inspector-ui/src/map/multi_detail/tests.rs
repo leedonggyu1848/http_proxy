@@ -207,11 +207,7 @@ fn multi_endpoint_cache_respects_origins_and_fold_ids() -> TestResult {
                 .iter()
                 .all(|row| !row.key.display_url().contains("HIDDEN_QUERY_VALUE"))
         );
-        assert!(
-            cache
-                .sync_selected_multi(&roots, selected, &schemas, stamp)
-                .is_some()
-        );
+        assert!(cache.sync_selected(selected, &schemas).is_some());
         if fold_ids {
             assert!(
                 cache

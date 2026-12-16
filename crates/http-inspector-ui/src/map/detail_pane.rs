@@ -9,9 +9,10 @@ use std::collections::HashSet;
 use eframe::egui::{self, RichText};
 use http_inspector_app::analysis::endpoint_schema::EndpointSchemas;
 use http_inspector_app::analysis::filter::RecordList;
-use http_inspector_app::analysis::url_map::{RequestScope, ViewNode};
+use http_inspector_app::analysis::url_map::{RequestScope, ViewNode, ViewNodeKey};
 use http_inspector_app::exchange::{Exchange, RecordId};
 
+use super::detail_header::Navigation;
 use super::endpoint_cache::{EndpointCache, ProjectionStamp};
 use super::endpoint_table::{self, EndpointTableState, TableContext, TableScope};
 use super::header_controls::GraphCommand;
@@ -20,7 +21,8 @@ use super::{MapAction, endpoint_view, node_summary, recent_requests};
 use crate::i18n::Language;
 use crate::style::fonts;
 use crate::style::theme::Palette;
-use crate::workbench::{chrome, controls};
+use crate::style::tokens::Layout;
+use crate::workbench::{chrome, controls, tree};
 
 /// Caches which retained [`Exchange`]s in [`RecordList`] fall in a
 /// [`RequestScope`] so steady UI frames never re-parse up to 2,000 request URLs.
@@ -127,11 +129,11 @@ pub(super) fn show(
     cache: &mut RecordMatchCache,
     endpoints: &mut Endpoints<'_>,
     lang: Language,
-) -> (Option<MapAction>, bool, Option<GraphCommand>) {
+) -> (Option<MapAction>, Option<Navigation>, Option<GraphCommand>) {
     let Some(node) = selection.node else {
         return (
             None,
-            false,
+            None,
             show_empty(ui, selection, records, endpoints, lang),
         );
     };
@@ -145,55 +147,132 @@ pub(super) fn show(
         endpoints.table.clear_focus(ui.ctx());
     }
 
-    let mut show_in_tree_clicked = false;
-    let (mut action, command) = super::detail_header::show(
+    let (mut action, navigation, command) = super::detail_header::show(
         ui,
         node,
         selection.show_in_tree,
         selection.show_selection,
         lang,
-        &mut show_in_tree_clicked,
     );
-    egui::ScrollArea::vertical()
+    let mut scroll = egui::ScrollArea::vertical()
         .id_salt("url-map-detail-scroll")
+        .auto_shrink([false, false]);
+    if node_changed {
+        scroll = scroll.vertical_scroll_offset(0.0);
+    }
+    scroll.show(ui, |ui| {
+        ui.spacing_mut().item_spacing.y = 0.0;
+        let retained = cache.matched_count();
+        let evicted = node
+            .subtree
+            .request_count
+            .saturating_sub(u64::try_from(retained).unwrap_or(u64::MAX));
+        if endpoints.cache.rows().len() > 1
+            && ui.available_width() < Layout::SUMMARY_TWO_COLUMN_MIN_WIDTH
+        {
+            tree::group_with_default(
+                ui,
+                "map-node-summary",
+                lang.map().node_summary,
+                None,
+                false,
+                |ui| {
+                    node_summary::show(ui, node, retained, evicted, lang);
+                },
+            );
+        } else {
+            node_summary::show(ui, node, retained, evicted, lang);
+        }
+        selected_idx = endpoint_table::show(
+            ui,
+            &TableContext {
+                scope: TableScope::Node(&node.key),
+                rows: endpoints.cache.rows(),
+                revision: endpoints.cache.revision(),
+                selected: selected_idx,
+                shortcuts_allowed: endpoints.shortcuts_allowed,
+                lang,
+            },
+            endpoints.table,
+        );
+        let selected_doc = endpoints
+            .cache
+            .sync_selected(selected_idx, endpoints.schemas);
+        if let Some(endpoint_action) =
+            endpoint_view::show(ui, selected_doc, endpoints.schemas, lang)
+        {
+            action = Some(endpoint_action);
+        }
+        if let Some(req_action) = recent_requests::show(ui, records, cache, evicted, lang) {
+            action = Some(req_action);
+        }
+    });
+    (action, navigation, command)
+}
+
+/// All paths in the current tree projection, including collapsed branches.
+pub(super) fn overview(
+    ui: &mut egui::Ui,
+    selected: Option<usize>,
+    endpoints: &mut Endpoints<'_>,
+    lang: Language,
+) -> (Option<MapAction>, Option<ViewNodeKey>) {
+    let map = lang.map();
+    let reveal = chrome::pane_header(ui, "map-detail-header", |ui| {
+        let Some(key) = endpoints.cache.selected_key() else {
+            pane_title(ui, map.all_endpoints);
+            return false;
+        };
+        if ui.available_width() >= Layout::SUMMARY_TWO_COLUMN_MIN_WIDTH {
+            pane_title(ui, map.all_endpoints);
+        }
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            controls::ghost_style(ui);
+            let clicked = ui
+                .add(controls::ghost(
+                    map.show_in_tree,
+                    Layout::PANE_BUTTON_HEIGHT,
+                ))
+                .on_hover_text(map.tooltips.reveal_endpoint)
+                .clicked();
+            let origin = key.origin.to_string();
+            ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                ui.add(
+                    egui::Label::new(
+                        RichText::new(&origin)
+                            .font(fonts::data())
+                            .color(Palette::of(ui).secondary),
+                    )
+                    .truncate(),
+                )
+                .on_hover_text(key.display_url());
+            });
+            clicked
+        })
+        .inner
+    });
+    egui::ScrollArea::vertical()
+        .id_salt("map-endpoint-overview-scroll")
         .auto_shrink([false, false])
         .show(ui, |ui| {
-            ui.spacing_mut().item_spacing.y = 0.0;
-            let retained = cache.matched_count();
-            let evicted = node
-                .subtree
-                .request_count
-                .saturating_sub(u64::try_from(retained).unwrap_or(u64::MAX));
-            node_summary::show(ui, node, retained, evicted, lang);
-            if let Some(next) = endpoint_table::show(
+            let index = endpoint_table::show(
                 ui,
                 &TableContext {
-                    scope: TableScope::Node(&node.key),
+                    scope: TableScope::Overview,
                     rows: endpoints.cache.rows(),
-                    selected: selected_idx,
+                    revision: endpoints.cache.revision(),
+                    selected,
                     shortcuts_allowed: endpoints.shortcuts_allowed,
                     lang,
                 },
                 endpoints.table,
-            ) {
-                selected_idx = Some(next);
-            }
-            let selected_doc = endpoints.cache.sync_selected(
-                node,
-                selected_idx,
-                endpoints.schemas,
-                endpoints.stamp,
             );
-            if let Some(endpoint_action) =
-                endpoint_view::show(ui, selected_doc, endpoints.schemas.skipped_requests(), lang)
-            {
-                action = Some(endpoint_action);
-            }
-            if let Some(req_action) = recent_requests::show(ui, records, cache, evicted, lang) {
-                action = Some(req_action);
-            }
-        });
-    (action, show_in_tree_clicked, command)
+            let doc = endpoints.cache.sync_selected(index, endpoints.schemas);
+            let target = doc.as_ref().filter(|_| reveal).map(|row| row.key.clone());
+            let action = endpoint_view::show(ui, doc, endpoints.schemas, lang);
+            (action, target)
+        })
+        .inner
 }
 
 fn show_empty(

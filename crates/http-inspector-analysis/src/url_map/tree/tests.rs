@@ -421,3 +421,38 @@ fn arena_entry_and_recorded_effects_stay_compact() {
     assert_eq!(std::mem::size_of::<ArenaEntry>(), 16);
     assert!(std::mem::size_of::<RecordedEffects>() <= 152);
 }
+
+#[test]
+fn removing_records_forces_cached_projections_to_rebuild() -> Result<(), Box<dyn Error>> {
+    use crate::url_map::{SortDirection, TreeFilter, TreeSortField, build_view_roots};
+
+    let filter = TreeFilter::default();
+    let (sort, direction) = (TreeSortField::Requests, SortDirection::Desc);
+    let mut map = UrlMap::new();
+    let keep = completed_exchange(Method::GET, "http://api.test/v1/keep", StatusCode::OK, "1")?;
+    let drop = completed_exchange(
+        Method::GET,
+        "http://api.test/v1/drop",
+        StatusCode::BAD_GATEWAY,
+        "2",
+    )?;
+    let _ = map.observe_exchange(&keep).ok_or("missing keep node")?;
+    let _ = map.observe_exchange(&drop).ok_or("missing drop node")?;
+    let version = map.version();
+    let mut roots = build_view_roots(&map, &filter, sort, direction);
+    let original = roots.clone();
+
+    // Pruning frees a slot and lowers ancestor stats outside the ancestor stamps.
+    assert_eq!(map.remove_records(&[drop.id()]), 1);
+    assert!(!map.refresh_view_stats(&mut roots, version, &filter, sort, direction));
+    assert_eq!(roots, original);
+
+    // After a rebuild, later arrivals on existing paths refresh again.
+    let version = map.version();
+    let mut roots = build_view_roots(&map, &filter, sort, direction);
+    let again = completed_exchange(Method::GET, "http://api.test/v1/keep", StatusCode::OK, "3")?;
+    let _ = map.observe_exchange(&again).ok_or("missing keep node")?;
+    assert!(map.refresh_view_stats(&mut roots, version, &filter, sort, direction));
+    assert_eq!(roots, build_view_roots(&map, &filter, sort, direction));
+    Ok(())
+}

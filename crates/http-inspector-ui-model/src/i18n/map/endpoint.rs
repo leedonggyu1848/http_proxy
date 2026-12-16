@@ -55,6 +55,7 @@ pub fn endpoint_evidence(
     structured_bodies: u64,
     excluded_bodies: u64,
     missing_responses: u64,
+    paths: usize,
 ) -> String {
     let mut parts = match lang {
         Language::English => vec![
@@ -68,6 +69,15 @@ pub fn endpoint_evidence(
             "값은 표시하지 않음".to_owned(),
         ],
     };
+    if paths > 1 {
+        parts.insert(
+            1,
+            match lang {
+                Language::English => format!("{paths} paths"),
+                Language::Korean => format!("경로 {paths}개"),
+            },
+        );
+    }
     if excluded_bodies > 0 {
         parts.push(match lang {
             Language::English => format!("{excluded_bodies} excluded"),

@@ -1,7 +1,6 @@
 //! Projection of the raw URL map into view nodes: ID folding, merging,
 //! filtering, and sibling sorting.
 
-use std::cmp::Ordering;
 use std::collections::BTreeMap;
 use std::time::Instant;
 
@@ -10,7 +9,7 @@ use crate::url::{
     ID_FOLD_THRESHOLD, PathSegmentPattern, classify_id_segment, percent_decode_display,
 };
 use crate::url_map::stats::NodeStats;
-use crate::url_map::tree::{NodeId, UrlMap};
+use crate::url_map::tree::{MapNode, NodeId, UrlMap};
 
 /// Builds the projected tree roots from `map` applying ID folding, filters, and sorting.
 #[must_use]
@@ -118,12 +117,7 @@ fn build_merged_node(map: &UrlMap, raw_ids: &[NodeId], spec: MergeSpec) -> ViewN
         let Some(raw) = map.node(raw_id) else {
             continue;
         };
-        direct.merge(&raw.direct);
-        subtree.merge(&raw.subtree);
-        if is_folded_id && let Some(kind) = classify_id_segment(&raw.segment) {
-            let _ = direct.observed_id_kinds.insert(kind);
-            let _ = subtree.observed_id_kinds.insert(kind);
-        }
+        merge_stats(&mut direct, &mut subtree, raw, is_folded_id);
         if first_time || raw.created_at > newest {
             newest = raw.created_at;
             first_time = false;
@@ -156,6 +150,68 @@ fn build_merged_node(map: &UrlMap, raw_ids: &[NodeId], spec: MergeSpec) -> ViewN
         created_at: newest,
         raw_node_ids: raw_ids.to_vec(),
         children,
+    }
+}
+
+fn merge_stats(direct: &mut NodeStats, subtree: &mut NodeStats, raw: &MapNode, folded: bool) {
+    direct.merge(&raw.direct);
+    subtree.merge(&raw.subtree);
+    if folded && let Some(kind) = classify_id_segment(&raw.segment) {
+        let _ = direct.observed_id_kinds.insert(kind);
+        let _ = subtree.observed_id_kinds.insert(kind);
+    }
+}
+
+impl UrlMap {
+    /// Refresh a projection built with the same filter and sort since `version`.
+    /// Returns false without modifying the roots if paths may have entered or left
+    /// the projection. In that case the caller must use [`build_view_roots`].
+    #[must_use]
+    pub fn refresh_view_stats(
+        &self,
+        roots: &mut [ViewNode],
+        version: u64,
+        filter: &TreeFilter,
+        sort: TreeSortField,
+        direction: SortDirection,
+    ) -> bool {
+        if version > self.version()
+            || version < self.structure_changed_at
+            || filter.status != super::StatusFilter::All
+            || filter.content_type != super::ContentTypeFilter::All
+            || filter.party != super::PartyFilter::All
+        {
+            return false;
+        }
+        self.refresh_branches(roots, version, sort, direction);
+        true
+    }
+
+    fn refresh_branches(
+        &self,
+        nodes: &mut [ViewNode],
+        version: u64,
+        sort: TreeSortField,
+        direction: SortDirection,
+    ) {
+        let mut changed = false;
+        for node in &mut *nodes {
+            // An observation stamps every ancestor, so an unchanged branch can be skipped.
+            let sources = node.raw_node_ids.iter().filter_map(|&id| self.node(id));
+            if !sources.clone().any(|raw| raw.changed_at > version) {
+                continue;
+            }
+            node.direct = NodeStats::default();
+            node.subtree = NodeStats::default();
+            for raw in sources {
+                merge_stats(&mut node.direct, &mut node.subtree, raw, node.is_folded_id);
+            }
+            self.refresh_branches(&mut node.children, version, sort, direction);
+            changed = true;
+        }
+        if changed && sort != TreeSortField::Name {
+            sort_siblings(nodes, sort, direction);
+        }
     }
 }
 
@@ -261,24 +317,21 @@ fn filter_and_sort_node(
 
 fn sort_siblings(nodes: &mut [ViewNode], sort: TreeSortField, direction: SortDirection) {
     nodes.sort_by(|left, right| {
-        let primary = match sort {
-            TreeSortField::Name => left.label.cmp(&right.label),
-            TreeSortField::Requests => left.subtree.request_count.cmp(&right.subtree.request_count),
-            TreeSortField::Errors => left
-                .subtree
-                .status
-                .errors()
-                .cmp(&right.subtree.status.errors()),
-            TreeSortField::Bytes => left.subtree.total_bytes.cmp(&right.subtree.total_bytes),
+        let a = &left.subtree;
+        let b = &right.subtree;
+        let ordered = match sort {
+            TreeSortField::Name => direction.apply(left.label.cmp(&right.label)),
+            TreeSortField::Requests => direction.apply(a.request_count.cmp(&b.request_count)),
+            TreeSortField::Errors => direction.apply(a.status.errors().cmp(&b.status.errors())),
+            TreeSortField::ErrorRate => direction.compare_error_rates(
+                (a.status.errors(), a.status.completed_http()),
+                (b.status.errors(), b.status.completed_http()),
+            ),
+            TreeSortField::Average => {
+                direction.compare_optional(a.avg_duration_micros(), b.avg_duration_micros())
+            }
+            TreeSortField::Bytes => direction.apply(a.total_bytes.cmp(&b.total_bytes)),
         };
-        let ordered = match direction {
-            SortDirection::Asc => primary,
-            SortDirection::Desc => primary.reverse(),
-        };
-        if ordered == Ordering::Equal {
-            left.label.cmp(&right.label)
-        } else {
-            ordered
-        }
+        ordered.then_with(|| left.label.cmp(&right.label))
     });
 }

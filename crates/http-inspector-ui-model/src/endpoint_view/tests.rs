@@ -234,12 +234,12 @@ fn equal_statuses_choose_lower_and_missing_responses_count_as_errors() -> Result
     let mut missing = base;
     missing.response = ResponseObservation::Missing;
     schema.record(&missing);
-    assert_eq!(super::error_count(&schema), 2);
+    assert_eq!(schema.metrics().errors(), 2);
     Ok(())
 }
 
 #[test]
-fn omitted_response_groups_make_error_count_a_lower_bound() -> Result<(), Box<dyn Error>> {
+fn omitted_response_groups_still_count_toward_errors() -> Result<(), Box<dyn Error>> {
     let exchange = endpoint_doc_exchanges()?.remove(0);
     let mut observation = observe_exchange(&exchange, &MemoryBodySource::new());
     let mut schema = EndpointSchema::default();
@@ -254,8 +254,7 @@ fn omitted_response_groups_make_error_count_a_lower_bound() -> Result<(), Box<dy
         schema.record(&observation);
     }
     assert!(schema.omitted_groups() > 0);
-    // The 33rd distinct status is omitted by MAX_BODY_GROUPS, so this is a lower bound.
-    assert_eq!(super::error_count(&schema), 32);
+    assert_eq!(schema.metrics().errors(), 33);
     Ok(())
 }
 
@@ -290,19 +289,19 @@ fn non_object_root_emits_root_row_and_endpoint_copy_uses_proper_plurals()
     assert!(rows.iter().any(|row| row.name == "id" && row.depth == 2));
 
     assert_eq!(
-        endpoint_evidence(Language::Korean, 2, 2, 0, 0),
+        endpoint_evidence(Language::Korean, 2, 2, 0, 0, 1),
         "요청 2 · 본문 샘플 2 · 값은 표시하지 않음"
     );
     assert_eq!(
-        endpoint_evidence(Language::Korean, 3, 2, 1, 1),
+        endpoint_evidence(Language::Korean, 3, 2, 1, 1, 1),
         "요청 3 · 본문 샘플 2 · 값은 표시하지 않음 · 제외 1 · 응답 없음 1"
     );
     assert_eq!(
-        endpoint_evidence(Language::English, 1, 1, 0, 0),
+        endpoint_evidence(Language::English, 1, 1, 0, 0, 1),
         "1 request · 1 body sample · values hidden"
     );
     assert_eq!(
-        endpoint_evidence(Language::English, 2, 0, 1, 2),
+        endpoint_evidence(Language::English, 2, 0, 1, 2, 1),
         "2 requests · 0 body samples · values hidden · 1 excluded · 2 without response"
     );
     assert_eq!(
@@ -321,5 +320,77 @@ fn non_object_root_emits_root_row_and_endpoint_copy_uses_proper_plurals()
         endpoint_omitted_note(Language::English, 3, OmittedItem::Header),
         "3 more headers not kept (limit reached)"
     );
+    Ok(())
+}
+
+#[test]
+fn endpoint_list_filters_by_visible_method_and_url_but_never_by_values()
+-> Result<(), Box<dyn Error>> {
+    let (map, schemas) = fixture()?;
+    let roots = build_view_roots(
+        &map,
+        &TreeFilter::default(),
+        TreeSortField::Name,
+        SortDirection::Asc,
+    );
+    let rows = collect_roots(&roots, &schemas);
+    let mut filter = EndpointFilter {
+        query: " PoSt  /API/v1  CaRt ".into(),
+        ..Default::default()
+    };
+    let first = filter.indices(&rows);
+    assert_eq!(first.len(), 1);
+    assert_eq!(
+        first
+            .first()
+            .and_then(|&i| rows.get(i))
+            .map(|r| r.method.as_str()),
+        Some("POST")
+    );
+    filter.query = "SECRET".into();
+    assert_eq!(filter.indices(&rows), [] as [usize; 0]);
+    filter.query.clear();
+    filter.errors_only = true;
+    assert_eq!(filter.indices(&rows), [0]);
+    Ok(())
+}
+
+#[test]
+fn sort_compares_ratios_and_missing_times_stay_last() -> Result<(), Box<dyn Error>> {
+    let (map, schemas) = fixture()?;
+    let roots = build_view_roots(
+        &map,
+        &TreeFilter::default(),
+        TreeSortField::Name,
+        SortDirection::Asc,
+    );
+    let rows = collect_roots(&roots, &schemas);
+    let make = |requests, errors, millis: Option<u64>| -> Result<_, &'static str> {
+        let mut row = rows.first().ok_or("missing endpoint")?.clone();
+        row.requests = requests;
+        row.errors = errors;
+        row.average = millis.map(Duration::from_millis);
+        Ok(row)
+    };
+    let rows = [
+        make(200, 11, Some(90))?,
+        make(20, 5, None)?,
+        make(2, 2, Some(12))?,
+    ];
+    let mut filter = EndpointFilter::default();
+    filter.sort_by(EndpointOrder::ErrorRate);
+    assert_eq!(filter.indices(&rows), [2, 1, 0]);
+    filter.sort_by(EndpointOrder::Errors);
+    assert_eq!(filter.indices(&rows), [0, 1, 2]);
+    filter.sort_by(EndpointOrder::Average);
+    assert_eq!(filter.indices(&rows), [0, 2, 1]);
+    filter.sort_by(EndpointOrder::Average);
+    assert_eq!(filter.indices(&rows), [2, 0, 1]);
+    assert_eq!(error_rate(0, 0), "—");
+    assert_eq!(error_rate(0, 10), "0%");
+    assert_eq!(error_rate(1, 3), "33.3%");
+    assert_eq!(error_rate(1, 10_000), "<0.1%");
+    assert_eq!(error_rate(9_999, 10_000), ">99.9%");
+    assert_eq!(error_rate(u64::MAX, u64::MAX), "100%");
     Ok(())
 }

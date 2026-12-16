@@ -68,6 +68,8 @@ pub struct MapNode {
     pub subtree: NodeStats,
     /// Monotonic instant when this node was first inserted (for brief UI highlight).
     pub created_at: Instant,
+    /// Latest observation that affected this node or a descendant.
+    pub(super) changed_at: u64,
 }
 
 /// Self-contained observation record for deterministic tests and benchmarks.
@@ -358,6 +360,8 @@ pub struct UrlMap {
     max_nodes: usize,
     node_limit_reached: bool,
     version: u64,
+    /// Inserting or clearing nodes invalidates cached path membership and ID groups.
+    pub(super) structure_changed_at: u64,
     pending: Vec<PendingExchange>,
     recorded: HashMap<RecordId, RecordedEffects>,
     interner: HashSet<Arc<str>>,
@@ -389,6 +393,7 @@ impl UrlMap {
             max_nodes: max_nodes.max(1),
             node_limit_reached: false,
             version: 0,
+            structure_changed_at: 0,
             pending: Vec::new(),
             recorded: HashMap::new(),
             interner: HashSet::new(),
@@ -407,6 +412,7 @@ impl UrlMap {
         self.recorded.clear();
         self.interner.clear();
         self.bump_version();
+        self.structure_changed_at = self.version;
     }
 
     /// Monotonic counter incremented whenever nodes, stats, or edges change.

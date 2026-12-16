@@ -18,9 +18,28 @@ fn row(path: &[&str], method: &str, requests: u64) -> EndpointRow {
                 .collect(),
         },
         method: method.to_owned(),
+        sources: Box::default(),
         requests,
         errors: 0,
+        average: None,
     }
+}
+
+#[test]
+fn only_hide_the_origin_shared_by_every_search_result() {
+    let catalog = row(&["catalog"], "GET", 2);
+    let mut api = row(&["catalog"], "GET", 1);
+    api.key.origin = OriginKey::new("http", "api.test", None);
+    let mut secure = row(&["catalog"], "GET", 1);
+    secure.key.origin = OriginKey::new("https", "shop.test", None);
+    let rows = [catalog, api, secure];
+    let label = |indices: &[usize]| {
+        let url = "http://shop.test/catalog";
+        url.get(super::overview_prefix_bytes(&rows, indices)..)
+    };
+    assert_eq!(label(&[0]), Some("/catalog"));
+    assert_eq!(label(&[0, 1]), Some("shop.test/catalog"));
+    assert_eq!(label(&[0, 1, 2]), Some("http://shop.test/catalog"));
 }
 
 #[test]
@@ -77,6 +96,7 @@ fn arrow_navigation_keeps_focus_on_selected_rendered_row() {
                 let table = TableContext {
                     scope: TableScope::Node(&node_key),
                     rows: &rows,
+                    revision: 0,
                     selected: *selected,
                     shortcuts_allowed: true,
                     lang: Language::English,
@@ -148,6 +168,7 @@ fn end_key_scrolls_offscreen_endpoint_into_view_and_selects_accesskit_row()
                     let table = TableContext {
                         scope: TableScope::Node(&node_key),
                         rows: &rows,
+                        revision: 0,
                         selected,
                         shortcuts_allowed: true,
                         lang: Language::English,

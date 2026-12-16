@@ -98,6 +98,8 @@ pub const fn tree_sort_field(lang: Language, field: TreeSortField) -> &'static s
         TreeSortField::Name => lang.pick("Name", "이름"),
         TreeSortField::Requests => lang.pick("Requests", "요청"),
         TreeSortField::Errors => lang.pick("Errors", "오류"),
+        TreeSortField::ErrorRate => lang.pick("Error rate", "오류율"),
+        TreeSortField::Average => lang.pick("Avg time", "평균 시간"),
         TreeSortField::Bytes => lang.pick("Size", "크기"),
     }
 }

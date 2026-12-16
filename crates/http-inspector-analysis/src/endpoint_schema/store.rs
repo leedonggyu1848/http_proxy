@@ -120,6 +120,7 @@ pub struct EndpointSchemas {
     omitted_endpoints: u64,
     skipped_requests: u64,
     version: u64,
+    membership_changed_at: u64,
 }
 
 impl EndpointSchemas {
@@ -141,6 +142,7 @@ impl EndpointSchemas {
                 return None;
             }
             self.endpoints += 1;
+            self.membership_changed_at = self.version.saturating_add(1);
         }
         Some(
             self.by_node
@@ -245,6 +247,7 @@ impl EndpointSchemas {
                     if entry.remove_records(&removed_seqs) {
                         let _ = methods.remove(method);
                         self.endpoints = self.endpoints.saturating_sub(1);
+                        self.membership_changed_at = self.version.saturating_add(1);
                     }
                     changed = true;
                 }
@@ -285,12 +288,28 @@ impl EndpointSchemas {
         self.omitted_endpoints = 0;
         self.skipped_requests = 0;
         self.bump_version();
+        self.membership_changed_at = self.version;
     }
 
     /// Monotonic counter incremented on every change.
     #[must_use]
     pub const fn version(&self) -> u64 {
         self.version
+    }
+
+    /// Whether cached node and method pairs still cover every observation.
+    #[must_use]
+    pub const fn same_endpoints_since(&self, version: u64) -> bool {
+        self.membership_changed_at <= version && version <= self.version
+    }
+
+    /// Borrow one method without merging or copying the node's other schemas.
+    #[must_use]
+    pub fn get(&self, node: NodeId, method: &str) -> Option<&EndpointSchema> {
+        self.by_node
+            .get(&node)?
+            .get(method)
+            .map(|entry| &entry.aggregate)
     }
 
     /// Merges the aggregates of `nodes` (for example every raw node folded
