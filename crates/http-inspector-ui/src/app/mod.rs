@@ -120,6 +120,7 @@ impl InspectorApp {
         let dialog_open = body_dialog_open
             || self.dialogs.har.is_open()
             || self.dialogs.hls.is_open()
+            || self.dialogs.delete_domains.is_open()
             || self.detail.replay_is_open();
         self.terminal.take_input(ui.ctx());
         self.update(ui.ctx());

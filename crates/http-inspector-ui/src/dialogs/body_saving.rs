@@ -2,12 +2,13 @@
 
 use crate::i18n::{self, Language, domain};
 use crate::style::tokens::Layout;
+use std::collections::HashSet;
 use std::io;
 use std::path::PathBuf;
 use std::time::Duration;
 
 use eframe::egui;
-use http_inspector_app::exchange::{BodySide, Exchange};
+use http_inspector_app::exchange::{BodySide, Exchange, RecordId};
 use http_inspector_app::settings::{MAX_LIMIT_MIB, SaveError, Settings};
 use http_inspector_app::storage::{
     DEFAULT_LIMIT_MIB, SaveBody, SaveFormat, SavedBody, Storage, StoreInitError, StoredBody,
@@ -188,6 +189,19 @@ impl BodySaving {
 
     pub(crate) const fn dialog_is_open(&self) -> bool {
         self.confirmation.is_some() || self.bulk.is_open() || self.merge.is_open()
+    }
+
+    /// Cancels any pending body-save confirmation or range-merge dialog whose
+    /// source record was explicitly deleted, preserving unrelated dialogs.
+    pub(crate) fn records_removed(&mut self, removed: &HashSet<RecordId>) {
+        if self
+            .confirmation
+            .as_ref()
+            .is_some_and(|confirm| removed.contains(&confirm.record.id()))
+        {
+            self.confirmation = None;
+        }
+        self.merge.records_removed(removed);
     }
 
     /// Opens the `Save bodies…` dialog.

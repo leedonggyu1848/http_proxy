@@ -3,6 +3,8 @@
 //! Kept isolated from `detail/body_render/loader.rs` so the Hex view owns its
 //! as-received read path, lifecycle rules, and buffer lifetime independently.
 
+use std::collections::HashSet;
+
 use eframe::egui;
 #[cfg(test)]
 use http_inspector_app::content::hex::HEX_BYTES_PER_LINE;
@@ -132,6 +134,17 @@ impl HexLoader {
     pub(in crate::detail) fn clear(&mut self) {
         self.state = LoaderState::Idle;
         self.shown = false;
+    }
+
+    /// Drops cached or in-flight Hex data owned by any deleted record.
+    pub(in crate::detail) fn records_removed(&mut self, removed: &HashSet<RecordId>) {
+        if self
+            .state
+            .key()
+            .is_some_and(|key| removed.contains(&key.record))
+        {
+            self.clear();
+        }
     }
 
     /// Releases the loaded buffer if this Hex viewer was not drawn this frame.

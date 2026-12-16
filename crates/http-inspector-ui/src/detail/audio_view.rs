@@ -6,6 +6,7 @@
 //! check it and measure its length. Nothing plays until Play is pressed, and
 //! playback stops as soon as the body is no longer shown.
 
+use std::collections::HashSet;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -169,6 +170,23 @@ impl AudioPanel {
     #[cfg(test)]
     pub(crate) const fn holds_clip(&self) -> bool {
         self.clip.is_some()
+    }
+
+    /// Stops playback and drops cached audio state owned by any deleted record.
+    pub(crate) fn records_removed(&mut self, removed: &HashSet<RecordId>) {
+        if self
+            .clip
+            .as_ref()
+            .is_some_and(|(key, _)| removed.contains(&key.record))
+        {
+            self.stop();
+            self.clip = None;
+            self.position = Duration::ZERO;
+            self.scrub = None;
+            self.play_error = None;
+            self.shown = false;
+        }
+        self.hex.records_removed(removed);
     }
 
     fn poll(&mut self) {

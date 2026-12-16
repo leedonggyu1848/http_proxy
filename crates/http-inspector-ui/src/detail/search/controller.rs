@@ -490,6 +490,19 @@ impl RequestSearch {
         self.deep.reset();
     }
 
+    /// Drops cached search results for explicitly deleted records while
+    /// preserving the active search query and results for surviving records.
+    pub(crate) fn records_removed(
+        &mut self,
+        removed: &HashSet<RecordId>,
+        records: &RecordList<Exchange>,
+    ) {
+        self.results.retain(|id, _| !removed.contains(id));
+        self.queued.retain(|id| !removed.contains(id));
+        self.deep.records_removed(removed);
+        self.summary = self.summarize(records);
+    }
+
     fn apply(&mut self) {
         self.changed_at = None;
         self.deep_start_pending = None;

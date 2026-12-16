@@ -123,7 +123,7 @@ impl ReplayPanel {
         }
     }
 
-    fn original_id(&self) -> RecordId {
+    pub(crate) fn original_id(&self) -> RecordId {
         self.draft.original.id()
     }
 

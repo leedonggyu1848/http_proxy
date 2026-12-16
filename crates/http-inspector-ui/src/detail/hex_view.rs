@@ -3,6 +3,8 @@
 
 mod loader;
 
+use std::collections::HashSet;
+
 use eframe::egui;
 use http_inspector_app::content::binary;
 use http_inspector_app::content::hex::{self, HEX_BYTES_PER_LINE};
@@ -39,6 +41,12 @@ impl HexPanel {
     pub(crate) fn finish_frame(&mut self) {
         self.request.finish_frame();
         self.response.finish_frame();
+    }
+
+    /// Drops cached or in-flight Hex buffers owned by any deleted record.
+    pub(crate) fn records_removed(&mut self, removed: &HashSet<RecordId>) {
+        self.request.records_removed(removed);
+        self.response.records_removed(removed);
     }
 
     const fn side_mut(&mut self, side: BodySide) -> &mut HexLoader {
@@ -177,6 +185,21 @@ pub(crate) struct BinaryBodies {
 }
 
 impl BinaryBodies {
+    pub(crate) fn records_removed(&mut self, removed: &HashSet<RecordId>) {
+        if self
+            .request
+            .is_some_and(|(key, _)| removed.contains(&key.record))
+        {
+            self.request = None;
+        }
+        if self
+            .response
+            .is_some_and(|(key, _)| removed.contains(&key.record))
+        {
+            self.response = None;
+        }
+    }
+
     /// Whether `body` is binary under [`binary::is_binary_body`].
     pub(super) fn is_binary(&mut self, body: &BodyBytes<'_>) -> bool {
         let key = Key {

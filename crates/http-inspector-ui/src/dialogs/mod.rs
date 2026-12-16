@@ -4,6 +4,7 @@ pub(super) mod browser_panel;
 pub(super) mod bulk_save;
 pub(super) mod ca_panel;
 pub(super) mod copy_curl;
+pub(super) mod delete_domains;
 pub(super) mod har_dialog;
 pub(super) mod hls_dialog;
 pub(super) mod range_merge;

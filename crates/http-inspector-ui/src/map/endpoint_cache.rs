@@ -48,6 +48,14 @@ impl EndpointCache {
         *self = Self::default();
     }
 
+    /// Forces the next sync to rebuild endpoint rows and merged schemas while
+    /// keeping the previously selected endpoint key if it survives.
+    pub(super) fn invalidate(&mut self) {
+        self.version = None;
+        self.merged_index = None;
+        self.merged_schema = None;
+    }
+
     pub(super) fn restore_selection(&mut self, endpoint: Option<(ViewNodeKey, String)>) {
         self.restoring = endpoint;
     }

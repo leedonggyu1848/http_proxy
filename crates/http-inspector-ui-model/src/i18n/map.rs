@@ -118,6 +118,8 @@ define_catalog! {
         endpoint_file,
         endpoint_field,
         endpoint_depth_limited,
+        delete_from_session_heading,
+        delete_from_session_confirm,
     }
     tooltips: pub struct MapTooltips {
         clear_hint,
@@ -243,6 +245,8 @@ define_catalog! {
         endpoint_file: "file",
         endpoint_field: "field",
         endpoint_depth_limited: "Deeper nesting omitted",
+        delete_from_session_heading: "Delete from session",
+        delete_from_session_confirm: "Delete",
     }
     en_tooltips = {
         clear_hint: "Clear captured requests and reset the URL map.",
@@ -368,6 +372,8 @@ define_catalog! {
         endpoint_file: "파일",
         endpoint_field: "필드",
         endpoint_depth_limited: "더 깊은 중첩 생략",
+        delete_from_session_heading: "세션에서 삭제",
+        delete_from_session_confirm: "삭제",
     }
     ko_tooltips = {
         clear_hint: "캡처된 요청을 비우고 URL 맵을 초기화합니다.",
@@ -415,15 +421,18 @@ pub enum GraphMenuItem {
     HideInRequests,
     /// Show only the target domains' requests in the Requests list.
     ShowInRequests,
+    /// Delete completed requests for the target domains from the session.
+    DeleteFromSession,
 }
 
 impl GraphMenuItem {
     /// Node menu items in display order.
-    pub const ALL: [Self; 4] = [
+    pub const ALL: [Self; 5] = [
         Self::HideInGraph,
         Self::ShowOnly,
         Self::HideInRequests,
         Self::ShowInRequests,
+        Self::DeleteFromSession,
     ];
 }
 
@@ -444,6 +453,12 @@ pub fn graph_menu_label(lang: Language, item: GraphMenuItem, count: usize) -> St
         (Language::English, GraphMenuItem::ShowInRequests, true) => {
             format!("Show {count} in Requests")
         }
+        (Language::English, GraphMenuItem::DeleteFromSession, false) => {
+            "Delete from session…".to_owned()
+        }
+        (Language::English, GraphMenuItem::DeleteFromSession, true) => {
+            format!("Delete {count} from session…")
+        }
         (Language::Korean, GraphMenuItem::HideInGraph, false) => "그래프에서 숨기기".to_owned(),
         (Language::Korean, GraphMenuItem::HideInGraph, true) => {
             format!("그래프에서 {count}개 숨기기")
@@ -460,6 +475,81 @@ pub fn graph_menu_label(lang: Language, item: GraphMenuItem, count: usize) -> St
         (Language::Korean, GraphMenuItem::ShowInRequests, true) => {
             format!("요청 목록에서 {count}개 보기")
         }
+        (Language::Korean, GraphMenuItem::DeleteFromSession, false) => "세션에서 삭제…".to_owned(),
+        (Language::Korean, GraphMenuItem::DeleteFromSession, true) => {
+            format!("세션에서 {count}개 삭제…")
+        }
+    }
+}
+
+/// Maximum number of target domains named explicitly in the delete dialog.
+const MAX_SHOWN_DELETE_DOMAINS: usize = 5;
+
+/// Compact list of exact target hosts shown in the delete confirmation modal.
+#[must_use]
+pub fn delete_domains_list(lang: Language, domains: &[&str]) -> String {
+    let Some(shown_slice) = domains.get(..MAX_SHOWN_DELETE_DOMAINS) else {
+        return domains.join(", ");
+    };
+    let more = domains.len() - MAX_SHOWN_DELETE_DOMAINS;
+    if more == 0 {
+        return shown_slice.join(", ");
+    }
+    let shown = shown_slice.join(", ");
+    match lang {
+        Language::English => format!("{shown} (+{more} more)"),
+        Language::Korean => format!("{shown} 외 {more}개"),
+    }
+}
+
+/// One-line confirmation prompt (or zero-eligible reason) showing target domain
+/// count, eligible completed request count, and any active requests kept.
+#[must_use]
+pub fn delete_domains_prompt(
+    lang: Language,
+    domain_count: usize,
+    eligible_requests: usize,
+    skipped_live: usize,
+) -> String {
+    match lang {
+        Language::English => {
+            let domain_noun = if domain_count == 1 {
+                "domain"
+            } else {
+                "domains"
+            };
+            let request_noun = if eligible_requests == 1 {
+                "request"
+            } else {
+                "requests"
+            };
+            match (eligible_requests, skipped_live) {
+                (0, 0) => {
+                    format!("0 completed requests to delete for {domain_count} {domain_noun}.")
+                }
+                (0, live) => format!(
+                    "0 completed requests to delete for {domain_count} {domain_noun} ({live} active kept)."
+                ),
+                (eligible, 0) => format!(
+                    "Delete {eligible} completed {request_noun} for {domain_count} {domain_noun}?"
+                ),
+                (eligible, live) => format!(
+                    "Delete {eligible} completed {request_noun} for {domain_count} {domain_noun} ({live} active kept)?"
+                ),
+            }
+        }
+        Language::Korean => match (eligible_requests, skipped_live) {
+            (0, 0) => format!("도메인 {domain_count}개에 삭제할 완료된 요청이 0건입니다."),
+            (0, live) => format!(
+                "도메인 {domain_count}개에 삭제할 완료된 요청이 0건입니다 (진행 중 {live}건 유지)."
+            ),
+            (eligible, 0) => {
+                format!("도메인 {domain_count}개의 완료된 요청 {eligible}건을 삭제할까요?")
+            }
+            (eligible, live) => format!(
+                "도메인 {domain_count}개의 완료된 요청 {eligible}건을 삭제하고 진행 중 {live}건은 유지할까요?"
+            ),
+        },
     }
 }
 

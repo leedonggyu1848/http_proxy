@@ -1,6 +1,8 @@
 //! The WebSocket tab: virtualized frame table with a fixed header and
 //! keyboard navigation (D15, D21, D23).
 
+use std::collections::HashSet;
+
 use eframe::egui::{self, Key, Modifiers};
 use http_inspector_app::exchange::{Exchange, Outcome, RecordId};
 use http_inspector_ui_model::websocket_view::{FrameData, FrameRow, WebSocketView};
@@ -31,6 +33,14 @@ pub(super) struct WebSocketPanel {
 }
 
 impl WebSocketPanel {
+    pub(super) fn records_removed(&mut self, removed: &HashSet<RecordId>) {
+        if self.record.is_some_and(|id| removed.contains(&id)) {
+            self.record = None;
+            self.selected_row = None;
+            self.focused_row = None;
+        }
+    }
+
     /// Returns whether a row in the WebSocket frames table currently holds focus.
     pub(super) fn has_focus(&self, ctx: &egui::Context) -> bool {
         self.focused_row
