@@ -116,6 +116,10 @@ impl DomainSummary {
 pub struct RelationshipGraph {
     domains: BTreeMap<String, DomainSummary>,
     origin_counts: BTreeMap<String, BTreeMap<OriginKey, u64>>,
+    /// Number of active `domain_edges` endpoints referencing each host
+    /// (incremented for both `from_host` and `to_host` on edge insertion,
+    /// decremented on edge removal) so domain pruning avoids scanning all edges.
+    host_edge_refs: BTreeMap<String, usize>,
     domain_edges: BTreeMap<DomainEdgeKey, DomainEdgeStats>,
     url_edges: BTreeMap<UrlEdgeKey, u64>,
     topology_version: u64,
@@ -151,6 +155,7 @@ impl RelationshipGraph {
     pub fn clear(&mut self) {
         self.domains.clear();
         self.origin_counts.clear();
+        self.host_edge_refs.clear();
         self.domain_edges.clear();
         self.url_edges.clear();
         self.topology_version = self.topology_version.saturating_add(1);
@@ -279,6 +284,8 @@ impl RelationshipGraph {
                     third_party,
                 },
             );
+            self.bump_host_edge_ref(from_host);
+            self.bump_host_edge_ref(to_host);
             self.topology_version = self.topology_version.saturating_add(1);
             RecordedDomainEdge::Recorded(domain_key)
         } else {
@@ -353,6 +360,8 @@ impl RelationshipGraph {
             stats.count = stats.count.saturating_sub(1);
             if stats.count == 0 {
                 let _ = self.domain_edges.remove(domain_key);
+                self.drop_host_edge_ref(&domain_key.from_host);
+                self.drop_host_edge_ref(&domain_key.to_host);
                 topology_changed = true;
             }
         }
@@ -383,10 +392,7 @@ impl RelationshipGraph {
             if !zero_requests {
                 continue;
             }
-            let still_referenced = self
-                .domain_edges
-                .keys()
-                .any(|edge| edge.from_host == *host || edge.to_host == *host);
+            let still_referenced = self.host_edge_refs.contains_key(host);
             if !still_referenced {
                 let _ = self.domains.remove(host);
                 let _ = self.origin_counts.remove(host);
@@ -397,6 +403,20 @@ impl RelationshipGraph {
             self.topology_version = self.topology_version.saturating_add(1);
         }
         self.version = self.version.saturating_add(1);
+    }
+
+    fn bump_host_edge_ref(&mut self, host: &str) {
+        let count = self.host_edge_refs.entry(host.to_owned()).or_insert(0);
+        *count = count.saturating_add(1);
+    }
+
+    fn drop_host_edge_ref(&mut self, host: &str) {
+        if let Some(count) = self.host_edge_refs.get_mut(host) {
+            *count = count.saturating_sub(1);
+            if *count == 0 {
+                let _ = self.host_edge_refs.remove(host);
+            }
+        }
     }
 
     fn ensure_domain(&mut self, host: &str) -> &mut DomainSummary {

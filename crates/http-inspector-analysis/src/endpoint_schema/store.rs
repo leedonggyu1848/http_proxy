@@ -28,9 +28,14 @@ struct EndpointEntry {
     /// already the exact history) or purely retained (no history yet), avoiding
     /// a duplicate schema copy on the normal path.
     historical: Option<Box<EndpointSchema>>,
+    /// Monotonic per-endpoint ingestion sequence assigned as observations enter
+    /// `aggregate`, so deletion rebuilds preserve exact ingestion order even
+    /// when records settle out of [`RecordId`] numerical order.
+    next_seq: u64,
     /// Per-record observations for exchanges currently retained by the session,
-    /// keyed by [`RecordId`] for `O(1)` eviction.
-    retained: HashMap<RecordId, EndpointObservation>,
+    /// keyed by ingestion sequence for `O(log n)` eviction and deterministic
+    /// original-order rebuilds when field/part caps are hit.
+    retained: BTreeMap<u64, EndpointObservation>,
     /// Cached aggregate combining `historical` and all `retained` observations.
     aggregate: EndpointSchema,
 }
@@ -45,16 +50,19 @@ impl EndpointEntry {
         }
     }
 
-    fn record_retained(&mut self, id: RecordId, observation: EndpointObservation) {
+    fn record_retained(&mut self, observation: EndpointObservation) -> u64 {
         if self.retained.is_empty() && self.aggregate.requests() > 0 {
             self.historical = Some(Box::new(self.aggregate.clone()));
         }
+        let seq = self.next_seq;
+        self.next_seq = self.next_seq.wrapping_add(1);
         self.aggregate.record(&observation);
-        let _ = self.retained.insert(id, observation);
+        let _ = self.retained.insert(seq, observation);
+        seq
     }
 
-    fn evict_record(&mut self, id: RecordId) {
-        let Some(observation) = self.retained.remove(&id) else {
+    fn evict_record(&mut self, seq: u64) {
+        let Some(observation) = self.retained.remove(&seq) else {
             return;
         };
         if self.retained.is_empty() {
@@ -68,13 +76,18 @@ impl EndpointEntry {
         }
     }
 
-    /// Removes observations for `ids` and rebuilds `aggregate` once for the
-    /// whole batch (`O(retained_on_endpoint * observation_size)` when retained
-    /// observations survive, or `O(1)` when all retained observations on this
-    /// endpoint are removed). Returns `true` when the endpoint becomes empty.
-    fn remove_records(&mut self, ids: &[RecordId]) -> bool {
-        for &id in ids {
-            let _ = self.retained.remove(&id);
+    /// Removes observations for `seqs` and rebuilds `aggregate` once for the
+    /// whole batch in original ingestion order.
+    ///
+    /// When retained observations survive, this first clones `historical`
+    /// (`O(schema_size)`) if present and then re-merges each remaining retained
+    /// observation (`O(schema_size + retained_on_endpoint * observation_size)`).
+    /// When all retained observations on this endpoint are removed, `historical`
+    /// is moved into `aggregate` in `O(1)`. Returns `true` when the endpoint
+    /// becomes empty.
+    fn remove_records(&mut self, seqs: &[u64]) -> bool {
+        for &seq in seqs {
+            let _ = self.retained.remove(&seq);
         }
         if self.retained.is_empty() {
             self.aggregate = self
@@ -100,7 +113,7 @@ impl EndpointEntry {
 #[derive(Debug, Default)]
 pub struct EndpointSchemas {
     by_node: HashMap<NodeId, BTreeMap<String, EndpointEntry>>,
-    record_endpoints: HashMap<RecordId, EndpointKey>,
+    record_endpoints: HashMap<RecordId, (EndpointKey, u64)>,
     omitted_records: HashMap<RecordId, u64>,
     skipped_records: HashMap<RecordId, u64>,
     endpoints: usize,
@@ -156,8 +169,8 @@ impl EndpointSchemas {
         observation: EndpointObservation,
     ) {
         if let Some(entry) = self.get_or_insert_entry(key) {
-            entry.record_retained(id, observation);
-            let _ = self.record_endpoints.insert(id, key.clone());
+            let seq = entry.record_retained(observation);
+            let _ = self.record_endpoints.insert(id, (key.clone(), seq));
         } else {
             let entry = self.omitted_records.entry(id).or_insert(0);
             *entry = entry.saturating_add(1);
@@ -188,13 +201,13 @@ impl EndpointSchemas {
     pub(crate) fn evict_record(&mut self, id: RecordId) {
         let _ = self.omitted_records.remove(&id);
         let _ = self.skipped_records.remove(&id);
-        if let Some(key) = self.record_endpoints.remove(&id)
+        if let Some((key, seq)) = self.record_endpoints.remove(&id)
             && let Some(entry) = self
                 .by_node
                 .get_mut(&key.node)
                 .and_then(|methods| methods.get_mut(key.method.as_str()))
         {
-            entry.evict_record(id);
+            entry.evict_record(seq);
         }
     }
 
@@ -202,14 +215,14 @@ impl EndpointSchemas {
     /// endpoints and nodes. Returns `true` if anything changed.
     ///
     /// Affected endpoints are grouped first so each endpoint with surviving
-    /// retained observations is rebuilt at most once per call
-    /// (`O(retained_on_endpoint * observation_size)`).
+    /// retained observations is rebuilt at most once per call in original
+    /// ingestion order (`O(schema_size + retained_on_endpoint * observation_size)`).
     pub(crate) fn remove_records(&mut self, targets: &HashSet<RecordId>) -> bool {
         if targets.is_empty() {
             return false;
         }
         let mut changed = false;
-        let mut affected: HashMap<EndpointKey, Vec<RecordId>> = HashMap::new();
+        let mut affected: HashMap<EndpointKey, Vec<u64>> = HashMap::new();
 
         for &id in targets {
             if let Some(omitted) = self.omitted_records.remove(&id) {
@@ -220,16 +233,16 @@ impl EndpointSchemas {
                 self.skipped_requests = self.skipped_requests.saturating_sub(skipped);
                 changed = true;
             }
-            if let Some(key) = self.record_endpoints.remove(&id) {
-                affected.entry(key).or_default().push(id);
+            if let Some((key, seq)) = self.record_endpoints.remove(&id) {
+                affected.entry(key).or_default().push(seq);
             }
         }
 
-        for (key, removed_ids) in affected {
+        for (key, removed_seqs) in affected {
             let remove_node = if let Some(methods) = self.by_node.get_mut(&key.node) {
                 let method = key.method.as_str();
                 if let Some(entry) = methods.get_mut(method) {
-                    if entry.remove_records(&removed_ids) {
+                    if entry.remove_records(&removed_seqs) {
                         let _ = methods.remove(method);
                         self.endpoints = self.endpoints.saturating_sub(1);
                     }

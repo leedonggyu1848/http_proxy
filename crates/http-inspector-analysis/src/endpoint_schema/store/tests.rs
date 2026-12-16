@@ -1,4 +1,5 @@
 use std::error::Error;
+use std::fmt::Write as _;
 
 use http::header::CONTENT_TYPE;
 use http::{HeaderValue, StatusCode};
@@ -215,5 +216,155 @@ fn retained_after_full_eviction_splits_and_drops_history_cleanly() -> Result<(),
     assert!(schemas.remove_records(&HashSet::from([second])));
     assert!(post_entry(&schemas, node)?.historical.is_none());
     assert_eq!(schemas.request_count(&[node], &Method::POST), 1);
+    Ok(())
+}
+
+fn json_object_with_fields(prefix: &str, count: usize) -> String {
+    let mut body = String::from("{");
+    for index in 0..count {
+        if index > 0 {
+            body.push(',');
+        }
+        let _ = write!(body, r#""{prefix}_{index:03}":1"#);
+    }
+    body.push('}');
+    body
+}
+
+fn multipart_with_parts(prefix: &str, count: usize) -> String {
+    let mut body = String::new();
+    for index in 0..count {
+        let _ = write!(
+            body,
+            "--b\r\nContent-Disposition: form-data; name=\"{prefix}_{index:02}\"\r\n\r\nv\r\n"
+        );
+    }
+    body.push_str("--b--\r\n");
+    body
+}
+
+fn make_post_observation(
+    url: &str,
+    content_type: &'static str,
+    body: String,
+) -> Result<(http_inspector_exchange::Exchange, EndpointObservation), Box<dyn Error>> {
+    let exchange = ExchangeBuilder::http(Method::POST, url)?
+        .header(CONTENT_TYPE, HeaderValue::from_static(content_type))
+        .request_body(body.clone(), BodyLifecycle::Complete)
+        .respond(ResponseFixture::new(StatusCode::OK))?;
+    let bodies = MemoryBodySource::new().with_body(exchange.id(), BodySide::Request, body);
+    let observation = observe_exchange(&exchange, &bodies);
+    Ok((exchange, observation))
+}
+
+#[test]
+fn capped_field_deletion_preserves_original_ingestion_order_over_record_id_order()
+-> Result<(), Box<dyn Error>> {
+    // `slow` is created first (lowest RecordId) but settles after `first` and `middle`.
+    let (slow_ex, slow_obs) = make_post_observation(
+        "http://api.test/capped-fields",
+        "application/json",
+        json_object_with_fields("s", 150),
+    )?;
+    let (first_ex, first_obs) = make_post_observation(
+        "http://api.test/capped-fields",
+        "application/json",
+        json_object_with_fields("a", 150),
+    )?;
+    let (mid_ex, mid_obs) = make_post_observation(
+        "http://api.test/capped-fields",
+        "application/json",
+        json_object_with_fields("m", 150),
+    )?;
+    let (last_ex, last_obs) = make_post_observation(
+        "http://api.test/capped-fields",
+        "application/json",
+        json_object_with_fields("z", 150),
+    )?;
+    assert!(slow_ex.id().value() < first_ex.id().value());
+
+    let mut map = UrlMap::new();
+    let node = map.observe_exchange(&first_ex).ok_or("missing node")?;
+    let key = EndpointKey {
+        node,
+        method: Method::POST,
+    };
+
+    let mut schemas = EndpointSchemas::new();
+    schemas.record_retained(first_ex.id(), &key, first_obs.clone());
+    schemas.record_retained(mid_ex.id(), &key, mid_obs);
+    schemas.record_retained(slow_ex.id(), &key, slow_obs.clone());
+    schemas.record_retained(last_ex.id(), &key, last_obs.clone());
+
+    assert!(schemas.remove_records(&HashSet::from([mid_ex.id()])));
+
+    // Rebuilt schema must match recording survivors in exact ingestion order: first -> slow -> last.
+    let mut expected = EndpointSchemas::new();
+    expected.record(&key, &first_obs);
+    expected.record(&key, &slow_obs);
+    expected.record(&key, &last_obs);
+    assert_eq!(schemas.merged(&[node]), expected.merged(&[node]));
+
+    // Verify RecordId numerical order (slow -> first -> last) would differ under the 256-field cap.
+    let mut by_record_id = EndpointSchemas::new();
+    by_record_id.record(&key, &slow_obs);
+    by_record_id.record(&key, &first_obs);
+    by_record_id.record(&key, &last_obs);
+    assert_ne!(schemas.merged(&[node]), by_record_id.merged(&[node]));
+    Ok(())
+}
+
+#[test]
+fn capped_multipart_deletion_preserves_original_ingestion_order_over_record_id_order()
+-> Result<(), Box<dyn Error>> {
+    let ct = "multipart/form-data; boundary=b";
+    let (slow_ex, slow_obs) = make_post_observation(
+        "http://api.test/capped-parts",
+        ct,
+        multipart_with_parts("s", 40),
+    )?;
+    let (first_ex, first_obs) = make_post_observation(
+        "http://api.test/capped-parts",
+        ct,
+        multipart_with_parts("a", 40),
+    )?;
+    let (mid_ex, mid_obs) = make_post_observation(
+        "http://api.test/capped-parts",
+        ct,
+        multipart_with_parts("m", 40),
+    )?;
+    let (last_ex, last_obs) = make_post_observation(
+        "http://api.test/capped-parts",
+        ct,
+        multipart_with_parts("z", 40),
+    )?;
+    assert!(slow_ex.id().value() < first_ex.id().value());
+
+    let mut map = UrlMap::new();
+    let node = map.observe_exchange(&first_ex).ok_or("missing node")?;
+    let key = EndpointKey {
+        node,
+        method: Method::POST,
+    };
+
+    let mut schemas = EndpointSchemas::new();
+    schemas.record_retained(first_ex.id(), &key, first_obs.clone());
+    schemas.record_retained(mid_ex.id(), &key, mid_obs);
+    schemas.record_retained(slow_ex.id(), &key, slow_obs.clone());
+    schemas.record_retained(last_ex.id(), &key, last_obs.clone());
+
+    assert!(schemas.remove_records(&HashSet::from([mid_ex.id()])));
+
+    let mut expected = EndpointSchemas::new();
+    expected.record(&key, &first_obs);
+    expected.record(&key, &slow_obs);
+    expected.record(&key, &last_obs);
+    assert_eq!(schemas.merged(&[node]), expected.merged(&[node]));
+
+    let mut by_record_id = EndpointSchemas::new();
+    by_record_id.record(&key, &slow_obs);
+    by_record_id.record(&key, &first_obs);
+    by_record_id.record(&key, &last_obs);
+    assert_ne!(schemas.merged(&[node]), by_record_id.merged(&[node]));
     Ok(())
 }
