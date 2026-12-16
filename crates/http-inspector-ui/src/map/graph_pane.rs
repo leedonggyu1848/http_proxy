@@ -10,8 +10,8 @@ pub(super) use viewport::GraphViewport;
 
 use super::{EdgeVisibility, graph_selection::GraphSelection};
 use crate::i18n::{self, Language};
+use crate::style::fonts;
 use crate::style::tokens::{Layout, Radius, Space, StrokeWidth, ThemeTokens};
-use crate::style::{fonts, theme::Palette};
 use eframe::egui::{self, Align2, Color32, Pos2, Rect, Sense, Stroke, Vec2};
 use http_inspector_app::analysis::url_map::{
     EdgeKind, ForceLayout, GraphEdge, GraphNode, RelationshipGraph, STEPS_PER_FRAME,
@@ -50,11 +50,27 @@ pub(super) enum SpacePanState {
     Blocked,
 }
 
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub(super) enum FitRequest {
     #[default]
     None,
     Selection,
+    Matches,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum NodeEmphasis {
+    Active,
+    Matched,
+    Default,
+    Dimmed,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct NodeStyle {
+    fill: Color32,
+    stroke: Stroke,
+    text: Color32,
 }
 
 pub(super) struct GraphInteraction<'a> {
@@ -73,8 +89,7 @@ struct VisiblePositions<'a> {
 
 struct GraphMasks<'a> {
     activity: &'a Activity,
-    active: &'a [bool],
-    dimmed: &'a [bool],
+    emphasis: &'a [NodeEmphasis],
     shown: &'a [bool],
 }
 
@@ -103,8 +118,8 @@ pub(super) fn show(
     let previous = selection.hosts.clone();
     sync_layout(ui, graph, layout, selection, drag_mode.as_ref());
 
-    let palette = Palette::of(ui);
     if layout.nodes().is_empty() {
+        *interaction.fit_selection = FitRequest::None;
         ui.centered_and_justified(|ui| {
             ui.add(
                 egui::Label::new(egui::RichText::new(lang.map().no_relationships).weak()).wrap(),
@@ -118,9 +133,22 @@ pub(super) fn show(
         .max(Vec2::splat(Layout::GRAPH_CANVAS_MIN));
     let (rect, response) = ui.allocate_exact_size(available, Sense::click_and_drag());
     let painter = ui.painter().with_clip_rect(rect);
-    if matches!(*interaction.fit_selection, FitRequest::Selection) {
-        fit_selection(layout, &selection.hosts, rect, viewport);
-        *interaction.fit_selection = FitRequest::None;
+    match *interaction.fit_selection {
+        FitRequest::None => {}
+        FitRequest::Selection => {
+            fit_hosts(layout, rect, viewport, |node| {
+                selection.hosts.contains(&node.host) && !selection.hidden_hosts.contains(&node.host)
+            });
+            *interaction.fit_selection = FitRequest::None;
+        }
+        FitRequest::Matches => {
+            if let Some(hosts) = matching_hosts {
+                fit_hosts(layout, rect, viewport, |node| {
+                    hosts.contains(&node.host) && !selection.hidden_hosts.contains(&node.host)
+                });
+            }
+            *interaction.fit_selection = FitRequest::None;
+        }
     }
     handle_zoom(ui, rect, &response, viewport);
 
@@ -168,12 +196,10 @@ pub(super) fn show(
         drag_finished,
     );
 
-    let active = active_nodes(layout.nodes(), hovered, &selection.hosts);
-    let dimmed = dimmed_nodes(layout.nodes(), matching_hosts);
+    let emphasis = node_emphases(layout.nodes(), hovered, &selection.hosts, matching_hosts);
     let masks = GraphMasks {
         activity,
-        active: &active,
-        dimmed: &dimmed,
+        emphasis: &emphasis,
         shown: &visible,
     };
     paint_edges(&painter, layout.edges(), &positions, visibility, &masks);
@@ -181,7 +207,6 @@ pub(super) fn show(
         &NodeCanvas {
             painter: &painter,
             rect,
-            palette: &palette,
         },
         layout.nodes(),
         &positions,
@@ -309,16 +334,63 @@ fn paint_marquee(
     }
 }
 
-fn active_nodes(
+fn node_emphases(
     nodes: &[GraphNode],
     hovered: Option<usize>,
     selected_hosts: &BTreeSet<String>,
-) -> Vec<bool> {
+    matching_hosts: Option<&HashSet<String>>,
+) -> Vec<NodeEmphasis> {
     nodes
         .iter()
         .enumerate()
-        .map(|(index, node)| hovered == Some(index) || selected_hosts.contains(&node.host))
+        .map(|(index, node)| {
+            let is_active = hovered == Some(index) || selected_hosts.contains(&node.host);
+            node_emphasis(is_active, matching_hosts, &node.host)
+        })
         .collect()
+}
+
+fn node_emphasis(
+    is_active: bool,
+    matching_hosts: Option<&HashSet<String>>,
+    host: &str,
+) -> NodeEmphasis {
+    if is_active {
+        NodeEmphasis::Active
+    } else if let Some(hosts) = matching_hosts {
+        if hosts.contains(host) {
+            NodeEmphasis::Matched
+        } else {
+            NodeEmphasis::Dimmed
+        }
+    } else {
+        NodeEmphasis::Default
+    }
+}
+
+fn node_style(tokens: &ThemeTokens, emphasis: NodeEmphasis) -> NodeStyle {
+    match emphasis {
+        NodeEmphasis::Active => NodeStyle {
+            fill: tokens.surfaces.pane,
+            stroke: active_stroke(tokens),
+            text: tokens.text.primary,
+        },
+        NodeEmphasis::Matched => NodeStyle {
+            fill: tokens.surfaces.pane.blend(tokens.surfaces.cross_highlight),
+            stroke: inactive_node_stroke(tokens),
+            text: tokens.text.primary,
+        },
+        NodeEmphasis::Default => NodeStyle {
+            fill: tokens.surfaces.pane,
+            stroke: inactive_node_stroke(tokens),
+            text: tokens.text.secondary,
+        },
+        NodeEmphasis::Dimmed => NodeStyle {
+            fill: tokens.surfaces.pane,
+            stroke: dimmed_node_stroke(tokens),
+            text: dimmed_node_text(tokens),
+        },
+    }
 }
 
 fn visible_nodes(nodes: &[GraphNode], hidden_hosts: &BTreeSet<String>) -> Vec<bool> {
@@ -328,16 +400,13 @@ fn visible_nodes(nodes: &[GraphNode], hidden_hosts: &BTreeSet<String>) -> Vec<bo
         .collect()
 }
 
-fn fit_selection(
+fn fit_hosts(
     layout: &ForceLayout,
-    selected: &BTreeSet<String>,
     rect: Rect,
     viewport: &mut GraphViewport,
+    include: impl Fn(&GraphNode) -> bool,
 ) {
-    let mut points = layout
-        .nodes()
-        .iter()
-        .filter(|node| selected.contains(&node.host));
+    let mut points = layout.nodes().iter().filter(|node| include(node));
     let Some(first) = points.next() else { return };
     let mut bounds = Rect::from_min_max(Pos2::new(first.x, first.y), Pos2::new(first.x, first.y));
     for node in points {
@@ -348,21 +417,15 @@ fn fit_selection(
         .iter()
         .map(|node| node.request_count)
         .max()
-        .unwrap_or(1);
+        .unwrap_or(1)
+        .max(1);
     let radius = layout
         .nodes()
         .iter()
-        .filter(|node| selected.contains(&node.host))
+        .filter(|node| include(node))
         .map(|node| node_radius(node, max_requests))
         .fold(0.0, f32::max);
     viewport.fit_bounds(rect, bounds, radius + Space::MD);
-}
-
-fn dimmed_nodes(nodes: &[GraphNode], matching_hosts: Option<&HashSet<String>>) -> Vec<bool> {
-    nodes
-        .iter()
-        .map(|node| matching_hosts.is_some_and(|hosts| !hosts.contains(&node.host)))
-        .collect()
 }
 
 fn handle_zoom(ui: &egui::Ui, rect: Rect, response: &egui::Response, viewport: &mut GraphViewport) {
@@ -469,6 +532,13 @@ fn dimmed_node_stroke(tokens: &ThemeTokens) -> Stroke {
         StrokeWidth::STRUCTURAL,
         tokens.text.muted.gamma_multiply(0.55),
     )
+}
+
+fn dimmed_node_text(tokens: &ThemeTokens) -> Color32 {
+    tokens
+        .text
+        .secondary
+        .lerp_to_gamma(tokens.surfaces.pane, 0.20)
 }
 
 /// Stroke of an active node outline and edges touching an active node (D19).
@@ -687,8 +757,8 @@ fn paint_edges(
         .filter(|edge| edge_is_visible(edge, visibility, masks.shown))
         .collect();
     let is_active = |edge: &GraphEdge| {
-        masks.active.get(edge.from).copied().unwrap_or_default()
-            || masks.active.get(edge.to).copied().unwrap_or_default()
+        masks.emphasis.get(edge.from) == Some(&NodeEmphasis::Active)
+            || masks.emphasis.get(edge.to) == Some(&NodeEmphasis::Active)
     };
     // Active edges are drawn last so that they stay on top.
     let mut order: Vec<usize> = (0..visible.len()).collect();
@@ -702,8 +772,8 @@ fn paint_edges(
         else {
             continue;
         };
-        let only_dimmed = masks.dimmed.get(edge.from).copied().unwrap_or_default()
-            && masks.dimmed.get(edge.to).copied().unwrap_or_default();
+        let only_dimmed = masks.emphasis.get(edge.from) == Some(&NodeEmphasis::Dimmed)
+            && masks.emphasis.get(edge.to) == Some(&NodeEmphasis::Dimmed);
         let (stroke, dash) = if is_active(edge) {
             (active_stroke(&tokens), None)
         } else if only_dimmed {
@@ -818,13 +888,14 @@ pub(super) fn paint_arrowhead(painter: &egui::Painter, tip: Pos2, dir: Vec2, col
 struct NodeCanvas<'a> {
     painter: &'a egui::Painter,
     rect: Rect,
-    palette: &'a Palette,
 }
 
 /// Nodes are circles on the pane: inactive ones outlined in 1px
 /// `text.muted` with `text.secondary` labels, active ones in 1.5px
-/// `accent.primary` with `text.primary` labels. Third-party domains have a
-/// dashed outline (D19).
+/// `accent.primary` with `text.primary` labels. When a host query is active,
+/// matching nodes fill with `surfaces.cross_highlight` and `text.primary`
+/// labels while unmatched nodes dim their outline and text. Third-party
+/// domains have a dashed outline (D19, D21).
 fn paint_nodes(
     canvas: &NodeCanvas<'_>,
     nodes: &[GraphNode],
@@ -832,37 +903,39 @@ fn paint_nodes(
     masks: &GraphMasks<'_>,
 ) {
     let painter = canvas.painter;
-    let palette = canvas.palette;
     let tokens = ThemeTokens::for_theme(painter.ctx().theme());
-    let fill = tokens.surfaces.pane;
+    let pane_fill = tokens.surfaces.pane;
     let (label_font, count_font) = fonts::graph_fonts();
     let mut placed_labels: Vec<Rect> = Vec::with_capacity(nodes.len());
-    // Active nodes are drawn last so that their labels win overlaps.
+    // Active nodes place labels first, followed by matched/default over dimmed.
     let mut order: Vec<usize> = (0..nodes.len())
         .filter(|&index| masks.shown.get(index).copied().unwrap_or_default())
         .collect();
-    order.sort_by_key(|&index| masks.active.get(index).copied().unwrap_or_default());
+    order.sort_by_key(|&index| match masks.emphasis.get(index).copied() {
+        Some(NodeEmphasis::Active) => 2_u8,
+        Some(NodeEmphasis::Matched | NodeEmphasis::Default) | None => 1,
+        Some(NodeEmphasis::Dimmed) => 0,
+    });
     for index in order.into_iter().rev() {
         let (Some(node), Some(&(center, radius))) = (nodes.get(index), positions.get(index)) else {
             continue;
         };
-        let is_active = masks.active.get(index).copied().unwrap_or_default();
-        painter.circle_filled(center, radius, fill);
-        let is_dimmed = masks.dimmed.get(index).copied().unwrap_or_default() && !is_active;
-        let stroke = if is_active {
-            active_stroke(&tokens)
-        } else if is_dimmed {
-            dimmed_node_stroke(&tokens)
-        } else {
-            inactive_node_stroke(&tokens)
-        };
+        let emphasis = masks
+            .emphasis
+            .get(index)
+            .copied()
+            .unwrap_or(NodeEmphasis::Default);
+        let style = node_style(&tokens, emphasis);
+        let is_active = emphasis == NodeEmphasis::Active;
+        let is_dimmed = emphasis == NodeEmphasis::Dimmed;
+        painter.circle_filled(center, radius, style.fill);
         let stroke = if is_dimmed {
-            stroke
+            style.stroke
         } else {
             masks.activity.stroke(
                 painter.ctx(),
                 node.activity_version,
-                stroke,
+                style.stroke,
                 tokens.accent.primary,
             )
         };
@@ -871,20 +944,15 @@ fn paint_nodes(
         } else {
             painter.circle_stroke(center, radius, stroke);
         }
-        let text_color = if is_active {
-            palette.text
-        } else {
-            palette.secondary
-        };
         let _ = painter.text(
             center,
             Align2::CENTER_CENTER,
             node.request_count.to_string(),
             count_font.clone(),
-            text_color,
+            style.text,
         );
 
-        let galley = painter.layout_no_wrap(node.host.clone(), label_font.clone(), text_color);
+        let galley = painter.layout_no_wrap(node.host.clone(), label_font.clone(), style.text);
         let label_size = galley.size();
         let half_w = label_size.x * 0.5;
         let label_x = center.x.clamp(
@@ -908,9 +976,9 @@ fn paint_nodes(
             painter.rect_filled(
                 label_rect.expand2(Layout::GRAPH_LABEL_PADDING),
                 Radius::PANE,
-                fill,
+                pane_fill,
             );
-            painter.galley(label_rect.min, galley, text_color);
+            painter.galley(label_rect.min, galley, style.text);
             placed_labels.push(label_rect);
         }
     }

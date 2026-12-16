@@ -256,6 +256,10 @@ impl MapState {
     pub(crate) fn host_query(&self) -> &str {
         self.panel.host_query()
     }
+
+    pub(crate) const fn is_graph_view(&self) -> bool {
+        self.panel.is_graph_view()
+    }
     pub(super) fn new() -> Self {
         Self {
             panel: MapPanel::new(),

@@ -51,6 +51,9 @@ pub(super) enum MapSubView {
 pub(super) enum MapAction {
     /// Set the host query shared by the Map toolbar and Tree projection.
     SetHostQuery(String),
+    /// Fit the relationship graph viewport to the displayed hosts matching the
+    /// active host query.
+    FitGraphMatches,
     /// Filter the Requests view to a node's subtree or one endpoint and switch to it.
     ShowInRequests(RequestScope),
     /// Select a specific retained exchange and switch to the Requests view.
@@ -155,8 +158,23 @@ impl MapPanel {
         &self.filter.host_query
     }
 
+    pub(crate) const fn is_graph_view(&self) -> bool {
+        matches!(self.sub_view, MapSubView::Graph)
+    }
+
     pub(crate) fn set_host_query(&mut self, query: String) {
         self.filter.host_query = query;
+        if self.filter.host_query.trim().is_empty()
+            && matches!(self.fit_selection, graph_pane::FitRequest::Matches)
+        {
+            self.fit_selection = graph_pane::FitRequest::None;
+        }
+    }
+
+    pub(crate) fn request_fit_matches(&mut self) {
+        if self.is_graph_view() && !self.filter.host_query.trim().is_empty() {
+            self.fit_selection = graph_pane::FitRequest::Matches;
+        }
     }
     pub(super) fn new() -> Self {
         Self {
@@ -552,7 +570,7 @@ impl MapPanel {
     }
 
     #[cfg(test)]
-    pub(super) const fn graph_selected_hosts(&self) -> &std::collections::BTreeSet<String> {
+    pub(crate) const fn graph_selected_hosts(&self) -> &std::collections::BTreeSet<String> {
         &self.graph_selection.hosts
     }
 
@@ -568,17 +586,31 @@ impl MapPanel {
     }
 
     #[cfg(test)]
+    pub(crate) fn hide_graph_hosts(&mut self, hosts: impl IntoIterator<Item = String>) {
+        for host in hosts {
+            self.graph_selection.hosts.remove(&host);
+            self.graph_selection.hidden_hosts.insert(host);
+        }
+    }
+
+    #[cfg(test)]
     pub(super) const fn graph_hidden_hosts(&self) -> &std::collections::BTreeSet<String> {
         &self.graph_selection.hidden_hosts
     }
 
     #[cfg(test)]
-    pub(super) const fn viewport(&self) -> (f32, egui::Vec2) {
+    pub(crate) const fn viewport(&self) -> (f32, egui::Vec2) {
         (self.viewport.zoom, self.viewport.pan)
     }
 
     #[cfg(test)]
-    pub(super) fn graph_node_screen_pos(&self, rect: egui::Rect, host: &str) -> Option<egui::Pos2> {
+    pub(crate) const fn set_viewport(&mut self, zoom: f32, pan: egui::Vec2) {
+        self.viewport.zoom = zoom;
+        self.viewport.pan = pan;
+    }
+
+    #[cfg(test)]
+    pub(crate) fn graph_node_screen_pos(&self, rect: egui::Rect, host: &str) -> Option<egui::Pos2> {
         self.layout
             .nodes()
             .iter()
