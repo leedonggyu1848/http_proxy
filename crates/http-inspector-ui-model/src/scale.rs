@@ -64,6 +64,8 @@ impl TypeScale {
 pub struct Motion;
 
 impl Motion {
+    /// Time for recent graph traffic to fade back to its resting stroke.
+    pub const GRAPH_ACTIVITY: f32 = 0.65;
     /// Hover, selection, and focus transitions.
     pub const STATE: f32 = 0.08;
 }
@@ -71,6 +73,8 @@ impl Motion {
 pub struct StrokeWidth;
 
 impl StrokeWidth {
+    /// Peak width of a transient request highlight.
+    pub const GRAPH_ACTIVITY: f32 = 3.0;
     pub const STRUCTURAL: f32 = 1.0;
     pub const FOCUS_RING: f32 = 1.0;
     /// Line icons.

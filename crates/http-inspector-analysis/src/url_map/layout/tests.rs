@@ -53,7 +53,7 @@ fn updates_top_n_when_existing_domain_surpasses_shown_nodes_without_topology_cha
     for _ in 0..5 {
         graph.record_request(&b, false);
     }
-    for destination in [&a, &c] {
+    let refer = |graph: &mut RelationshipGraph, destination: &OriginKey| {
         graph.record_edge(
             b.host(),
             destination.host(),
@@ -61,8 +61,10 @@ fn updates_top_n_when_existing_domain_surpasses_shown_nodes_without_topology_cha
             format!("https://{}/", destination.host()),
             EdgeKind::Referer,
         );
-    }
-
+        graph.version()
+    };
+    let first_edge_version = refer(&mut graph, &a);
+    let last_edge_version = refer(&mut graph, &c);
     let mut layout = ForceLayout::new(2);
     layout.sync(&graph);
     let topo_before = graph.topology_version();
@@ -71,6 +73,7 @@ fn updates_top_n_when_existing_domain_surpasses_shown_nodes_without_topology_cha
     assert_eq!(
         layout.edges(),
         &[GraphEdge {
+            activity_version: first_edge_version,
             from: 1,
             to: 0,
             kind: EdgeKind::Referer,
@@ -87,13 +90,7 @@ fn updates_top_n_when_existing_domain_surpasses_shown_nodes_without_topology_cha
 
     graph.record_request(&b, true);
     graph.record_error(b.host());
-    graph.record_edge(
-        b.host(),
-        a.host(),
-        "https://b.example.com/".to_owned(),
-        "https://a.example.com/".to_owned(),
-        EdgeKind::Referer,
-    );
+    refer(&mut graph, &a);
     layout.sync(&graph);
     assert!(layout.is_settled());
     let retained_node = layout.nodes().last().cloned();
@@ -116,6 +113,7 @@ fn updates_top_n_when_existing_domain_surpasses_shown_nodes_without_topology_cha
     assert_eq!(
         layout.edges(),
         &[GraphEdge {
+            activity_version: last_edge_version,
             from: 0,
             to: 1,
             kind: EdgeKind::Referer,
@@ -149,4 +147,55 @@ fn refreshes_counts_at_domain_limit_without_restarting_layout() {
         layout.nodes().first().map(|node| node.request_count),
         Some(2)
     );
+}
+
+#[test]
+fn activity_tracks_both_endpoints_and_only_the_used_edge() {
+    let mut graph = RelationshipGraph::default();
+    let mut layout = ForceLayout::default();
+    let target = OriginKey::new("https", "cdn.example.com", None);
+    graph.record_request(&target, false);
+    layout.sync(&graph);
+    assert_eq!(
+        layout.nodes().first().map(|node| node.activity_version),
+        Some(graph.version())
+    );
+    let record = |graph: &mut RelationshipGraph, kind| {
+        graph.record_edge(
+            "app.example.com",
+            target.host(),
+            String::new(),
+            String::new(),
+            kind,
+        );
+    };
+    record(&mut graph, EdgeKind::Origin);
+    let origin = graph.version();
+    record(&mut graph, EdgeKind::Referer);
+    layout.sync(&graph);
+    for _ in 0..2 {
+        let latest = graph.version();
+        graph.record_error(target.host());
+        graph.add_bytes(target.host(), 100);
+        layout.sync(&graph);
+        assert_eq!(layout.nodes().len(), 2);
+        assert!(
+            layout
+                .nodes()
+                .iter()
+                .all(|node| node.activity_version == latest)
+        );
+        assert_eq!(layout.edges().len(), 2);
+        for edge in layout.edges() {
+            assert_eq!(
+                edge.activity_version,
+                if edge.kind == EdgeKind::Origin {
+                    origin
+                } else {
+                    latest
+                }
+            );
+        }
+        record(&mut graph, EdgeKind::Referer);
+    }
 }
