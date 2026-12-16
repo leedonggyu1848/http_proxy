@@ -35,6 +35,7 @@ pub(crate) enum AppAction {
     StopProxy,
     SetPort(String),
     SetHttpsInspection(bool),
+    SetCacheDisabled(bool),
     DismissCaNotice,
     SaveMenu(SaveMenuAction),
     SetTheme(egui::ThemePreference),
@@ -142,6 +143,9 @@ impl InspectorApp {
             }
             AppAction::SetHttpsInspection(enabled) => {
                 self.session.capture_mut().set_https_inspection(enabled);
+            }
+            AppAction::SetCacheDisabled(disabled) => {
+                self.session.capture_mut().set_cache_disabled(disabled);
             }
             AppAction::DismissCaNotice => self.dialogs.ca_panel.dismiss_notice(),
             AppAction::SaveMenu(action) => self.apply_save_menu(context, frame, action),

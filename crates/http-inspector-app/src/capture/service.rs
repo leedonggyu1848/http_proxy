@@ -18,6 +18,7 @@ pub enum CaptureStartError {
 /// Owns the current engine and the log shared across engine restarts.
 pub struct CaptureService {
     proxy: Option<ProxyHandle>,
+    pub(super) cache_disabled: bool,
     full_log: Option<FullLog>,
     log_init_error: Option<io::Error>,
 }
@@ -37,6 +38,7 @@ impl CaptureService {
         };
         Self {
             proxy: None,
+            cache_disabled: false,
             full_log,
             log_init_error,
         }
@@ -45,8 +47,16 @@ impl CaptureService {
     pub(super) const fn detached() -> Self {
         Self {
             proxy: None,
+            cache_disabled: false,
             full_log: None,
             log_init_error: None,
+        }
+    }
+
+    pub(super) fn set_cache_disabled(&mut self, disabled: bool) {
+        self.cache_disabled = disabled;
+        if let Some(proxy) = &self.proxy {
+            proxy.set_cache_disabled(disabled);
         }
     }
 
@@ -74,7 +84,7 @@ impl CaptureService {
         body_store: Option<&BodyStore>,
         notify: Option<impl Fn() + Send + Sync + 'static>,
     ) -> Result<SocketAddr, CaptureStartError> {
-        let mut config = ProxyConfig::loopback(port);
+        let mut config = ProxyConfig::loopback(port).with_cache_disabled(self.cache_disabled);
         if https_inspection {
             let directory = ca_directory.ok_or(CaptureStartError::MissingCaDirectory)?;
             config = config

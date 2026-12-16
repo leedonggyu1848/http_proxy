@@ -298,3 +298,44 @@ async fn reset_stream_leaves_sibling_streams_recorded() -> Result<(), TestError>
     proxy.stop()?;
     Ok(())
 }
+
+#[tokio::test]
+async fn cache_toggle_applies_to_new_streams_in_an_open_https_tunnel() -> Result<(), TestError> {
+    let (acceptor, root) = test_tls_server_with_alpn(vec!["localhost".into()], &[b"h2"])?;
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let port = listener.local_addr()?.port();
+    let upstream = tokio::spawn(async move {
+        let (socket, _) = listener.accept().await?;
+        let tls = acceptor.accept(socket).await?;
+        let service = service_fn(|request: Request<Incoming>| async move {
+            let mut response = Response::new(Empty::<Bytes>::new());
+            if request.headers().contains_key("if-none-match") {
+                *response.status_mut() = StatusCode::NOT_MODIFIED;
+            }
+            Ok::<_, Infallible>(response)
+        });
+        server_http2::Builder::new(TokioExecutor::new())
+            .serve_connection(TokioIo::new(tls), service)
+            .await?;
+        Ok::<_, TestError>(())
+    });
+    let (proxy, _temporary) = inspected_proxy(root)?;
+    let mut sender = h2_client(&proxy, port).await?;
+    for (disabled, status) in [
+        (false, StatusCode::NOT_MODIFIED),
+        (true, StatusCode::OK),
+        (false, StatusCode::NOT_MODIFIED),
+    ] {
+        proxy.set_cache_disabled(disabled);
+        let request = Request::builder()
+            .uri(format!("https://localhost:{port}/resource"))
+            .header("if-none-match", "\"v1\"")
+            .body(Empty::new())?;
+        let response = timeout(TEST_TIMEOUT, sender.send_request(request)).await??;
+        assert_eq!(response.status(), status);
+        assert_eq!(response.headers().contains_key("cache-control"), disabled);
+    }
+    upstream.abort();
+    proxy.stop()?;
+    Ok(())
+}

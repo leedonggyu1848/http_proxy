@@ -158,6 +158,15 @@ impl Capture {
         self.https_inspection = enabled;
     }
 
+    #[must_use]
+    pub const fn cache_disabled(&self) -> bool {
+        self.service.cache_disabled
+    }
+
+    pub fn set_cache_disabled(&mut self, disabled: bool) {
+        self.service.set_cache_disabled(disabled);
+    }
+
     pub fn clear_notice(&mut self) {
         self.notice = None;
     }
