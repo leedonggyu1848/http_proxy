@@ -22,6 +22,7 @@
 - 상태, 크기, 시간은 `>`, `>=`, `<`, `<=`, `=`로 비교한다. 크기는 정수와 `b`, `kb`, `mb`를 쓴다. `kb`는 1,024바이트다. 시간은 정수와 `ms`, `s`를 쓴다. 단위를 생략하면 각각 바이트와 밀리초다. 시간은 완료된 요청에서 비교한다.
 - 상태 클래스는 `1xx`~`5xx`만 쓴다. `4XX`도 같은 값이다. `04xx`나 `+4xx`처럼 다른 형식은 잘못된 값으로 표시한다.
 - `host:*.example.com`은 `api.example.com`처럼 하위 도메인을 찾는다. 포트를 지정하지 않으면 모든 포트가 일치한다.
+- `host:example.com`은 호스트와 포트에 `example.com`이 들어 있는 요청을 모두 찾으므로 `api.example.com`, `example.com.test`도 남는다. `host:=example.com`은 URL 맵의 도메인과 같은 호스트만 찾고 스킴과 포트는 따지지 않는다. IPv6 주소는 `host:=[::1]`처럼 대괄호로 감싸며 포트는 붙이지 않는다.
 - 헤더 조건에서 이름은 정확히 일치해야 한다. `header:accept=json`은 값에 `json`이 들어 있는 `Accept` 헤더를 찾는다. `header:accept=`는 값이 비어 있는 `Accept` 헤더를 찾는다.
 - `is:failed`는 실패, 취소, 미완료를 포함한다. `is:tunnel`은 중계 터널을, `is:https`는 CONNECT와 HTTPS 요청을 찾는다.
 

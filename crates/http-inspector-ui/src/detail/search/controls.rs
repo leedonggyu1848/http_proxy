@@ -152,7 +152,7 @@ fn filter_help(ui: &mut egui::Ui, height: f32, lang: Language) {
         for (keys, example) in [
             ("method", "method:GET,POST"),
             ("url, path", "url:/api path:?page="),
-            ("host, domain", "host:*.example.com"),
+            ("host, domain", "host:*.example.com,=example.com"),
             ("status", "status:4xx,>=500"),
             ("type", "type:json"),
             (

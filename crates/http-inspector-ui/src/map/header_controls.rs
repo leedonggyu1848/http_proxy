@@ -279,7 +279,7 @@ impl MapPanel {
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum GraphCommand {
     Fit,
     Expand(NeighborDirection),

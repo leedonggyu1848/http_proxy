@@ -14,7 +14,10 @@ use http_inspector_app::analysis::url_map::UrlMap;
 use std::time::Duration;
 
 /// Finds the clip rectangle of the first painted text equal to `needle`.
-fn clip_rect_for_text(shapes: &[egui::epaint::ClippedShape], needle: &str) -> Option<egui::Rect> {
+pub(super) fn clip_rect_for_text(
+    shapes: &[egui::epaint::ClippedShape],
+    needle: &str,
+) -> Option<egui::Rect> {
     fn contains_text(shape: &egui::Shape, needle: &str) -> bool {
         match shape {
             egui::Shape::Text(text) => text.galley.text().trim() == needle,
@@ -44,11 +47,11 @@ fn text_fits_clip(shapes: &[egui::epaint::ClippedShape], needle: &str) -> bool {
         .any(|item| check(&item.shape, item.clip_rect, needle) == Some(true))
 }
 
-fn click_point(app: &mut InspectorApp, size: [f32; 2], time: &mut f64, pos: egui::Pos2) {
+pub(super) fn click_point(app: &mut InspectorApp, size: [f32; 2], time: &mut f64, pos: egui::Pos2) {
     click_point_with_modifiers(app, size, time, pos, egui::Modifiers::NONE);
 }
 
-fn click_point_with_modifiers(
+pub(super) fn click_point_with_modifiers(
     app: &mut InspectorApp,
     size: [f32; 2],
     time: &mut f64,
@@ -75,7 +78,7 @@ fn click_point_with_modifiers(
     }
 }
 
-fn drag_point(
+pub(super) fn drag_point(
     app: &mut InspectorApp,
     size: [f32; 2],
     time: &mut f64,
@@ -245,7 +248,7 @@ fn graph_legend_aligns_description_column_and_skips_unreadable_strip()
     Ok(())
 }
 
-fn seeded_graph_app() -> Result<InspectorApp, Box<dyn std::error::Error>> {
+pub(super) fn seeded_graph_app() -> Result<InspectorApp, Box<dyn std::error::Error>> {
     let mut app = test_app(egui::Context::default());
     let mut url_map = UrlMap::new();
     seed_synthetic_map_data(&mut url_map)?;
@@ -257,7 +260,7 @@ fn seeded_graph_app() -> Result<InspectorApp, Box<dyn std::error::Error>> {
     Ok(app)
 }
 
-fn settle_graph_frames(
+pub(super) fn settle_graph_frames(
     app: &mut InspectorApp,
     size: [f32; 2],
     time: &mut f64,

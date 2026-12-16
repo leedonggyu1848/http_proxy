@@ -217,7 +217,7 @@ http-proxy proxy stop
 | --- | --- | --- |
 | `method` | 요청 메서드 | `method:GET,POST` |
 | `url` | 전체 요청 대상 | `url:/api/users` |
-| `host`, `domain` | 호스트와 포트 | `host:*.example.com` |
+| `host`, `domain` | 호스트와 포트 | `host:*.example.com,=example.com` |
 | `path` | 경로와 쿼리 | `-path:/static/` |
 | `status` | 응답 상태 코드 | `status:4xx,>=500` |
 | `type` | Type 열의 응답 형식 | `type:json` |
