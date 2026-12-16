@@ -1,17 +1,18 @@
 //! Real-time URL map tree with O(depth) insertion, bounded node capacity, and
 //! live settlement tracking for in-flight exchanges.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::time::{Duration, Instant, SystemTime};
 
 use http::Method;
 
-use super::edges::RelationshipGraph;
-use super::stats::{NodeStats, StatusBucket};
+use super::edges::{RecordedEdge, RelationshipGraph};
+use super::stats::{MethodSet, NodeStats, StatusBucket};
 use crate::url::{NormalizedUrl, OriginKey, PathSegmentPattern, classify_id_segment};
-use http_inspector_exchange::Exchange;
+use http_inspector_exchange::{Exchange, RecordId};
 
 mod observe;
+mod remove;
 mod update;
 
 /// Default upper bound on total tree nodes kept in memory.
@@ -83,6 +84,173 @@ pub struct ObservedInput {
     pub redirect_location: Option<NormalizedUrl>,
 }
 
+#[derive(Clone, Debug, Default)]
+pub(super) struct StatsBookkeeping {
+    standard_methods: [u64; 8],
+    custom_methods: BTreeMap<String, u64>,
+    tunnel_count: u64,
+}
+
+impl StatsBookkeeping {
+    pub(super) fn record_method(&mut self, method: &str) {
+        if let Some(index) = MethodSet::standard_index(method)
+            && let Some(slot) = self.standard_methods.get_mut(index)
+        {
+            *slot = slot.saturating_add(1);
+        } else {
+            let entry = self.custom_methods.entry(method.to_owned()).or_insert(0);
+            *entry = entry.saturating_add(1);
+        }
+    }
+
+    /// Decrements `method`'s count and returns `true` when it reaches zero.
+    pub(super) fn unrecord_method(&mut self, method: &str) -> bool {
+        if let Some(index) = MethodSet::standard_index(method) {
+            if let Some(slot) = self.standard_methods.get_mut(index) {
+                *slot = slot.saturating_sub(1);
+                return *slot == 0;
+            }
+            return false;
+        }
+        if let Some(count) = self.custom_methods.get_mut(method) {
+            *count = count.saturating_sub(1);
+            if *count == 0 {
+                let _ = self.custom_methods.remove(method);
+                return true;
+            }
+        }
+        false
+    }
+
+    pub(super) const fn record_tunnel(&mut self) {
+        self.tunnel_count = self.tunnel_count.saturating_add(1);
+    }
+
+    /// Decrements the tunnel count and returns `true` when it reaches zero.
+    pub(super) const fn unrecord_tunnel(&mut self) -> bool {
+        self.tunnel_count = self.tunnel_count.saturating_sub(1);
+        self.tunnel_count == 0
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+pub(super) struct DirectExtrema {
+    pub(super) first_seen: Option<SystemTime>,
+    pub(super) last_seen: Option<SystemTime>,
+    pub(super) max_duration_micros: u64,
+}
+
+impl DirectExtrema {
+    pub(super) fn observe_time(&mut self, at: SystemTime) {
+        self.first_seen = Some(self.first_seen.map_or(at, |existing| existing.min(at)));
+        self.last_seen = Some(self.last_seen.map_or(at, |existing| existing.max(at)));
+    }
+
+    pub(super) fn observe_duration_micros(&mut self, micros: u64) {
+        self.max_duration_micros = self.max_duration_micros.max(micros);
+    }
+
+    pub(super) fn merge_from(
+        &mut self,
+        first_seen: Option<SystemTime>,
+        last_seen: Option<SystemTime>,
+        max_duration_micros: u64,
+    ) {
+        if let Some(first) = first_seen {
+            self.observe_time(first);
+        }
+        if let Some(last) = last_seen {
+            self.observe_time(last);
+        }
+        self.observe_duration_micros(max_duration_micros);
+    }
+}
+
+#[derive(Clone, Debug)]
+pub(super) struct NodeSlot {
+    pub(super) node: MapNode,
+    pub(super) direct_meta: StatsBookkeeping,
+    pub(super) subtree_meta: StatsBookkeeping,
+    pub(super) historical_direct: DirectExtrema,
+    pub(super) direct_records: HashSet<RecordId>,
+}
+
+impl NodeSlot {
+    pub(super) fn for_stats(
+        &mut self,
+        is_direct: bool,
+        mut visit: impl FnMut(&mut NodeStats, &mut StatsBookkeeping),
+    ) {
+        if is_direct {
+            visit(&mut self.node.direct, &mut self.direct_meta);
+        }
+        visit(&mut self.node.subtree, &mut self.subtree_meta);
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+pub(super) struct EffectFlags(u8);
+
+impl EffectFlags {
+    const THIRD_PARTY: u8 = 1 << 0;
+    const TUNNEL_RECORDED: u8 = 1 << 1;
+    const OVERFLOWED: u8 = 1 << 2;
+    const ERROR_RECORDED: u8 = 1 << 3;
+
+    pub(super) const fn new(third_party: bool, tunnel_recorded: bool, overflowed: bool) -> Self {
+        let mut bits = 0_u8;
+        if third_party {
+            bits |= Self::THIRD_PARTY;
+        }
+        if tunnel_recorded {
+            bits |= Self::TUNNEL_RECORDED;
+        }
+        if overflowed {
+            bits |= Self::OVERFLOWED;
+        }
+        Self(bits)
+    }
+
+    pub(super) const fn third_party(self) -> bool {
+        self.0 & Self::THIRD_PARTY != 0
+    }
+
+    pub(super) const fn tunnel_recorded(self) -> bool {
+        self.0 & Self::TUNNEL_RECORDED != 0
+    }
+
+    pub(super) const fn set_tunnel_recorded(&mut self) {
+        self.0 |= Self::TUNNEL_RECORDED;
+    }
+
+    pub(super) const fn overflowed(self) -> bool {
+        self.0 & Self::OVERFLOWED != 0
+    }
+
+    pub(super) const fn error_recorded(self) -> bool {
+        self.0 & Self::ERROR_RECORDED != 0
+    }
+
+    pub(super) const fn set_error_recorded(&mut self) {
+        self.0 |= Self::ERROR_RECORDED;
+    }
+}
+
+#[derive(Clone, Debug)]
+pub(super) struct RecordedExchangeEffect {
+    pub(super) node_id: NodeId,
+    pub(super) origin: OriginKey,
+    pub(super) method: Method,
+    pub(super) status_bucket: StatusBucket,
+    pub(super) started_at: SystemTime,
+    pub(super) flags: EffectFlags,
+    pub(super) query_params: Vec<String>,
+    pub(super) content_type: Option<String>,
+    pub(super) recorded_bytes: u64,
+    pub(super) recorded_duration_micros: Option<u64>,
+    pub(super) edges: Vec<RecordedEdge>,
+}
+
 #[derive(Clone, Debug)]
 struct PendingExchange {
     exchange: Exchange,
@@ -90,20 +258,24 @@ struct PendingExchange {
     target: NormalizedUrl,
     status_bucket: StatusBucket,
     settled_recorded: bool,
+    tunnel_recorded: bool,
     recorded_bytes: u64,
     error_recorded: bool,
+    effect_index: usize,
 }
 
 /// Real-time URL tree and domain relationship graph built from captured traffic.
 #[derive(Debug)]
 pub struct UrlMap {
-    nodes: Vec<MapNode>,
+    nodes: Vec<Option<NodeSlot>>,
+    active_nodes: usize,
     origins: BTreeMap<OriginKey, NodeId>,
     graph: RelationshipGraph,
     max_nodes: usize,
     node_limit_reached: bool,
     version: u64,
     pending: Vec<PendingExchange>,
+    recorded: HashMap<RecordId, Vec<RecordedExchangeEffect>>,
 }
 
 impl Default for UrlMap {
@@ -124,22 +296,26 @@ impl UrlMap {
     pub fn with_max_nodes(max_nodes: usize) -> Self {
         Self {
             nodes: Vec::new(),
+            active_nodes: 0,
             origins: BTreeMap::new(),
             graph: RelationshipGraph::default(),
             max_nodes: max_nodes.max(1),
             node_limit_reached: false,
             version: 0,
             pending: Vec::new(),
+            recorded: HashMap::new(),
         }
     }
 
     /// Resets all nodes, aggregates, edges, and pending trackers.
     pub fn clear(&mut self) {
         self.nodes.clear();
+        self.active_nodes = 0;
         self.origins.clear();
         self.graph.clear();
         self.node_limit_reached = false;
         self.pending.clear();
+        self.recorded.clear();
         self.bump_version();
     }
 
@@ -149,10 +325,10 @@ impl UrlMap {
         self.version
     }
 
-    /// Total number of nodes currently allocated in the tree.
+    /// Total number of active nodes currently in the tree.
     #[must_use]
     pub const fn node_count(&self) -> usize {
-        self.nodes.len()
+        self.active_nodes
     }
 
     /// Reports whether the node cap was hit at least once since the last clear.
@@ -168,7 +344,10 @@ impl UrlMap {
 
     #[must_use]
     pub fn node(&self, id: NodeId) -> Option<&MapNode> {
-        self.nodes.get(id.0)
+        self.nodes
+            .get(id.0)
+            .and_then(Option::as_ref)
+            .map(|slot| &slot.node)
     }
 
     /// Returns all origin roots in canonical sorted order.
@@ -189,7 +368,7 @@ impl UrlMap {
     pub fn matching_request_count(&self, key: &super::view::ViewNodeKey) -> u64 {
         self.matching_node_ids(key)
             .into_iter()
-            .filter_map(|id| self.nodes.get(id.0))
+            .filter_map(|id| self.node(id))
             .fold(0_u64, |acc, node| {
                 acc.saturating_add(node.subtree.request_count)
             })
@@ -206,7 +385,7 @@ impl UrlMap {
         for pattern in &key.path {
             let mut next = Vec::new();
             for node_id in frontier {
-                let Some(node) = self.nodes.get(node_id.0) else {
+                let Some(node) = self.node(node_id) else {
                     continue;
                 };
                 match pattern {
@@ -230,6 +409,14 @@ impl UrlMap {
             }
         }
         frontier
+    }
+
+    pub(super) fn slot(&self, id: NodeId) -> Option<&NodeSlot> {
+        self.nodes.get(id.0).and_then(Option::as_ref)
+    }
+
+    pub(super) fn slot_mut(&mut self, id: NodeId) -> Option<&mut NodeSlot> {
+        self.nodes.get_mut(id.0).and_then(Option::as_mut)
     }
 }
 

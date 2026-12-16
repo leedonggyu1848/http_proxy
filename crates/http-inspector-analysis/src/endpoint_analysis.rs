@@ -1,11 +1,12 @@
 //! Owns endpoint schema aggregation for the Map view: queues captured
 //! exchanges to the background analyzer and keeps the merged results.
 
+use std::collections::HashSet;
 use std::sync::Arc;
 
 use crate::endpoint_schema::{EndpointKey, EndpointSchemas, SchemaAnalyzer};
 use crate::url_map::NodeId;
-use http_inspector_exchange::{BodySource, CaptureSource, Exchange};
+use http_inspector_exchange::{BodySource, CaptureSource, Exchange, RecordId};
 
 /// Coordinates background endpoint schema analysis and retains merged
 /// per-endpoint aggregates.
@@ -58,8 +59,26 @@ impl EndpointAnalysis {
     pub(crate) fn note_unwatched(&mut self, node: Option<NodeId>, exchange: &Exchange) {
         if self.analyzer.is_some() && node.is_some() && exchange.source() != CaptureSource::Connect
         {
-            self.schemas.note_skipped(1);
+            self.schemas.note_skipped_record(exchange.id());
         }
+    }
+
+    /// Folds any retained observation or in-flight job for `id` into
+    /// permanent history when the record is evicted from the session list.
+    pub(crate) fn record_evicted(&mut self, id: RecordId) {
+        if let Some(analyzer) = self.analyzer.as_mut() {
+            analyzer.evict_record(id);
+        }
+        self.schemas.evict_record(id);
+    }
+
+    /// Cancels queued or in-flight analysis and removes retained observations
+    /// for every ID in `ids`.
+    pub(crate) fn remove_records(&mut self, ids: &HashSet<RecordId>) {
+        if let Some(analyzer) = self.analyzer.as_mut() {
+            analyzer.cancel_records(ids);
+        }
+        let _changed = self.schemas.remove_records(ids);
     }
 
     /// Merges finished observations without waiting. Returns `true` when

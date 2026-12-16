@@ -187,6 +187,38 @@ impl MethodSet {
         }
     }
 
+    /// Removes a method name from the set.
+    pub(crate) fn remove_str(&mut self, method: &str) {
+        match method {
+            "GET" => self.bits &= !BIT_GET,
+            "POST" => self.bits &= !BIT_POST,
+            "PUT" => self.bits &= !BIT_PUT,
+            "PATCH" => self.bits &= !BIT_PATCH,
+            "DELETE" => self.bits &= !BIT_DELETE,
+            "HEAD" => self.bits &= !BIT_HEAD,
+            "OPTIONS" => self.bits &= !BIT_OPTIONS,
+            "CONNECT" => self.bits &= !BIT_CONNECT,
+            other => {
+                let _ = self.custom.remove(other);
+            }
+        }
+    }
+
+    /// Returns the index into `STANDARD_METHODS` if `method` is a standard method.
+    pub(crate) fn standard_index(method: &str) -> Option<usize> {
+        match method {
+            "GET" => Some(0),
+            "POST" => Some(1),
+            "PUT" => Some(2),
+            "PATCH" => Some(3),
+            "DELETE" => Some(4),
+            "HEAD" => Some(5),
+            "OPTIONS" => Some(6),
+            "CONNECT" => Some(7),
+            _ => None,
+        }
+    }
+
     /// Merges another method set into `self`.
     pub fn merge(&mut self, other: &Self) {
         self.bits |= other.bits;
@@ -320,12 +352,99 @@ impl NodeStats {
 
     /// Records one response duration sample.
     pub fn record_duration(&mut self, duration: Duration) {
-        let micros = u64::try_from(duration.as_micros()).unwrap_or(u64::MAX);
-        self.duration_sum_micros = self.duration_sum_micros.saturating_add(u128::from(micros));
+        self.record_duration_micros(Self::duration_micros(duration));
+    }
+
+    pub(crate) fn duration_micros(duration: Duration) -> u64 {
+        u64::try_from(duration.as_micros()).unwrap_or(u64::MAX)
+    }
+
+    pub(crate) const fn record_duration_micros(&mut self, micros: u64) {
+        self.duration_sum_micros = self.duration_sum_micros.saturating_add(micros as u128);
         self.duration_samples = self.duration_samples.saturating_add(1);
         if micros > self.max_duration_micros {
             self.max_duration_micros = micros;
         }
+    }
+
+    /// Reverses one request arrival from the additive counters of this node.
+    pub(crate) fn unrecord_request(
+        &mut self,
+        bucket: StatusBucket,
+        third_party: bool,
+        overflowed: bool,
+        remove_method: Option<&str>,
+        clear_tunnel: bool,
+    ) {
+        self.request_count = self.request_count.saturating_sub(1);
+        self.status.decrement(bucket);
+        if third_party {
+            self.third_party_hits = self.third_party_hits.saturating_sub(1);
+        }
+        if overflowed {
+            self.overflow_merged = self.overflow_merged.saturating_sub(1);
+        }
+        if let Some(method) = remove_method {
+            self.methods.remove_str(method);
+        }
+        if clear_tunnel {
+            self.has_tunnel = false;
+        }
+    }
+
+    /// Reverses previously recorded query parameter names, removing entries at zero.
+    pub(crate) fn unrecord_query_params(&mut self, names: &[String]) {
+        for name in names {
+            if let Some(count) = self.query_params.get_mut(name) {
+                *count = count.saturating_sub(1);
+                if *count == 0 {
+                    let _ = self.query_params.remove(name);
+                }
+            }
+        }
+    }
+
+    /// Reverses one previously recorded response `Content-Type` essence.
+    pub(crate) fn unrecord_content_type(&mut self, essence: &str) {
+        if let Some(count) = self.content_types.get_mut(essence) {
+            *count = count.saturating_sub(1);
+            if *count == 0 {
+                let _ = self.content_types.remove(essence);
+            }
+        }
+    }
+
+    /// Subtracts previously recorded transferred bytes.
+    pub(crate) const fn subtract_bytes(&mut self, delta: u64) {
+        self.total_bytes = self.total_bytes.saturating_sub(delta);
+    }
+
+    /// Reverses one previously recorded duration sample in microseconds.
+    pub(crate) fn unrecord_duration(&mut self, micros: u64) {
+        self.duration_sum_micros = self.duration_sum_micros.saturating_sub(u128::from(micros));
+        self.duration_samples = self.duration_samples.saturating_sub(1);
+        if self.duration_samples == 0 {
+            self.max_duration_micros = 0;
+        }
+    }
+
+    pub(crate) const fn max_duration_micros(&self) -> u64 {
+        self.max_duration_micros
+    }
+
+    pub(crate) const fn set_extrema(
+        &mut self,
+        first_seen: Option<SystemTime>,
+        last_seen: Option<SystemTime>,
+        max_duration_micros: u64,
+    ) {
+        self.first_seen = first_seen;
+        self.last_seen = last_seen;
+        self.max_duration_micros = if self.duration_samples == 0 {
+            0
+        } else {
+            max_duration_micros
+        };
     }
 
     /// Returns the most frequently observed Content-Type essence, if any.

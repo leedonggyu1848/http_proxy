@@ -19,6 +19,7 @@ use http_inspector_exchange::{ExchangeBuilder, ResponseFixture};
 struct CountingAnalyzer {
     added: Vec<(RecordId, Option<NodeId>)>,
     settled: Vec<RecordId>,
+    removed: Vec<(RecordId, Option<NodeId>)>,
     clears: usize,
     polls: usize,
 }
@@ -30,9 +31,11 @@ impl Analyzer for CountingAnalyzer {
                 self.added.push((exchange.id(), node));
             }
             CaptureEvent::RecordSettled { exchange, .. } => self.settled.push(exchange.id()),
+            CaptureEvent::RecordRemoved { id, node } => self.removed.push((id, node)),
             CaptureEvent::SessionCleared => {
                 self.added.clear();
                 self.settled.clear();
+                self.removed.clear();
                 self.clears += 1;
             }
         }
@@ -270,5 +273,272 @@ fn clear_resets_url_map_endpoint_schemas_and_every_analyzer() -> Result<(), Box<
         .analyzer::<CountingAnalyzer>()
         .ok_or("analyzer not registered")?;
     assert_eq!(counter.settled.len(), 0);
+    Ok(())
+}
+
+#[test]
+fn record_removed_updates_custom_analyzers_idempotently_and_cancels_watched()
+-> Result<(), Box<dyn Error>> {
+    let mut pipeline = AnalysisPipeline::disabled();
+    pipeline.register(Box::new(CountingAnalyzer::default()));
+
+    let done = finished_exchange("/done")?;
+    let done_id = done.id();
+    let pending = in_flight_writer();
+    let pending_id = pending.exchange().id();
+    let unplaced = ExchangeBuilder::http(Method::GET, "http://./unplaced")?
+        .respond(ResponseFixture::new(StatusCode::OK))?;
+    let unplaced_id = unplaced.id();
+
+    pipeline.record_added(&done);
+    pipeline.record_added(pending.exchange());
+    pipeline.record_added(&unplaced);
+
+    // Pending settles in background, then is deleted BEFORE `update()` runs.
+    assert!(pending.settle(Outcome::Cancelled));
+    assert_eq!(
+        pipeline.records_removed(&[done_id, done_id, pending_id, unplaced_id]),
+        3
+    );
+    // Repeat removal is idempotent and emits no duplicate events.
+    assert_eq!(pipeline.records_removed(&[done_id, pending_id]), 0);
+    assert!(!pipeline.update());
+
+    let counter = pipeline
+        .analyzer::<CountingAnalyzer>()
+        .ok_or("analyzer not registered")?;
+    assert_eq!(counter.removed.len(), 3);
+    assert_eq!(counter.removed.first().map(|(id, _)| *id), Some(done_id));
+    assert_eq!(counter.removed.get(1).map(|(id, _)| *id), Some(pending_id));
+    assert_eq!(counter.removed.get(2).map(|(id, _)| *id), Some(unplaced_id));
+    // `pending` never receives a late `RecordSettled` after removal.
+    assert!(!counter.settled.contains(&pending_id));
+    assert_eq!(pipeline.url_map().node_count(), 0);
+    Ok(())
+}
+
+struct GatedBodySource {
+    blocked_id: RecordId,
+    entered: mpsc::SyncSender<()>,
+    release: std::sync::Mutex<mpsc::Receiver<()>>,
+    inner: MemoryBodySource,
+}
+
+impl BodySource for GatedBodySource {
+    fn read(
+        &self,
+        exchange: &Exchange,
+        side: BodySide,
+        max_decoded_bytes: usize,
+    ) -> http_inspector_exchange::ReadBodyOutcome {
+        if exchange.id() == self.blocked_id && side == BodySide::Request {
+            let _ = self.entered.send(());
+            let _ = self
+                .release
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .recv_timeout(Duration::from_secs(5));
+        }
+        self.inner.read(exchange, side, max_decoded_bytes)
+    }
+}
+
+fn json_post(url: &str, status: StatusCode, body: &str) -> Result<Exchange, Box<dyn Error>> {
+    Ok(ExchangeBuilder::http(Method::POST, url)?
+        .header(CONTENT_TYPE, HeaderValue::from_static("application/json"))
+        .request_body(body.to_owned(), BodyLifecycle::Complete)
+        .respond(ResponseFixture::new(status))?)
+}
+
+fn path_node(
+    pipeline: &AnalysisPipeline,
+    host: &str,
+    segment: &str,
+) -> Result<NodeId, Box<dyn Error>> {
+    pipeline
+        .url_map()
+        .matching_node_ids(&crate::url_map::ViewNodeKey {
+            origin: crate::url::OriginKey::new("http", host, None),
+            path: vec![crate::url::PathSegmentPattern::Literal(segment.to_owned())],
+        })
+        .first()
+        .copied()
+        .ok_or_else(|| format!("missing /{segment} node for {host}").into())
+}
+
+fn wait_for_pipeline(
+    pipeline: &mut AnalysisPipeline,
+    wake_rx: &mpsc::Receiver<()>,
+    mut ready: impl FnMut(&AnalysisPipeline) -> bool,
+) -> Result<(), Box<dyn Error>> {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !ready(pipeline) {
+        let remaining = deadline
+            .checked_duration_since(Instant::now())
+            .ok_or("timed out waiting for endpoint schema analysis")?;
+        let _ = wake_rx.recv_timeout(remaining);
+        let _ = pipeline.update();
+    }
+    Ok(())
+}
+
+#[test]
+fn record_removed_drops_late_background_endpoint_analysis_and_keeps_evicted_history()
+-> Result<(), Box<dyn Error>> {
+    let evicted = json_post("http://keep.test/items", StatusCode::OK, r#"{"kept":1}"#)?;
+    let slow_deleted = json_post(
+        "http://drop.test/items",
+        StatusCode::OK,
+        r#"{"dropped":true}"#,
+    )?;
+    let after = json_post("http://after.test/items", StatusCode::OK, r#"{"ok":"yes"}"#)?;
+
+    let inner = MemoryBodySource::new()
+        .with_body(evicted.id(), BodySide::Request, r#"{"kept":1}"#)
+        .with_body(slow_deleted.id(), BodySide::Request, r#"{"dropped":true}"#)
+        .with_body(after.id(), BodySide::Request, r#"{"ok":"yes"}"#);
+    let (entered_tx, entered_rx) = mpsc::sync_channel(1);
+    let (release_tx, release_rx) = mpsc::sync_channel(1);
+    let bodies = Arc::new(GatedBodySource {
+        blocked_id: slow_deleted.id(),
+        entered: entered_tx,
+        release: std::sync::Mutex::new(release_rx),
+        inner,
+    });
+    let (wake_tx, wake_rx) = mpsc::channel();
+    let mut pipeline = AnalysisPipeline::start(bodies, move || {
+        let _ = wake_tx.send(());
+    });
+
+    pipeline.record_added(&evicted);
+    pipeline.record_evicted(&evicted);
+    pipeline.record_added(&slow_deleted);
+    let drop_node = path_node(&pipeline, "drop.test", "items")?;
+    pipeline.record_added(&after);
+
+    entered_rx.recv_timeout(Duration::from_secs(5))?;
+    assert_eq!(pipeline.records_removed(&[slow_deleted.id()]), 1);
+    assert_eq!(pipeline.records_removed(&[evicted.id()]), 0);
+    let _ = release_tx.send(());
+
+    let after_node = path_node(&pipeline, "after.test", "items")?;
+    let kept_node = path_node(&pipeline, "keep.test", "items")?;
+    wait_for_pipeline(&mut pipeline, &wake_rx, |p| {
+        !p.endpoint_schemas().merged(&[after_node]).is_empty()
+            && !p.endpoint_schemas().merged(&[kept_node]).is_empty()
+    })?;
+
+    assert_eq!(pipeline.endpoint_schemas().merged(&[drop_node]).len(), 0);
+    assert_eq!(
+        pipeline
+            .endpoint_schemas()
+            .request_count(&[kept_node], &Method::POST),
+        1
+    );
+    assert_eq!(
+        pipeline
+            .endpoint_schemas()
+            .request_count(&[after_node], &Method::POST),
+        1
+    );
+    Ok(())
+}
+
+#[test]
+fn record_removed_rebuilds_drained_endpoint_schema_preserving_survivors()
+-> Result<(), Box<dyn Error>> {
+    let first = json_post(
+        "http://api.example.test/users",
+        StatusCode::OK,
+        r#"{"keep_field":1}"#,
+    )?;
+    let second = json_post(
+        "http://api.example.test/users",
+        StatusCode::CREATED,
+        r#"{"drop_field":"bye"}"#,
+    )?;
+    let bodies = Arc::new(
+        MemoryBodySource::new()
+            .with_body(first.id(), BodySide::Request, r#"{"keep_field":1}"#)
+            .with_body(second.id(), BodySide::Request, r#"{"drop_field":"bye"}"#),
+    );
+    let (wake_tx, wake_rx) = mpsc::channel();
+    let mut pipeline = AnalysisPipeline::start(bodies, move || {
+        let _ = wake_tx.send(());
+    });
+    pipeline.record_added(&first);
+    pipeline.record_added(&second);
+
+    let node = path_node(&pipeline, "api.example.test", "users")?;
+    wait_for_pipeline(&mut pipeline, &wake_rx, |p| {
+        p.endpoint_schemas().request_count(&[node], &Method::POST) >= 2
+    })?;
+
+    assert_eq!(pipeline.records_removed(&[second.id()]), 1);
+    assert_eq!(
+        pipeline
+            .endpoint_schemas()
+            .request_count(&[node], &Method::POST),
+        1
+    );
+    let merged = pipeline.endpoint_schemas().merged(&[node]);
+    let (_, schema) = merged.first().ok_or("missing surviving schema")?;
+    let req_body = schema
+        .request_bodies()
+        .get("application/json")
+        .ok_or("missing request body schema")?;
+    assert!(req_body.fields().fields().contains_key("keep_field"));
+    assert!(!req_body.fields().fields().contains_key("drop_field"));
+
+    // Removing the last record on the endpoint removes the endpoint completely.
+    assert_eq!(pipeline.records_removed(&[first.id()]), 1);
+    assert_eq!(pipeline.endpoint_schemas().merged(&[node]).len(), 0);
+    Ok(())
+}
+
+#[test]
+fn heavy_eviction_keeps_history_and_bounds_retained_tracking() -> Result<(), Box<dyn Error>> {
+    let mut list = crate::filter::RecordList::new(2);
+    let mut pipeline = AnalysisPipeline::disabled();
+    let mut ids = Vec::new();
+    for index in 0..20_u32 {
+        let host = if index % 2 == 0 {
+            "shared.test"
+        } else {
+            "other.test"
+        };
+        let exchange = json_post(
+            &format!("http://{host}/items"),
+            StatusCode::OK,
+            &format!(r#"{{"n":{index}}}"#),
+        )?;
+        ids.push(exchange.id());
+        pipeline.record_added(&exchange);
+        if let Some(evicted) = list.push(exchange) {
+            pipeline.record_evicted(&evicted);
+        }
+    }
+
+    assert_eq!(pipeline.placements.len(), 2);
+    // Deleting all 20 IDs removes only the 2 currently retained records.
+    assert_eq!(pipeline.records_removed(&ids), 2);
+    assert!(pipeline.placements.is_empty());
+
+    let shared_node = path_node(&pipeline, "shared.test", "items")?;
+    let other_node = path_node(&pipeline, "other.test", "items")?;
+    assert_eq!(
+        pipeline
+            .url_map()
+            .node(shared_node)
+            .map(|n| n.direct.request_count),
+        Some(9)
+    );
+    assert_eq!(
+        pipeline
+            .url_map()
+            .node(other_node)
+            .map(|n| n.direct.request_count),
+        Some(9)
+    );
     Ok(())
 }
