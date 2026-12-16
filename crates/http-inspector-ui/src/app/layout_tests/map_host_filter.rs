@@ -112,6 +112,29 @@ fn tree_controls_keep_order_and_fit_at_minimum_width() -> Result<(), Box<dyn std
         .into_iter()
         .collect::<Option<Vec<_>>>()
         .ok_or("Tree control missing")?;
+    for control in &controls {
+        assert!(
+            control.rect.height() <= Layout::PANE_BUTTON_HEIGHT,
+            "wrapped label: {}",
+            control.text
+        );
+        let width = app.context.fonts_mut(|fonts| {
+            fonts
+                .layout_no_wrap(
+                    control.text.clone(),
+                    crate::style::fonts::control(),
+                    egui::Color32::PLACEHOLDER,
+                )
+                .mesh_bounds
+                .width()
+        });
+        assert!(
+            control.rect.width() + 1.0 >= width,
+            "clipped label {}: {:?}, expected {width}",
+            control.text,
+            control.rect
+        );
+    }
     for pair in controls.windows(2) {
         if let [left, right] = pair {
             assert!(left.rect.left() < right.rect.left() || left.rect.top() < right.rect.top());

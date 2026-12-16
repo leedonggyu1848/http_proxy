@@ -486,6 +486,51 @@ fn view_shortcuts_preserve_filters_map_selection_and_scroll()
 }
 
 #[test]
+fn back_restores_tree_scroll_after_showing_another_host() -> Result<(), Box<dyn std::error::Error>>
+{
+    use crate::map::{MapAction, MapDestination, MapSubView};
+
+    let mut app = test_app(egui::Context::default());
+    seed_scrollable_views(&mut app)?;
+    let size = Layout::WINDOW;
+    app.switch_view(MainView::Map);
+    scroll_map(&mut app, size)?;
+    let ctx = app.context.clone();
+    app.handle_map_action(
+        &ctx,
+        MapAction::Navigate(MapDestination::Tab(MapSubView::Graph)),
+    );
+    // Move off the scrolling tree and render the graph before activating its link.
+    let _ = super::support::render_frame(&mut app, size, vec![egui::Event::PointerGone]);
+    let _ = render_settled(&mut app, size);
+    app.handle_map_action(
+        &ctx,
+        MapAction::Navigate(MapDestination::ShowInTree("h00.fixture.test".to_owned())),
+    );
+    let first_visible = |drawn: &[super::support::DrawnText]| {
+        drawn
+            .iter()
+            .any(|item| item.rect.left() < 300.0 && item.text.contains("h00.fixture.test"))
+    };
+    let jumped = render_settled(&mut app, size);
+    assert!(
+        first_visible(&jumped),
+        "visible rows after jump: {:?}",
+        jumped
+            .iter()
+            .filter(|text| text.text.contains("fixture.test"))
+            .map(|item| &item.text)
+            .collect::<Vec<_>>()
+    );
+    app.go_back();
+    assert_eq!(app.map.panel.sub_view, MapSubView::Graph);
+    app.go_back();
+    assert_eq!(app.map.panel.sub_view, MapSubView::Tree);
+    assert!(!first_visible(&render_settled(&mut app, size)));
+    Ok(())
+}
+
+#[test]
 fn view_shortcuts_are_ignored_while_dialog_or_popup_is_open() {
     let mut app = test_app(egui::Context::default());
     let size = Layout::WINDOW;
@@ -570,6 +615,14 @@ fn terminal_focus_keeps_ctrl_for_shell_but_allows_macos_cmd_view_switch()
 
     // macOS Cmd+2 / Cmd+1 switch views even while the terminal has focus.
     press_shortcut(&mut app, size, &mut time, mac_cmd, egui::Key::Num2);
+    assert_eq!(app.layout.main_view, MainView::Map);
+    press_shortcut(
+        &mut app,
+        size,
+        &mut time,
+        egui::Modifiers::ALT,
+        egui::Key::ArrowLeft,
+    );
     assert_eq!(app.layout.main_view, MainView::Map);
     press_shortcut(&mut app, size, &mut time, mac_cmd, egui::Key::Num1);
     assert_eq!(app.layout.main_view, MainView::Requests);

@@ -1,6 +1,7 @@
 mod controller;
 mod dialogs;
 mod map_area;
+mod navigation;
 mod request_area;
 mod stacked;
 pub(super) mod state;
@@ -146,17 +147,21 @@ impl InspectorApp {
         dialog_open: bool,
     ) -> Vec<AppAction> {
         let mut actions = Vec::new();
+        let popup_open = egui::Popup::is_any_open(ui.ctx());
+        if dialog_open || popup_open {
+            self.overlay_back(ui.ctx(), body_dialog_open);
+        }
         self.dialog_actions(ui.ctx(), body_dialog_open, &mut actions);
         let terminal_focused = self.terminal.has_focus(ui.ctx());
         if !dialog_open
-            && !egui::Popup::is_any_open(ui.ctx())
+            && !popup_open
             && let Some(target) = consume_view_shortcut(ui.ctx(), terminal_focused)
             && target != self.layout.main_view
         {
             actions.push(AppAction::SwitchView(target));
         }
         let shortcuts_allowed =
-            !dialog_open && request_shortcuts_allowed(ui.ctx()) && !terminal_focused;
+            !dialog_open && !popup_open && request_shortcuts_allowed(ui.ctx()) && !terminal_focused;
         let viewport_height = ui.available_height();
         let mut pending_map_action: Option<MapAction> = None;
         egui::ScrollArea::vertical()
@@ -194,6 +199,10 @@ impl InspectorApp {
             });
 
         actions.extend(pending_map_action.map(AppAction::Map));
+        // Give focused rows and the graph selection first refusal on Escape.
+        if shortcuts_allowed && actions.is_empty() {
+            actions.extend(self.back_shortcut(ui));
+        }
         actions
     }
 

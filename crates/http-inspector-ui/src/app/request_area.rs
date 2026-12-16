@@ -2,7 +2,7 @@
 
 use super::stacked::{MainLayout, Pane, StackedState, layout_for};
 use super::state::{DetailState, SessionState};
-use super::{AppAction, InspectorApp, paint_pane_surfaces, request_shortcuts_allowed, split_panes};
+use super::{AppAction, InspectorApp, paint_pane_surfaces, split_panes};
 use crate::detail::detail_tabs::DetailTab;
 use crate::detail::detail_view::DetailView;
 use crate::dialogs::save::SaveControls;
@@ -40,20 +40,7 @@ impl InspectorApp {
                 self.request_table.restore_scroll(offset);
             }
         }
-        // egui can clear TextEdit focus before we see the Escape event.
-        if layout == MainLayout::Stacked
-            && self.layout.stacked.pane() == Pane::Detail
-            && shortcuts_allowed
-            && request_shortcuts_allowed(ui.ctx())
-            && !self
-                .layout
-                .focused_input
-                .is_some_and(|id| ui.memory(|memory| memory.had_focus_last_frame(id)))
-            && consume_back_shortcut(ui)
-        {
-            self.back_to_request_list(ui.ctx());
-        }
-
+        let back_to_list = self.back_to_list(ui.available_width());
         let lang = self.language();
         let now = Instant::now();
         let timeline_height = self.timeline_strip(ui, layout, now, lang);
@@ -74,6 +61,7 @@ impl InspectorApp {
         };
         let mut area = RequestArea {
             list: requests,
+            back_to_list,
             request_table: &mut self.request_table,
             detail: &mut self.detail,
             session: &self.session,
@@ -90,7 +78,7 @@ impl InspectorApp {
                     let result =
                         area.request_list(left_ui, rows, shortcuts_allowed, layout, actions);
                     let selected = result.selected.or(area.list.requests.selected);
-                    area.request_detail(right_ui, selected, shortcuts_allowed, layout, actions);
+                    area.request_detail(right_ui, selected, shortcuts_allowed, actions);
                 },
             ),
             MainLayout::Stacked => {
@@ -136,31 +124,6 @@ impl InspectorApp {
     }
 }
 
-fn consume_back_shortcut(ui: &egui::Ui) -> bool {
-    let mut back = false;
-    ui.input_mut(|input| {
-        input.events.retain(|event| {
-            let matched = matches!(
-                event,
-                egui::Event::Key {
-                    key: egui::Key::Escape,
-                    pressed: true,
-                    modifiers: egui::Modifiers::NONE,
-                    ..
-                } | egui::Event::Key {
-                    key: egui::Key::ArrowLeft,
-                    pressed: true,
-                    modifiers: egui::Modifiers::ALT,
-                    ..
-                }
-            );
-            back |= matched;
-            !matched
-        });
-    });
-    back
-}
-
 fn full_width_pane(ui: &mut egui::Ui, height: f32, pane: Pane) -> egui::Ui {
     let size = egui::vec2(ui.available_width(), height);
     let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
@@ -190,6 +153,7 @@ fn full_width_pane(ui: &mut egui::Ui, height: f32, pane: Pane) -> egui::Ui {
 
 struct RequestArea<'a> {
     list: ListView<'a>,
+    back_to_list: bool,
     request_table: &'a mut RequestTable,
     detail: &'a mut DetailState,
     session: &'a SessionState,
@@ -215,13 +179,7 @@ impl RequestArea<'_> {
                 }
             }
             Pane::Detail => {
-                self.request_detail(
-                    ui,
-                    self.list.requests.selected,
-                    shortcuts_allowed,
-                    layout,
-                    actions,
-                );
+                self.request_detail(ui, self.list.requests.selected, shortcuts_allowed, actions);
             }
         }
     }
@@ -253,14 +211,14 @@ impl RequestArea<'_> {
         right_ui: &mut egui::Ui,
         selected: Option<RecordId>,
         shortcuts_allowed: bool,
-        layout: MainLayout,
         actions: &mut Vec<AppAction>,
     ) {
         let record = selected.and_then(|id| self.session.service.record(id));
         let detail = DetailView {
             record,
             show_selection_hint: !self.session.records().is_empty(),
-            back_to_requests: (layout == MainLayout::Stacked)
+            back_to_requests: self
+                .back_to_list
                 .then_some(self.list.lang.requests().back_to_requests),
             search: self.list.requests.search.active_query().map(AsRef::as_ref),
             tab: self.detail.tab,

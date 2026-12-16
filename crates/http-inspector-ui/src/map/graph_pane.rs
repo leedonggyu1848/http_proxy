@@ -286,8 +286,9 @@ fn handle_selection_click(
             None => selection.hosts.clear(),
         }
     }
-    if crate::app::request_shortcuts_allowed(ui.ctx())
-        && ui.input(|input| input.key_pressed(egui::Key::Escape))
+    if !selection.hosts.is_empty()
+        && crate::app::request_shortcuts_allowed(ui.ctx())
+        && ui.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
     {
         selection.hosts.clear();
     }

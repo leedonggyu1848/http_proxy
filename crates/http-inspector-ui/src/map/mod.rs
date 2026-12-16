@@ -10,11 +10,13 @@ mod graph_selection;
 mod header_controls;
 mod legend_pane;
 mod multi_detail;
+mod navigation;
 mod node_summary;
 mod recent_requests;
 mod tree_pane;
 
 pub(crate) use detail_pane::RecordMatchCache;
+pub(crate) use navigation::{MapDestination, MapPosition};
 
 use crate::dialogs::save::{SaveControls, SaveMenuAction};
 use crate::i18n::Language;
@@ -49,6 +51,7 @@ pub(super) enum MapSubView {
 /// Actions emitted by [`MapPanel`] for [`crate::InspectorApp`] to handle.
 #[derive(Clone, Debug)]
 pub(super) enum MapAction {
+    Navigate(MapDestination),
     /// Set the host query shared by the Map toolbar and Tree projection.
     SetHostQuery(String),
     /// Fit the relationship graph viewport to the displayed hosts matching the
@@ -128,6 +131,8 @@ pub(super) struct MapPanel {
     unfiltered_sort: TreeSortField,
     unfiltered_direction: SortDirection,
     rows_dirty: bool,
+    tree_offset: egui::Vec2,
+    restore_tree_offset: Option<egui::Vec2>,
     keyboard_scroll_to: Option<usize>,
     reveal_selected: bool,
     page_rows: usize,
@@ -199,6 +204,8 @@ impl MapPanel {
             unfiltered_sort: TreeSortField::Name,
             unfiltered_direction: SortDirection::Asc,
             rows_dirty: true,
+            tree_offset: egui::Vec2::ZERO,
+            restore_tree_offset: None,
             keyboard_scroll_to: None,
             reveal_selected: false,
             page_rows: 10,
@@ -235,6 +242,8 @@ impl MapPanel {
         self.endpoint_cache.clear();
         self.endpoint_table.clear();
         self.projection_generation = self.projection_generation.wrapping_add(1);
+        self.tree_offset = egui::Vec2::ZERO;
+        self.restore_tree_offset = None;
         self.keyboard_scroll_to = None;
         self.reveal_selected = false;
         self.graph_selection.clear();
@@ -311,7 +320,7 @@ impl MapPanel {
         lang: Language,
     ) -> Option<MapAction> {
         chrome::pane_header(ui, "map-header", |ui| {
-            self.sub_view_tabs(ui, lang);
+            let tab = self.sub_view_tabs(ui, lang);
             if self.sub_view == MapSubView::Graph {
                 self.sync_graph_header(map);
             }
@@ -362,6 +371,7 @@ impl MapPanel {
                 action
             })
             .inner
+            .or(tab)
         })
     }
 
@@ -374,6 +384,9 @@ impl MapPanel {
                 ui.horizontal_wrapped(|ui| {
                     controls::ghost_style(ui);
                     ui.spacing_mut().item_spacing = egui::vec2(Space::XS, Space::XS);
+                    // Wrap whole controls so a narrow remainder cannot turn
+                    // a menu label into a column that hides the tree.
+                    ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
                     self.tree_controls(ui, lang);
                 });
             });
@@ -458,7 +471,7 @@ impl MapPanel {
                 .as_ref()
                 .map(|key| key.origin.host().to_owned())
         {
-            self.jump_to_host(input.map, &host);
+            return Some(MapAction::Navigate(MapDestination::ShowInTree(host)));
         }
         action
     }
@@ -495,9 +508,7 @@ impl MapPanel {
             &mut self.endpoint_table,
         );
         if let Some(host) = clicked_host {
-            self.graph_selection.replace([host]);
-            self.sync_graph_detail(input.map);
-            ui.ctx().request_repaint();
+            return Some(MapAction::Navigate(MapDestination::Host(host)));
         }
         action
     }

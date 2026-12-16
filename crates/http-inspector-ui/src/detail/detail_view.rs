@@ -453,7 +453,7 @@ fn summary_row(
         if let Some(original) = record.replay_of()
             && ui.link(replay_link(original, lang)).clicked()
         {
-            actions.push(AppAction::SelectRecord(original));
+            actions.push(AppAction::OpenOriginal(original));
         }
     });
 }

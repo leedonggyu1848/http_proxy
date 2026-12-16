@@ -398,9 +398,17 @@ fn recent_requests_starts_collapsed_shows_eviction_notice_on_top_and_opens_row()
     // Clicking the expanded row opens it in Requests view.
     let click_pos = newest_row.rect.center();
     click(&mut app, size, click_pos);
-    let _ = render_settled(&mut app, size);
     assert_eq!(app.layout.main_view, MainView::Requests);
     assert_eq!(app.requests.selected, Some(newest_id));
+    let requests = render_settled(&mut app, size);
+    let back = requests
+        .iter()
+        .find(|item| item.text == "← Back")
+        .ok_or("missing Back")?;
+    click(&mut app, size, back.rect.center());
+    assert_eq!(app.layout.main_view, MainView::Map);
+    let returned = render_settled(&mut app, size);
+    assert!(returned.iter().any(|item| item.text == "/items/4?secret"));
     Ok(())
 }
 

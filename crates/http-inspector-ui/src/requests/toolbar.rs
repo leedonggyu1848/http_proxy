@@ -81,6 +81,7 @@ impl InspectorApp {
         actions: &mut Vec<AppAction>,
     ) {
         let lang = self.language();
+        let show_back = self.show_toolbar_back(ui.available_width());
         let one_row = ui.available_width() >= Layout::TOOLBAR_ONE_ROW_MIN_WIDTH;
         let rows = if one_row { 1.0 } else { 2.0 };
         let rect = chrome::allocate(ui, Layout::TOOLBAR_HEIGHT * rows);
@@ -97,7 +98,7 @@ impl InspectorApp {
         self.proxy_indicator(&mut row, actions);
         self.https_indicator(&mut row, actions);
         if one_row {
-            self.cache_toggle(&mut row, actions);
+            self.navigation_controls(&mut row, show_back, dialog_open, actions);
         }
         row.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             self.proxy_toggle(ui, actions);
@@ -140,11 +141,35 @@ impl InspectorApp {
         if let Some(bottom) = bottom {
             let mut row = chrome::row(ui, bottom, chrome::Inset::BAR, "toolbar-second-row");
             row.spacing_mut().item_spacing.x = Space::SM;
-            self.cache_toggle(&mut row, actions);
+            self.navigation_controls(&mut row, show_back, dialog_open, actions);
             self.view_switch(&mut row, actions);
             let width = row.available_width();
             self.filter_input(&mut row, width, dialog_open, actions);
         }
+    }
+
+    fn navigation_controls(
+        &self,
+        ui: &mut egui::Ui,
+        show_back: bool,
+        dialog_open: bool,
+        actions: &mut Vec<AppAction>,
+    ) {
+        if show_back {
+            let back = controls::ghost_scope(ui, |ui| {
+                ui.add_enabled(
+                    !dialog_open,
+                    controls::ghost(
+                        self.language().toolbar().back,
+                        Layout::TOOLBAR_BUTTON_HEIGHT,
+                    ),
+                )
+            });
+            if back.on_hover_text("Alt+←").clicked() {
+                actions.push(AppAction::Back);
+            }
+        }
+        self.cache_toggle(ui, actions);
     }
 
     fn cache_toggle(&self, ui: &mut egui::Ui, actions: &mut Vec<AppAction>) {
