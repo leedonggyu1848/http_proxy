@@ -11,6 +11,27 @@ use eframe::egui;
 use std::time::Duration;
 
 #[test]
+fn cache_toggle_works_in_both_toolbar_layouts() -> Result<(), &'static str> {
+    use crate::i18n::{Language, LanguageSettings};
+
+    for lang in [Language::English, Language::Korean] {
+        let mut app = test_app(egui::Context::default());
+        app.layout.language = LanguageSettings::fixed(lang);
+        assert!(!app.session.capture().cache_disabled());
+        for (size, expected) in [(Layout::WINDOW, true), (Layout::MIN_WINDOW, false)] {
+            let drawn = render_settled(&mut app, size);
+            let button = drawn
+                .iter()
+                .find(|item| item.text == lang.toolbar().disable_cache)
+                .ok_or("missing cache toggle")?;
+            super::support::click(&mut app, size, button.rect.center());
+            assert_eq!(app.session.capture().cache_disabled(), expected);
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn korean_layout_has_no_text_overlap_in_default_and_narrow_windows()
 -> Result<(), Box<dyn std::error::Error>> {
     use crate::i18n::{Language, LanguageSettings};
