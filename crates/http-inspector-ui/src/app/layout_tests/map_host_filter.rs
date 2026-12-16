@@ -16,8 +16,10 @@ fn filter_bounds(
     label: &str,
 ) -> Result<egui::Rect, &'static str> {
     app.context.enable_accesskit();
-    for frame in 0..4 {
-        let output = run_app_frame(app, size, f64::from(frame + 1) * 0.05, Vec::new());
+    let mut time = app.context.input(|input| input.time);
+    for _ in 0..4 {
+        time += 0.05;
+        let output = run_app_frame(app, size, time, Vec::new());
         if let Some(update) = &output.platform_output.accesskit_update {
             for (_, node) in &update.nodes {
                 if node.role() == egui::Role::TextInput && node.label() == Some(label) {
@@ -223,5 +225,197 @@ fn toolbar_host_query_still_filters_tree() -> Result<(), Box<dyn std::error::Err
             .iter()
             .any(|item| item.text.contains("app.example.test"))
     );
+    Ok(())
+}
+
+fn focus_host_filter(app: &mut InspectorApp) -> Result<(), Box<dyn std::error::Error>> {
+    let rect = filter_bounds(app, Layout::WINDOW, "Filter hosts")?;
+    super::support::click(app, Layout::WINDOW, rect.center());
+    Ok(())
+}
+
+fn enter_event() -> Event {
+    Event::Key {
+        key: egui::Key::Enter,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: Modifiers::NONE,
+    }
+}
+
+fn seed_multi_match_graph_app() -> Result<InspectorApp, Box<dyn std::error::Error>> {
+    use crate::map::MapSubView;
+    use http_inspector_app::analysis::pipeline::AnalysisPipeline;
+    use http_inspector_app::analysis::url::{parse_origin_header, parse_url};
+    use http_inspector_app::analysis::url_map::{ObservedInput, StatusBucket, UrlMap};
+    use std::time::{Duration, SystemTime};
+
+    let mut map = UrlMap::new();
+    let now = SystemTime::UNIX_EPOCH + Duration::from_secs(1_700_000_000);
+    for (url, referer, origin_hdr) in [
+        ("https://app.example.test/home", None, None),
+        (
+            "https://api-one.example.test/v1",
+            Some("https://app.example.test/home"),
+            Some("https://app.example.test"),
+        ),
+        (
+            "https://api-two.example.test/v2",
+            Some("https://app.example.test/home"),
+            Some("https://app.example.test"),
+        ),
+        (
+            "https://api-hidden.example.test/v3",
+            Some("https://app.example.test/home"),
+            None,
+        ),
+        (
+            "https://cdn.other.net/app.js",
+            Some("https://app.example.test/home"),
+            None,
+        ),
+    ] {
+        let target = parse_url(url).ok_or("valid url")?;
+        let _ = map.observe(ObservedInput {
+            target,
+            method: http::Method::GET,
+            status: StatusBucket::S2xx,
+            content_type: Some("application/json".to_owned()),
+            bytes: 256,
+            duration: Some(Duration::from_millis(12)),
+            started_at: now,
+            referer: referer.and_then(parse_url),
+            origin_header: origin_hdr.and_then(parse_origin_header),
+            redirect_location: None,
+        });
+    }
+
+    let mut app = test_app(egui::Context::default());
+    app.session
+        .service
+        .set_analysis(AnalysisPipeline::seeded(map));
+    app.layout.main_view = MainView::Map;
+    app.map.panel.sub_view = MapSubView::Graph;
+    let _ = render_settled(&mut app, Layout::WINDOW);
+    Ok(app)
+}
+
+#[test]
+fn graph_host_filter_enter_fits_visible_matches_without_changing_selection()
+-> Result<(), Box<dyn std::error::Error>> {
+    use std::collections::BTreeSet;
+
+    let mut app = seed_multi_match_graph_app()?;
+    let url_map = app.session.analysis().url_map();
+    app.map
+        .panel
+        .set_graph_selected_hosts(url_map, ["app.example.test".to_owned()]);
+    app.map
+        .panel
+        .hide_graph_hosts(["api-hidden.example.test".to_owned()]);
+
+    let offscreen_viewport = (3.5, egui::vec2(4.0, 4.0));
+    app.map
+        .panel
+        .set_viewport(offscreen_viewport.0, offscreen_viewport.1);
+    let before = render_settled(&mut app, Layout::WINDOW);
+    assert!(
+        !before
+            .iter()
+            .any(|item| item.text == "api-one.example.test")
+    );
+    assert!(
+        !before
+            .iter()
+            .any(|item| item.text == "api-two.example.test")
+    );
+
+    // Typing alone must not change viewport or selection.
+    focus_host_filter(&mut app)?;
+    let _ = super::support::render_frame(
+        &mut app,
+        Layout::WINDOW,
+        vec![Event::Text("api".to_owned())],
+    );
+    let _ = render_settled(&mut app, Layout::WINDOW);
+    assert_eq!(app.map.panel.host_query(), "api");
+    assert_eq!(app.map.panel.viewport(), offscreen_viewport);
+    assert_eq!(
+        app.map.panel.graph_selected_hosts(),
+        &BTreeSet::from(["app.example.test".to_owned()])
+    );
+
+    // Pressing Enter fits the visible matching hosts without changing selection.
+    let _ = super::support::render_frame(&mut app, Layout::WINDOW, vec![enter_event()]);
+    let after_enter = render_settled(&mut app, Layout::WINDOW);
+    assert_ne!(app.map.panel.viewport(), offscreen_viewport);
+    assert!(
+        after_enter
+            .iter()
+            .any(|item| item.text == "api-one.example.test")
+    );
+    assert!(
+        after_enter
+            .iter()
+            .any(|item| item.text == "api-two.example.test")
+    );
+    assert!(
+        !after_enter
+            .iter()
+            .any(|item| item.text == "api-hidden.example.test")
+    );
+    assert_eq!(
+        app.map.panel.graph_selected_hosts(),
+        &BTreeSet::from(["app.example.test".to_owned()])
+    );
+    Ok(())
+}
+
+#[test]
+fn graph_host_filter_clear_no_match_and_tree_enter_keep_viewport()
+-> Result<(), Box<dyn std::error::Error>> {
+    use crate::map::MapSubView;
+
+    let mut app = seed_multi_match_graph_app()?;
+    let custom_viewport = (2.5, egui::vec2(3.0, 3.0));
+    app.map
+        .panel
+        .set_viewport(custom_viewport.0, custom_viewport.1);
+    let _ = render_settled(&mut app, Layout::WINDOW);
+
+    // Typing + Enter in one frame with no matches leaves viewport unchanged.
+    focus_host_filter(&mut app)?;
+    let _ = super::support::render_frame(
+        &mut app,
+        Layout::WINDOW,
+        vec![Event::Text("no-such-host".to_owned()), enter_event()],
+    );
+    let drawn = render_settled(&mut app, Layout::WINDOW);
+    assert_eq!(app.map.panel.host_query(), "no-such-host");
+    assert_eq!(app.map.panel.viewport(), custom_viewport);
+
+    // Clearing via the clear button leaves viewport unchanged.
+    let clear = drawn
+        .iter()
+        .find(|item| item.text == "×")
+        .ok_or("missing host filter clear action")?;
+    super::support::click(&mut app, Layout::WINDOW, clear.rect.center());
+    assert_eq!(app.map.panel.host_query(), "");
+    assert_eq!(app.map.panel.viewport(), custom_viewport);
+
+    // Enter in Tree view must not queue a Graph fit.
+    app.map.panel.sub_view = MapSubView::Tree;
+    let _ = render_settled(&mut app, Layout::WINDOW);
+    focus_host_filter(&mut app)?;
+    let _ = super::support::render_frame(
+        &mut app,
+        Layout::WINDOW,
+        vec![Event::Text("api".to_owned()), enter_event()],
+    );
+    let _ = render_settled(&mut app, Layout::WINDOW);
+    app.map.panel.sub_view = MapSubView::Graph;
+    let _ = render_settled(&mut app, Layout::WINDOW);
+    assert_eq!(app.map.panel.viewport(), custom_viewport);
     Ok(())
 }

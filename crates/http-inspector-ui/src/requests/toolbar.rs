@@ -230,7 +230,7 @@ impl InspectorApp {
                 .hint(lang.map().filter_hosts)
                 .search(lang.detail().tooltips.clear_filter)
                 .monospace();
-            field::single_line_with(
+            let response = field::single_line_with(
                 ui,
                 &mut query,
                 field,
@@ -243,8 +243,13 @@ impl InspectorApp {
                 lang,
                 &ui.ctx().format_shortcut(&field::FOCUS_FILTER),
             ));
+            let committed_enter = (response.lost_focus() || response.has_focus())
+                && ui.input(|input| input.key_pressed(egui::Key::Enter));
             if query != self.map.host_query() {
-                actions.push(AppAction::Map(MapAction::SetHostQuery(query)));
+                actions.push(AppAction::Map(MapAction::SetHostQuery(query.clone())));
+            }
+            if committed_enter && self.map.is_graph_view() && !query.trim().is_empty() {
+                actions.push(AppAction::Map(MapAction::FitGraphMatches));
             }
         }
     }
