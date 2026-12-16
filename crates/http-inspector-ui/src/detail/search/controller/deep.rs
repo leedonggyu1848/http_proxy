@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::sync::mpsc::TryRecvError;
 
@@ -97,6 +97,16 @@ impl DeepSearch {
 
     pub(super) fn matches(&self, id: RecordId) -> bool {
         self.results.get(&id).is_some_and(|result| result.matched)
+    }
+
+    pub(super) fn records_removed(&mut self, removed: &HashSet<RecordId>) {
+        self.results.retain(|id, _| !removed.contains(id));
+        if let Phase::Pending(records, _) = &mut self.phase {
+            records.retain(|record| !removed.contains(&record.id()));
+            if records.is_empty() {
+                self.phase = Phase::Idle;
+            }
+        }
     }
 
     pub(super) fn update(

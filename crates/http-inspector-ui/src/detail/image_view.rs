@@ -1,5 +1,6 @@
 //! Image response bodies drawn as images, with source and hexadecimal views.
 
+use std::collections::HashSet;
 use std::fmt::Write as _;
 
 use crate::style::tokens::{Layout, Radius};
@@ -113,6 +114,24 @@ impl ImagePanel {
     /// Releases loaded Hex bytes when the image Hex view was not shown this frame.
     pub(crate) fn finish_frame(&mut self) {
         self.hex.finish_frame();
+    }
+
+    /// Drops cached image state owned by any deleted record.
+    pub(crate) fn records_removed(&mut self, removed: &HashSet<RecordId>) {
+        if self
+            .cached
+            .as_ref()
+            .is_some_and(|(key, _)| removed.contains(&key.record))
+        {
+            self.cached = None;
+        }
+        if self
+            .view
+            .is_some_and(|(record, _)| removed.contains(&record))
+        {
+            self.view = None;
+        }
+        self.hex.records_removed(removed);
     }
 
     pub(super) fn show(

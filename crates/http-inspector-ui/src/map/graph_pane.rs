@@ -40,6 +40,7 @@ pub(super) enum MenuChoice {
     ShowAll,
     HideInRequests,
     ShowInRequests,
+    DeleteFromSession,
 }
 
 /// Context menu state kept between frames.
@@ -399,18 +400,24 @@ fn show_all_item(ui: &mut egui::Ui, lang: Language) -> Option<MenuChoice> {
 fn node_items(ui: &mut egui::Ui, count: usize, view: &GraphView<'_>) -> Option<MenuChoice> {
     let lang = view.lang;
     for item in GraphMenuItem::ALL {
+        if item == GraphMenuItem::DeleteFromSession {
+            ui.separator();
+        }
         let (choice, enabled) = match item {
             GraphMenuItem::HideInGraph => (MenuChoice::Command(GraphCommand::Hide), true),
             GraphMenuItem::ShowOnly => (MenuChoice::Command(GraphCommand::Isolate), true),
             GraphMenuItem::HideInRequests => (MenuChoice::HideInRequests, view.field_filters),
             GraphMenuItem::ShowInRequests => (MenuChoice::ShowInRequests, true),
+            GraphMenuItem::DeleteFromSession => (MenuChoice::DeleteFromSession, true),
         };
         let label = i18n::map::graph_menu_label(lang, item, count);
-        if ui
-            .add_enabled(enabled, controls::menu_item(label.as_str()))
-            .on_disabled_hover_text(lang.requests().tooltips.field_filter_needs_text)
-            .clicked()
-        {
+        let response = ui.add_enabled(enabled, controls::menu_item(label.as_str()));
+        let response = if item == GraphMenuItem::HideInRequests {
+            response.on_disabled_hover_text(lang.requests().tooltips.field_filter_needs_text)
+        } else {
+            response
+        };
+        if response.clicked() {
             ui.close();
             return Some(choice);
         }

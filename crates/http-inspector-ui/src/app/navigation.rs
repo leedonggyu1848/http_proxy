@@ -9,7 +9,7 @@ use eframe::egui::{self, Event, Key, Modifiers, PointerButton};
 use http_inspector_app::analysis::url_map::RequestScope;
 use http_inspector_app::content::format::ViewMode;
 use http_inspector_app::exchange::RecordId;
-use std::collections::VecDeque;
+use std::collections::{HashSet, VecDeque};
 
 const HISTORY_LIMIT: usize = 64;
 
@@ -27,6 +27,19 @@ enum Position {
 
 #[derive(Default)]
 pub(super) struct History(VecDeque<Position>);
+
+impl History {
+    /// Clears any remembered request selection pointing to a deleted record.
+    pub(super) fn records_removed(&mut self, removed: &HashSet<RecordId>) {
+        for position in &mut self.0 {
+            if let Position::Requests { selected, .. } = position
+                && selected.is_some_and(|id| removed.contains(&id))
+            {
+                *selected = None;
+            }
+        }
+    }
+}
 
 impl InspectorApp {
     pub(super) fn remember_position(&mut self) {
@@ -125,7 +138,11 @@ impl InspectorApp {
         ctx.input_mut(|input| input.events.retain(|event| !is_back_event(event)));
         if popup {
             egui::Popup::close_all(ctx);
-        } else if body_dialog || self.dialogs.har.is_open() || self.dialogs.hls.is_open() {
+        } else if body_dialog
+            || self.dialogs.har.is_open()
+            || self.dialogs.hls.is_open()
+            || self.dialogs.delete_domains.is_open()
+        {
             ctx.input_mut(|input| {
                 input.events.push(Event::Key {
                     key: Key::Escape,

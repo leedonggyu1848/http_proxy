@@ -1,5 +1,7 @@
 //! The inspector pane: tabs, the request line, and the tab the user picked.
 
+use std::collections::HashSet;
+
 use crate::AppAction;
 use crate::detail::body_render::BodyViewCache;
 use crate::detail::body_tab::{self, BodyPanel};
@@ -80,6 +82,18 @@ impl DetailWidgets {
     /// Stops audio playback, for example when the app closes.
     pub(crate) fn stop_audio(&mut self) {
         self.audio.stop();
+    }
+
+    /// Drops cached detail widget state owned by any deleted record while
+    /// keeping caches for unrelated records intact.
+    pub(crate) fn records_removed(&mut self, removed: &HashSet<RecordId>) {
+        self.body.records_removed(removed);
+        self.image.records_removed(removed);
+        self.audio.records_removed(removed);
+        self.binary.records_removed(removed);
+        self.hex.records_removed(removed);
+        self.process.records_removed(removed);
+        self.websocket.records_removed(removed);
     }
 
     #[cfg(test)]

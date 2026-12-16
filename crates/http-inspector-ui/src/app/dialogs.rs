@@ -22,6 +22,8 @@ impl InspectorApp {
             self.detail
                 .show_replay(context, &self.session, &self.dialogs.save, lang),
         );
+        let delete_dialog_open = self.dialogs.delete_domains.is_open();
+        let lower_escape = !body_dialog_open && !delete_dialog_open;
         if self.dialogs.har.is_open() {
             let counts = har_dialog::ScopeCounts {
                 all: self.session.records().len(),
@@ -30,7 +32,7 @@ impl InspectorApp {
             actions.extend(
                 self.dialogs
                     .har
-                    .show(context, counts, &self.dialogs.save, !body_dialog_open, lang)
+                    .show(context, counts, &self.dialogs.save, lower_escape, lang)
                     .map(AppAction::Har),
             );
         }
@@ -40,9 +42,17 @@ impl InspectorApp {
             actions.extend(
                 self.dialogs
                     .hls
-                    .show(context, !body_dialog_open, &self.dialogs.save, lang)
+                    .show(context, lower_escape, &self.dialogs.save, lang)
                     .into_iter()
                     .map(AppAction::Hls),
+            );
+        }
+        if delete_dialog_open {
+            actions.extend(
+                self.dialogs
+                    .delete_domains
+                    .show(context, !body_dialog_open, lang)
+                    .map(AppAction::ConfirmDeleteDomains),
             );
         }
     }

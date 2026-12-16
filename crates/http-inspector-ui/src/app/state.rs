@@ -1,9 +1,10 @@
+use std::collections::HashSet;
 use std::time::Instant;
 
 use eframe::egui;
 use http_inspector_app::analysis::filter::{RecordFilter, RecordList};
 use http_inspector_app::analysis::pipeline::AnalysisPipeline;
-use http_inspector_app::analysis::url_map::RequestScope;
+use http_inspector_app::analysis::url_map::{RequestScope, UrlMap};
 use http_inspector_app::content::format::ViewMode;
 use http_inspector_app::exchange::ProcessIdentity;
 use http_inspector_app::exchange::{Exchange, RecordId};
@@ -17,6 +18,7 @@ use crate::dialogs::{
     browser_panel::BrowserPanel,
     ca_panel::CaPanel,
     copy_curl::CurlCopy,
+    delete_domains::DeleteDomainsDialog,
     har_dialog::HarDialog,
     hls_dialog::HlsDialog,
     replay_panel::{ReplayAction, ReplayPanel, ReplayView},
@@ -113,6 +115,27 @@ impl RequestsState {
         if self.selected.is_some_and(|id| evicted.contains(&id)) {
             self.selected = None;
         }
+    }
+
+    /// Drops deleted record selection and cached search/map matches while
+    /// preserving active filters and unrelated selection. Returns whether the
+    /// current selection was cleared.
+    pub(super) fn records_removed(
+        &mut self,
+        removed: &HashSet<RecordId>,
+        records: &RecordList<Exchange>,
+    ) -> bool {
+        let selected_removed = self.selected.is_some_and(|id| removed.contains(&id));
+        if selected_removed {
+            self.selected = None;
+        }
+        self.search.records_removed(removed, records);
+        if let Some(scope) = self.map_path_filter.as_ref() {
+            self.map_filter_cache.sync(scope, records, false);
+        } else {
+            self.map_filter_cache.clear();
+        }
+        selected_removed
     }
 
     pub(super) fn clear(&mut self) {
@@ -264,6 +287,19 @@ impl DetailState {
             panel.apply(action, capture);
         }
     }
+
+    /// Drops detail caches and closes the replay editor if they belonged to a
+    /// deleted record, preserving state for unrelated records.
+    pub(super) fn records_removed(&mut self, removed: &HashSet<RecordId>) {
+        self.widgets.records_removed(removed);
+        if self
+            .replay
+            .as_ref()
+            .is_some_and(|panel| removed.contains(&panel.original_id()))
+        {
+            self.replay = None;
+        }
+    }
 }
 
 pub(crate) struct MapState {
@@ -287,6 +323,10 @@ impl MapState {
     pub(super) fn clear(&mut self) {
         self.panel.clear();
     }
+
+    pub(super) fn records_removed(&mut self, map: &UrlMap) {
+        self.panel.records_removed(map);
+    }
 }
 
 pub(crate) struct Dialogs {
@@ -295,6 +335,7 @@ pub(crate) struct Dialogs {
     pub(crate) save: SaveControls,
     pub(crate) har: HarDialog,
     pub(crate) hls: HlsDialog,
+    pub(crate) delete_domains: DeleteDomainsDialog,
 }
 
 impl Dialogs {
@@ -309,6 +350,7 @@ impl Dialogs {
             save: SaveControls::with_settings(settings),
             har: HarDialog::default(),
             hls: HlsDialog::default(),
+            delete_domains: DeleteDomainsDialog::default(),
         }
     }
 

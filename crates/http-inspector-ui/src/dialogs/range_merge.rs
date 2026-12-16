@@ -8,10 +8,11 @@ use crate::i18n::{self, Language, domain};
 use crate::style::theme::Palette;
 use crate::style::tokens::Layout;
 use crate::workbench::controls;
+use std::collections::HashSet;
 use std::time::Duration;
 
 use eframe::egui;
-use http_inspector_app::exchange::Exchange;
+use http_inspector_app::exchange::{Exchange, RecordId};
 use http_inspector_app::storage::{RangePlan, Storage};
 
 use crate::InspectorApp;
@@ -30,6 +31,8 @@ pub(crate) enum RangeAction {
 /// The `Merge ranges…` request and the dialog that confirms it.
 #[derive(Default)]
 pub(super) struct MergeControls {
+    /// Record that initiated the range plan.
+    source: Option<RecordId>,
     /// A plan being made on a background thread.
     planning: Option<BackgroundTask<Option<RangePlan>>>,
     plan: Option<RangePlan>,
@@ -39,6 +42,14 @@ impl MergeControls {
     /// Reports whether the dialog is open or about to open.
     pub(super) const fn is_open(&self) -> bool {
         self.planning.is_some() || self.plan.is_some()
+    }
+
+    pub(super) fn records_removed(&mut self, removed: &HashSet<RecordId>) {
+        if self.source.is_some_and(|id| removed.contains(&id)) {
+            self.source = None;
+            self.planning = None;
+            self.plan = None;
+        }
     }
 }
 
@@ -173,12 +184,16 @@ impl InspectorApp {
 
     pub(crate) fn apply_range_action(&mut self, action: RangeAction) {
         match action {
-            RangeAction::CancelPlanning => self.session.body_saving.merge.planning = None,
+            RangeAction::CancelPlanning => {
+                self.session.body_saving.merge.source = None;
+                self.session.body_saving.merge.planning = None;
+            }
             RangeAction::Confirm(save) => self.finish_range_merge(save),
         }
     }
 
     fn finish_range_merge(&mut self, save: bool) {
+        self.session.body_saving.merge.source = None;
         let Some(plan) = self.session.body_saving.merge.plan.take() else {
             return;
         };
@@ -235,6 +250,7 @@ impl InspectorApp {
         let candidates = self.session.records().iter();
         match storage.plan_ranges(record, candidates) {
             Ok(Some(receiver)) => {
+                self.session.body_saving.merge.source = Some(record.id());
                 self.session.body_saving.merge.planning = Some(BackgroundTask::track(receiver));
             }
             Ok(None) => {}
@@ -254,6 +270,7 @@ impl InspectorApp {
                 return;
             }
             TaskPoll::Disconnected => {
+                self.session.body_saving.merge.source = None;
                 self.session.body_saving.merge.planning = None;
                 self.report_error(SessionError::RangeMerge(RangeMergeError::WorkerStopped));
                 return;
@@ -261,8 +278,16 @@ impl InspectorApp {
         };
         self.session.body_saving.merge.planning = None;
         match result {
-            Ok(plan) => self.session.body_saving.merge.plan = plan,
-            Err(error) => self.report_error(SessionError::RangeMerge(RangeMergeError::Io(error))),
+            Ok(plan) => {
+                if plan.is_none() {
+                    self.session.body_saving.merge.source = None;
+                }
+                self.session.body_saving.merge.plan = plan;
+            }
+            Err(error) => {
+                self.session.body_saving.merge.source = None;
+                self.report_error(SessionError::RangeMerge(RangeMergeError::Io(error)));
+            }
         }
     }
 }

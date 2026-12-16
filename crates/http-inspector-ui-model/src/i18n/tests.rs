@@ -733,3 +733,51 @@ fn timeline_copy_is_localized_and_single_sentence() {
         assert!(is_single_sentence(tooltips.timeline_reset_range));
     }
 }
+
+#[test]
+fn delete_domains_copy_is_localized_and_single_sentence() {
+    use super::map::{GraphMenuItem, delete_domains_list, delete_domains_prompt, graph_menu_label};
+
+    assert_eq!(
+        graph_menu_label(Language::English, GraphMenuItem::DeleteFromSession, 1),
+        "Delete from session…"
+    );
+    assert_eq!(
+        graph_menu_label(Language::English, GraphMenuItem::DeleteFromSession, 2),
+        "Delete 2 from session…"
+    );
+    assert_eq!(
+        graph_menu_label(Language::Korean, GraphMenuItem::DeleteFromSession, 1),
+        "세션에서 삭제…"
+    );
+    assert_eq!(
+        graph_menu_label(Language::Korean, GraphMenuItem::DeleteFromSession, 2),
+        "세션에서 2개 삭제…"
+    );
+
+    let many = ["a.test", "b.test", "c.test", "d.test", "e.test", "f.test"];
+    assert_eq!(
+        delete_domains_list(Language::English, &["a.test", "b.test"]),
+        "a.test, b.test"
+    );
+    assert_eq!(
+        delete_domains_list(Language::English, &many),
+        "a.test, b.test, c.test, d.test, e.test (+1 more)"
+    );
+    assert_eq!(
+        delete_domains_list(Language::Korean, &many),
+        "a.test, b.test, c.test, d.test, e.test 외 1개"
+    );
+
+    for lang in LANGUAGES {
+        for (domains, eligible, live) in [(1, 0, 0), (1, 0, 2), (1, 1, 0), (2, 5, 0), (2, 5, 1)] {
+            let prompt = delete_domains_prompt(lang, domains, eligible, live);
+            assert!(is_single_sentence(&prompt), "{lang:?}: {prompt}");
+            assert!(prompt.contains(&domains.to_string()), "{lang:?}: {prompt}");
+            assert!(prompt.contains(&eligible.to_string()), "{lang:?}: {prompt}");
+            if live > 0 {
+                assert!(prompt.contains(&live.to_string()), "{lang:?}: {prompt}");
+            }
+        }
+    }
+}

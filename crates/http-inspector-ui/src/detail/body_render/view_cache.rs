@@ -1,14 +1,14 @@
 //! Cached body presentation keyed by the capture, mode, search, and font.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use eframe::egui::{self, Galley, text::LayoutJob};
 use http_inspector_app::analysis::search::Query;
 use http_inspector_app::content::format::{BodyFormat, Notice, NoticeLevel, ViewMode};
 use http_inspector_app::content::view::{self, VIEW_BODY_LIMIT_BYTES};
-use http_inspector_app::exchange::BodySide;
 use http_inspector_app::exchange::capture::BODY_PREVIEW_BYTES;
+use http_inspector_app::exchange::{BodySide, RecordId};
 
 use crate::detail::body_cache::{BodyCache, BodyCoverage, BodySource, Capture, PreparedBody};
 use crate::detail::body_matches::BodyMatches;
@@ -121,6 +121,11 @@ impl BodyViewCache {
             BodySide::Response => &mut self.response,
         }
     }
+
+    pub(crate) fn records_removed(&mut self, removed: &HashSet<RecordId>) {
+        self.request.records_removed(removed);
+        self.response.records_removed(removed);
+    }
 }
 
 impl SideView {
@@ -131,6 +136,19 @@ impl SideView {
         self.shown = None;
         self.shown_key = None;
         self.tree = None;
+    }
+
+    pub(super) fn records_removed(&mut self, removed: &HashSet<RecordId>) {
+        let record_removed = removed.iter().any(|id| id.value() == self.record);
+        let drawn_removed = self
+            .drawn_record
+            .is_some_and(|drawn| removed.iter().any(|id| id.value() == drawn));
+        if record_removed || drawn_removed {
+            self.clear();
+            if drawn_removed {
+                self.drawn_record = None;
+            }
+        }
     }
 
     /// Builds a new presentation synchronously when inputs change and reports

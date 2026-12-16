@@ -1,11 +1,13 @@
 //! Applies actions to the application and advances capture between frames.
 
+use std::collections::{BTreeSet, HashSet};
 use std::time::Duration;
 
 use crate::detail::detail_tabs::DetailTab;
 use crate::detail::search::SearchSettings;
 use crate::dialogs::range_merge::RangeAction;
 use crate::dialogs::save::SaveMenuAction;
+use crate::requests::timeline::TimelineCache;
 use crate::terminal::TerminalAction;
 use eframe::egui;
 use http_inspector_app::analysis::filter::RecordFilter;
@@ -78,6 +80,7 @@ pub(crate) enum AppAction {
     StartDeepSearch,
     CancelDeepSearch,
     AppendFilter(String),
+    ConfirmDeleteDomains(bool),
     Map(MapAction),
 }
 
@@ -231,6 +234,7 @@ impl InspectorApp {
             AppAction::Map(MapAction::SaveMenu(action)) => {
                 self.apply_save_menu(context, frame, action);
             }
+            AppAction::ConfirmDeleteDomains(confirmed) => self.confirm_delete_domains(confirmed),
             AppAction::Map(action) => self.handle_map_action(context, action),
         }
     }
@@ -329,11 +333,63 @@ impl InspectorApp {
 
     pub(crate) fn clear_session(&mut self) {
         self.dialogs.hls.close();
+        self.dialogs.delete_domains.close();
         self.session.service.clear();
         self.requests.clear();
         self.map.clear();
         self.layout.history = super::navigation::History::default();
         self.layout.stacked = StackedState::List;
+    }
+
+    fn request_delete_domains(&mut self, hosts: &BTreeSet<String>) {
+        if let Ok(preview) = self
+            .session
+            .service
+            .preview_delete_domains(hosts.iter().map(String::as_str))
+            && !preview.domains.is_empty()
+        {
+            self.dialogs.delete_domains.open(preview);
+        }
+    }
+
+    pub(super) fn confirm_delete_domains(&mut self, confirmed: bool) {
+        let Some(preview) = self.dialogs.delete_domains.take() else {
+            return;
+        };
+        if !confirmed || preview.record_ids.is_empty() {
+            return;
+        }
+        let removed_ids = self.session.service.delete_records(preview.record_ids);
+        if removed_ids.is_empty() {
+            return;
+        }
+        self.apply_removed_records(&removed_ids);
+    }
+
+    fn apply_removed_records(&mut self, removed_ids: &[RecordId]) {
+        let removed: HashSet<RecordId> = removed_ids.iter().copied().collect();
+        let selected_removed = self
+            .requests
+            .records_removed(&removed, self.session.records());
+        if selected_removed
+            && self.layout.stacked.pane() == super::stacked::Pane::Detail
+            && let Some(offset) = self.layout.stacked.on_evicted(true)
+        {
+            self.request_table.restore_scroll(offset);
+        }
+        self.timeline_cache = TimelineCache::default();
+        self.detail.records_removed(&removed);
+        self.session.body_saving.records_removed(&removed);
+        if self
+            .dialogs
+            .hls
+            .source_record_id()
+            .is_some_and(|id| removed.contains(&id))
+        {
+            self.dialogs.hls.close();
+        }
+        self.layout.history.records_removed(&removed);
+        self.map.records_removed(self.session.analysis().url_map());
     }
 
     fn open_hls(&mut self, context: &egui::Context, id: RecordId) {
@@ -399,6 +455,10 @@ impl InspectorApp {
             MapAction::ShowRequestsOnly(term) => {
                 self.switch_view(MainView::Requests);
                 self.requests.show_only(&term);
+                ctx.request_repaint();
+            }
+            MapAction::RequestDeleteDomains(hosts) => {
+                self.request_delete_domains(&hosts);
                 ctx.request_repaint();
             }
             MapAction::SelectRequest(id) => self.open_request_link(id),

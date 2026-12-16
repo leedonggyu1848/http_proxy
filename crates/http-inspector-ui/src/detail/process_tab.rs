@@ -1,5 +1,6 @@
 //! Process attribution and connection details for the selected request.
 
+use std::collections::HashSet;
 use std::time::{Duration, Instant, SystemTime};
 
 use eframe::egui;
@@ -21,6 +22,13 @@ pub(super) struct ProcessPanel {
 }
 
 impl ProcessPanel {
+    pub(super) fn records_removed(&mut self, removed: &HashSet<RecordId>) {
+        if self.selected.is_some_and(|id| removed.contains(&id)) {
+            self.selected = None;
+            self.command_open = false;
+        }
+    }
+
     pub(super) fn show(
         &mut self,
         ui: &mut egui::Ui,

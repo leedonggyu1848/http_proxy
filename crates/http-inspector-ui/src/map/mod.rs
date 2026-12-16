@@ -25,7 +25,7 @@ use crate::style::tokens::{Layout, Space, StrokeWidth};
 use graph_pane::GraphViewport;
 
 use crate::workbench::{chrome, controls};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use eframe::egui;
 use http_inspector_app::analysis::endpoint_schema::EndpointSchemas;
@@ -64,6 +64,9 @@ pub(super) enum MapAction {
     /// Show only requests matching a field term, clearing filters that could
     /// hide them, and switch to Requests.
     ShowRequestsOnly(String),
+    /// Ask for confirmation before deleting completed requests for these exact
+    /// graph hosts from the session.
+    RequestDeleteDomains(BTreeSet<String>),
     /// Select a specific retained exchange and switch to the Requests view.
     SelectRequest(RecordId),
     /// Save an exported representation into the configured `Save directory`.
@@ -280,6 +283,54 @@ impl MapPanel {
         self.layout = ForceLayout::new(self.layout.max_domains());
         self.activity = graph_pane::Activity::default();
         self.viewport.reset();
+    }
+
+    /// Synchronizes map projections, graph layout, selections, and caches after
+    /// selective deletion while preserving active filters, viewport, and
+    /// unrelated state.
+    pub(super) fn records_removed(&mut self, map: &UrlMap) {
+        self.rows_dirty = true;
+        self.ensure_projection(map);
+        self.ensure_unfiltered_projection(map);
+        self.ensure_graph_matches(map);
+        self.layout.sync(map.graph());
+        self.graph_selection
+            .retain_visible(self.layout.nodes().iter().map(|node| node.host.as_str()));
+        self.graph_menu.target.clear();
+        self.graph_menu.show_all_open = false;
+        self.drag_mode = None;
+        self.detail_match_cache.clear();
+        self.expanded_overrides
+            .retain(|key, _| find_view_node(&self.unfiltered.roots, key).is_some());
+        match self.sub_view {
+            MapSubView::Graph => {
+                if self.graph_selection.hosts.len() == 1 {
+                    if self
+                        .selected
+                        .as_ref()
+                        .is_none_or(|key| find_view_node(&self.unfiltered.roots, key).is_none())
+                    {
+                        self.sync_graph_detail(map);
+                    }
+                } else {
+                    self.selected = None;
+                }
+            }
+            MapSubView::Tree => {
+                if self
+                    .selected
+                    .as_ref()
+                    .is_some_and(|key| find_view_node(&self.projection.roots, key).is_none())
+                {
+                    self.selected = None;
+                }
+            }
+        }
+        if self.selected.is_none() && self.graph_selection.hosts.len() < 2 {
+            self.endpoint_cache.clear();
+        } else {
+            self.endpoint_cache.invalidate();
+        }
     }
 
     /// Returns the currently configured top-N domain limit for graph exports.
@@ -617,6 +668,9 @@ impl MapPanel {
             graph_pane::MenuChoice::ShowInRequests => {
                 Some(MapAction::ShowRequestsOnly(term(false)))
             }
+            graph_pane::MenuChoice::DeleteFromSession => Some(MapAction::RequestDeleteDomains(
+                self.graph_menu.target.clone(),
+            )),
         }
     }
 
