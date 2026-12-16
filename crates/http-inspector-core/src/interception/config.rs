@@ -13,6 +13,7 @@ const DEFAULT_IDLE_TIMEOUT: Duration = Duration::from_secs(30);
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ProxyConfig {
     pub(super) bind_addr: SocketAddr,
+    pub(super) cache_disabled: bool,
     pub(super) event_capacity: usize,
     pub(super) https_inspection: Option<HttpsInspection>,
     pub(super) connect_timeout: Duration,
@@ -29,6 +30,7 @@ impl ProxyConfig {
     pub const fn loopback(port: u16) -> Self {
         Self {
             bind_addr: SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), port),
+            cache_disabled: false,
             event_capacity: 512,
             https_inspection: None,
             connect_timeout: DEFAULT_CONNECT_TIMEOUT,
@@ -38,6 +40,13 @@ impl ProxyConfig {
             idle_timeout: DEFAULT_IDLE_TIMEOUT,
             body_store: None,
         }
+    }
+
+    /// Bypass HTTP caches for GET and HEAD from the first request.
+    #[must_use]
+    pub const fn with_cache_disabled(mut self, disabled: bool) -> Self {
+        self.cache_disabled = disabled;
+        self
     }
 
     /// Limits name resolution plus TCP connection to an upstream server.

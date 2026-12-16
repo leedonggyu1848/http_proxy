@@ -37,6 +37,7 @@ pub(super) type ConnectionPermit = Arc<OwnedSemaphorePermit>;
 pub(super) struct Engine {
     pub(super) events: EventSink,
     pub(super) session: SessionId,
+    pub(super) cache_disabled: AtomicBool,
     pub(super) stopped: Arc<AtomicBool>,
     pub(super) inspector: Option<Arc<TlsInspector>>,
     pub(super) local_addr: SocketAddr,
@@ -74,6 +75,7 @@ impl ProxyHandle {
     fn start_inner(config: ProxyConfig, log: Option<FullLog>) -> Result<Self, StartError> {
         let ProxyConfig {
             bind_addr,
+            cache_disabled,
             event_capacity,
             https_inspection,
             connect_timeout,
@@ -115,6 +117,7 @@ impl ProxyHandle {
         let engine = Arc::new(Engine {
             events: event_sink,
             session: SessionId::next(),
+            cache_disabled: AtomicBool::new(cache_disabled),
             stopped: Arc::clone(&stopped),
             inspector,
             local_addr,
@@ -141,6 +144,13 @@ impl ProxyHandle {
             runtime: runtime_handle,
             engine: handle_engine,
         })
+    }
+
+    /// Changes cache handling for subsequent GET and HEAD requests on all connections.
+    pub fn set_cache_disabled(&self, disabled: bool) {
+        self.engine
+            .cache_disabled
+            .store(disabled, Ordering::Relaxed);
     }
 
     /// Returns the address that clients use as their HTTP proxy.

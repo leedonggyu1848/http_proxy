@@ -73,7 +73,7 @@ impl InspectorApp {
     /// The toolbar: proxy and HTTPS state, the view switch, the
     /// request filter, the Save and Settings menus, and the Start/Stop
     /// toggle, the one Primary button. Windows narrower than [`Layout::TOOLBAR_ONE_ROW_MIN_WIDTH`]
-    /// move the view switch and the filter to a second row.
+    /// move the cache toggle, view switch and filter to a second row.
     pub(crate) fn toolbar(
         &self,
         ui: &mut egui::Ui,
@@ -96,6 +96,9 @@ impl InspectorApp {
         row.spacing_mut().item_spacing.x = Space::SM;
         self.proxy_indicator(&mut row, actions);
         self.https_indicator(&mut row, actions);
+        if one_row {
+            self.cache_toggle(&mut row, actions);
+        }
         row.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             self.proxy_toggle(ui, actions);
             chrome::separator(ui);
@@ -137,9 +140,29 @@ impl InspectorApp {
         if let Some(bottom) = bottom {
             let mut row = chrome::row(ui, bottom, chrome::Inset::BAR, "toolbar-second-row");
             row.spacing_mut().item_spacing.x = Space::SM;
+            self.cache_toggle(&mut row, actions);
             self.view_switch(&mut row, actions);
             let width = row.available_width();
             self.filter_input(&mut row, width, dialog_open, actions);
+        }
+    }
+
+    fn cache_toggle(&self, ui: &mut egui::Ui, actions: &mut Vec<AppAction>) {
+        let text = self.language().toolbar();
+        let disabled = self.session.capture().cache_disabled();
+        let toggle = controls::ghost_scope(ui, |ui| {
+            controls::ghost_toggle(
+                ui,
+                disabled,
+                text.disable_cache,
+                Layout::TOOLBAR_BUTTON_HEIGHT,
+            )
+        });
+        if toggle
+            .on_hover_text(text.tooltips.disable_cache_hint)
+            .clicked()
+        {
+            actions.push(AppAction::SetCacheDisabled(!disabled));
         }
     }
 

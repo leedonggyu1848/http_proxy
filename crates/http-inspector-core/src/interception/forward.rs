@@ -1,8 +1,10 @@
 use std::future::Future;
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
-use http::header::{HOST, TE};
+use http::HeaderValue;
+use http::header::{CACHE_CONTROL, EXPIRES, HOST, IF_MODIFIED_SINCE, IF_NONE_MATCH, PRAGMA, TE};
 use http::uri::Authority;
 use http::{HeaderMap, Method, Request, Response, StatusCode, Uri, Version};
 use http_body_util::BodyExt;
@@ -68,6 +70,7 @@ struct ForwardContext<'a> {
     key: PoolKey,
     path: Uri,
     absolute: Option<Uri>,
+    bypass_cache: bool,
     request_method: Method,
     request_version: Version,
     engine: &'a Engine,
@@ -271,6 +274,10 @@ where
     Fut: Future<Output = Result<(PooledConnection, Duration), UpstreamFailure>>,
 {
     let websocket = is_websocket_upgrade(request.headers());
+    // One decision covers the initial send, a stale-connection retry and the response.
+    let bypass_cache = !websocket
+        && matches!(*request.method(), Method::GET | Method::HEAD)
+        && engine.cache_disabled.load(Ordering::Relaxed);
     let client_upgrade = websocket.then(|| hyper::upgrade::on(&mut request));
     let permit = request.extensions_mut().remove::<ConnectionPermit>();
     let mut conn = match acquire_connection(websocket, &key, engine, capture, &mut dial).await {
@@ -317,6 +324,7 @@ where
         key,
         path: target.path,
         absolute: target.absolute,
+        bypass_cache,
         request_method,
         request_version,
         engine,
@@ -324,7 +332,7 @@ where
         request_body_preview,
     };
 
-    match send_once(&mut conn, first_request, can_retry, engine, capture).await {
+    match send_once(&mut conn, first_request, can_retry, &context).await {
         SendOutcome::Response(response)
             if websocket && response.status() == StatusCode::SWITCHING_PROTOCOLS =>
         {
@@ -403,15 +411,7 @@ where
         context.absolute.as_ref(),
         fresh.protocol(),
     );
-    match send_once(
-        &mut fresh,
-        retry_request,
-        false,
-        context.engine,
-        context.capture,
-    )
-    .await
-    {
+    match send_once(&mut fresh, retry_request, false, &context).await {
         SendOutcome::Response(response) => finalize_response(response, fresh, context),
         SendOutcome::Failed(response) => {
             fresh.close();
@@ -431,11 +431,22 @@ where
 
 async fn send_once(
     conn: &mut PooledConnection,
-    request: Request<ProxyBody>,
+    mut request: Request<ProxyBody>,
     allow_stale_retry: bool,
-    engine: &Engine,
-    capture: &CaptureContext,
+    context: &ForwardContext<'_>,
 ) -> SendOutcome {
+    let engine = context.engine;
+    let capture = context.capture;
+    if context.bypass_cache {
+        let headers = request.headers_mut();
+        headers.remove(IF_NONE_MATCH);
+        headers.remove(IF_MODIFIED_SINCE);
+        headers.insert(
+            CACHE_CONTROL,
+            HeaderValue::from_static("no-cache, no-store"),
+        );
+        headers.insert(PRAGMA, HeaderValue::from_static("no-cache"));
+    }
     let Ok(response) = timeout(
         engine.response_timeout,
         conn.sender_mut().send_request(request),
@@ -500,6 +511,11 @@ fn finalize_response(
         *response.version_mut() = version;
     }
     remove_hop_by_hop_headers(response.headers_mut());
+    if context.bypass_cache {
+        let headers = response.headers_mut();
+        headers.insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
+        headers.remove(EXPIRES);
+    }
     let (parts, body) = response.into_parts();
     let observed = ObservedBody::new(
         body,

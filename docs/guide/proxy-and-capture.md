@@ -32,6 +32,14 @@ http_proxy=http://127.0.0.1:8080 https_proxy=http://127.0.0.1:8080 curl http://e
 
 프로그램이 `NO_PROXY`를 설정하면 로컬 주소나 지정된 호스트가 프록시를 우회할 수 있다.
 
+## 캐시 끄기
+
+`304 Not Modified` 대신 본문을 받으려면 툴바의 **Disable cache**(**캐시 끄기**)를 켜고 페이지를 새로고침한다. 버튼 아래에 밑줄이 보이면 켜진 상태다. 다시 누르면 원래 동작으로 돌아간다. 다음 요청부터 적용되며 프록시를 중지했다가 시작해도 유지된다. 앱을 다시 열면 꺼진다.
+
+프록시는 HTTP와 [복호화한 HTTPS](https.md)의 GET·HEAD 요청에서 `If-None-Match`와 `If-Modified-Since`를 빼고 `Cache-Control: no-cache, no-store`와 `Pragma: no-cache`를 보낸다. 클라이언트에는 `Cache-Control: no-store`로 응답한다. 인스펙터에는 클라이언트가 보낸 요청 헤더와 서버가 보낸 응답 헤더가 원본대로 남는다.
+
+브라우저가 기존 캐시에서 바로 읽으면 요청이 프록시에 도착하지 않는다. 이때는 강력 새로고침으로 다시 요청한다.
+
 ## 검사 터미널
 
 툴바의 **Terminal**(**터미널**)은 앱 아래쪽, 상태 바 바로 위에 터미널 패널을 열고 프록시와 CA 설정을 주입한 검사 전용 셸을 실행한다. 별도 창으로 옮겨 가지 않고 같은 화면에서 명령을 보내고 캡처 목록과 요청·응답을 확인한다. `curl`, `wget`, Python(`requests`·`httpx`·`urllib`), Go, Rust `reqwest`, Ruby, `git`, `pip`, `npm`, `gh`, `aws` CLI처럼 표준 프록시·CA 환경 변수를 따르는 프로그램은 옵션 없이 캡처된다. 그 셸과 자식 프로세스만 영향을 받으며, 루트 권한, 시스템 CA 저장소, 방화벽 규칙, `~/.bashrc`·`~/.zshrc`는 바꾸지 않는다.

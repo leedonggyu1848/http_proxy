@@ -120,6 +120,111 @@ async fn https_inspection_uses_the_configured_connect_timeout() -> Result<(), Te
 }
 
 #[tokio::test]
+async fn cache_toggle_bypasses_validation_and_restores_it_live() -> Result<(), TestError> {
+    let (address, server) = serve_upstream(|request| async move {
+        let headers = request.headers();
+        let conditional =
+            headers.contains_key("if-none-match") || headers.contains_key("if-modified-since");
+        let status = if conditional { 304 } else { 200 };
+        let body = if conditional { "" } else { "fresh" };
+        Response::builder()
+            .status(status)
+            .header("cache-control", "public, max-age=3600")
+            .header("expires", "Wed, 21 Oct 2037 07:28:00 GMT")
+            .header("x-cache-request", headers["cache-control"].clone())
+            .header("x-pragma", headers["pragma"].clone())
+            .body(Full::new(Bytes::from_static(body.as_bytes())).boxed())
+    })
+    .await?;
+    let mut proxy = ProxyHandle::start(ProxyConfig::loopback(0))?;
+    for (method, disabled) in [
+        ("GET", None),
+        ("GET", Some(true)),
+        ("HEAD", Some(true)),
+        ("GET", Some(false)),
+    ] {
+        if let Some(value) = disabled {
+            proxy.set_cache_disabled(value);
+        }
+        let request = format!(
+            "{method} http://{address}/ HTTP/1.1\r\nHost: {address}\r\nIf-None-Match: \"v1\"\r\nIf-Modified-Since: Wed, 21 Oct 2015 07:28:00 GMT\r\nCache-Control: max-age=600\r\nPragma: example\r\nConnection: close\r\n\r\n"
+        );
+        let response = exchange_raw(proxy.local_addr(), &request).await?;
+        if disabled == Some(true) {
+            assert!(response.starts_with("HTTP/1.1 200"));
+            assert_eq!(response.ends_with("fresh"), method == "GET");
+            assert_eq!(
+                field_values(&response, "x-cache-request"),
+                ["no-cache, no-store"]
+            );
+            assert_eq!(field_values(&response, "x-pragma"), ["no-cache"]);
+            assert_eq!(field_values(&response, "cache-control"), ["no-store"]);
+            assert_eq!(field_values(&response, "expires"), Vec::<&str>::new());
+        } else {
+            assert!(response.starts_with("HTTP/1.1 304"));
+            assert_eq!(field_values(&response, "x-cache-request"), ["max-age=600"]);
+            assert_eq!(field_values(&response, "x-pragma"), ["example"]);
+            assert_eq!(
+                field_values(&response, "cache-control"),
+                ["public, max-age=3600"]
+            );
+        }
+        let record = next_record(&mut proxy).await?;
+        assert_eq!(
+            captured_values(record.request().headers(), "if-none-match"),
+            ["\"v1\""]
+        );
+        let Outcome::Response(origin) = settled(&record).await? else {
+            return Err("missing origin response".into());
+        };
+        assert_eq!(
+            captured_values(origin.headers(), "cache-control"),
+            ["public, max-age=3600"]
+        );
+    }
+    server.abort();
+    proxy.stop()?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn cache_bypass_preserves_write_preconditions_and_range_requests() -> Result<(), TestError> {
+    let (address, server) = serve_upstream(|request| async move {
+        let headers = request.headers();
+        let expected = match *request.method() {
+            http::Method::PUT => {
+                headers["if-none-match"] == "*" && !headers.contains_key("cache-control")
+            }
+            http::Method::GET => {
+                headers["range"] == "bytes=0-1"
+                    && headers["if-range"] == "\"v1\""
+                    && !headers.contains_key("if-none-match")
+            }
+            _ => false,
+        };
+        Response::builder()
+            .status(if expected { 200 } else { 400 })
+            .body(Full::new(Bytes::new()).boxed())
+    })
+    .await?;
+    let proxy = ProxyHandle::start(ProxyConfig::loopback(0).with_cache_disabled(true))?;
+    for method in ["PUT", "GET"] {
+        let request = format!(
+            "{method} http://{address}/ HTTP/1.1\r\nHost: {address}\r\nIf-None-Match: *\r\nRange: bytes=0-1\r\nIf-Range: \"v1\"\r\nConnection: close\r\n\r\n"
+        );
+        let response = exchange_raw(proxy.local_addr(), &request).await?;
+        assert!(response.starts_with("HTTP/1.1 200"));
+        assert_eq!(
+            field_values(&response, "cache-control").is_empty(),
+            method == "PUT"
+        );
+    }
+    server.abort();
+    proxy.stop()?;
+    Ok(())
+}
+
+#[tokio::test]
 async fn preserves_the_order_of_repeated_header_fields() -> Result<(), TestError> {
     let upstream = TcpListener::bind("127.0.0.1:0").await?;
     let upstream_addr = upstream.local_addr()?;

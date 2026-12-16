@@ -13,6 +13,7 @@ define_catalog! {
         https_on,
         https_off,
         decrypt_https,
+        disable_cache,
         settings,
         copy_proxy_url,
         copy_http_proxy_env,
@@ -29,6 +30,7 @@ define_catalog! {
         port_hint,
         https_stop_to_change,
         https_decrypt_new,
+        disable_cache_hint,
         dropped_hint,
         domain_limit_hint,
     }
@@ -42,6 +44,7 @@ define_catalog! {
         https_on: "HTTPS on",
         https_off: "HTTPS off",
         decrypt_https: "Decrypt HTTPS",
+        disable_cache: "Disable cache",
         settings: "Settings",
         copy_proxy_url: "Proxy URL",
         copy_http_proxy_env: "HTTP_PROXY variables",
@@ -58,6 +61,7 @@ define_catalog! {
         port_hint: "Loopback port to listen on; 0 picks a free port.",
         https_stop_to_change: "Stop the proxy to change this setting.",
         https_decrypt_new: "Decrypt HTTPS in new connections with the app CA.",
+        disable_cache_hint: "Bypass the cache to avoid 304 responses for HTTP and decrypted HTTPS.",
         dropped_hint: "The capture queue was full, so these exchanges were forwarded but not shown.",
         domain_limit_hint: "Raise the domain limit in the graph header to show more.",
     }
@@ -71,6 +75,7 @@ define_catalog! {
         https_on: "HTTPS 켬",
         https_off: "HTTPS 끔",
         decrypt_https: "HTTPS 복호화",
+        disable_cache: "캐시 끄기",
         settings: "설정",
         copy_proxy_url: "프록시 URL",
         copy_http_proxy_env: "HTTP_PROXY 환경 변수",
@@ -87,6 +92,7 @@ define_catalog! {
         port_hint: "프록시가 수신할 루프백 포트이며 0을 입력하면 빈 포트를 자동으로 선택합니다.",
         https_stop_to_change: "이 설정을 바꾸려면 프록시를 중지하세요.",
         https_decrypt_new: "앱 CA로 새 연결의 HTTPS를 복호화합니다.",
+        disable_cache_hint: "HTTP와 복호화한 HTTPS에서 304 응답을 피하도록 캐시를 건너뜁니다.",
         dropped_hint: "캡처 대기열이 가득 차 해당 요청은 전달되었지만 화면에는 표시되지 않았습니다.",
         domain_limit_hint: "더 많은 도메인을 보려면 그래프 머리줄에서 도메인 한도를 높이세요.",
     }

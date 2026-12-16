@@ -244,6 +244,7 @@ fn test_engine() -> (Engine, mpsc::Receiver<http_inspector_exchange::Exchange>) 
             body_store: None,
         },
         session: SessionId::next(),
+        cache_disabled: AtomicBool::new(false),
         stopped: Arc::new(AtomicBool::new(false)),
         inspector: None,
         local_addr: SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 0),
