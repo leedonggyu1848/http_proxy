@@ -318,7 +318,7 @@ impl Splitter {
     }
 }
 
-fn split_panes<R>(
+pub(crate) fn split_panes<R>(
     ui: &mut egui::Ui,
     height: f32,
     detail_share: &mut f32,

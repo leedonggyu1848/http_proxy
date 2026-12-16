@@ -11,6 +11,7 @@ mod hex_view;
 pub(super) mod highlight;
 pub(super) mod image_view;
 mod process_tab;
+pub(super) mod replay_response;
 pub(super) mod search;
 mod timing_tab;
 pub(super) mod tree_view;

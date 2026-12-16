@@ -1,6 +1,6 @@
 //! Execution of a validated replay request through a running proxy.
 
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use bytes::Bytes;
 use http::{Request, StatusCode};
@@ -11,22 +11,32 @@ use super::forward::forward_http;
 use super::inspect::forward_https;
 use super::upstream::{connect_deadline, resolve_within};
 use super::{EngineState, ProxyHandle, failed_response, infallible_to_hyper};
-use http_inspector_exchange::{CaptureSource, FailureStage};
+use http_inspector_exchange::{CaptureSource, Exchange, FailureStage};
 use http_inspector_trust::Destination;
 
 /// Running replay; cancelling aborts the forwarding task.
-pub struct ReplayTask(tokio::task::JoinHandle<()>);
+pub struct ReplayTask {
+    handle: tokio::task::JoinHandle<()>,
+    exchange: Arc<OnceLock<Exchange>>,
+}
 
 impl ReplayTask {
+    /// The live capture for this send, once it has acquired a connection slot.
+    /// It remains available even if the session queue drops or evicts the record.
+    #[must_use]
+    pub fn exchange(&self) -> Option<&Exchange> {
+        self.exchange.get()
+    }
+
     /// Cancels pending forwarding and response consumption.
     pub fn cancel(&self) {
-        self.0.abort();
+        self.handle.abort();
     }
 
     /// Whether forwarding and response consumption ended.
     #[must_use]
     pub fn is_finished(&self) -> bool {
-        self.0.is_finished()
+        self.handle.is_finished()
     }
 }
 
@@ -51,7 +61,9 @@ pub(crate) fn execute_replay(
         return Err(ReplayExecutionError::HttpsInspectionDisabled);
     }
     let engine = Arc::clone(&proxy.engine);
-    Ok(ReplayTask(proxy.runtime.spawn(async move {
+    let exchange = Arc::new(OnceLock::new());
+    let result = Arc::clone(&exchange);
+    let handle = proxy.runtime.spawn(async move {
         let Ok(_permit) = Arc::clone(&engine.connections).acquire_owned().await else {
             return;
         };
@@ -62,6 +74,7 @@ pub(crate) fn execute_replay(
             CaptureSource::HttpProxy
         };
         let capture = Arc::new(CaptureContext::start(&request, source, &target, &engine));
+        let _ = result.set(capture.writer.exchange().clone());
         let request = request.map(|body| body.map_err(infallible_to_hyper).boxed());
         // Resolve before HTTPS as well, preserving the loop guard.
         let response = if source == CaptureSource::InspectedHttps {
@@ -98,5 +111,6 @@ pub(crate) fn execute_replay(
                 break;
             }
         }
-    })))
+    });
+    Ok(ReplayTask { handle, exchange })
 }

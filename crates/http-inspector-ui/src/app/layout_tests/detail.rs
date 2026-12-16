@@ -699,3 +699,121 @@ fn file_hex_view_starts_from_audio_and_clears_on_svg_source_or_audio()
     assert_eq!(fx.app.detail.body_mode, initial_body_mode);
     Ok(())
 }
+
+#[test]
+fn replay_shows_each_response_without_opening_compare() -> Result<(), Box<dyn std::error::Error>> {
+    use super::support::render_settled;
+    use http_inspector_app::exchange::{BodyLifecycle, ExchangeBuilder, ResponseFixture};
+    use std::net::TcpListener;
+
+    let listener = TcpListener::bind("127.0.0.1:0")?;
+    let url = format!("http://{}/replay", listener.local_addr()?);
+    let server = std::thread::spawn(move || -> std::io::Result<()> {
+        for body in [b"first-result".as_slice(), b"second-result"] {
+            let (mut stream, _) = listener.accept()?;
+            serve_response(&mut stream, "text/plain", None, body)?;
+        }
+        Ok(())
+    });
+    let (_dir, mut app, _) = start_proxy_with_store(16)?;
+    let original = ExchangeBuilder::http(http::Method::GET, url)?
+        .request_body(Vec::new(), BodyLifecycle::Complete)
+        .respond(ResponseFixture::new(http::StatusCode::NO_CONTENT))?;
+    app.detail.open_replay(original)?;
+    for (size, expected, previous) in [
+        (Layout::MIN_WINDOW, "first-result", "second-result"),
+        (Layout::WINDOW, "second-result", "first-result"),
+    ] {
+        let drawn = render_settled(&mut app, size);
+        let send = drawn
+            .iter()
+            .find(|item| item.text == "Send")
+            .ok_or("missing Send")?;
+        click(&mut app, size, send.rect.center());
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        loop {
+            let (frame, _) = render_frame(&mut app, size, Vec::new());
+            if frame.iter().any(|item| item.text.contains(expected)) {
+                assert!(frame.iter().any(|item| item.text.contains("200 OK")));
+                assert!(!frame.iter().any(|item| item.text.contains(previous)));
+                assert!(frame.iter().any(|item| item.text == "Timing"));
+                break;
+            }
+            if std::time::Instant::now() >= deadline {
+                return Err(format!(
+                    "missing {expected}: {:?}",
+                    frame.iter().map(|item| &item.text).collect::<Vec<_>>()
+                )
+                .into());
+            }
+            std::thread::yield_now();
+        }
+    }
+    server.join().map_err(|_| "replay origin failed")??;
+    app.stop_proxy();
+    Ok(())
+}
+
+#[test]
+fn replay_error_response_has_its_own_body_and_redacted_headers()
+-> Result<(), Box<dyn std::error::Error>> {
+    use super::support::render_settled;
+    use http::header::{CONTENT_TYPE, SET_COOKIE};
+    use http::{HeaderValue, Method, StatusCode};
+    use http_inspector_app::exchange::{BodyLifecycle, ExchangeBuilder, ResponseFixture};
+
+    let original = ExchangeBuilder::http(Method::GET, "http://example.test/original")?
+        .respond(ResponseFixture::new(StatusCode::OK))?;
+    let replay = ExchangeBuilder::http(Method::GET, "http://example.test/missing")?
+        .replay_of(original.id())
+        .respond(
+            ResponseFixture::new(StatusCode::NOT_FOUND)
+                .header(CONTENT_TYPE, HeaderValue::from_static("application/json"))
+                .header(
+                    SET_COOKIE,
+                    HeaderValue::from_static("private-fixture=value"),
+                )
+                .body(
+                    br#"{"message":"missing-order"}"#.to_vec(),
+                    BodyLifecycle::Complete,
+                ),
+        )?;
+    let mut app = test_app(egui::Context::default());
+    let _events = app.session.service.push_record(replay);
+    app.detail.open_replay(original)?;
+    let size = Layout::WINDOW;
+    let drawn = render_settled(&mut app, size);
+    assert!(drawn.iter().any(|item| item.text.contains("missing-order")));
+    let status = drawn
+        .iter()
+        .find(|item| item.text.contains("404 Not Found"))
+        .ok_or("missing replay status")?;
+    let response_header = drawn
+        .iter()
+        .find(|item| {
+            item.text == "Headers"
+                && item.rect.left() >= status.rect.left()
+                && item.rect.top() > status.rect.bottom()
+        })
+        .ok_or("missing response headers tab")?;
+    click(&mut app, size, response_header.rect.center());
+    let headers = render_settled(&mut app, size);
+    assert!(
+        headers.iter().any(|item| item.text.contains("set-cookie")),
+        "{:?}",
+        headers.iter().map(|item| &item.text).collect::<Vec<_>>()
+    );
+    assert!(headers.iter().any(|item| item.text.contains("[REDACTED]")));
+    assert!(
+        !headers
+            .iter()
+            .any(|item| item.text.contains("private-fixture"))
+    );
+    assert!(
+        !headers
+            .iter()
+            .any(|item| item.text.contains("missing-order"))
+    );
+    assert_eq!(app.detail.tab, DetailTab::Headers);
+    Ok(())
+}

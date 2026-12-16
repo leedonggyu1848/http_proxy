@@ -74,6 +74,22 @@ pub(super) fn show(
     rows.filter.take()
 }
 
+pub(super) fn show_response(ui: &mut egui::Ui, headers: &HeaderPreview, lang: Language) {
+    let rows = Rows {
+        key_width: tree::key_width(ui.available_width()),
+        search: None,
+        field_menu_enabled: false,
+        lang,
+        filter: std::cell::Cell::new(None),
+    };
+    rows.headers(
+        ui,
+        ("replay-response", FilterKey::ResponseHeader),
+        lang.shared().response,
+        headers,
+    );
+}
+
 /// How the key-value rows of one record are drawn.
 struct Rows<'a> {
     key_width: f32,
