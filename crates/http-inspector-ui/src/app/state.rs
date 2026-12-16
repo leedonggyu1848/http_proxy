@@ -140,6 +140,18 @@ impl RequestsState {
         self.selected = None;
     }
 
+    /// Shows exactly the requests `term` matches. Earlier filter text, regex
+    /// mode, outcome tab, Map scope, process, and time range could each hide
+    /// them, so all are reset, as a Map scope jump starts from its node.
+    pub(super) fn show_only(&mut self, term: &str) {
+        self.search.replace_filter(term);
+        self.record_filter = RecordFilter::All;
+        self.clear_map_filter();
+        self.process_filter = None;
+        self.time_range = None;
+        self.selected = None;
+    }
+
     pub(crate) fn clear_map_filter(&mut self) {
         self.map_path_filter = None;
         self.map_filter_cache.clear();

@@ -5,6 +5,7 @@ use http_inspector_exchange::{CaptureSource, Exchange, HeaderPreview, Outcome};
 
 use crate::filter::{TargetParts, content_type};
 use crate::search::{MatchOptions, Matcher};
+use crate::url::parse_url;
 
 use super::{FilterKey, FilterProblem};
 
@@ -95,10 +96,15 @@ impl Predicate {
 pub(super) enum Host {
     Contains(Box<Matcher>),
     Subdomain(String),
+    /// `=host` matches the normalized Map host on any port and scheme.
+    Exact(String),
 }
 
 impl Host {
     fn parse(value: &str) -> Option<Self> {
+        if let Some(host) = value.strip_prefix('=') {
+            return normalized_host(host).map(Self::Exact);
+        }
         if let Some(rest) = value.strip_prefix("*.") {
             if rest.is_empty() || rest.contains('*') {
                 return None;
@@ -117,6 +123,10 @@ impl Host {
     fn matches(&self, authority: &str) -> bool {
         match self {
             Self::Contains(matcher) => matcher.is_match(authority.as_bytes()),
+            Self::Exact(host) => bare_host(authority)
+                .trim()
+                .trim_end_matches('.')
+                .eq_ignore_ascii_case(host),
             Self::Subdomain(suffix) => {
                 let authority = if suffix.contains(':') {
                     authority
@@ -130,6 +140,38 @@ impl Host {
             }
         }
     }
+}
+
+/// The host of `[user@]host[:port]` without allocating, brackets kept for
+/// IPv6 like the Map's origin keys.
+fn bare_host(authority: &str) -> &str {
+    let authority = authority
+        .rsplit_once('@')
+        .map_or(authority, |(_, rest)| rest);
+    if authority.starts_with('[') {
+        authority
+            .find(']')
+            .and_then(|end| authority.get(..=end))
+            .unwrap_or(authority)
+    } else {
+        authority
+            .split_once(':')
+            .map_or(authority, |(host, _)| host)
+    }
+}
+
+/// Normalizes a bare host the way the Map keys domains. A port, path, or
+/// user info is rejected because Map domains never contain them.
+fn normalized_host(value: &str) -> Option<String> {
+    let has_port = if value.starts_with('[') {
+        !value.ends_with(']')
+    } else {
+        value.contains(':')
+    };
+    if has_port || value.contains(['/', '?', '#', '@']) {
+        return None;
+    }
+    parse_url(&format!("http://{value}/")).map(|url| url.origin().host().to_owned())
 }
 
 #[derive(Debug)]

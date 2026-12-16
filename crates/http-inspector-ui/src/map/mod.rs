@@ -59,6 +59,11 @@ pub(super) enum MapAction {
     FitGraphMatches,
     /// Filter the Requests view to a node's subtree or one endpoint and switch to it.
     ShowInRequests(RequestScope),
+    /// Append a field term to the Requests filter and switch to it.
+    AppendRequestFilter(String),
+    /// Show only requests matching a field term, clearing filters that could
+    /// hide them, and switch to Requests.
+    ShowRequestsOnly(String),
     /// Select a specific retained exchange and switch to the Requests view.
     SelectRequest(RecordId),
     /// Save an exported representation into the configured `Save directory`.
@@ -174,6 +179,7 @@ pub(super) struct MapPanel {
     viewport: GraphViewport,
     edge_visibility: EdgeVisibility,
     graph_selection: graph_selection::GraphSelection,
+    graph_menu: graph_pane::GraphMenu,
     drag_mode: Option<graph_pane::DragMode>,
     space_pan: graph_pane::SpacePanState,
     fit_selection: graph_pane::FitRequest,
@@ -238,6 +244,7 @@ impl MapPanel {
             viewport: GraphViewport::default(),
             edge_visibility: EdgeVisibility::default(),
             graph_selection: graph_selection::GraphSelection::default(),
+            graph_menu: graph_pane::GraphMenu::default(),
             drag_mode: None,
             space_pan: graph_pane::SpacePanState::default(),
             fit_selection: graph_pane::FitRequest::None,
@@ -551,7 +558,13 @@ impl MapPanel {
     }
 
     /// Renders the interactive domain relationship graph.
-    pub(super) fn show_graph_pane(&mut self, ui: &mut egui::Ui, map: &UrlMap, lang: Language) {
+    pub(super) fn show_graph_pane(
+        &mut self,
+        ui: &mut egui::Ui,
+        map: &UrlMap,
+        field_filters: bool,
+        lang: Language,
+    ) -> Option<MapAction> {
         self.ensure_graph_matches(map);
         self.activity.update(
             ui.ctx().cumulative_frame_nr(),
@@ -564,9 +577,10 @@ impl MapPanel {
             visibility: self.edge_visibility,
             matching_hosts: (!self.filter.host_query.trim().is_empty())
                 .then_some(&self.graph_matching_hosts),
+            field_filters,
             lang,
         };
-        if graph_pane::show(
+        let outcome = graph_pane::show(
             ui,
             &view,
             &mut self.layout,
@@ -576,9 +590,33 @@ impl MapPanel {
                 space_pan: &mut self.space_pan,
                 viewport: &mut self.viewport,
                 fit_selection: &mut self.fit_selection,
+                menu_target: &mut self.graph_menu.target,
             },
-        ) {
+        );
+        self.graph_menu.show_all_open = outcome.show_all_menu_open;
+        if outcome.selection_changed {
             self.sync_graph_detail(map);
+        }
+        let term = |excluded| {
+            crate::requests::filter_menu::exact_hosts_term(&self.graph_menu.target, excluded)
+        };
+        match outcome.menu? {
+            graph_pane::MenuChoice::Command(command) => {
+                self.graph_selection
+                    .replace(self.graph_menu.target.iter().cloned());
+                self.apply_graph_command(map, command);
+                None
+            }
+            graph_pane::MenuChoice::ShowAll => {
+                self.graph_selection.show_all();
+                None
+            }
+            graph_pane::MenuChoice::HideInRequests => {
+                Some(MapAction::AppendRequestFilter(term(true)))
+            }
+            graph_pane::MenuChoice::ShowInRequests => {
+                Some(MapAction::ShowRequestsOnly(term(false)))
+            }
         }
     }
 

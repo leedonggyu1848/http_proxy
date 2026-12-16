@@ -404,6 +404,65 @@ pub fn top_domains(lang: Language, count: usize) -> String {
     }
 }
 
+/// Items of the graph node context menu, in menu order.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum GraphMenuItem {
+    /// Hide the target domains in the graph.
+    HideInGraph,
+    /// Hide every domain except the targets.
+    ShowOnly,
+    /// Remove the target domains' requests from the Requests list.
+    HideInRequests,
+    /// Show only the target domains' requests in the Requests list.
+    ShowInRequests,
+}
+
+impl GraphMenuItem {
+    /// Node menu items in display order.
+    pub const ALL: [Self; 4] = [
+        Self::HideInGraph,
+        Self::ShowOnly,
+        Self::HideInRequests,
+        Self::ShowInRequests,
+    ];
+}
+
+/// Graph node context menu label; `count` targets above one are named.
+#[must_use]
+pub fn graph_menu_label(lang: Language, item: GraphMenuItem, count: usize) -> String {
+    let many = count > 1;
+    match (lang, item, many) {
+        (Language::English, GraphMenuItem::HideInGraph, false) => "Hide in Graph".to_owned(),
+        (Language::English, GraphMenuItem::HideInGraph, true) => format!("Hide {count} in Graph"),
+        (Language::English, GraphMenuItem::ShowOnly, false) => "Show only this".to_owned(),
+        (Language::English, GraphMenuItem::ShowOnly, true) => format!("Show only these {count}"),
+        (Language::English, GraphMenuItem::HideInRequests, false) => "Hide in Requests".to_owned(),
+        (Language::English, GraphMenuItem::HideInRequests, true) => {
+            format!("Hide {count} in Requests")
+        }
+        (Language::English, GraphMenuItem::ShowInRequests, false) => "Show in Requests".to_owned(),
+        (Language::English, GraphMenuItem::ShowInRequests, true) => {
+            format!("Show {count} in Requests")
+        }
+        (Language::Korean, GraphMenuItem::HideInGraph, false) => "그래프에서 숨기기".to_owned(),
+        (Language::Korean, GraphMenuItem::HideInGraph, true) => {
+            format!("그래프에서 {count}개 숨기기")
+        }
+        (Language::Korean, GraphMenuItem::ShowOnly, false) => "이것만 보기".to_owned(),
+        (Language::Korean, GraphMenuItem::ShowOnly, true) => format!("{count}개만 보기"),
+        (Language::Korean, GraphMenuItem::HideInRequests, false) => {
+            "요청 목록에서 숨기기".to_owned()
+        }
+        (Language::Korean, GraphMenuItem::HideInRequests, true) => {
+            format!("요청 목록에서 {count}개 숨기기")
+        }
+        (Language::Korean, GraphMenuItem::ShowInRequests, false) => "요청 목록에서 보기".to_owned(),
+        (Language::Korean, GraphMenuItem::ShowInRequests, true) => {
+            format!("요청 목록에서 {count}개 보기")
+        }
+    }
+}
+
 /// Count of domains hidden temporarily in the graph.
 #[must_use]
 pub fn hidden_domains(lang: Language, count: usize) -> String {

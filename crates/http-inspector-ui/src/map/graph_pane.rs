@@ -8,10 +8,11 @@ pub(super) use activity::Activity;
 
 pub(super) use viewport::GraphViewport;
 
-use super::{EdgeVisibility, graph_selection::GraphSelection};
-use crate::i18n::{self, Language};
+use super::{EdgeVisibility, graph_selection::GraphSelection, header_controls::GraphCommand};
+use crate::i18n::{self, Language, map::GraphMenuItem};
 use crate::style::fonts;
 use crate::style::tokens::{Layout, Radius, Space, StrokeWidth, ThemeTokens};
+use crate::workbench::controls;
 use eframe::egui::{self, Align2, Color32, Pos2, Rect, Sense, Stroke, Vec2};
 use http_inspector_app::analysis::url_map::{
     EdgeKind, ForceLayout, GraphEdge, GraphNode, RelationshipGraph, STEPS_PER_FRAME,
@@ -26,7 +27,37 @@ pub(super) struct GraphView<'a> {
     pub(super) graph: &'a RelationshipGraph,
     pub(super) visibility: EdgeVisibility,
     pub(super) matching_hosts: Option<&'a HashSet<String>>,
+    /// Whether the Requests filter accepts field terms (regex mode is off).
+    pub(super) field_filters: bool,
     pub(super) lang: Language,
+}
+
+/// A choice from the canvas context menu. It applies to the hosts fixed in
+/// [`GraphInteraction::menu_target`] when the menu opened.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum MenuChoice {
+    Command(GraphCommand),
+    ShowAll,
+    HideInRequests,
+    ShowInRequests,
+}
+
+/// Context menu state kept between frames.
+#[derive(Default)]
+pub(super) struct GraphMenu {
+    /// Hosts the open menu acts on, fixed when it opened; empty for blank
+    /// canvas.
+    pub(super) target: BTreeSet<String>,
+    /// The blank-canvas menu with **Show all** was open last frame.
+    pub(super) show_all_open: bool,
+}
+
+/// What one graph frame changed.
+pub(super) struct GraphOutcome {
+    pub(super) selection_changed: bool,
+    pub(super) menu: Option<MenuChoice>,
+    /// The blank-canvas menu, which holds **Show all**, is open.
+    pub(super) show_all_menu_open: bool,
 }
 
 /// The pointer's purpose is fixed when a drag begins.
@@ -79,6 +110,8 @@ pub(super) struct GraphInteraction<'a> {
     pub(super) space_pan: &'a mut SpacePanState,
     pub(super) viewport: &'a mut GraphViewport,
     pub(super) fit_selection: &'a mut FitRequest,
+    /// Hosts the open context menu acts on; empty for blank canvas.
+    pub(super) menu_target: &'a mut BTreeSet<String>,
 }
 
 #[derive(Clone, Copy)]
@@ -93,7 +126,8 @@ struct GraphMasks<'a> {
     shown: &'a [bool],
 }
 
-/// Renders the relationship graph and reports whether its selection changed.
+/// Renders the relationship graph and reports its selection change and
+/// context menu choice.
 #[allow(
     clippy::too_many_lines,
     reason = "one graph frame keeps input and painting in order"
@@ -103,13 +137,14 @@ pub(super) fn show(
     view: &GraphView<'_>,
     layout: &mut ForceLayout,
     interaction: &mut GraphInteraction<'_>,
-) -> bool {
+) -> GraphOutcome {
     let GraphView {
         activity,
         graph,
         visibility,
         matching_hosts,
         lang,
+        ..
     } = *view;
     update_space_pan(ui, interaction.space_pan);
     let selection = &mut *interaction.selection;
@@ -125,7 +160,11 @@ pub(super) fn show(
                 egui::Label::new(egui::RichText::new(lang.map().no_relationships).weak()).wrap(),
             );
         });
-        return previous != selection.hosts;
+        return GraphOutcome {
+            selection_changed: previous != selection.hosts,
+            menu: None,
+            show_all_menu_open: false,
+        };
     }
 
     let available = ui
@@ -195,6 +234,14 @@ pub(super) fn show(
         selection,
         drag_finished,
     );
+    let (menu, show_all_menu_open) = context_menu(
+        &response,
+        layout,
+        canvas_nodes,
+        selection,
+        interaction.menu_target,
+        view,
+    );
 
     let emphasis = node_emphases(layout.nodes(), hovered, &selection.hosts, matching_hosts);
     let masks = GraphMasks {
@@ -216,7 +263,11 @@ pub(super) fn show(
 
     show_hover_tooltip(ui, view, layout, &response, hovered, drag_mode.as_ref());
 
-    previous != selection.hosts
+    GraphOutcome {
+        selection_changed: previous != selection.hosts,
+        menu,
+        show_all_menu_open,
+    }
 }
 
 fn sync_layout(
@@ -292,6 +343,79 @@ fn handle_selection_click(
     {
         selection.hosts.clear();
     }
+}
+
+/// Opens the canvas context menu on a secondary click. A selected node keeps
+/// the whole selection as the target, another node replaces the selection,
+/// and blank canvas only offers **Show all** while domains are hidden.
+/// Also reports whether the blank-canvas menu is open.
+fn context_menu(
+    response: &egui::Response,
+    layout: &ForceLayout,
+    canvas: VisiblePositions<'_>,
+    selection: &mut GraphSelection,
+    target: &mut BTreeSet<String>,
+    view: &GraphView<'_>,
+) -> (Option<MenuChoice>, bool) {
+    let opened = response.secondary_clicked();
+    if opened {
+        let host = response
+            .interact_pointer_pos()
+            .and_then(|pos| hit_test(canvas.positions, canvas.shown, pos))
+            .and_then(|idx| layout.nodes().get(idx))
+            .map(|node| node.host.clone());
+        *target = selection.context_target(host);
+    }
+    let has_hidden = !selection.hidden_hosts.is_empty();
+    let open = if opened {
+        Some(egui::SetOpenCommand::Bool(!target.is_empty() || has_hidden))
+    } else if response.clicked() {
+        Some(egui::SetOpenCommand::Bool(false))
+    } else {
+        None
+    };
+    let shown = egui::Popup::context_menu(response)
+        .open_memory(open)
+        .show(|ui| {
+            controls::ghost_style(ui);
+            if target.is_empty() {
+                show_all_item(ui, view.lang)
+            } else {
+                node_items(ui, target.len(), view)
+            }
+        });
+    let blank_open = shown.is_some() && target.is_empty();
+    (shown.and_then(|shown| shown.inner), blank_open)
+}
+
+fn show_all_item(ui: &mut egui::Ui, lang: Language) -> Option<MenuChoice> {
+    if ui.add(controls::menu_item(lang.map().show_all)).clicked() {
+        ui.close();
+        return Some(MenuChoice::ShowAll);
+    }
+    None
+}
+
+fn node_items(ui: &mut egui::Ui, count: usize, view: &GraphView<'_>) -> Option<MenuChoice> {
+    let lang = view.lang;
+    for item in GraphMenuItem::ALL {
+        let (choice, enabled) = match item {
+            GraphMenuItem::HideInGraph => (MenuChoice::Command(GraphCommand::Hide), true),
+            GraphMenuItem::ShowOnly => (MenuChoice::Command(GraphCommand::Isolate), true),
+            GraphMenuItem::HideInRequests => (MenuChoice::HideInRequests, view.field_filters),
+            GraphMenuItem::ShowInRequests => (MenuChoice::ShowInRequests, true),
+        };
+        let label = i18n::map::graph_menu_label(lang, item, count);
+        if ui
+            .add_enabled(enabled, controls::menu_item(label.as_str()))
+            .on_disabled_hover_text(lang.requests().tooltips.field_filter_needs_text)
+            .clicked()
+        {
+            ui.close();
+            return Some(choice);
+        }
+    }
+    None
 }
 
 fn click_is_additive(ui: &egui::Ui, response: &egui::Response) -> bool {

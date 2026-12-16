@@ -192,11 +192,13 @@ impl MapPanel {
         if hidden == 0 {
             return;
         }
+        // While the blank-canvas menu offers Show all, the header copy keeps
+        // its space but is not drawn, so nothing shifts and one copy shows.
         if ui
-            .add(controls::ghost(
-                lang.map().show_all,
-                Layout::PANE_BUTTON_HEIGHT,
-            ))
+            .add_visible(
+                !self.graph_menu.show_all_open,
+                controls::ghost(lang.map().show_all, Layout::PANE_BUTTON_HEIGHT),
+            )
             .clicked()
         {
             self.graph_selection.show_all();
@@ -291,7 +293,7 @@ impl MapPanel {
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum GraphCommand {
     Fit,
     Expand(NeighborDirection),

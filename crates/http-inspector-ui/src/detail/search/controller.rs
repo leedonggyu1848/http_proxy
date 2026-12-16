@@ -220,6 +220,15 @@ impl RequestSearch {
         }
     }
 
+    /// Replaces the filter text with `term` and turns regex mode off so the
+    /// field term applies. The scope and case options stay.
+    pub(crate) fn replace_filter(&mut self, term: &str) {
+        let mut settings = self.settings.clone();
+        term.clone_into(&mut settings.text);
+        settings.options.regex = false;
+        self.set_settings(settings);
+    }
+
     pub(crate) fn append_filter(&mut self, term: &str) {
         let mut settings = self.settings.clone();
         if let Some(start) = self.parsed.unclosed_term_start() {

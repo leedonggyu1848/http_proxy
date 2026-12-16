@@ -61,6 +61,20 @@ impl GraphSelection {
         self.hosts = next;
     }
 
+    /// Fixes the hosts a context menu acts on. A selected host keeps the
+    /// whole selection, another host replaces it, and blank canvas (`None`)
+    /// targets nothing and leaves the selection alone.
+    pub(super) fn context_target(&mut self, host: Option<String>) -> BTreeSet<String> {
+        match host {
+            Some(host) if self.hosts.contains(&host) => self.hosts.clone(),
+            Some(host) => {
+                self.replace([host]);
+                self.hosts.clone()
+            }
+            None => BTreeSet::new(),
+        }
+    }
+
     pub(super) fn clear(&mut self) {
         self.hosts.clear();
         self.hidden_hosts.clear();
@@ -240,5 +254,30 @@ mod tests {
         assert!(selection.hosts.is_empty());
         selection.clear();
         assert!(selection.hidden_hosts.is_empty());
+    }
+
+    #[test]
+    fn context_target_keeps_selected_group_replaces_others_and_ignores_blank() {
+        let mut selection = GraphSelection::default();
+        selection.replace(["a.test", "b.test"].map(str::to_owned));
+        let both: BTreeSet<String> = ["a.test", "b.test"].map(str::to_owned).into();
+
+        assert_eq!(selection.context_target(Some("b.test".to_owned())), both);
+        assert_eq!(selection.hosts, both);
+
+        assert!(selection.context_target(None).is_empty());
+        assert_eq!(selection.hosts, both);
+
+        let only_c: BTreeSet<String> = ["c.test".to_owned()].into();
+        assert_eq!(selection.context_target(Some("c.test".to_owned())), only_c);
+        assert_eq!(selection.hosts, only_c);
+
+        selection.hide_selected();
+        assert!(
+            selection
+                .context_target(Some("c.test".to_owned()))
+                .is_empty()
+        );
+        assert!(selection.hosts.is_empty());
     }
 }

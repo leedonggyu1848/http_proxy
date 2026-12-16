@@ -1,7 +1,7 @@
 use http::header::{AUTHORIZATION, CONTENT_TYPE, COOKIE, SET_COOKIE};
 use http::{HeaderName, HeaderValue, Method, StatusCode};
 use http_inspector_exchange::{
-    BodyLifecycle, ExchangeBuilder, FailureStage, ResponseFixture, TunnelState,
+    BodyLifecycle, Exchange, ExchangeBuilder, FailureStage, ResponseFixture, TunnelState,
 };
 
 use super::{FilterKey, FilterProblem, FilterQuery, TextTerm};
@@ -309,5 +309,160 @@ fn diagnostic_display_preserves_parser_messages() {
             "{input}"
         );
         assert_eq!(problem.to_string(), message);
+    }
+}
+
+fn host_records() -> Result<[(&'static str, Exchange); 11], Box<dyn std::error::Error>> {
+    Ok([
+        (
+            "app",
+            ExchangeBuilder::http(Method::GET, "http://App.Example.test/a")?.in_flight()?,
+        ),
+        (
+            "app-port",
+            ExchangeBuilder::http(Method::GET, "http://app.example.test:8080/b")?.in_flight()?,
+        ),
+        (
+            "app-tls",
+            ExchangeBuilder::inspected_https(Method::GET, "https://app.example.test/c")?
+                .in_flight()?,
+        ),
+        (
+            "app-tunnel",
+            ExchangeBuilder::connect("app.example.test:443").tunnel(1, 1, TunnelState::Closed)?,
+        ),
+        (
+            "app-userinfo",
+            ExchangeBuilder::http(Method::GET, "http://user@APP.example.test.:81/")?.in_flight()?,
+        ),
+        (
+            "sub",
+            ExchangeBuilder::http(Method::GET, "http://cdn.app.example.test/")?.in_flight()?,
+        ),
+        (
+            "longer",
+            ExchangeBuilder::http(Method::GET, "http://app.example.test.evil/")?.in_flight()?,
+        ),
+        (
+            "prefix",
+            ExchangeBuilder::http(Method::GET, "http://myapp.example.test/")?.in_flight()?,
+        ),
+        (
+            "v6",
+            ExchangeBuilder::http(Method::GET, "http://[::1]:8080/")?.in_flight()?,
+        ),
+        (
+            "v6-other",
+            ExchangeBuilder::http(Method::GET, "http://[::10]/")?.in_flight()?,
+        ),
+        (
+            "origin-form",
+            ExchangeBuilder::http(Method::GET, "/app.example.test")?.in_flight()?,
+        ),
+    ])
+}
+
+#[test]
+fn exact_host_matches_the_map_domain_on_any_port_and_keeps_legacy_substring() -> TestResult {
+    let records = host_records()?;
+    // Exact terms use the host the Map keys its graph nodes by.
+    for (name, record) in &records {
+        let map_host =
+            crate::url::parse_exchange_target(record.request().target(), record.source())
+                .map(|url| url.origin().host().to_owned());
+        let exact = FilterQuery::parse("host:=app.example.test").matches(record);
+        assert_eq!(
+            exact,
+            map_host.as_deref() == Some("app.example.test"),
+            "{name}"
+        );
+    }
+    for (input, expected) in [
+        (
+            "host:=app.example.test",
+            &["app", "app-port", "app-tls", "app-tunnel", "app-userinfo"][..],
+        ),
+        (
+            "domain:=APP.example.test.",
+            &["app", "app-port", "app-tls", "app-tunnel", "app-userinfo"],
+        ),
+        ("host:=[::1]", &["v6"]),
+        (
+            "host:=app.example.test,=[::1]",
+            &[
+                "app",
+                "app-port",
+                "app-tls",
+                "app-tunnel",
+                "app-userinfo",
+                "v6",
+            ],
+        ),
+        (
+            "host:\"=app.example.test\",=myapp.example.test",
+            &[
+                "app",
+                "app-port",
+                "app-tls",
+                "app-tunnel",
+                "app-userinfo",
+                "prefix",
+            ],
+        ),
+        (
+            "-host:=app.example.test,=[::1]",
+            &["sub", "longer", "prefix", "v6-other", "origin-form"],
+        ),
+        ("host:=app.example.test host:=[::1]", &[]),
+        (
+            "host:app.example.test",
+            &[
+                "app",
+                "app-port",
+                "app-tls",
+                "app-tunnel",
+                "app-userinfo",
+                "sub",
+                "longer",
+                "prefix",
+            ],
+        ),
+        ("host:::1", &["v6", "v6-other"]),
+    ] {
+        let query = FilterQuery::parse(input);
+        assert!(
+            query.diagnostics.is_empty(),
+            "{input}: {:?}",
+            query.diagnostics
+        );
+        let matched: Vec<_> = records
+            .iter()
+            .filter(|(_, record)| query.matches(record))
+            .map(|(name, _)| *name)
+            .collect();
+        assert_eq!(matched, expected, "{input}");
+    }
+    Ok(())
+}
+
+#[test]
+fn exact_host_rejects_ports_paths_and_user_info() {
+    for value in [
+        "=",
+        "=app.example.test:8080",
+        "=[::1]:8080",
+        "=::1",
+        "=a/b",
+        "=u@a.test",
+    ] {
+        let query = FilterQuery::parse(&format!("host:{value}"));
+        assert_eq!(
+            query.diagnostics.first().map(|d| &d.problem),
+            Some(&FilterProblem::InvalidValue {
+                key: FilterKey::Host,
+                value: value.into(),
+            }),
+            "{value}"
+        );
     }
 }

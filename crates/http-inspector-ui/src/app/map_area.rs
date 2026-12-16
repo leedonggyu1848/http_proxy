@@ -22,6 +22,7 @@ impl InspectorApp {
             MapSubView::Graph => "map-graph-pane",
         };
 
+        let field_filters = self.requests.search.field_menu_enabled();
         let mut share = self.layout.detail_share;
         let action = split_panes(
             ui,
@@ -41,7 +42,7 @@ impl InspectorApp {
                     &self.dialogs.save,
                     lang,
                 );
-                match sub_view {
+                let graph = match sub_view {
                     MapSubView::Tree => {
                         self.map.panel.tree_filters(left_ui, lang);
                         self.map.panel.show_tree_pane(
@@ -50,9 +51,10 @@ impl InspectorApp {
                             shortcuts_allowed,
                             lang,
                         );
+                        None
                     }
-                    MapSubView::Graph => self.show_graph_body(left_ui, lang),
-                }
+                    MapSubView::Graph => self.show_graph_body(left_ui, field_filters, lang),
+                };
                 let detail = self.map.panel.show_detail_pane(
                     right_ui,
                     &DetailInput {
@@ -63,14 +65,19 @@ impl InspectorApp {
                         lang,
                     },
                 );
-                detail.or(header)
+                detail.or(header).or(graph)
             },
         );
         self.layout.detail_share = share;
         action
     }
 
-    fn show_graph_body(&mut self, main: &mut egui::Ui, lang: Language) {
+    fn show_graph_body(
+        &mut self,
+        main: &mut egui::Ui,
+        field_filters: bool,
+        lang: Language,
+    ) -> Option<MapAction> {
         let rect = main.max_rect();
         let body_rect =
             egui::Rect::from_min_max(egui::pos2(rect.left(), main.cursor().top()), rect.max);
@@ -80,17 +87,22 @@ impl InspectorApp {
             && can_dock_graph_legend(body_rect.width())
         {
             let mut legend_width = self.map.panel.legend_width;
+            let mut action = None;
             split_graph_legend(
                 main,
                 body_rect,
                 &mut legend_width,
                 lang,
                 |canvas_ui, legend_ui| {
-                    self.map.panel.show_graph_pane(canvas_ui, url_map, lang);
+                    action =
+                        self.map
+                            .panel
+                            .show_graph_pane(canvas_ui, url_map, field_filters, lang);
                     MapPanel::show_graph_legend(legend_ui, lang);
                 },
             );
             self.map.panel.legend_width = legend_width;
+            action
         } else {
             let mut canvas_ui = main.new_child(
                 egui::UiBuilder::new()
@@ -101,7 +113,7 @@ impl InspectorApp {
             canvas_ui.shrink_clip_rect(body_rect);
             self.map
                 .panel
-                .show_graph_pane(&mut canvas_ui, url_map, lang);
+                .show_graph_pane(&mut canvas_ui, url_map, field_filters, lang)
         }
     }
 }
