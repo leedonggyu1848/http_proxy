@@ -129,6 +129,7 @@ pub(super) struct MapPanel {
     reveal_selected: bool,
     page_rows: usize,
     layout: ForceLayout,
+    activity: graph_pane::Activity,
     viewport: GraphViewport,
     edge_visibility: EdgeVisibility,
     graph_selection: graph_selection::GraphSelection,
@@ -183,6 +184,7 @@ impl MapPanel {
             keyboard_scroll_to: None,
             reveal_selected: false,
             page_rows: 10,
+            activity: graph_pane::Activity::default(),
             layout: ForceLayout::new(DEFAULT_MAX_GRAPH_DOMAINS),
             viewport: GraphViewport::default(),
             edge_visibility: EdgeVisibility::default(),
@@ -222,6 +224,7 @@ impl MapPanel {
         self.space_pan = graph_pane::SpacePanState::default();
         self.fit_selection = graph_pane::FitRequest::None;
         self.layout = ForceLayout::new(self.layout.max_domains());
+        self.activity = graph_pane::Activity::default();
         self.viewport.reset();
     }
 
@@ -484,7 +487,13 @@ impl MapPanel {
     /// Renders the interactive domain relationship graph.
     pub(super) fn show_graph_pane(&mut self, ui: &mut egui::Ui, map: &UrlMap, lang: Language) {
         self.ensure_graph_matches(map);
+        self.activity.update(
+            ui.ctx().cumulative_frame_nr(),
+            map.graph().version(),
+            ui.input(|input| input.time),
+        );
         let view = graph_pane::GraphView {
+            activity: &self.activity,
             graph: map.graph(),
             visibility: self.edge_visibility,
             matching_hosts: (!self.filter.host_query.trim().is_empty())

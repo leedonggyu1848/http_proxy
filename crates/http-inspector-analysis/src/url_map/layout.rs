@@ -19,6 +19,8 @@ pub const STEPS_PER_FRAME: u32 = 12;
 /// Positioned domain node in normalized `[-1.0, 1.0]` coordinates.
 #[derive(Clone, Debug, PartialEq)]
 pub struct GraphNode {
+    /// Graph version of the most recent traffic involving this element.
+    pub activity_version: u64,
     /// Lowercase host name.
     pub host: String,
     /// Registrable site (eTLD+1).
@@ -38,6 +40,8 @@ pub struct GraphNode {
 /// Directed edge referencing node indices in [`ForceLayout::nodes`].
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct GraphEdge {
+    /// Graph version of the most recent traffic involving this element.
+    pub activity_version: u64,
     /// Index of the source node.
     pub from: usize,
     /// Index of the destination node.
@@ -126,6 +130,7 @@ impl ForceLayout {
     fn refresh_counts(&mut self, graph: &RelationshipGraph) {
         for node in &mut self.nodes {
             if let Some(summary) = graph.domains().get(&node.host) {
+                node.activity_version = summary.activity_version;
                 node.request_count = summary.request_count;
                 node.error_count = summary.error_count;
                 node.third_party = summary.is_third_party();
@@ -139,6 +144,7 @@ impl ForceLayout {
                     kind: edge.kind,
                 };
                 if let Some(stats) = graph.domain_edges().get(&key) {
+                    edge.activity_version = stats.activity_version;
                     edge.count = stats.count;
                 }
             }
@@ -192,6 +198,7 @@ impl ForceLayout {
                 .unwrap_or_else(|| initial_circle_position(index, count));
             let _ = host_to_index.insert(summary.host.clone(), index);
             nodes.push(GraphNode {
+                activity_version: summary.activity_version,
                 host: summary.host.clone(),
                 site: summary.site.clone(),
                 request_count: summary.request_count,
@@ -212,6 +219,7 @@ impl ForceLayout {
                     continue;
                 }
                 edges.push(GraphEdge {
+                    activity_version: stats.activity_version,
                     from,
                     to,
                     kind: key.kind,

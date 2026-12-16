@@ -47,6 +47,8 @@ pub struct DomainEdgeKey {
 /// Aggregated metadata on one domain edge.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct DomainEdgeStats {
+    /// Graph version of the last request or relationship involving this host or edge.
+    pub activity_version: u64,
     /// Number of observed exchanges that produced this edge.
     pub count: u64,
     /// Whether `from_host` and `to_host` have different registrable sites (eTLD+1).
@@ -67,6 +69,8 @@ pub struct UrlEdgeKey {
 /// Per-host summary shown in the domain relationship graph.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct DomainSummary {
+    /// Graph version of the last request or relationship involving this host or edge.
+    pub activity_version: u64,
     /// Normalized lowercase host name.
     pub host: String,
     /// Registrable site (eTLD+1) derived via the Public Suffix List.
@@ -88,6 +92,7 @@ pub struct DomainSummary {
 impl DomainSummary {
     fn new(host: &str) -> Self {
         Self {
+            activity_version: 0,
             host: host.to_owned(),
             site: registrable_domain(host),
             origins: BTreeSet::new(),
@@ -164,6 +169,7 @@ impl RelationshipGraph {
             .entry(host.to_owned())
             .or_insert_with(|| DomainSummary::new(host));
         let _ = summary.origins.insert(origin.clone());
+        summary.activity_version = self.version.saturating_add(1);
         summary.request_count = summary.request_count.saturating_add(1);
         if third_party {
             summary.third_party_hits = summary.third_party_hits.saturating_add(1);
@@ -207,8 +213,9 @@ impl RelationshipGraph {
             return;
         }
         let third_party = is_third_party(to_host, from_host);
-        self.ensure_domain(from_host);
-        self.ensure_domain(to_host);
+        let activity_version = self.version.saturating_add(1);
+        self.ensure_domain(from_host).activity_version = activity_version;
+        self.ensure_domain(to_host).activity_version = activity_version;
 
         let domain_key = DomainEdgeKey {
             from_host: from_host.to_owned(),
@@ -216,11 +223,13 @@ impl RelationshipGraph {
             kind,
         };
         if let Some(stats) = self.domain_edges.get_mut(&domain_key) {
+            stats.activity_version = activity_version;
             stats.count = stats.count.saturating_add(1);
         } else if self.domain_edges.len() < MAX_DOMAIN_EDGES {
             let _ = self.domain_edges.insert(
                 domain_key,
                 DomainEdgeStats {
+                    activity_version,
                     count: 1,
                     third_party,
                 },
@@ -241,13 +250,11 @@ impl RelationshipGraph {
         self.version = self.version.saturating_add(1);
     }
 
-    fn ensure_domain(&mut self, host: &str) {
-        if !self.domains.contains_key(host) {
-            let _ = self
-                .domains
-                .insert(host.to_owned(), DomainSummary::new(host));
+    fn ensure_domain(&mut self, host: &str) -> &mut DomainSummary {
+        self.domains.entry(host.to_owned()).or_insert_with(|| {
             self.topology_version = self.topology_version.saturating_add(1);
-        }
+            DomainSummary::new(host)
+        })
     }
 }
 
@@ -280,6 +287,7 @@ mod tests {
         assert_eq!(
             stats,
             Some(DomainEdgeStats {
+                activity_version: graph.version(),
                 count: 1,
                 third_party: true,
             })

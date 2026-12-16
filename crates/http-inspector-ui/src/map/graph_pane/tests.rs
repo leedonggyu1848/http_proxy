@@ -132,3 +132,29 @@ fn edge_kinds_have_distinct_dash_patterns() {
     assert!(redirect.is_some());
     assert_ne!(origin, redirect);
 }
+
+#[test]
+fn activity_fades_independently_and_skips_history() {
+    let ctx = egui::Context::default();
+    let tokens = ThemeTokens::for_theme(egui::Theme::Dark);
+    let base = inactive_edge_stroke(&tokens);
+    let stroke =
+        |activity: &Activity, version| activity.stroke(&ctx, version, base, tokens.accent.primary);
+    let mut activity = Activity::default();
+    activity.update(1, 7, 0.0);
+    assert_eq!(stroke(&activity, 7), base);
+    activity.update(2, 10, 1.0);
+    let peak = stroke(&activity, 8);
+    assert!(peak.width > base.width);
+    assert_eq!(peak.color, tokens.accent.primary);
+    assert_eq!(stroke(&activity, 10), peak);
+    activity.update(3, 11, 1.3);
+    let fading = stroke(&activity, 10);
+    assert!(base.width < fading.width && fading.width < peak.width);
+    assert_eq!(stroke(&activity, 11), peak);
+    activity.update(4, 11, 1.7);
+    assert_eq!(stroke(&activity, 10), base);
+    assert!(stroke(&activity, 11).width > base.width);
+    activity.update(9, 15, 1.8);
+    assert_eq!(stroke(&activity, 15), base);
+}

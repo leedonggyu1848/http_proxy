@@ -1,7 +1,10 @@
 //! Interactive force-directed domain relationship graph rendered directly with
 //! [`egui::Painter`].
 
+mod activity;
 mod viewport;
+
+pub(super) use activity::Activity;
 
 pub(super) use viewport::GraphViewport;
 
@@ -19,6 +22,7 @@ const WHEEL_ZOOM_RATE: f32 = 0.0015;
 
 /// Inputs describing how to render the relationship graph.
 pub(super) struct GraphView<'a> {
+    pub(super) activity: &'a Activity,
     pub(super) graph: &'a RelationshipGraph,
     pub(super) visibility: EdgeVisibility,
     pub(super) matching_hosts: Option<&'a HashSet<String>>,
@@ -68,6 +72,7 @@ struct VisiblePositions<'a> {
 }
 
 struct GraphMasks<'a> {
+    activity: &'a Activity,
     active: &'a [bool],
     dimmed: &'a [bool],
     shown: &'a [bool],
@@ -85,6 +90,7 @@ pub(super) fn show(
     interaction: &mut GraphInteraction<'_>,
 ) -> bool {
     let GraphView {
+        activity,
         graph,
         visibility,
         matching_hosts,
@@ -165,6 +171,7 @@ pub(super) fn show(
     let active = active_nodes(layout.nodes(), hovered, &selection.hosts);
     let dimmed = dimmed_nodes(layout.nodes(), matching_hosts);
     let masks = GraphMasks {
+        activity,
         active: &active,
         dimmed: &dimmed,
         shown: &visible,
@@ -704,6 +711,16 @@ fn paint_edges(
         } else {
             (inactive_edge_stroke(&tokens), edge_dash(edge.kind))
         };
+        let stroke = if only_dimmed && !is_active(edge) {
+            stroke
+        } else {
+            masks.activity.stroke(
+                painter.ctx(),
+                edge.activity_version,
+                stroke,
+                tokens.accent.primary,
+            )
+        };
         if edge.from == edge.to {
             let loop_center =
                 Pos2::new(from_pos.x, from_pos.y - from_r - Layout::GRAPH_LOOP_OFFSET);
@@ -838,6 +855,16 @@ fn paint_nodes(
             dimmed_node_stroke(&tokens)
         } else {
             inactive_node_stroke(&tokens)
+        };
+        let stroke = if is_dimmed {
+            stroke
+        } else {
+            masks.activity.stroke(
+                painter.ctx(),
+                node.activity_version,
+                stroke,
+                tokens.accent.primary,
+            )
         };
         if node.third_party {
             paint_dashed_circle(painter, center, radius, stroke);
