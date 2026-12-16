@@ -2,7 +2,7 @@
 //! and the export menu.
 
 use super::{
-    MapAction, MapExportFormat, MapPanel, MapSubView, SaveControls, graph_pane,
+    MapAction, MapDestination, MapExportFormat, MapPanel, MapSubView, SaveControls, graph_pane,
     graph_selection::NeighborDirection,
 };
 use crate::i18n::{self, Language, domain};
@@ -14,29 +14,22 @@ use http_inspector_app::analysis::url_map::{
 };
 
 impl MapPanel {
-    pub(super) fn sub_view_tabs(&mut self, ui: &mut egui::Ui, lang: Language) {
+    pub(super) fn sub_view_tabs(&self, ui: &mut egui::Ui, lang: Language) -> Option<MapAction> {
         let map = lang.map();
         controls::tab_list(ui, map.map_view, |ui| {
+            let mut action = None;
             for (view, label) in [
                 (MapSubView::Tree, lang.shared().tree),
                 (MapSubView::Graph, map.graph),
             ] {
-                if controls::text_tab(ui, self.sub_view == view, label).clicked() {
-                    if view == MapSubView::Tree && self.sub_view == MapSubView::Graph {
-                        if self.graph_selection.hosts.len() > 1 {
-                            self.selected = None;
-                            self.graph_selection.hosts.clear();
-                        }
-                        self.reveal_selected = self.selected.is_some();
-                    }
-                    if view != self.sub_view {
-                        self.drag_mode = None;
-                        self.space_pan = graph_pane::SpacePanState::default();
-                    }
-                    self.sub_view = view;
+                if controls::text_tab(ui, self.sub_view == view, label).clicked()
+                    && self.sub_view != view
+                {
+                    action = Some(MapAction::Navigate(MapDestination::Tab(view)));
                 }
             }
-        });
+            action
+        })
     }
 
     pub(super) fn tree_controls(&mut self, ui: &mut egui::Ui, lang: Language) {
@@ -65,20 +58,15 @@ impl MapPanel {
             self.filter.fold_ids = !self.filter.fold_ids;
         }
         let sort = i18n::map::sort_label(lang, domain::tree_sort_field(lang, self.sort));
-        let _ = controls::ghost_menu(
-            ui,
-            text::menu_label(&sort),
-            Layout::PANE_BUTTON_HEIGHT,
-            |ui| {
-                for option in TreeSortField::ALL {
-                    ui.selectable_value(
-                        &mut self.sort,
-                        option,
-                        domain::tree_sort_field(lang, option),
-                    );
-                }
-            },
-        );
+        tree_menu(ui, &sort, |ui| {
+            for option in TreeSortField::ALL {
+                ui.selectable_value(
+                    &mut self.sort,
+                    option,
+                    domain::tree_sort_field(lang, option),
+                );
+            }
+        });
         let direction = match self.direction {
             SortDirection::Asc => map.tooltips.ascending,
             SortDirection::Desc => map.tooltips.descending,
@@ -299,6 +287,15 @@ pub(super) enum GraphCommand {
     Hide,
 }
 
+fn tree_menu(ui: &mut egui::Ui, label: &str, contents: impl FnOnce(&mut egui::Ui)) {
+    let label = text::menu_label(label);
+    // The menu creates a child UI, so reserve a whole button before entering it.
+    if ui.available_rect_before_wrap().width() < controls::button_width(ui, &label) {
+        ui.end_row();
+    }
+    let _ = controls::ghost_menu(ui, label, Layout::PANE_BUTTON_HEIGHT, contents);
+}
+
 /// A Ghost menu that shows the current choice of `value` and lists the
 /// others.
 fn choice_menu<T: Copy + PartialEq>(
@@ -307,14 +304,9 @@ fn choice_menu<T: Copy + PartialEq>(
     options: &[T],
     label: impl Fn(T) -> &'static str,
 ) {
-    let _ = controls::ghost_menu(
-        ui,
-        text::menu_label(label(*value)),
-        Layout::PANE_BUTTON_HEIGHT,
-        |ui| {
-            for &option in options {
-                ui.selectable_value(value, option, label(option));
-            }
-        },
-    );
+    tree_menu(ui, label(*value), |ui| {
+        for &option in options {
+            ui.selectable_value(value, option, label(option));
+        }
+    });
 }

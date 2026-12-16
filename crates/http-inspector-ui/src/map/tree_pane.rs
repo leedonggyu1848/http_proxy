@@ -51,6 +51,9 @@ pub(super) fn show(
     let mut scroll = egui::ScrollArea::both()
         .id_salt("url-map-tree-rows")
         .auto_shrink([false, false]);
+    if let Some(offset) = panel.restore_tree_offset.take() {
+        scroll = scroll.scroll_offset(offset);
+    }
     if let Some(target_row) = panel.keyboard_scroll_to.take() {
         #[allow(clippy::cast_precision_loss, reason = "row index for scroll offset")]
         let offset = available_height
@@ -64,7 +67,7 @@ pub(super) fn show(
     let mut any_fading = false;
     let row_count = panel.cached_rows.len();
 
-    scroll.show_rows(ui, Layout::TREE_ROW_HEIGHT, row_count, |ui, range| {
+    let output = scroll.show_rows(ui, Layout::TREE_ROW_HEIGHT, row_count, |ui, range| {
         ui.spacing_mut().item_spacing.y = 0.0;
         for index in range {
             let Some(row) = panel.cached_rows.get(index) else {
@@ -82,6 +85,7 @@ pub(super) fn show(
         }
     });
 
+    panel.tree_offset = output.state.clamped_offset();
     if let Some((key, expanded)) = toggle_key {
         panel.set_expanded(key, expanded);
         ui.ctx().request_repaint();

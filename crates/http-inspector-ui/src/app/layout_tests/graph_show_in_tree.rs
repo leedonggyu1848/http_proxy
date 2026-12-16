@@ -185,6 +185,7 @@ fn show_in_tree_reveals_filtered_host_and_hides_in_tree_view() -> TestResult {
         let mut app = seeded_graph_app(language)?;
         app.map.panel.filter.host_query = "api.example.test".to_owned();
         select_graph_host(&mut app)?;
+        let viewport = app.map.panel.viewport();
         let graph = render_settled(&mut app, Layout::WINDOW);
         let label = language.map().show_in_tree;
         let button = graph
@@ -211,6 +212,20 @@ fn show_in_tree_reveals_filtered_host_and_hides_in_tree_view() -> TestResult {
             tree.iter()
                 .any(|item| item.text == "https://app.example.test"),
             "selected Tree row is not visible"
+        );
+        let back = tree
+            .iter()
+            .find(|item| item.text == language.toolbar().back)
+            .ok_or("missing Back")?;
+        click(&mut app, Layout::WINDOW, back.rect.center());
+        assert_eq!(app.map.panel.sub_view, super::MapSubView::Graph);
+        assert_eq!(app.map.panel.filter.host_query, "api.example.test");
+        assert_eq!(app.map.panel.viewport(), viewport);
+        assert!(
+            app.map
+                .panel
+                .graph_selected_hosts()
+                .contains("app.example.test")
         );
     }
     Ok(())

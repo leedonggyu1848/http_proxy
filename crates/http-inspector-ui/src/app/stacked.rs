@@ -24,27 +24,35 @@ pub(super) enum Pane {
     Detail,
 }
 
-#[derive(Default)]
-pub(super) struct StackedState {
-    pane: Pane,
-    restore_offset: Option<f32>,
+#[derive(Clone, Copy, Default)]
+pub(super) enum StackedState {
+    #[default]
+    List,
+    FromList {
+        offset: f32,
+    },
+    FromLink,
 }
 
 impl StackedState {
-    pub(super) const fn pane(&self) -> Pane {
-        self.pane
+    pub(super) const fn pane(self) -> Pane {
+        match self {
+            Self::List => Pane::List,
+            Self::FromList { .. } | Self::FromLink => Pane::Detail,
+        }
     }
 
     pub(super) const fn open(&mut self, selected: Option<RecordId>, offset: f32) {
         if selected.is_some() {
-            self.pane = Pane::Detail;
-            self.restore_offset = Some(offset);
+            *self = Self::FromList { offset };
         }
     }
 
     pub(super) const fn back(&mut self) -> Option<f32> {
-        self.pane = Pane::List;
-        self.restore_offset.take()
+        match std::mem::replace(self, Self::List) {
+            Self::FromList { offset } => Some(offset),
+            Self::List | Self::FromLink => None,
+        }
     }
 
     pub(super) const fn on_evicted(&mut self, selected_gone: bool) -> Option<f32> {

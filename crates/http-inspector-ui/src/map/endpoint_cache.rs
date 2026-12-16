@@ -32,7 +32,8 @@ pub(super) struct EndpointCache {
     stamp: ProjectionStamp,
     version: Option<u64>,
     rows: Vec<EndpointRow>,
-    selected_endpoint: Option<(ViewNodeKey, String)>,
+    pub(super) selected_endpoint: Option<(ViewNodeKey, String)>,
+    restoring_selection: bool,
     merged_key: Option<(ViewNodeKey, String)>,
     merged_stamp: ProjectionStamp,
     merged_version: Option<u64>,
@@ -42,6 +43,22 @@ pub(super) struct EndpointCache {
 impl EndpointCache {
     pub(super) fn clear(&mut self) {
         *self = Self::default();
+    }
+
+    pub(super) fn restore_selection(&mut self, endpoint: Option<(ViewNodeKey, String)>) {
+        self.restoring_selection = endpoint.is_some();
+        self.selected_endpoint = endpoint;
+    }
+
+    fn selected_index(&mut self, changed: bool) -> Option<usize> {
+        // History names an endpoint in the destination, even if the previous
+        // frame showed another node. Resolve against the current live rows.
+        let restoring = std::mem::take(&mut self.restoring_selection);
+        resolve_selection(
+            &self.rows,
+            changed && !restoring,
+            self.selected_endpoint.as_ref(),
+        )
     }
 
     pub(super) fn rows(&self) -> &[EndpointRow] {
@@ -65,9 +82,7 @@ impl EndpointCache {
             self.version = Some(schemas.version());
             self.rows = collect(node, schemas);
         }
-        let selected_idx =
-            resolve_selection(&self.rows, node_changed, self.selected_endpoint.as_ref());
-        (node_changed, selected_idx)
+        (node_changed, self.selected_index(node_changed))
     }
 
     pub(super) fn sync_multi(
@@ -95,8 +110,7 @@ impl EndpointCache {
                     .then_with(|| a.method.cmp(&b.method))
             });
         }
-        let selected = resolve_selection(&self.rows, changed, self.selected_endpoint.as_ref());
-        (changed, selected)
+        (changed, self.selected_index(changed))
     }
 
     pub(super) fn sync_selected_multi(

@@ -18,6 +18,7 @@ use http_inspector_app::interop::curl::RedactedHeaders;
 use http_inspector_app::storage::SaveFormat;
 use http_inspector_app::storage::map_export_text;
 
+use super::stacked::StackedState;
 use super::state::{HlsSessionError, SessionError};
 use super::{InspectorApp, MainView};
 use crate::dialogs::{
@@ -55,6 +56,8 @@ pub(crate) enum AppAction {
     ProcessFilter(Option<ProcessIdentity>),
     Filter(RecordFilter),
     SelectRecord(RecordId),
+    OpenOriginal(RecordId),
+    Back,
     BackToRequests,
     DetailTab(DetailTab),
     BodyMode(ViewMode),
@@ -180,7 +183,8 @@ impl InspectorApp {
             }
             AppAction::BulkSave(action) => self.apply_bulk_action(action),
             AppAction::CancelBulkSave => self.session.body_saving.cancel_bulk(),
-            AppAction::SwitchView(view) => self.layout.main_view = view,
+            AppAction::SwitchView(view) => self.switch_view(view),
+            AppAction::Back => self.go_back(),
             AppAction::ClearSession => self.clear_session(),
             AppAction::ClearMapFilter => self.requests.clear_map_filter(),
             AppAction::ProcessFilter(filter) => self.requests.process_filter = filter,
@@ -196,6 +200,7 @@ impl InspectorApp {
             AppAction::CancelDeepSearch => self.requests.search.cancel_deep_search(),
             AppAction::AppendFilter(term) => self.requests.search.append_filter(&term),
             AppAction::SelectRecord(id) => self.requests.selected = Some(id),
+            AppAction::OpenOriginal(id) => self.open_request_link(id),
             AppAction::BackToRequests => self.back_to_request_list(context),
             AppAction::DetailTab(tab) => self.detail.tab = tab,
             AppAction::BodyMode(mode) => self.detail.body_mode = mode,
@@ -327,6 +332,8 @@ impl InspectorApp {
         self.session.service.clear();
         self.requests.clear();
         self.map.clear();
+        self.layout.history = super::navigation::History::default();
+        self.layout.stacked = StackedState::List;
     }
 
     fn open_hls(&mut self, context: &egui::Context, id: RecordId) {
@@ -371,21 +378,20 @@ impl InspectorApp {
 
     pub(super) fn handle_map_action(&mut self, ctx: &egui::Context, action: MapAction) {
         match action {
+            MapAction::Navigate(target) => {
+                self.remember_position();
+                self.map
+                    .panel
+                    .navigate(self.session.analysis().url_map(), target);
+            }
             MapAction::SetHostQuery(query) => self.map.panel.set_host_query(query),
             MapAction::FitGraphMatches => self.map.panel.request_fit_matches(),
             MapAction::ShowInRequests(key) => {
+                self.switch_view(MainView::Requests);
                 self.requests.show_map_scope(key, self.session.records());
-                self.layout.main_view = MainView::Requests;
                 ctx.request_repaint();
             }
-            MapAction::SelectRequest(id) => {
-                self.requests.selected = Some(id);
-                self.layout
-                    .stacked
-                    .open(Some(id), self.request_table.scroll_offset());
-                self.layout.main_view = MainView::Requests;
-                ctx.request_repaint();
-            }
+            MapAction::SelectRequest(id) => self.open_request_link(id),
             MapAction::Export(format) => {
                 let content = self.map_export_text(format);
                 self.dialogs.save.save_text_file(

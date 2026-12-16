@@ -215,6 +215,12 @@ impl DetailState {
         self.replay.is_some()
     }
 
+    pub(super) const fn replay_back(&mut self) {
+        if let Some(panel) = &mut self.replay {
+            panel.back();
+        }
+    }
+
     pub(super) fn show_replay(
         &mut self,
         context: &egui::Context,
@@ -316,6 +322,7 @@ pub(crate) struct LayoutState {
     /// Updated only when the user drags the divider, so shrinking the window
     /// and widening it again restores the split instead of staying narrow.
     pub(super) detail_share: f32,
+    pub(super) history: super::navigation::History,
     pub(super) stacked: super::stacked::StackedState,
     pub(super) focused_input: Option<egui::Id>,
 }
@@ -327,6 +334,7 @@ impl LayoutState {
             language: LanguageSettings::new(),
             main_view: MainView::default(),
             detail_share: Layout::DEFAULT_DETAIL_SHARE,
+            history: super::navigation::History::default(),
             stacked: super::stacked::StackedState::default(),
             focused_input: None,
         }

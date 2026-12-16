@@ -102,6 +102,12 @@ fn graph_multi_detail_renders_summary_relations_and_single_selection_without_val
             .any(|item| item.text.contains("api.example.test"))
     );
 
+    let back = single
+        .iter()
+        .find(|item| item.text == "← Back")
+        .ok_or("missing Back")?;
+    click(&mut app, back.rect.center());
+    assert_eq!(app.map.panel.graph_selected_hosts().len(), 2);
     let map = app.session.service.analysis().url_map();
     app.map.panel.set_graph_selected_hosts(map, []);
     let empty = render_settled(&mut app, Layout::WINDOW);

@@ -147,6 +147,26 @@ async fn arrow_keys_switch_endpoint_doc_and_show_in_requests_scopes_child() -> T
     click(&mut app, tall, show_btn.rect.center());
     assert_eq!(app.layout.main_view, MainView::Requests);
     assert_eq!(app.filtered_records().len(), 1);
+    // Visit another node so the endpoint cache no longer holds the POST row.
+    app.switch_view(MainView::Map);
+    app.map.panel.selected = Some(literal_key(&["api", "v1", "orders"]));
+    let other = render_settled(&mut app, tall);
+    assert!(other.iter().any(|item| item.text == "GET /api/v1/orders"));
+    app.go_back();
+    let requests = render_settled(&mut app, tall);
+    let back = requests
+        .iter()
+        .find(|item| item.text == "← Back")
+        .ok_or("missing Back button")?;
+    click(&mut app, tall, back.rect.center());
+    assert_eq!(app.layout.main_view, MainView::Map);
+    assert_eq!(app.map.panel.selected.as_ref(), Some(&api_v1));
+    let restored = render_settled(&mut app, tall);
+    assert!(
+        restored
+            .iter()
+            .any(|item| item.text == "POST /api/v1/cart/items")
+    );
     Ok(())
 }
 

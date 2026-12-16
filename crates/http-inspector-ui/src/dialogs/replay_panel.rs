@@ -113,6 +113,16 @@ impl ReplayPanel {
         })
     }
 
+    /// Leave the comparison or the narrow response without discarding edits
+    /// or cancelling the running request by closing its editor.
+    pub(crate) const fn back(&mut self) {
+        if self.compare {
+            self.compare = false;
+        } else {
+            self.narrow_side = BodySide::Request;
+        }
+    }
+
     fn original_id(&self) -> RecordId {
         self.draft.original.id()
     }

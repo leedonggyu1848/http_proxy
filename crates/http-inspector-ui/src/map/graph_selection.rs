@@ -11,7 +11,7 @@ pub(super) enum NeighborDirection {
 }
 
 /// Graph selection is keyed by host because one host can have several tree origins.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(super) struct GraphSelection {
     pub(super) hosts: BTreeSet<String>,
     pub(super) hidden_hosts: BTreeSet<String>,

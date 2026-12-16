@@ -570,3 +570,24 @@ fn unnamed_header_rows_use_their_table_row_number() -> Result<(), Box<dyn std::e
     }
     Ok(())
 }
+
+#[test]
+fn back_leaves_comparison_then_response_preserving_the_draft()
+-> Result<(), Box<dyn std::error::Error>> {
+    let record = http_inspector_app::exchange::ExchangeBuilder::http(
+        http::Method::GET,
+        "http://fixture.test/original",
+    )?
+    .in_flight()?;
+    let mut panel = ReplayPanel::new(record)?;
+    panel.draft.url = "http://fixture.test/edited".to_owned();
+    panel.narrow_side = BodySide::Response;
+    panel.compare = true;
+    panel.back();
+    assert!(!panel.compare);
+    assert_eq!(panel.narrow_side, BodySide::Response);
+    panel.back();
+    assert_eq!(panel.narrow_side, BodySide::Request);
+    assert_eq!(panel.draft.url, "http://fixture.test/edited");
+    Ok(())
+}
