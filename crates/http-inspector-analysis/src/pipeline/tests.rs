@@ -308,12 +308,20 @@ fn record_removed_updates_custom_analyzers_idempotently_and_cancels_watched()
         .analyzer::<CountingAnalyzer>()
         .ok_or("analyzer not registered")?;
     assert_eq!(counter.removed.len(), 3);
-    assert_eq!(counter.removed.first().map(|(id, _)| *id), Some(done_id));
+    let &(first_removed_id, done_node) = counter.removed.first().ok_or("missing first removal")?;
+    assert_eq!(first_removed_id, done_id);
+    let done_node = done_node.ok_or("expected placed node for /done")?;
     assert_eq!(counter.removed.get(1).map(|(id, _)| *id), Some(pending_id));
     assert_eq!(counter.removed.get(2).map(|(id, _)| *id), Some(unplaced_id));
     // `pending` never receives a late `RecordSettled` after removal.
     assert!(!counter.settled.contains(&pending_id));
     assert_eq!(pipeline.url_map().node_count(), 0);
+    // The node ID delivered in `RecordRemoved` is already pruned and must stay
+    // invalid even after a later exchange reuses its arena slot.
+    assert!(pipeline.url_map().node(done_node).is_none());
+    let replacement = finished_exchange("/reused")?;
+    pipeline.record_added(&replacement);
+    assert!(pipeline.url_map().node(done_node).is_none());
     Ok(())
 }
 
@@ -369,13 +377,14 @@ fn path_node(
 fn wait_for_pipeline(
     pipeline: &mut AnalysisPipeline,
     wake_rx: &mpsc::Receiver<()>,
+    description: &str,
     mut ready: impl FnMut(&AnalysisPipeline) -> bool,
 ) -> Result<(), Box<dyn Error>> {
     let deadline = Instant::now() + Duration::from_secs(5);
     while !ready(pipeline) {
         let remaining = deadline
             .checked_duration_since(Instant::now())
-            .ok_or("timed out waiting for endpoint schema analysis")?;
+            .ok_or_else(|| format!("timed out waiting for {description}"))?;
         let _ = wake_rx.recv_timeout(remaining);
         let _ = pipeline.update();
     }
@@ -423,10 +432,15 @@ fn record_removed_drops_late_background_endpoint_analysis_and_keeps_evicted_hist
 
     let after_node = path_node(&pipeline, "after.test", "items")?;
     let kept_node = path_node(&pipeline, "keep.test", "items")?;
-    wait_for_pipeline(&mut pipeline, &wake_rx, |p| {
-        !p.endpoint_schemas().merged(&[after_node]).is_empty()
-            && !p.endpoint_schemas().merged(&[kept_node]).is_empty()
-    })?;
+    wait_for_pipeline(
+        &mut pipeline,
+        &wake_rx,
+        "after.test and keep.test schemas",
+        |p| {
+            !p.endpoint_schemas().merged(&[after_node]).is_empty()
+                && !p.endpoint_schemas().merged(&[kept_node]).is_empty()
+        },
+    )?;
 
     assert_eq!(pipeline.endpoint_schemas().merged(&[drop_node]).len(), 0);
     assert_eq!(
@@ -470,7 +484,7 @@ fn record_removed_rebuilds_drained_endpoint_schema_preserving_survivors()
     pipeline.record_added(&second);
 
     let node = path_node(&pipeline, "api.example.test", "users")?;
-    wait_for_pipeline(&mut pipeline, &wake_rx, |p| {
+    wait_for_pipeline(&mut pipeline, &wake_rx, "two POST /users schemas", |p| {
         p.endpoint_schemas().request_count(&[node], &Method::POST) >= 2
     })?;
 

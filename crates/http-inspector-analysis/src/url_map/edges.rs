@@ -122,14 +122,28 @@ pub struct RelationshipGraph {
     version: u64,
 }
 
+/// Domain-level portion of a recorded edge, storing host strings only once.
+#[derive(Clone, Debug)]
+pub(super) enum RecordedDomainEdge {
+    Recorded(DomainEdgeKey),
+    Capped { from_host: String, to_host: String },
+}
+
 /// Exact graph edge effect recorded for one exchange so it can be reversed
 /// incrementally on selective deletion.
 #[derive(Clone, Debug)]
 pub(super) struct RecordedEdge {
-    pub(super) from_host: String,
-    pub(super) to_host: String,
-    pub(super) domain_key: Option<DomainEdgeKey>,
+    pub(super) domain: RecordedDomainEdge,
     pub(super) url_key: Option<UrlEdgeKey>,
+}
+
+impl RecordedEdge {
+    pub(super) fn hosts(&self) -> (&str, &str) {
+        match &self.domain {
+            RecordedDomainEdge::Recorded(key) => (&key.from_host, &key.to_host),
+            RecordedDomainEdge::Capped { from_host, to_host } => (from_host, to_host),
+        }
+    }
 }
 
 impl RelationshipGraph {
@@ -255,7 +269,7 @@ impl RelationshipGraph {
         let recorded_domain = if let Some(stats) = self.domain_edges.get_mut(&domain_key) {
             stats.activity_version = activity_version;
             stats.count = stats.count.saturating_add(1);
-            Some(domain_key)
+            RecordedDomainEdge::Recorded(domain_key)
         } else if self.domain_edges.len() < MAX_DOMAIN_EDGES {
             let _ = self.domain_edges.insert(
                 domain_key.clone(),
@@ -266,9 +280,12 @@ impl RelationshipGraph {
                 },
             );
             self.topology_version = self.topology_version.saturating_add(1);
-            Some(domain_key)
+            RecordedDomainEdge::Recorded(domain_key)
         } else {
-            None
+            RecordedDomainEdge::Capped {
+                from_host: from_host.to_owned(),
+                to_host: to_host.to_owned(),
+            }
         };
 
         let url_key = UrlEdgeKey {
@@ -287,9 +304,7 @@ impl RelationshipGraph {
         };
         self.version = self.version.saturating_add(1);
         Some(RecordedEdge {
-            from_host: from_host.to_owned(),
-            to_host: to_host.to_owned(),
-            domain_key: recorded_domain,
+            domain: recorded_domain,
             url_key: recorded_url,
         })
     }
@@ -332,7 +347,7 @@ impl RelationshipGraph {
     /// edge entry was removed.
     pub(super) fn unrecord_edge(&mut self, edge: &RecordedEdge) -> bool {
         let mut topology_changed = false;
-        if let Some(domain_key) = edge.domain_key.as_ref()
+        if let RecordedDomainEdge::Recorded(domain_key) = &edge.domain
             && let Some(stats) = self.domain_edges.get_mut(domain_key)
         {
             stats.count = stats.count.saturating_sub(1);

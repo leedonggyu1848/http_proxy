@@ -70,13 +70,20 @@ pub enum CaptureEvent<'a> {
     /// its contribution should be removed from aggregates.
     ///
     /// Delivered at most once per added record, after the URL map has already
-    /// removed it. Unknown, already-evicted, and already-deleted records never
-    /// emit this event.
+    /// removed it and pruned any now-empty nodes. Unknown, already-evicted,
+    /// and already-deleted records never emit this event.
     RecordRemoved {
         /// Identifier of the deleted record.
         id: RecordId,
         /// URL map node the record had been placed on, or `None` when its
         /// target could not be placed.
+        ///
+        /// Because the URL map prunes empty nodes before delivering this
+        /// event, the handle may already be stale (`url_map().node(node)`
+        /// returns `None`) and will never alias a later node even if its arena
+        /// slot is reused. Use it only as an opaque key to match state stored
+        /// from earlier [`CaptureEvent::RecordAdded`] or
+        /// [`CaptureEvent::RecordSettled`] events, not for live map lookups.
         node: Option<NodeId>,
     },
     /// The session was cleared; every aggregate must be dropped.

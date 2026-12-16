@@ -6,7 +6,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 use http::Method;
 
-use super::{DirectExtrema, MapNode, NodeId, NodeSlot, StatsBookkeeping, UrlMap};
+use super::{ArenaEntry, DirectExtrema, MapNode, NodeId, NodeSlot, StatsBookkeeping, UrlMap};
 use crate::url::{NormalizedUrl, OriginKey};
 use crate::url_map::edges::{EdgeKind, RecordedEdge};
 use crate::url_map::stats::{NodeStats, StatusBucket};
@@ -68,8 +68,11 @@ impl UrlMap {
         depth: usize,
         created_at: Instant,
     ) -> NodeId {
-        let id = NodeId(self.nodes.len());
-        self.nodes.push(Some(NodeSlot {
+        let generation = self.next_generation;
+        self.next_generation = self.next_generation.wrapping_add(1);
+        let index = self.free_slots.pop().unwrap_or(self.nodes.len());
+        let id = NodeId { index, generation };
+        let slot = Box::new(NodeSlot {
             node: MapNode {
                 id,
                 parent,
@@ -85,7 +88,16 @@ impl UrlMap {
             subtree_meta: StatsBookkeeping::default(),
             historical_direct: DirectExtrema::default(),
             direct_records: std::collections::HashSet::new(),
-        }));
+        });
+        if let Some(entry) = self.nodes.get_mut(index) {
+            entry.generation = generation;
+            entry.slot = Some(slot);
+        } else {
+            self.nodes.push(ArenaEntry {
+                generation,
+                slot: Some(slot),
+            });
+        }
         self.active_nodes = self.active_nodes.saturating_add(1);
         id
     }
@@ -187,7 +199,7 @@ impl UrlMap {
         let mut cursor = Some(start);
         let mut is_direct = true;
         while let Some(id) = cursor {
-            let Some(slot) = self.nodes.get_mut(id.0).and_then(Option::as_mut) else {
+            let Some(slot) = self.slot_mut(id) else {
                 break;
             };
             visit(slot, is_direct);

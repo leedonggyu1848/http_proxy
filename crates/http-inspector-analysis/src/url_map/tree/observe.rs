@@ -1,8 +1,11 @@
 //! Feeding exchanges into the URL map and tracking their live progress until
 //! they settle.
 
+use std::collections::hash_map::Entry;
+use std::sync::Arc;
+
 use super::{
-    EffectFlags, MAX_PENDING_EXCHANGES, NodeId, ObservedInput, PendingExchange,
+    EffectFlags, MAX_PENDING_EXCHANGES, NodeId, ObservedInput, PendingExchange, RecordedEffects,
     RecordedExchangeEffect, UrlMap,
 };
 use crate::url::{
@@ -52,27 +55,21 @@ impl UrlMap {
         );
         let edges =
             self.record_request_edges_tracked(&target, referer.as_ref(), origin_header.as_ref());
-
+        let query_params = self.intern_query_params(target.query_param_names());
         let record_id = exchange.id();
         let effect = RecordedExchangeEffect {
             node_id,
-            origin: target.origin().clone(),
             method: exchange.request().method().clone(),
             status_bucket: initial_bucket,
             started_at: exchange.started_at(),
             flags: EffectFlags::new(third_party, is_opaque_tunnel, overflowed),
-            query_params: target.query_param_names().to_vec(),
+            query_params,
             content_type: None,
             recorded_bytes: 0,
-            recorded_duration_micros: None,
+            recorded_duration_micros: 0,
             edges,
         };
-        let entries = self.recorded.entry(record_id).or_default();
-        let effect_index = entries.len();
-        entries.push(effect);
-        if let Some(slot) = self.slot_mut(node_id) {
-            let _ = slot.direct_records.insert(record_id);
-        }
+        let effect_index = self.record_effect(record_id, effect);
 
         let mut tracker = PendingExchange {
             exchange: exchange.clone(),
@@ -236,7 +233,7 @@ impl UrlMap {
             if let Some(duration) = timing.complete().or_else(|| timing.settled()) {
                 let micros = self.record_duration_upward(entry.node_id, duration);
                 if let Some(effect) = self.effect_mut(record_id, entry.effect_index) {
-                    effect.recorded_duration_micros = Some(micros);
+                    effect.set_recorded_duration_micros(micros);
                 } else if let Some(slot) = self.slot_mut(entry.node_id) {
                     slot.historical_direct.observe_duration_micros(micros);
                 }
@@ -254,7 +251,7 @@ impl UrlMap {
         match outcome {
             Outcome::Response(response) => {
                 if let Some(media) = response.media_type() {
-                    let essence = media.essence().to_owned();
+                    let essence = self.intern_str(media.essence());
                     self.for_slot_and_ancestors(node_id, |slot, is_direct| {
                         slot.for_stats(is_direct, |stats, _| stats.record_content_type(&essence));
                     });
@@ -302,6 +299,36 @@ impl UrlMap {
             | Outcome::Incomplete => {}
         }
         changed
+    }
+
+    fn intern_query_params(&mut self, names: &[String]) -> Box<[Arc<str>]> {
+        if names.is_empty() {
+            return Box::new([]);
+        }
+        names
+            .iter()
+            .map(|name| self.intern_str(name))
+            .collect::<Vec<_>>()
+            .into_boxed_slice()
+    }
+
+    fn record_effect(
+        &mut self,
+        record_id: http_inspector_exchange::RecordId,
+        effect: RecordedExchangeEffect,
+    ) -> usize {
+        let node_id = effect.node_id;
+        let effect_index = match self.recorded.entry(record_id) {
+            Entry::Vacant(slot) => {
+                let _ = slot.insert(RecordedEffects::One(effect));
+                0
+            }
+            Entry::Occupied(mut slot) => slot.get_mut().push(effect),
+        };
+        if let Some(slot) = self.slot_mut(node_id) {
+            let _ = slot.direct_records.insert(record_id);
+        }
+        effect_index
     }
 
     fn effect_mut(

@@ -1,6 +1,7 @@
 //! Per-node aggregate traffic metrics for the URL map.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
 use http::{Method, StatusCode};
@@ -393,12 +394,13 @@ impl NodeStats {
     }
 
     /// Reverses previously recorded query parameter names, removing entries at zero.
-    pub(crate) fn unrecord_query_params(&mut self, names: &[String]) {
+    pub(crate) fn unrecord_query_params(&mut self, names: &[Arc<str>]) {
         for name in names {
-            if let Some(count) = self.query_params.get_mut(name) {
+            let key: &str = name.as_ref();
+            if let Some(count) = self.query_params.get_mut(key) {
                 *count = count.saturating_sub(1);
                 if *count == 0 {
-                    let _ = self.query_params.remove(name);
+                    let _ = self.query_params.remove(key);
                 }
             }
         }

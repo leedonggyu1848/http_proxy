@@ -22,42 +22,69 @@ pub struct EndpointKey {
 
 #[derive(Debug, Default)]
 struct EndpointEntry {
-    /// Permanent aggregate from evicted records and direct [`EndpointSchemas::record`] calls.
-    historical: EndpointSchema,
-    /// Per-record observations for exchanges currently retained by the session.
-    retained: Vec<(RecordId, EndpointObservation)>,
+    /// Permanent aggregate from evicted records and direct
+    /// [`EndpointSchemas::record`] calls. Kept `None` whenever the endpoint is
+    /// purely historical (`retained.is_empty()`, in which case `aggregate` is
+    /// already the exact history) or purely retained (no history yet), avoiding
+    /// a duplicate schema copy on the normal path.
+    historical: Option<Box<EndpointSchema>>,
+    /// Per-record observations for exchanges currently retained by the session,
+    /// keyed by [`RecordId`] for `O(1)` eviction.
+    retained: HashMap<RecordId, EndpointObservation>,
     /// Cached aggregate combining `historical` and all `retained` observations.
     aggregate: EndpointSchema,
 }
 
 impl EndpointEntry {
     fn record_historical(&mut self, observation: &EndpointObservation) {
-        self.historical.record(observation);
         self.aggregate.record(observation);
+        if !self.retained.is_empty() {
+            self.historical
+                .get_or_insert_with(Default::default)
+                .record(observation);
+        }
     }
 
     fn record_retained(&mut self, id: RecordId, observation: EndpointObservation) {
+        if self.retained.is_empty() && self.aggregate.requests() > 0 {
+            self.historical = Some(Box::new(self.aggregate.clone()));
+        }
         self.aggregate.record(&observation);
-        self.retained.push((id, observation));
+        let _ = self.retained.insert(id, observation);
     }
 
     fn evict_record(&mut self, id: RecordId) {
-        self.retained.retain(|(record_id, observation)| {
-            if *record_id == id {
-                self.historical.record(observation);
-                false
-            } else {
-                true
-            }
-        });
+        let Some(observation) = self.retained.remove(&id) else {
+            return;
+        };
+        if self.retained.is_empty() {
+            // Every remaining observation on this endpoint is now historical,
+            // so `aggregate` already holds the exact permanent baseline.
+            self.historical = None;
+        } else {
+            self.historical
+                .get_or_insert_with(Default::default)
+                .record(&observation);
+        }
     }
 
-    /// Removes observations for `targets` and rebuilds `aggregate`.
-    /// Returns `true` when the endpoint has no remaining observations.
-    fn remove_records(&mut self, targets: &HashSet<RecordId>) -> bool {
-        self.retained.retain(|(id, _)| !targets.contains(id));
-        let mut rebuilt = self.historical.clone();
-        for (_, observation) in &self.retained {
+    /// Removes observations for `ids` and rebuilds `aggregate` once for the
+    /// whole batch (`O(retained_on_endpoint * observation_size)` when retained
+    /// observations survive, or `O(1)` when all retained observations on this
+    /// endpoint are removed). Returns `true` when the endpoint becomes empty.
+    fn remove_records(&mut self, ids: &[RecordId]) -> bool {
+        for &id in ids {
+            let _ = self.retained.remove(&id);
+        }
+        if self.retained.is_empty() {
+            self.aggregate = self
+                .historical
+                .take()
+                .map_or_else(EndpointSchema::default, |hist| *hist);
+            return self.aggregate.requests() == 0;
+        }
+        let mut rebuilt = self.historical.as_deref().cloned().unwrap_or_default();
+        for observation in self.retained.values() {
             rebuilt.record(observation);
         }
         self.aggregate = rebuilt;
@@ -173,12 +200,16 @@ impl EndpointSchemas {
 
     /// Removes retained contributions for every ID in `targets`, pruning empty
     /// endpoints and nodes. Returns `true` if anything changed.
+    ///
+    /// Affected endpoints are grouped first so each endpoint with surviving
+    /// retained observations is rebuilt at most once per call
+    /// (`O(retained_on_endpoint * observation_size)`).
     pub(crate) fn remove_records(&mut self, targets: &HashSet<RecordId>) -> bool {
         if targets.is_empty() {
             return false;
         }
         let mut changed = false;
-        let mut affected: HashSet<EndpointKey> = HashSet::new();
+        let mut affected: HashMap<EndpointKey, Vec<RecordId>> = HashMap::new();
 
         for &id in targets {
             if let Some(omitted) = self.omitted_records.remove(&id) {
@@ -190,15 +221,15 @@ impl EndpointSchemas {
                 changed = true;
             }
             if let Some(key) = self.record_endpoints.remove(&id) {
-                let _ = affected.insert(key);
+                affected.entry(key).or_default().push(id);
             }
         }
 
-        for key in affected {
+        for (key, removed_ids) in affected {
             let remove_node = if let Some(methods) = self.by_node.get_mut(&key.node) {
                 let method = key.method.as_str();
                 if let Some(entry) = methods.get_mut(method) {
-                    if entry.remove_records(targets) {
+                    if entry.remove_records(&removed_ids) {
                         let _ = methods.remove(method);
                         self.endpoints = self.endpoints.saturating_sub(1);
                     }
@@ -313,102 +344,4 @@ pub fn method_rank(method: &str) -> usize {
 }
 
 #[cfg(test)]
-mod tests {
-    use std::error::Error;
-
-    use http::StatusCode;
-    use http_inspector_exchange::{ExchangeBuilder, MemoryBodySource, ResponseFixture};
-
-    use super::*;
-    use crate::endpoint_schema::observe_exchange;
-    use crate::url_map::UrlMap;
-
-    #[test]
-    fn endpoint_cap_does_not_create_empty_node_entries() -> Result<(), Box<dyn Error>> {
-        let mut map = UrlMap::new();
-        let mut schemas = EndpointSchemas::new();
-        let bodies = MemoryBodySource::new();
-        let first = ExchangeBuilder::http(Method::GET, "http://fixture.test/0")?
-            .respond(ResponseFixture::new(StatusCode::NO_CONTENT))?;
-        let observation = observe_exchange(&first, &bodies);
-
-        for index in 0..MAX_ENDPOINTS {
-            let exchange =
-                ExchangeBuilder::http(Method::GET, format!("http://fixture.test/{index}"))?
-                    .respond(ResponseFixture::new(StatusCode::NO_CONTENT))?;
-            let node = map
-                .observe_exchange(&exchange)
-                .ok_or("missing URL map node")?;
-            schemas.record(
-                &EndpointKey {
-                    node,
-                    method: Method::GET,
-                },
-                &observation,
-            );
-        }
-
-        let omitted = ExchangeBuilder::http(Method::GET, "http://fixture.test/overflow")?
-            .respond(ResponseFixture::new(StatusCode::NO_CONTENT))?;
-        let omitted_node = map
-            .observe_exchange(&omitted)
-            .ok_or("missing URL map node")?;
-        schemas.record(
-            &EndpointKey {
-                node: omitted_node,
-                method: Method::GET,
-            },
-            &observation,
-        );
-        assert!(!schemas.by_node.contains_key(&omitted_node));
-        assert_eq!(schemas.by_node.len(), MAX_ENDPOINTS);
-
-        let first_node = map.observe_exchange(&first).ok_or("missing URL map node")?;
-        schemas.record(
-            &EndpointKey {
-                node: first_node,
-                method: Method::POST,
-            },
-            &observation,
-        );
-        schemas.record(
-            &EndpointKey {
-                node: first_node,
-                method: Method::GET,
-            },
-            &observation,
-        );
-        assert_eq!(schemas.omitted_endpoints(), 2);
-        assert_eq!(schemas.request_count(&[first_node], &Method::GET), 2);
-        assert_eq!(schemas.request_count(&[first_node], &Method::POST), 0);
-        Ok(())
-    }
-
-    #[test]
-    fn node_endpoints_borrows_recorded_methods() -> Result<(), Box<dyn Error>> {
-        let mut map = UrlMap::new();
-        let exchange = ExchangeBuilder::http(Method::GET, "http://fixture.test/a")?
-            .respond(ResponseFixture::new(StatusCode::OK))?;
-        let node = map.observe_exchange(&exchange).ok_or("missing node")?;
-        let mut schemas = EndpointSchemas::new();
-        schemas.record(
-            &EndpointKey {
-                node,
-                method: Method::GET,
-            },
-            &observe_exchange(&exchange, &MemoryBodySource::new()),
-        );
-        assert_eq!(
-            schemas
-                .node_endpoints(node)
-                .map(|(method, schema)| (method, schema.requests()))
-                .collect::<Vec<_>>(),
-            [("GET", 1)]
-        );
-        let other = ExchangeBuilder::http(Method::GET, "http://fixture.test/b")?
-            .respond(ResponseFixture::new(StatusCode::OK))?;
-        let other_node = map.observe_exchange(&other).ok_or("missing other node")?;
-        assert_eq!(schemas.node_endpoints(other_node).count(), 0);
-        Ok(())
-    }
-}
+mod tests;

@@ -329,3 +329,95 @@ fn deleting_settled_exchange_before_sync_live_reverses_only_applied_effects()
     assert!(!map.sync_live());
     Ok(())
 }
+
+#[test]
+fn repeated_add_and_delete_churn_bounds_arena_and_invalidates_stale_node_ids()
+-> Result<(), Box<dyn Error>> {
+    let mut map = UrlMap::with_max_nodes(6);
+    let mut stale_ids = Vec::new();
+    let mut saw_slot_reuse = false;
+
+    for cycle in 0..64_u32 {
+        let exchange = completed_exchange(
+            Method::GET,
+            &format!("http://churn-{cycle}.test/v1/leaf-{cycle}"),
+            StatusCode::OK,
+            "ok",
+        )?;
+        let leaf_id = map
+            .observe_exchange(&exchange)
+            .ok_or("expected leaf node during churn")?;
+        if let Some(&first_stale) = stale_ids.first() {
+            assert!(map.node(first_stale).is_none());
+            if leaf_id.index() == first_stale.index() {
+                assert_ne!(leaf_id, first_stale);
+                saw_slot_reuse = true;
+            }
+        }
+        assert!(map.nodes.len() <= map.max_nodes());
+        assert_eq!(map.remove_records(&[exchange.id()]), 1);
+        assert_eq!(map.node_count(), 0);
+        assert!(map.node(leaf_id).is_none());
+        assert!(map.nodes.len() <= map.max_nodes());
+        assert!(map.free_slots.len() <= map.max_nodes());
+        stale_ids.push(leaf_id);
+    }
+
+    assert!(saw_slot_reuse, "expected pruned arena slots to be reused");
+
+    // Even after `clear()`, an earlier NodeId must not alias a freshly allocated slot.
+    let pre_clear_exchange =
+        completed_exchange(Method::GET, "http://clear.test/a", StatusCode::OK, "ok")?;
+    let pre_clear_id = map
+        .observe_exchange(&pre_clear_exchange)
+        .ok_or("missing pre-clear node")?;
+    map.clear();
+    let post_clear_exchange =
+        completed_exchange(Method::GET, "http://clear.test/b", StatusCode::OK, "ok")?;
+    let post_clear_id = map
+        .observe_exchange(&post_clear_exchange)
+        .ok_or("missing post-clear node")?;
+    assert_eq!(pre_clear_id.index(), post_clear_id.index());
+    assert_ne!(pre_clear_id, post_clear_id);
+    assert!(map.node(pre_clear_id).is_none());
+    Ok(())
+}
+
+#[test]
+fn non_extremum_and_extremum_deletes_maintain_direct_and_subtree_extrema()
+-> Result<(), Box<dyn Error>> {
+    let mut map = UrlMap::new();
+    let baseline = sample_input("http://ext.test/api", StatusBucket::S2xx, 1);
+    let baseline_at = baseline.started_at;
+    let node_id = map.observe(baseline).ok_or("missing baseline node")?;
+    let first = completed_exchange(Method::GET, "http://ext.test/api", StatusCode::OK, "1")?;
+    let second = completed_exchange(Method::GET, "http://ext.test/api", StatusCode::OK, "2")?;
+
+    let _ = map.observe_exchange(&first).ok_or("missing first")?;
+    let _ = map.observe_exchange(&second).ok_or("missing second")?;
+
+    // Deleting `first` (not `first_seen`) keeps the historical `first_seen` and latest `last_seen`.
+    assert_eq!(map.remove_records(&[first.id()]), 1);
+    let node = map.node(node_id).ok_or("missing node after first delete")?;
+    assert_eq!(node.direct.first_seen, Some(baseline_at));
+    assert_eq!(node.direct.last_seen, Some(second.started_at()));
+
+    // Deleting `second` (`last_seen` extremum) recomputes `last_seen` back to the historical baseline.
+    assert_eq!(map.remove_records(&[second.id()]), 1);
+    let node = map
+        .node(node_id)
+        .ok_or("missing node after second delete")?;
+    assert_eq!(node.direct.first_seen, Some(baseline_at));
+    assert_eq!(node.direct.last_seen, Some(baseline_at));
+    assert_eq!(node.direct.max_duration_micros(), 25_000);
+    let root = http_root(&map, "ext.test")?;
+    assert_eq!(root.subtree.first_seen, Some(baseline_at));
+    assert_eq!(root.subtree.last_seen, Some(baseline_at));
+    Ok(())
+}
+
+#[test]
+fn arena_entry_and_recorded_effects_stay_compact() {
+    assert_eq!(std::mem::size_of::<ArenaEntry>(), 16);
+    assert!(std::mem::size_of::<RecordedEffects>() <= 152);
+}

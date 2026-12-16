@@ -2,6 +2,7 @@
 //! live settlement tracking for in-flight exchanges.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
 
 use http::Method;
@@ -24,15 +25,25 @@ pub const MAX_NODES: usize = 50_000;
 /// Maximum number of concurrent in-flight exchanges tracked for live updates.
 const MAX_PENDING_EXCHANGES: usize = 4_096;
 
+/// Maximum distinct strings interned across retained request effects (content
+/// types and query parameter names).
+const MAX_INTERNED_STRINGS: usize = 4_096;
+
 /// Arena handle for a node inside [`UrlMap`].
+///
+/// Each handle carries a generation counter alongside its arena slot index so
+/// pruning a node and reusing its slot never aliases an earlier handle.
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
-pub struct NodeId(usize);
+pub struct NodeId {
+    pub(super) index: usize,
+    pub(super) generation: u64,
+}
 
 impl NodeId {
     /// Returns the internal arena index.
     #[must_use]
     pub const fn index(self) -> usize {
-        self.0
+        self.index
     }
 }
 
@@ -188,6 +199,12 @@ impl NodeSlot {
     }
 }
 
+#[derive(Clone, Debug)]
+pub(super) struct ArenaEntry {
+    pub(super) generation: u64,
+    pub(super) slot: Option<Box<NodeSlot>>,
+}
+
 #[derive(Clone, Copy, Debug, Default)]
 pub(super) struct EffectFlags(u8);
 
@@ -196,6 +213,7 @@ impl EffectFlags {
     const TUNNEL_RECORDED: u8 = 1 << 1;
     const OVERFLOWED: u8 = 1 << 2;
     const ERROR_RECORDED: u8 = 1 << 3;
+    const DURATION_RECORDED: u8 = 1 << 4;
 
     pub(super) const fn new(third_party: bool, tunnel_recorded: bool, overflowed: bool) -> Self {
         let mut bits = 0_u8;
@@ -234,21 +252,85 @@ impl EffectFlags {
     pub(super) const fn set_error_recorded(&mut self) {
         self.0 |= Self::ERROR_RECORDED;
     }
+
+    pub(super) const fn duration_recorded(self) -> bool {
+        self.0 & Self::DURATION_RECORDED != 0
+    }
+
+    pub(super) const fn set_duration_recorded(&mut self) {
+        self.0 |= Self::DURATION_RECORDED;
+    }
 }
 
 #[derive(Clone, Debug)]
 pub(super) struct RecordedExchangeEffect {
     pub(super) node_id: NodeId,
-    pub(super) origin: OriginKey,
     pub(super) method: Method,
     pub(super) status_bucket: StatusBucket,
     pub(super) started_at: SystemTime,
     pub(super) flags: EffectFlags,
-    pub(super) query_params: Vec<String>,
-    pub(super) content_type: Option<String>,
+    pub(super) query_params: Box<[Arc<str>]>,
+    pub(super) content_type: Option<Arc<str>>,
     pub(super) recorded_bytes: u64,
-    pub(super) recorded_duration_micros: Option<u64>,
+    pub(super) recorded_duration_micros: u64,
     pub(super) edges: Vec<RecordedEdge>,
+}
+
+impl RecordedExchangeEffect {
+    pub(super) const fn recorded_duration_micros(&self) -> Option<u64> {
+        if self.flags.duration_recorded() {
+            Some(self.recorded_duration_micros)
+        } else {
+            None
+        }
+    }
+
+    pub(super) const fn set_recorded_duration_micros(&mut self, micros: u64) {
+        self.recorded_duration_micros = micros;
+        self.flags.set_duration_recorded();
+    }
+}
+
+#[derive(Clone, Debug)]
+pub(super) enum RecordedEffects {
+    One(RecordedExchangeEffect),
+    Many(Vec<RecordedExchangeEffect>),
+}
+
+impl RecordedEffects {
+    pub(super) fn push(&mut self, effect: RecordedExchangeEffect) -> usize {
+        match self {
+            Self::One(_) => {
+                let first = std::mem::replace(self, Self::Many(Vec::new()));
+                if let Self::One(first_effect) = first
+                    && let Self::Many(list) = self
+                {
+                    list.push(first_effect);
+                    list.push(effect);
+                }
+                1
+            }
+            Self::Many(list) => {
+                let index = list.len();
+                list.push(effect);
+                index
+            }
+        }
+    }
+
+    pub(super) fn get_mut(&mut self, index: usize) -> Option<&mut RecordedExchangeEffect> {
+        match self {
+            Self::One(effect) => (index == 0).then_some(effect),
+            Self::Many(list) => list.get_mut(index),
+        }
+    }
+
+    pub(super) const fn as_slice(&self) -> &[RecordedExchangeEffect] {
+        match self {
+            Self::One(effect) => std::slice::from_ref(effect),
+            Self::Many(list) => list.as_slice(),
+        }
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -267,7 +349,9 @@ struct PendingExchange {
 /// Real-time URL tree and domain relationship graph built from captured traffic.
 #[derive(Debug)]
 pub struct UrlMap {
-    nodes: Vec<Option<NodeSlot>>,
+    nodes: Vec<ArenaEntry>,
+    free_slots: Vec<usize>,
+    next_generation: u64,
     active_nodes: usize,
     origins: BTreeMap<OriginKey, NodeId>,
     graph: RelationshipGraph,
@@ -275,7 +359,8 @@ pub struct UrlMap {
     node_limit_reached: bool,
     version: u64,
     pending: Vec<PendingExchange>,
-    recorded: HashMap<RecordId, Vec<RecordedExchangeEffect>>,
+    recorded: HashMap<RecordId, RecordedEffects>,
+    interner: HashSet<Arc<str>>,
 }
 
 impl Default for UrlMap {
@@ -296,6 +381,8 @@ impl UrlMap {
     pub fn with_max_nodes(max_nodes: usize) -> Self {
         Self {
             nodes: Vec::new(),
+            free_slots: Vec::new(),
+            next_generation: 1,
             active_nodes: 0,
             origins: BTreeMap::new(),
             graph: RelationshipGraph::default(),
@@ -304,18 +391,21 @@ impl UrlMap {
             version: 0,
             pending: Vec::new(),
             recorded: HashMap::new(),
+            interner: HashSet::new(),
         }
     }
 
     /// Resets all nodes, aggregates, edges, and pending trackers.
     pub fn clear(&mut self) {
         self.nodes.clear();
+        self.free_slots.clear();
         self.active_nodes = 0;
         self.origins.clear();
         self.graph.clear();
         self.node_limit_reached = false;
         self.pending.clear();
         self.recorded.clear();
+        self.interner.clear();
         self.bump_version();
     }
 
@@ -344,10 +434,7 @@ impl UrlMap {
 
     #[must_use]
     pub fn node(&self, id: NodeId) -> Option<&MapNode> {
-        self.nodes
-            .get(id.0)
-            .and_then(Option::as_ref)
-            .map(|slot| &slot.node)
+        self.slot(id).map(|slot| &slot.node)
     }
 
     /// Returns all origin roots in canonical sorted order.
@@ -412,11 +499,32 @@ impl UrlMap {
     }
 
     pub(super) fn slot(&self, id: NodeId) -> Option<&NodeSlot> {
-        self.nodes.get(id.0).and_then(Option::as_ref)
+        let entry = self.nodes.get(id.index)?;
+        if entry.generation == id.generation {
+            entry.slot.as_deref()
+        } else {
+            None
+        }
     }
 
     pub(super) fn slot_mut(&mut self, id: NodeId) -> Option<&mut NodeSlot> {
-        self.nodes.get_mut(id.0).and_then(Option::as_mut)
+        let entry = self.nodes.get_mut(id.index)?;
+        if entry.generation == id.generation {
+            entry.slot.as_deref_mut()
+        } else {
+            None
+        }
+    }
+
+    pub(super) fn intern_str(&mut self, value: &str) -> Arc<str> {
+        if let Some(existing) = self.interner.get(value) {
+            return Arc::clone(existing);
+        }
+        let shared: Arc<str> = Arc::from(value);
+        if self.interner.len() < MAX_INTERNED_STRINGS {
+            let _ = self.interner.insert(Arc::clone(&shared));
+        }
+        shared
     }
 }
 
