@@ -1,11 +1,13 @@
 //! The capture session: the proxy, the retained record list with its memory
 //! limit, and the analysis that follows every record in and out of it.
 
+use std::collections::{BTreeSet, HashSet};
 use std::sync::Arc;
 
 use http_inspector_analysis::filter::RecordList;
 use http_inspector_analysis::pipeline::AnalysisPipeline;
-use http_inspector_exchange::{BodySource, Exchange, RecordId};
+pub use http_inspector_analysis::url::{GraphHost, InvalidGraphHost};
+use http_inspector_exchange::{BodyLifecycle, BodySource, Exchange, RecordId};
 
 use crate::Wake;
 use crate::capture::Capture;
@@ -23,6 +25,24 @@ pub struct SessionEvents {
     pub evicted: Vec<RecordId>,
     /// The proxy failed and was released; its notice says why.
     pub proxy_failed: bool,
+}
+
+/// Snapshot of retained records matched for selective deletion by exact
+/// normalized graph host.
+///
+/// Pass [`Self::record_ids`] to [`Session::delete_records`] after confirmation
+/// so records arriving after the preview are preserved.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct DomainDeletePreview {
+    /// Validated, deduplicated target graph hosts in canonical order.
+    pub domains: Vec<GraphHost>,
+    /// Snapshot of eligible (non-live) retained record IDs matching
+    /// [`Self::domains`], in session order.
+    pub record_ids: Vec<RecordId>,
+    /// Retained records matching [`Self::domains`] that are currently live
+    /// (in-flight HTTP, streaming bodies, open WebSocket connections, or open tunnels)
+    /// and will be kept.
+    pub skipped_live: usize,
 }
 
 /// The proxy, the records it captured, and the analysis over them.
@@ -88,6 +108,89 @@ impl Session {
     pub fn clear(&mut self) {
         self.records.clear(self.capture.engine_dropped());
         self.analysis.session_cleared();
+    }
+
+    /// Previews which retained records match the exact normalized graph hosts
+    /// in `hosts` and are eligible for selective deletion right now.
+    ///
+    /// Each input host is validated and normalized via [`GraphHost::parse`],
+    /// matching the host extracted from each exchange via
+    /// `parse_exchange_target` and `OriginKey::host`. Live HTTP exchanges,
+    /// open upgraded WebSocket connections, and open `CONNECT` tunnels are
+    /// excluded from [`DomainDeletePreview::record_ids`] and counted in
+    /// [`DomainDeletePreview::skipped_live`].
+    pub fn preview_delete_domains<I, S>(
+        &self,
+        hosts: I,
+    ) -> Result<DomainDeletePreview, InvalidGraphHost>
+    where
+        I: IntoIterator<Item = S>,
+        S: AsRef<str>,
+    {
+        let mut domains = BTreeSet::new();
+        for raw in hosts {
+            let host = GraphHost::parse(raw.as_ref())?;
+            let _ = domains.insert(host);
+        }
+        if domains.is_empty() {
+            return Ok(DomainDeletePreview::default());
+        }
+        let mut record_ids = Vec::new();
+        let mut skipped_live = 0_usize;
+        for record in self.records.iter() {
+            let Some(host) = GraphHost::from_exchange(record) else {
+                continue;
+            };
+            if !domains.contains(&host) {
+                continue;
+            }
+            if is_exchange_live(record) {
+                skipped_live = skipped_live.saturating_add(1);
+            } else {
+                record_ids.push(record.id());
+            }
+        }
+        Ok(DomainDeletePreview {
+            domains: domains.into_iter().collect(),
+            record_ids,
+            skipped_live,
+        })
+    }
+
+    /// Deletes the retained records identified by `ids` that are eligible
+    /// (not currently live) at confirmation time, returning the IDs that were
+    /// actually removed in session order.
+    ///
+    /// - Records absent from `ids` (including records that arrived after a
+    ///   preview snapshot) are preserved.
+    /// - Duplicate, unknown, evicted, and already-deleted IDs are ignored
+    ///   idempotently.
+    /// - Live HTTP exchanges, open upgraded WebSocket connections, and open `CONNECT`
+    ///   tunnels are skipped even if listed in `ids`.
+    /// - Remaining record order and eviction/drop loss counters are preserved;
+    ///   [`RecordList::revision`] is incremented only when at least one record
+    ///   is removed.
+    /// - Incremental analysis removes only the effects of the deleted records,
+    ///   preserving historical aggregates of unrelated evicted records.
+    /// - Managed session body-store entries and user-exported body files are
+    ///   intentionally left untouched: the body store is an append-only
+    ///   session file read concurrently by background saves, deep search,
+    ///   detail view, and HLS downloads, and is cleaned up automatically when
+    ///   the session ends; exported files are explicit user saves.
+    pub fn delete_records(&mut self, ids: impl IntoIterator<Item = RecordId>) -> Vec<RecordId> {
+        let targets: HashSet<RecordId> = ids.into_iter().collect();
+        if targets.is_empty() {
+            return Vec::new();
+        }
+        let removed = self
+            .records
+            .remove_where(|record| targets.contains(&record.id()) && !is_exchange_live(record));
+        if removed.is_empty() {
+            return Vec::new();
+        }
+        let removed_ids: Vec<RecordId> = removed.iter().map(Exchange::id).collect();
+        let _removed = self.analysis.records_removed(&removed_ids);
+        removed_ids
     }
 
     #[must_use]
@@ -156,6 +259,21 @@ impl Session {
         }
         events.proxy_failed = true;
     }
+}
+
+/// Reports whether an exchange still has active protocol work and must not be
+/// deleted.
+///
+/// Extends [`Exchange::is_live`] (in-flight HTTP, streaming response bodies,
+/// open upgraded WebSocket connections, and open `CONNECT` tunnels) with
+/// request-body streaming so full-duplex exchanges whose response settled
+/// early are also preserved until the upload finishes.
+fn is_exchange_live(exchange: &Exchange) -> bool {
+    exchange.is_live()
+        || exchange
+            .request()
+            .body()
+            .is_some_and(|body| body.lifecycle() == BodyLifecycle::Streaming)
 }
 
 #[cfg(test)]
