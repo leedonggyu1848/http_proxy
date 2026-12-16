@@ -6,9 +6,9 @@ use std::time::{Duration, Instant, SystemTime};
 
 use http::Method;
 
-use super::{MapNode, NodeId, UrlMap};
+use super::{ArenaEntry, DirectExtrema, MapNode, NodeId, NodeSlot, StatsBookkeeping, UrlMap};
 use crate::url::{NormalizedUrl, OriginKey};
-use crate::url_map::edges::EdgeKind;
+use crate::url_map::edges::{EdgeKind, RecordedEdge};
 use crate::url_map::stats::{NodeStats, StatusBucket};
 
 impl UrlMap {
@@ -17,7 +17,7 @@ impl UrlMap {
         let origin_id = if let Some(&id) = self.origins.get(target.origin()) {
             id
         } else {
-            if self.nodes.len() >= self.max_nodes {
+            if self.active_nodes >= self.max_nodes {
                 self.node_limit_reached = true;
                 return None;
             }
@@ -34,14 +34,13 @@ impl UrlMap {
         let mut overflowed = false;
         for (depth_offset, segment) in target.segments().iter().enumerate() {
             let existing = self
-                .nodes
-                .get(current.0)
+                .node(current)
                 .and_then(|node| node.children.get(segment).copied());
             if let Some(child_id) = existing {
                 current = child_id;
                 continue;
             }
-            if self.nodes.len() >= self.max_nodes {
+            if self.active_nodes >= self.max_nodes {
                 self.node_limit_reached = true;
                 overflowed = true;
                 break;
@@ -53,8 +52,8 @@ impl UrlMap {
                 depth_offset + 1,
                 now,
             );
-            if let Some(parent_node) = self.nodes.get_mut(current.0) {
-                let _ = parent_node.children.insert(segment.clone(), child_id);
+            if let Some(parent_slot) = self.slot_mut(current) {
+                let _ = parent_slot.node.children.insert(segment.clone(), child_id);
             }
             current = child_id;
         }
@@ -69,18 +68,37 @@ impl UrlMap {
         depth: usize,
         created_at: Instant,
     ) -> NodeId {
-        let id = NodeId(self.nodes.len());
-        self.nodes.push(MapNode {
-            id,
-            parent,
-            origin,
-            segment,
-            depth,
-            children: HashMap::new(),
-            direct: NodeStats::default(),
-            subtree: NodeStats::default(),
-            created_at,
+        let generation = self.next_generation;
+        self.next_generation = self.next_generation.wrapping_add(1);
+        let index = self.free_slots.pop().unwrap_or(self.nodes.len());
+        let id = NodeId { index, generation };
+        let slot = Box::new(NodeSlot {
+            node: MapNode {
+                id,
+                parent,
+                origin,
+                segment,
+                depth,
+                children: HashMap::new(),
+                direct: NodeStats::default(),
+                subtree: NodeStats::default(),
+                created_at,
+            },
+            direct_meta: StatsBookkeeping::default(),
+            subtree_meta: StatsBookkeeping::default(),
+            historical_direct: DirectExtrema::default(),
+            direct_records: std::collections::HashSet::new(),
         });
+        if let Some(entry) = self.nodes.get_mut(index) {
+            entry.generation = generation;
+            entry.slot = Some(slot);
+        } else {
+            self.nodes.push(ArenaEntry {
+                generation,
+                slot: Some(slot),
+            });
+        }
+        self.active_nodes = self.active_nodes.saturating_add(1);
         id
     }
 
@@ -101,96 +119,91 @@ impl UrlMap {
     ) {
         self.graph.record_request(target.origin(), third_party);
         let query_names = target.query_param_names();
-        self.for_node_and_ancestors(node_id, |node, is_direct| {
-            if is_direct {
-                node.direct.record_request(
+        let method_name = method.as_str();
+        self.for_slot_and_ancestors(node_id, |slot, is_direct| {
+            slot.for_stats(is_direct, |stats, meta| {
+                stats.record_request(
                     method,
                     initial_bucket,
                     started_at,
                     third_party,
                     is_opaque_tunnel,
                 );
-                node.direct.record_query_params(query_names);
-                if overflowed {
-                    node.direct.overflow_merged = node.direct.overflow_merged.saturating_add(1);
+                meta.record_method(method_name);
+                if is_opaque_tunnel {
+                    meta.record_tunnel();
                 }
-            }
-            node.subtree.record_request(
-                method,
-                initial_bucket,
-                started_at,
-                third_party,
-                is_opaque_tunnel,
-            );
-            node.subtree.record_query_params(query_names);
-            if overflowed {
-                node.subtree.overflow_merged = node.subtree.overflow_merged.saturating_add(1);
-            }
+                stats.record_query_params(query_names);
+                if overflowed {
+                    stats.overflow_merged = stats.overflow_merged.saturating_add(1);
+                }
+            });
         });
     }
 
-    pub(super) fn record_request_edges(
+    pub(super) fn record_request_edges_tracked(
         &mut self,
         target: &NormalizedUrl,
         referer: Option<&NormalizedUrl>,
         origin_header: Option<&OriginKey>,
-    ) {
+    ) -> Vec<RecordedEdge> {
+        let mut edges = Vec::new();
         let target_host = target.origin().host();
         let target_path = target.path_only();
-        if let Some(ref_url) = referer {
-            self.graph.record_edge(
+        if let Some(ref_url) = referer
+            && let Some(edge) = self.graph.record_edge_tracked(
                 ref_url.origin().host(),
                 target_host,
                 ref_url.path_only(),
                 target_path.clone(),
                 EdgeKind::Referer,
-            );
+            )
+        {
+            edges.push(edge);
         }
         if let Some(origin) = origin_header
             && origin != target.origin()
-        {
-            self.graph.record_edge(
+            && let Some(edge) = self.graph.record_edge_tracked(
                 origin.host(),
                 target_host,
                 origin.to_string(),
                 target_path,
                 EdgeKind::Origin,
-            );
+            )
+        {
+            edges.push(edge);
         }
+        edges
     }
 
     pub(super) fn add_bytes_upward(&mut self, node_id: NodeId, host: &str, delta: u64) {
         self.graph.add_bytes(host, delta);
-        self.for_node_and_ancestors(node_id, |node, is_direct| {
-            if is_direct {
-                node.direct.add_bytes(delta);
-            }
-            node.subtree.add_bytes(delta);
+        self.for_slot_and_ancestors(node_id, |slot, is_direct| {
+            slot.for_stats(is_direct, |stats, _| stats.add_bytes(delta));
         });
     }
 
-    pub(super) fn record_duration_upward(&mut self, node_id: NodeId, duration: Duration) {
-        self.for_node_and_ancestors(node_id, |node, is_direct| {
-            if is_direct {
-                node.direct.record_duration(duration);
-            }
-            node.subtree.record_duration(duration);
+    pub(super) fn record_duration_upward(&mut self, node_id: NodeId, duration: Duration) -> u64 {
+        let micros = NodeStats::duration_micros(duration);
+        self.for_slot_and_ancestors(node_id, |slot, is_direct| {
+            slot.for_stats(is_direct, |stats, _| stats.record_duration_micros(micros));
         });
+        micros
     }
 
-    pub(super) fn for_node_and_ancestors(
+    pub(super) fn for_slot_and_ancestors(
         &mut self,
         start: NodeId,
-        mut visit: impl FnMut(&mut MapNode, bool),
+        mut visit: impl FnMut(&mut NodeSlot, bool),
     ) {
         let mut cursor = Some(start);
         let mut is_direct = true;
         while let Some(id) = cursor {
-            let Some(node) = self.nodes.get_mut(id.0) else {
+            let Some(slot) = self.slot_mut(id) else {
                 break;
             };
-            visit(node, is_direct);
-            cursor = node.parent;
+            visit(slot, is_direct);
+            cursor = slot.node.parent;
             is_direct = false;
         }
     }

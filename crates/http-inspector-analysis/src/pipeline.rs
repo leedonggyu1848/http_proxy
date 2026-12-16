@@ -18,13 +18,14 @@
 //! through the pipeline's shared [`Wake`] callback.
 
 use std::any::Any;
+use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::sync::Arc;
 
 use crate::endpoint_analysis::EndpointAnalysis;
 use crate::endpoint_schema::EndpointSchemas;
 use crate::url_map::{NodeId, UrlMap};
-use http_inspector_exchange::{BodySource, Exchange};
+use http_inspector_exchange::{BodySource, Exchange, RecordId};
 
 /// Most in-flight records watched for [`CaptureEvent::RecordSettled`].
 ///
@@ -65,6 +66,26 @@ pub enum CaptureEvent<'a> {
         /// URL map node the record was placed on, as in `RecordAdded`.
         node: Option<NodeId>,
     },
+    /// A previously added record was explicitly deleted from the session and
+    /// its contribution should be removed from aggregates.
+    ///
+    /// Delivered at most once per added record, after the URL map has already
+    /// removed it and pruned any now-empty nodes. Unknown, already-evicted,
+    /// and already-deleted records never emit this event.
+    RecordRemoved {
+        /// Identifier of the deleted record.
+        id: RecordId,
+        /// URL map node the record had been placed on, or `None` when its
+        /// target could not be placed.
+        ///
+        /// Because the URL map prunes empty nodes before delivering this
+        /// event, the handle may already be stale (`url_map().node(node)`
+        /// returns `None`) and will never alias a later node even if its arena
+        /// slot is reused. Use it only as an opaque key to match state stored
+        /// from earlier [`CaptureEvent::RecordAdded`] or
+        /// [`CaptureEvent::RecordSettled`] events, not for live map lookups.
+        node: Option<NodeId>,
+    },
     /// The session was cleared; every aggregate must be dropped.
     SessionCleared,
 }
@@ -97,6 +118,9 @@ impl Analyzer for EndpointAnalysis {
                 node: Some(node),
             } => self.submit(node, exchange),
             CaptureEvent::RecordAdded { .. } | CaptureEvent::RecordSettled { node: None, .. } => {}
+            CaptureEvent::RecordRemoved { id, .. } => {
+                self.remove_records(&HashSet::from([id]));
+            }
             CaptureEvent::SessionCleared => self.clear(),
         }
     }
@@ -119,6 +143,8 @@ pub struct AnalysisPipeline {
     endpoints: EndpointAnalysis,
     analyzers: Vec<Box<dyn Analyzer>>,
     watched: Vec<WatchedRecord>,
+    placements: HashMap<RecordId, Option<NodeId>>,
+    unwatched_ids: HashSet<RecordId>,
     unwatched: u64,
     wake: Wake,
 }
@@ -169,6 +195,8 @@ impl AnalysisPipeline {
             endpoints,
             analyzers: Vec::new(),
             watched: Vec::new(),
+            placements: HashMap::new(),
+            unwatched_ids: HashSet::new(),
             unwatched: 0,
             wake,
         }
@@ -194,6 +222,7 @@ impl AnalysisPipeline {
     /// are already watched, in which case it is counted as unwatched.
     pub fn record_added(&mut self, exchange: &Exchange) {
         let node = self.url_map.observe_exchange(exchange);
+        let _ = self.placements.insert(exchange.id(), node);
         self.dispatch(&CaptureEvent::RecordAdded { exchange, node });
         if !exchange.is_live() {
             self.dispatch(&CaptureEvent::RecordSettled { exchange, node });
@@ -204,34 +233,83 @@ impl AnalysisPipeline {
             });
         } else {
             self.unwatched = self.unwatched.saturating_add(1);
+            let _ = self.unwatched_ids.insert(exchange.id());
             self.endpoints.note_unwatched(node, exchange);
         }
     }
 
-    /// Stops watching an evicted record. If it has already settled, delivers
-    /// its final state before releasing it.
+    /// Stops watching an evicted record and folds its per-record undo state
+    /// into permanent history. If it has already settled, delivers its final
+    /// state before releasing it.
     pub fn record_evicted(&mut self, exchange: &Exchange) {
-        let Some(index) = self
+        let id = exchange.id();
+        if let Some(index) = self
             .watched
             .iter()
-            .position(|record| record.exchange.id() == exchange.id())
-        else {
-            return;
-        };
-        let record = self.watched.remove(index);
-        if record.exchange.is_live() {
-            self.endpoints.note_unwatched(record.node, &record.exchange);
-        } else {
-            self.dispatch(&CaptureEvent::RecordSettled {
-                exchange: &record.exchange,
-                node: record.node,
-            });
+            .position(|record| record.exchange.id() == id)
+        {
+            let record = self.watched.remove(index);
+            if record.exchange.is_live() {
+                self.endpoints.note_unwatched(record.node, &record.exchange);
+            } else {
+                self.dispatch(&CaptureEvent::RecordSettled {
+                    exchange: &record.exchange,
+                    node: record.node,
+                });
+            }
         }
+        let _ = self.placements.remove(&id);
+        let _ = self.unwatched_ids.remove(&id);
+        self.url_map.record_evicted(id);
+        self.endpoints.record_evicted(id);
+    }
+
+    /// Removes explicitly deleted records from the URL map, endpoint schemas
+    /// (including cancelling late background analysis), and every registered
+    /// analyzer in registration order.
+    ///
+    /// Unknown, duplicate, already-evicted, and already-deleted IDs are
+    /// ignored idempotently. Historical aggregates from unrelated evicted
+    /// records are preserved. Returns the count of distinct removed records.
+    pub fn records_removed(&mut self, ids: &[RecordId]) -> usize {
+        if ids.is_empty() {
+            return 0;
+        }
+        let mut removed: Vec<(RecordId, Option<NodeId>)> = Vec::new();
+        for &id in ids {
+            if let Some(node) = self.placements.remove(&id) {
+                removed.push((id, node));
+            }
+        }
+        if removed.is_empty() {
+            return 0;
+        }
+
+        let removed_set: HashSet<RecordId> = removed.iter().map(|(id, _)| *id).collect();
+        self.watched
+            .retain(|record| !removed_set.contains(&record.exchange.id()));
+        for &id in &removed_set {
+            if self.unwatched_ids.remove(&id) {
+                self.unwatched = self.unwatched.saturating_sub(1);
+            }
+        }
+
+        let _ = self.url_map.remove_record_set(&removed_set);
+        self.endpoints.remove_records(&removed_set);
+        for &(id, node) in &removed {
+            let event = CaptureEvent::RecordRemoved { id, node };
+            for analyzer in &mut self.analyzers {
+                analyzer.handle(&event);
+            }
+        }
+        removed.len()
     }
 
     /// Drops every aggregate in the URL map and every analyzer, as on `Clear`.
     pub fn session_cleared(&mut self) {
         self.watched.clear();
+        self.placements.clear();
+        self.unwatched_ids.clear();
         self.unwatched = 0;
         self.url_map.clear();
         self.dispatch(&CaptureEvent::SessionCleared);

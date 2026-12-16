@@ -1,7 +1,13 @@
 //! Feeding exchanges into the URL map and tracking their live progress until
 //! they settle.
 
-use super::{MAX_PENDING_EXCHANGES, NodeId, ObservedInput, PendingExchange, UrlMap};
+use std::collections::hash_map::Entry;
+use std::sync::Arc;
+
+use super::{
+    EffectFlags, MAX_PENDING_EXCHANGES, NodeId, ObservedInput, PendingExchange, RecordedEffects,
+    RecordedExchangeEffect, UrlMap,
+};
 use crate::url::{
     NormalizedUrl, OriginKey, is_third_party, parse_exchange_target, parse_origin_header,
     parse_url, resolve_location,
@@ -47,7 +53,23 @@ impl UrlMap {
             is_opaque_tunnel,
             overflowed,
         );
-        self.record_request_edges(&target, referer.as_ref(), origin_header.as_ref());
+        let edges =
+            self.record_request_edges_tracked(&target, referer.as_ref(), origin_header.as_ref());
+        let query_params = self.intern_query_params(target.query_param_names());
+        let record_id = exchange.id();
+        let effect = RecordedExchangeEffect {
+            node_id,
+            method: exchange.request().method().clone(),
+            status_bucket: initial_bucket,
+            started_at: exchange.started_at(),
+            flags: EffectFlags::new(third_party, is_opaque_tunnel, overflowed),
+            query_params,
+            content_type: None,
+            recorded_bytes: 0,
+            recorded_duration_micros: 0,
+            edges,
+        };
+        let effect_index = self.record_effect(record_id, effect);
 
         let mut tracker = PendingExchange {
             exchange: exchange.clone(),
@@ -55,8 +77,10 @@ impl UrlMap {
             target,
             status_bucket: initial_bucket,
             settled_recorded: false,
+            tunnel_recorded: is_opaque_tunnel,
             recorded_bytes: 0,
             error_recorded: false,
+            effect_index,
         };
         self.apply_live_progress(&mut tracker);
         if tracker.exchange.is_live() && self.pending.len() < MAX_PENDING_EXCHANGES {
@@ -110,7 +134,10 @@ impl UrlMap {
             input.target.is_tunnel(),
             overflowed,
         );
-        self.record_request_edges(
+        if let Some(slot) = self.slot_mut(node_id) {
+            slot.historical_direct.observe_time(input.started_at);
+        }
+        let _edges = self.record_request_edges_tracked(
             &input.target,
             input.referer.as_ref(),
             input.origin_header.as_ref(),
@@ -122,16 +149,18 @@ impl UrlMap {
             self.graph.record_error(input.target.origin().host());
         }
         if let Some(ct) = input.content_type.as_deref() {
-            self.for_node_and_ancestors(node_id, |node, _| node.subtree.record_content_type(ct));
-            if let Some(node) = self.nodes.get_mut(node_id.0) {
-                node.direct.record_content_type(ct);
-            }
+            self.for_slot_and_ancestors(node_id, |slot, is_direct| {
+                slot.for_stats(is_direct, |stats, _| stats.record_content_type(ct));
+            });
         }
         if input.bytes > 0 {
             self.add_bytes_upward(node_id, input.target.origin().host(), input.bytes);
         }
         if let Some(duration) = input.duration {
-            self.record_duration_upward(node_id, duration);
+            let micros = self.record_duration_upward(node_id, duration);
+            if let Some(slot) = self.slot_mut(node_id) {
+                slot.historical_direct.observe_duration_micros(micros);
+            }
         }
         if let Some(dest) = input.redirect_location {
             self.graph.record_edge(
@@ -148,18 +177,21 @@ impl UrlMap {
 
     fn apply_live_progress(&mut self, entry: &mut PendingExchange) -> bool {
         let mut changed = false;
+        let record_id = entry.exchange.id();
         let outcome = entry.exchange.outcome();
         let next_bucket = StatusBucket::from_outcome(outcome);
 
         if next_bucket != entry.status_bucket {
             let prev = entry.status_bucket;
-            self.for_node_and_ancestors(entry.node_id, |node, is_direct| {
-                if is_direct {
-                    node.direct.transition_status(prev, next_bucket);
-                }
-                node.subtree.transition_status(prev, next_bucket);
+            self.for_slot_and_ancestors(entry.node_id, |slot, is_direct| {
+                slot.for_stats(is_direct, |stats, _| {
+                    stats.transition_status(prev, next_bucket);
+                });
             });
             entry.status_bucket = next_bucket;
+            if let Some(effect) = self.effect_mut(record_id, entry.effect_index) {
+                effect.status_bucket = next_bucket;
+            }
             changed = true;
         }
 
@@ -171,12 +203,15 @@ impl UrlMap {
         {
             self.graph.record_error(entry.target.origin().host());
             entry.error_recorded = true;
+            if let Some(effect) = self.effect_mut(record_id, entry.effect_index) {
+                effect.flags.set_error_recorded();
+            }
             changed = true;
         }
 
         if !entry.settled_recorded && !outcome.is_in_flight() {
             entry.settled_recorded = true;
-            if self.record_settlement_outcome(entry.node_id, &entry.target, outcome) {
+            if self.record_settlement_outcome(entry) {
                 changed = true;
             }
         }
@@ -187,60 +222,75 @@ impl UrlMap {
             let delta = bytes - entry.recorded_bytes;
             entry.recorded_bytes = bytes;
             self.add_bytes_upward(entry.node_id, entry.target.origin().host(), delta);
+            if let Some(effect) = self.effect_mut(record_id, entry.effect_index) {
+                effect.recorded_bytes = bytes;
+            }
             changed = true;
         }
 
         if !entry.exchange.is_live() {
             let timing = entry.exchange.timing();
             if let Some(duration) = timing.complete().or_else(|| timing.settled()) {
-                self.record_duration_upward(entry.node_id, duration);
+                let micros = self.record_duration_upward(entry.node_id, duration);
+                if let Some(effect) = self.effect_mut(record_id, entry.effect_index) {
+                    effect.set_recorded_duration_micros(micros);
+                } else if let Some(slot) = self.slot_mut(entry.node_id) {
+                    slot.historical_direct.observe_duration_micros(micros);
+                }
                 changed = true;
             }
         }
         changed
     }
 
-    fn record_settlement_outcome(
-        &mut self,
-        node_id: NodeId,
-        target: &NormalizedUrl,
-        outcome: &Outcome,
-    ) -> bool {
+    fn record_settlement_outcome(&mut self, entry: &mut PendingExchange) -> bool {
+        let record_id = entry.exchange.id();
+        let node_id = entry.node_id;
+        let outcome = entry.exchange.outcome();
         let mut changed = false;
         match outcome {
             Outcome::Response(response) => {
                 if let Some(media) = response.media_type() {
-                    let essence = media.essence().to_owned();
-                    self.for_node_and_ancestors(node_id, |node, is_direct| {
-                        if is_direct {
-                            node.direct.record_content_type(&essence);
-                        }
-                        node.subtree.record_content_type(&essence);
+                    let essence = self.intern_str(media.essence());
+                    self.for_slot_and_ancestors(node_id, |slot, is_direct| {
+                        slot.for_stats(is_direct, |stats, _| stats.record_content_type(&essence));
                     });
+                    if let Some(effect) = self.effect_mut(record_id, entry.effect_index) {
+                        effect.content_type = Some(essence);
+                    }
                     changed = true;
                 }
                 if response.status().is_redirection()
                     && let Some(location) = response.headers().get("location").next()
-                    && let Some(dest) = resolve_location(target, location)
+                    && let Some(dest) = resolve_location(&entry.target, location)
                 {
-                    self.graph.record_edge(
-                        target.origin().host(),
+                    if let Some(edge) = self.graph.record_edge_tracked(
+                        entry.target.origin().host(),
                         dest.origin().host(),
-                        target.path_only(),
+                        entry.target.path_only(),
                         dest.path_only(),
                         EdgeKind::Redirect,
-                    );
+                    ) && let Some(effect) = self.effect_mut(record_id, entry.effect_index)
+                    {
+                        effect.edges.push(edge);
+                    }
                     changed = true;
                 }
             }
             Outcome::Tunnel(_) => {
-                self.for_node_and_ancestors(node_id, |node, is_direct| {
-                    if is_direct {
-                        node.direct.has_tunnel = true;
+                if !entry.tunnel_recorded {
+                    entry.tunnel_recorded = true;
+                    self.for_slot_and_ancestors(node_id, |slot, is_direct| {
+                        slot.for_stats(is_direct, |stats, meta| {
+                            stats.has_tunnel = true;
+                            meta.record_tunnel();
+                        });
+                    });
+                    if let Some(effect) = self.effect_mut(record_id, entry.effect_index) {
+                        effect.flags.set_tunnel_recorded();
                     }
-                    node.subtree.has_tunnel = true;
-                });
-                changed = true;
+                    changed = true;
+                }
             }
             Outcome::InFlight
             | Outcome::InspectionEstablished
@@ -249,6 +299,44 @@ impl UrlMap {
             | Outcome::Incomplete => {}
         }
         changed
+    }
+
+    fn intern_query_params(&mut self, names: &[String]) -> Box<[Arc<str>]> {
+        if names.is_empty() {
+            return Box::new([]);
+        }
+        names
+            .iter()
+            .map(|name| self.intern_str(name))
+            .collect::<Vec<_>>()
+            .into_boxed_slice()
+    }
+
+    fn record_effect(
+        &mut self,
+        record_id: http_inspector_exchange::RecordId,
+        effect: RecordedExchangeEffect,
+    ) -> usize {
+        let node_id = effect.node_id;
+        let effect_index = match self.recorded.entry(record_id) {
+            Entry::Vacant(slot) => {
+                let _ = slot.insert(RecordedEffects::One(effect));
+                0
+            }
+            Entry::Occupied(mut slot) => slot.get_mut().push(effect),
+        };
+        if let Some(slot) = self.slot_mut(node_id) {
+            let _ = slot.direct_records.insert(record_id);
+        }
+        effect_index
+    }
+
+    fn effect_mut(
+        &mut self,
+        record_id: http_inspector_exchange::RecordId,
+        index: usize,
+    ) -> Option<&mut RecordedExchangeEffect> {
+        self.recorded.get_mut(&record_id)?.get_mut(index)
     }
 }
 

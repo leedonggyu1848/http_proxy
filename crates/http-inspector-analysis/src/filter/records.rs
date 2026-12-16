@@ -56,6 +56,29 @@ impl<T> RecordList<T> {
         self.revision = self.revision.wrapping_add(1);
     }
 
+    /// Removes every retained record matching `predicate` and returns the
+    /// removed records in oldest-to-newest order.
+    ///
+    /// Remaining records keep their order, and both loss counters (`evicted`
+    /// and `dropped`) are preserved. Increments [`Self::revision`] only when
+    /// at least one record was removed.
+    pub fn remove_where(&mut self, mut predicate: impl FnMut(&T) -> bool) -> Vec<T> {
+        let mut removed = Vec::new();
+        let mut kept = VecDeque::with_capacity(self.records.len());
+        while let Some(record) = self.records.pop_front() {
+            if predicate(&record) {
+                removed.push(record);
+            } else {
+                kept.push_back(record);
+            }
+        }
+        self.records = kept;
+        if !removed.is_empty() {
+            self.revision = self.revision.wrapping_add(1);
+        }
+        removed
+    }
+
     /// Keeps the drops of a proxy that is being stopped, because the next
     /// proxy starts counting from zero.
     pub const fn proxy_stopped(&mut self, engine_dropped: u64) {
@@ -93,7 +116,7 @@ impl<T> RecordList<T> {
         self.records.get(index)
     }
 
-    /// Monotonic counter incremented on every `push` or `clear`.
+    /// Monotonic counter incremented whenever the retained records change.
     #[must_use]
     pub const fn revision(&self) -> u64 {
         self.revision
@@ -140,5 +163,28 @@ mod tests {
         list.proxy_stopped(5);
         assert_eq!(list.dropped(0), 2);
         assert_eq!(list.dropped(4), 6);
+    }
+
+    #[test]
+    fn remove_where_preserves_order_loss_counters_and_only_bumps_revision_on_mutation() {
+        let mut list = RecordList::new(3);
+        let _ = list.push(1);
+        let _ = list.push(2);
+        let _ = list.push(3);
+        assert_eq!(list.push(4), Some(1));
+        assert_eq!(list.evicted(), 1);
+        let rev_before = list.revision();
+
+        assert_eq!(list.remove_where(|value| *value == 99), Vec::<i32>::new());
+        assert_eq!(list.revision(), rev_before);
+        assert_eq!(list.evicted(), 1);
+        assert_eq!(list.dropped(5), 5);
+
+        let removed = list.remove_where(|value| *value % 2 == 0);
+        assert_eq!(removed, vec![2, 4]);
+        assert_eq!(list.iter().copied().collect::<Vec<_>>(), vec![3]);
+        assert_eq!(list.revision(), rev_before.wrapping_add(1));
+        assert_eq!(list.evicted(), 1);
+        assert_eq!(list.dropped(5), 5);
     }
 }

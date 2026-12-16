@@ -115,16 +115,47 @@ impl DomainSummary {
 #[derive(Clone, Debug, Default)]
 pub struct RelationshipGraph {
     domains: BTreeMap<String, DomainSummary>,
+    origin_counts: BTreeMap<String, BTreeMap<OriginKey, u64>>,
+    /// Number of active `domain_edges` endpoints referencing each host
+    /// (incremented for both `from_host` and `to_host` on edge insertion,
+    /// decremented on edge removal) so domain pruning avoids scanning all edges.
+    host_edge_refs: BTreeMap<String, usize>,
     domain_edges: BTreeMap<DomainEdgeKey, DomainEdgeStats>,
     url_edges: BTreeMap<UrlEdgeKey, u64>,
     topology_version: u64,
     version: u64,
 }
 
+/// Domain-level portion of a recorded edge, storing host strings only once.
+#[derive(Clone, Debug)]
+pub(super) enum RecordedDomainEdge {
+    Recorded(DomainEdgeKey),
+    Capped { from_host: String, to_host: String },
+}
+
+/// Exact graph edge effect recorded for one exchange so it can be reversed
+/// incrementally on selective deletion.
+#[derive(Clone, Debug)]
+pub(super) struct RecordedEdge {
+    pub(super) domain: RecordedDomainEdge,
+    pub(super) url_key: Option<UrlEdgeKey>,
+}
+
+impl RecordedEdge {
+    pub(super) fn hosts(&self) -> (&str, &str) {
+        match &self.domain {
+            RecordedDomainEdge::Recorded(key) => (&key.from_host, &key.to_host),
+            RecordedDomainEdge::Capped { from_host, to_host } => (from_host, to_host),
+        }
+    }
+}
+
 impl RelationshipGraph {
     /// Clears all domains and edges.
     pub fn clear(&mut self) {
         self.domains.clear();
+        self.origin_counts.clear();
+        self.host_edge_refs.clear();
         self.domain_edges.clear();
         self.url_edges.clear();
         self.topology_version = self.topology_version.saturating_add(1);
@@ -169,6 +200,13 @@ impl RelationshipGraph {
             .entry(host.to_owned())
             .or_insert_with(|| DomainSummary::new(host));
         let _ = summary.origins.insert(origin.clone());
+        let origin_count = self
+            .origin_counts
+            .entry(host.to_owned())
+            .or_default()
+            .entry(origin.clone())
+            .or_insert(0);
+        *origin_count = origin_count.saturating_add(1);
         summary.activity_version = self.version.saturating_add(1);
         summary.request_count = summary.request_count.saturating_add(1);
         if third_party {
@@ -209,8 +247,19 @@ impl RelationshipGraph {
         to_url: String,
         kind: EdgeKind,
     ) {
+        let _ = self.record_edge_tracked(from_host, to_host, from_url, to_url, kind);
+    }
+
+    pub(super) fn record_edge_tracked(
+        &mut self,
+        from_host: &str,
+        to_host: &str,
+        from_url: String,
+        to_url: String,
+        kind: EdgeKind,
+    ) -> Option<RecordedEdge> {
         if from_host.is_empty() || to_host.is_empty() {
-            return;
+            return None;
         }
         let third_party = is_third_party(to_host, from_host);
         let activity_version = self.version.saturating_add(1);
@@ -222,32 +271,152 @@ impl RelationshipGraph {
             to_host: to_host.to_owned(),
             kind,
         };
-        if let Some(stats) = self.domain_edges.get_mut(&domain_key) {
+        let recorded_domain = if let Some(stats) = self.domain_edges.get_mut(&domain_key) {
             stats.activity_version = activity_version;
             stats.count = stats.count.saturating_add(1);
+            RecordedDomainEdge::Recorded(domain_key)
         } else if self.domain_edges.len() < MAX_DOMAIN_EDGES {
             let _ = self.domain_edges.insert(
-                domain_key,
+                domain_key.clone(),
                 DomainEdgeStats {
                     activity_version,
                     count: 1,
                     third_party,
                 },
             );
+            self.bump_host_edge_ref(from_host);
+            self.bump_host_edge_ref(to_host);
             self.topology_version = self.topology_version.saturating_add(1);
-        }
+            RecordedDomainEdge::Recorded(domain_key)
+        } else {
+            RecordedDomainEdge::Capped {
+                from_host: from_host.to_owned(),
+                to_host: to_host.to_owned(),
+            }
+        };
 
         let url_key = UrlEdgeKey {
             from_url,
             to_url,
             kind,
         };
-        if let Some(count) = self.url_edges.get_mut(&url_key) {
+        let recorded_url = if let Some(count) = self.url_edges.get_mut(&url_key) {
             *count = count.saturating_add(1);
+            Some(url_key)
         } else if self.url_edges.len() < MAX_URL_EDGES {
-            let _ = self.url_edges.insert(url_key, 1);
+            let _ = self.url_edges.insert(url_key.clone(), 1);
+            Some(url_key)
+        } else {
+            None
+        };
+        self.version = self.version.saturating_add(1);
+        Some(RecordedEdge {
+            domain: recorded_domain,
+            url_key: recorded_url,
+        })
+    }
+
+    /// Reverses one request's summary counters on its target host.
+    pub(super) fn unrecord_request(
+        &mut self,
+        origin: &OriginKey,
+        third_party: bool,
+        error_recorded: bool,
+        recorded_bytes: u64,
+    ) {
+        let host = origin.host();
+        if let Some(counts) = self.origin_counts.get_mut(host)
+            && let Some(count) = counts.get_mut(origin)
+        {
+            *count = count.saturating_sub(1);
+            if *count == 0 {
+                let _ = counts.remove(origin);
+                if let Some(summary) = self.domains.get_mut(host) {
+                    let _ = summary.origins.remove(origin);
+                }
+            }
+        }
+        if let Some(summary) = self.domains.get_mut(host) {
+            summary.request_count = summary.request_count.saturating_sub(1);
+            if third_party {
+                summary.third_party_hits = summary.third_party_hits.saturating_sub(1);
+            } else {
+                summary.first_party_hits = summary.first_party_hits.saturating_sub(1);
+            }
+            if error_recorded {
+                summary.error_count = summary.error_count.saturating_sub(1);
+            }
+            summary.total_bytes = summary.total_bytes.saturating_sub(recorded_bytes);
+        }
+    }
+
+    /// Reverses one previously recorded edge, returning `true` if a domain
+    /// edge entry was removed.
+    pub(super) fn unrecord_edge(&mut self, edge: &RecordedEdge) -> bool {
+        let mut topology_changed = false;
+        if let RecordedDomainEdge::Recorded(domain_key) = &edge.domain
+            && let Some(stats) = self.domain_edges.get_mut(domain_key)
+        {
+            stats.count = stats.count.saturating_sub(1);
+            if stats.count == 0 {
+                let _ = self.domain_edges.remove(domain_key);
+                self.drop_host_edge_ref(&domain_key.from_host);
+                self.drop_host_edge_ref(&domain_key.to_host);
+                topology_changed = true;
+            }
+        }
+        if let Some(url_key) = edge.url_key.as_ref()
+            && let Some(count) = self.url_edges.get_mut(url_key)
+        {
+            *count = count.saturating_sub(1);
+            if *count == 0 {
+                let _ = self.url_edges.remove(url_key);
+            }
+        }
+        topology_changed
+    }
+
+    /// Prunes domains in `candidates` that have zero remaining requests and
+    /// are no longer referenced by any remaining domain edge, then bumps
+    /// graph versions.
+    pub(super) fn finish_removal(
+        &mut self,
+        candidates: &BTreeSet<String>,
+        mut topology_changed: bool,
+    ) {
+        for host in candidates {
+            let zero_requests = self
+                .domains
+                .get(host)
+                .is_some_and(|summary| summary.request_count == 0);
+            if !zero_requests {
+                continue;
+            }
+            let still_referenced = self.host_edge_refs.contains_key(host);
+            if !still_referenced {
+                let _ = self.domains.remove(host);
+                let _ = self.origin_counts.remove(host);
+                topology_changed = true;
+            }
+        }
+        if topology_changed {
+            self.topology_version = self.topology_version.saturating_add(1);
         }
         self.version = self.version.saturating_add(1);
+    }
+
+    fn bump_host_edge_ref(&mut self, host: &str) {
+        let count = self.host_edge_refs.entry(host.to_owned()).or_insert(0);
+        *count = count.saturating_add(1);
+    }
+
+    fn drop_host_edge_ref(&mut self, host: &str) {
+        if let Some(count) = self.host_edge_refs.get_mut(host) {
+            *count = count.saturating_sub(1);
+            if *count == 0 {
+                let _ = self.host_edge_refs.remove(host);
+            }
+        }
     }
 
     fn ensure_domain(&mut self, host: &str) -> &mut DomainSummary {

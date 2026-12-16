@@ -1,11 +1,12 @@
 //! URL parsing, canonical normalization, percent-decoding for display, and
 //! query-parameter name extraction (never retaining query values).
 
+use std::borrow::Borrow;
 use std::fmt;
 
 use http_inspector_content::format::form;
-use http_inspector_exchange::CaptureSource;
 use http_inspector_exchange::http_semantics::urlencoded::{self, Plus};
+use http_inspector_exchange::{CaptureSource, Exchange};
 
 /// Maximum length of a single normalized path segment stored in the map.
 const MAX_SEGMENT_BYTES: usize = 256;
@@ -65,6 +66,99 @@ impl fmt::Display for OriginKey {
             Some(port) => write!(f, "{}://{}:{port}", self.scheme, self.host),
             None => write!(f, "{}://{}", self.scheme, self.host),
         }
+    }
+}
+
+/// Error returned when an input string is not a valid normalized Map Graph host.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct InvalidGraphHost {
+    input: String,
+}
+
+impl InvalidGraphHost {
+    /// Returns the rejected input string.
+    #[must_use]
+    pub fn input(&self) -> &str {
+        &self.input
+    }
+}
+
+impl fmt::Display for InvalidGraphHost {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "invalid graph host: {:?}", self.input)
+    }
+}
+
+impl std::error::Error for InvalidGraphHost {}
+
+/// Validated, normalized host name as used in the Map relationship graph
+/// (ASCII-lowercased, trailing dots stripped, IPv6 literals bracketed, without
+/// scheme, port, userinfo, or path).
+#[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+pub struct GraphHost(String);
+
+impl GraphHost {
+    /// Validates and normalizes `raw` to match the exact host produced by
+    /// [`parse_exchange_target`] and [`OriginKey::host`].
+    pub fn parse(raw: &str) -> Result<Self, InvalidGraphHost> {
+        let invalid = || InvalidGraphHost {
+            input: raw.to_owned(),
+        };
+        let trimmed = raw.trim();
+        if trimmed.is_empty() || !is_valid_host(trimmed) {
+            return Err(invalid());
+        }
+        // Reject ports, schemes, or trailing colons outside bracketed IPv6 literals.
+        if !trimmed.starts_with('[') && trimmed.contains(':') {
+            return Err(invalid());
+        }
+        let synthetic = format!("https://{trimmed}/");
+        let target =
+            parse_exchange_target(&synthetic, CaptureSource::HttpProxy).ok_or_else(invalid)?;
+        if target.origin().port().is_some()
+            || !target.segments().is_empty()
+            || !target.query_param_names().is_empty()
+        {
+            return Err(invalid());
+        }
+        let host = target.origin().host();
+        if host.is_empty() {
+            return Err(invalid());
+        }
+        Ok(Self(host.to_owned()))
+    }
+
+    /// Extracts the normalized graph host of `exchange` via
+    /// [`parse_exchange_target`] and [`OriginKey::host`].
+    #[must_use]
+    pub fn from_exchange(exchange: &Exchange) -> Option<Self> {
+        let target = parse_exchange_target(exchange.request().target(), exchange.source())?;
+        let host = target.origin().host();
+        (!host.is_empty()).then(|| Self(host.to_owned()))
+    }
+
+    /// Returns the normalized host string.
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl AsRef<str> for GraphHost {
+    fn as_ref(&self) -> &str {
+        self.as_str()
+    }
+}
+
+impl Borrow<str> for GraphHost {
+    fn borrow(&self) -> &str {
+        self.as_str()
+    }
+}
+
+impl fmt::Display for GraphHost {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
     }
 }
 

@@ -156,3 +156,66 @@ fn parses_origin_header_and_rejects_null() {
         Some("https://web.example.com".to_owned())
     );
 }
+
+#[test]
+fn validates_and_normalizes_graph_hosts() -> Result<(), Box<dyn std::error::Error>> {
+    assert_eq!(
+        GraphHost::parse("  API.Example.COM. ")?.as_str(),
+        "api.example.com"
+    );
+    assert_eq!(GraphHost::parse("[2001:DB8::1]")?.as_str(), "[2001:db8::1]");
+
+    for invalid in [
+        "",
+        "   ",
+        ".",
+        "...",
+        "example.com:443",
+        "example.com:",
+        "[::1]:8080",
+        "[]",
+        "https://example.com",
+        "example.com/path",
+        "user@example.com",
+        "bad host.test",
+        "evil\r\n.test",
+    ] {
+        let err = GraphHost::parse(invalid);
+        assert!(err.is_err(), "expected {invalid:?} to be rejected");
+    }
+
+    let http = http_inspector_exchange::ExchangeBuilder::http(
+        http::Method::GET,
+        "http://API.Example.COM.:8080/v1/items",
+    )?
+    .in_flight()?;
+    assert_eq!(
+        GraphHost::from_exchange(&http)
+            .as_ref()
+            .map(GraphHost::as_str),
+        Some("api.example.com")
+    );
+
+    let connect = http_inspector_exchange::ExchangeBuilder::connect("Example.COM:443").tunnel(
+        0,
+        0,
+        http_inspector_exchange::TunnelState::Closed,
+    )?;
+    assert_eq!(
+        GraphHost::from_exchange(&connect)
+            .as_ref()
+            .map(GraphHost::as_str),
+        Some("example.com")
+    );
+
+    let ipv6 =
+        http_inspector_exchange::ExchangeBuilder::http(http::Method::GET, "http://[::1]:9000/ws")?
+            .in_flight()?;
+    assert_eq!(
+        GraphHost::from_exchange(&ipv6)
+            .as_ref()
+            .map(GraphHost::as_str),
+        Some("[::1]")
+    );
+    Ok(())
+}
