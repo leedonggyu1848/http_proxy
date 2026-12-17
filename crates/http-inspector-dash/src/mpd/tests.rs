@@ -518,6 +518,146 @@ fn handles_prefixed_namespace_bom_and_predefined_entities() -> TestResult {
 }
 
 #[test]
+fn rejects_wrong_or_unbound_nested_namespaces() {
+    // Exact reviewer repro: Period switches default namespace away from DASH.
+    let foreign_period = r#"<MPD xmlns="urn:mpeg:dash:schema:mpd:2011" mediaPresentationDuration="PT1S">
+  <Period xmlns="urn:example:other">
+    <AdaptationSet contentType="video" mimeType="video/mp4">
+      <Representation id="v" bandwidth="1"><BaseURL>v.mp4</BaseURL></Representation>
+    </AdaptationSet>
+  </Period>
+</MPD>"#;
+    assert_eq!(
+        parse(foreign_period),
+        Err(DashParseError::Malformed("Period"))
+    );
+
+    // Default namespace cleared with xmlns="".
+    let unbound_period = foreign_period.replace("urn:example:other", "");
+    assert_eq!(
+        parse(&unbound_period),
+        Err(DashParseError::Malformed("Period"))
+    );
+
+    // Prefix re-declared to another namespace on Period.
+    let rebound_prefix = r#"<dash:MPD xmlns:dash="urn:mpeg:dash:schema:mpd:2011" mediaPresentationDuration="PT1S">
+  <dash:Period xmlns:dash="urn:example:other">
+    <dash:AdaptationSet contentType="video" mimeType="video/mp4">
+      <dash:Representation id="v" bandwidth="1"><dash:BaseURL>v.mp4</dash:BaseURL></dash:Representation>
+    </dash:AdaptationSet>
+  </dash:Period>
+</dash:MPD>"#;
+    assert_eq!(
+        parse(rebound_prefix),
+        Err(DashParseError::Malformed("Period"))
+    );
+
+    // Prefixed root with unprefixed Period (no default xmlns).
+    let unprefixed_child = r#"<dash:MPD xmlns:dash="urn:mpeg:dash:schema:mpd:2011" mediaPresentationDuration="PT1S">
+  <Period><AdaptationSet contentType="video" mimeType="video/mp4"><Representation id="v" bandwidth="1"><BaseURL>v.mp4</BaseURL></Representation></AdaptationSet></Period>
+</dash:MPD>"#;
+    assert_eq!(
+        parse(unprefixed_child),
+        Err(DashParseError::Malformed("Period"))
+    );
+
+    // Nested foreign AdaptationSet / BaseURL / SegmentTemplate are never treated as DASH.
+    let foreign_set = r#"<AdaptationSet xmlns="urn:example:other" contentType="video" mimeType="video/mp4">
+  <Representation id="v" bandwidth="1"><BaseURL>v.mp4</BaseURL></Representation>
+</AdaptationSet>"#;
+    assert_eq!(
+        parse(&mpd("", foreign_set)),
+        Err(DashUnsupported::NoVideo.into())
+    );
+
+    let foreign_base = video_set(r#"<BaseURL xmlns="urn:example:other">v.mp4</BaseURL>"#);
+    assert_eq!(
+        parse(&mpd("", &foreign_base)),
+        Err(DashUnsupported::MissingAddressing.into())
+    );
+
+    let foreign_template = video_set(
+        r#"<SegmentTemplate xmlns="urn:example:other" duration="1" media="$Number$.m4s"/>"#,
+    );
+    assert_eq!(
+        parse(&mpd("", &foreign_template)),
+        Err(DashUnsupported::MissingAddressing.into())
+    );
+
+    // Undeclared prefixes and empty prefixed bindings are not namespace-well-formed.
+    assert_eq!(
+        parse(r#"<MPD xmlns="urn:mpeg:dash:schema:mpd:2011"><ghost:Period/></MPD>"#),
+        Err(DashParseError::NotXml)
+    );
+    assert_eq!(
+        parse(r#"<MPD xmlns="urn:mpeg:dash:schema:mpd:2011" ghost:a="1"><Period/></MPD>"#),
+        Err(DashParseError::NotXml)
+    );
+    assert_eq!(
+        parse(r#"<MPD xmlns="urn:mpeg:dash:schema:mpd:2011" xmlns:p=""><Period/></MPD>"#),
+        Err(DashParseError::NotXml)
+    );
+}
+
+#[test]
+fn supports_same_namespace_prefix_aliases_redeclarations_and_extensions() -> TestResult {
+    let xml = r#"<?xml version="1.0" encoding="UTF-8"?>
+<dash:MPD xmlns:dash="urn:mpeg:dash:schema:mpd:2011" xmlns:ext="urn:example:ext" mediaPresentationDuration="PT2S">
+  <ext:Period ext:href="https://docs.example.test/info">
+    <ext:ContentProtection schemeIdUri="urn:example:ext"/>
+  </ext:Period>
+  <Meta xmlns="urn:example:ext"><Period><BaseURL>https://evil.example/a.mp4</BaseURL></Period></Meta>
+  <d2:Period xmlns:d2="urn:mpeg:dash:schema:mpd:2011">
+    <AdaptationSet xmlns="urn:mpeg:dash:schema:mpd:2011" contentType="video" mimeType="video/mp4">
+      <ext:SegmentTemplate duration="1" media="ignored-$Number$.m4s"/>
+      <dash:Representation id="v1" bandwidth="500000" codecs="avc1.4d401f">
+        <ext:BaseURL>https://evil.example/hijack.mp4</ext:BaseURL>
+        <BaseURL>real.mp4</BaseURL>
+        <d2:SegmentBase indexRange="800-1000"><dash:Initialization range="0-799"/></d2:SegmentBase>
+      </dash:Representation>
+    </AdaptationSet>
+  </d2:Period>
+</dash:MPD>"#;
+    let manifest = parse(xml)?;
+    let rep = first(&manifest)?;
+    assert!(rep.single_file);
+    assert_eq!(
+        urls(&rep.segments),
+        ["https://cdn.example.test/vod/title/real.mp4"]
+    );
+    Ok(())
+}
+
+#[test]
+fn detects_aliased_xlink_and_prefixed_or_cenc_drm() {
+    let ok_set = video_set("<BaseURL>v.mp4</BaseURL>");
+    // XLink with custom prefix alias declared after the attribute itself.
+    let aliased_xlink = mpd("", &ok_set).replace(
+        "<Period>",
+        r#"<Period xl:href="https://evil.example.test/p.xml" xmlns:xl="http://www.w3.org/1999/xlink">"#,
+    );
+    assert_eq!(parse(&aliased_xlink), Err(DashUnsupported::Xlink.into()));
+
+    // Prefixed alias DASH ContentProtection.
+    let prefixed_drm = video_set(
+        r#"<d2:ContentProtection xmlns:d2="urn:mpeg:dash:schema:mpd:2011" schemeIdUri="urn:mpeg:dash:mp4protection:2011"/><BaseURL>v.mp4</BaseURL>"#,
+    );
+    assert_eq!(
+        parse(&mpd("", &prefixed_drm)),
+        Err(DashUnsupported::Protected.into())
+    );
+
+    // CENC namespace element fails closed as Protected.
+    let cenc_drm = video_set(
+        r#"<cenc:pssh xmlns:cenc="urn:mpeg:cenc:2013">AAAA</cenc:pssh><BaseURL>v.mp4</BaseURL>"#,
+    );
+    assert_eq!(
+        parse(&mpd("", &cenc_drm)),
+        Err(DashUnsupported::Protected.into())
+    );
+}
+
+#[test]
 fn ignores_text_and_image_sets() -> TestResult {
     let sets = format!(
         r#"{}<AdaptationSet contentType="text" mimeType="application/mp4"><Representation id="t" bandwidth="1"><BaseURL>sub.mp4</BaseURL></Representation></AdaptationSet>

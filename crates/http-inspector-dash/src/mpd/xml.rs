@@ -6,6 +6,7 @@
 
 use quick_xml::escape::{EscapeError, resolve_predefined_entity};
 use quick_xml::events::{BytesRef, BytesStart, Event};
+use quick_xml::name::{Namespace, NamespaceResolver, PrefixDeclaration, QName, ResolveResult};
 use quick_xml::{Reader, XmlVersion};
 
 use super::error::{
@@ -13,6 +14,7 @@ use super::error::{
     MAX_MPD_BYTES, MAX_TEXT_BYTES,
 };
 
+const MAX_NS_DECLARATIONS_PER_ELEMENT: usize = 256;
 const XINCLUDE_NAMESPACES: &[&str] = &[
     "http://www.w3.org/2001/XInclude",
     "http://www.w3.org/2003/XInclude",
@@ -20,14 +22,14 @@ const XINCLUDE_NAMESPACES: &[&str] = &[
 
 #[derive(Debug)]
 pub(super) struct Attribute {
-    pub(super) prefix: Option<String>,
+    pub(super) namespace: Option<String>,
     pub(super) local: String,
     pub(super) value: String,
 }
 
 #[derive(Debug)]
 pub(super) struct Element {
-    pub(super) prefix: Option<String>,
+    pub(super) namespace: Option<String>,
     pub(super) name: String,
     pub(super) attributes: Vec<Attribute>,
     children: Vec<usize>,
@@ -35,11 +37,11 @@ pub(super) struct Element {
 }
 
 impl Element {
-    /// Value of an unprefixed attribute.
+    /// Value of an unprefixed (no-namespace) attribute.
     pub(super) fn attr(&self, local: &str) -> Option<&str> {
         self.attributes
             .iter()
-            .find(|attr| attr.prefix.is_none() && attr.local == local)
+            .find(|attr| attr.namespace.is_none() && attr.local == local)
             .map(|attr| attr.value.as_str())
     }
 }
@@ -58,17 +60,28 @@ impl Document {
         self.elements.iter()
     }
 
-    /// Child elements of `parent` with local name `name`, in document order.
+    /// Resolved XML namespace of the document's root element.
+    pub(super) fn root_namespace(&self) -> Option<&str> {
+        self.root().and_then(|root| root.namespace.as_deref())
+    }
+
+    /// Reports whether `element` belongs to the same XML namespace as the root `<MPD>`.
+    pub(super) fn is_root_namespace(&self, element: &Element) -> bool {
+        element.namespace.as_deref() == self.root_namespace()
+    }
+
+    /// Child elements of `parent` in the root namespace with local name `name`, in document order.
     pub(super) fn children<'a>(
         &'a self,
         parent: &'a Element,
         name: &'a str,
     ) -> impl Iterator<Item = &'a Element> + 'a {
+        let root_ns = self.root_namespace();
         parent
             .children
             .iter()
             .filter_map(|&index| self.elements.get(index))
-            .filter(move |child| child.name == name)
+            .filter(move |child| child.namespace.as_deref() == root_ns && child.name == name)
     }
 
     /// The only child named `name`; more than one is malformed.
@@ -139,6 +152,7 @@ fn resolve_reference(reference: &BytesRef<'_>) -> Result<String, DashParseError>
 struct Builder {
     elements: Vec<Element>,
     stack: Vec<usize>,
+    resolver: NamespaceResolver,
     root_closed: bool,
 }
 
@@ -153,7 +167,9 @@ impl Builder {
         if self.stack.len() >= MAX_DEPTH {
             return Err(DashLimit::Depth.into());
         }
-        let element = read_element(start)?;
+        let next_level = u16::try_from(self.stack.len() + 1).map_err(|_| DashLimit::Depth)?;
+        self.resolver.set_level(next_level);
+        let element = read_element(start, &mut self.resolver)?;
         let index = self.elements.len();
         if let Some(parent) = self
             .stack
@@ -165,14 +181,18 @@ impl Builder {
         self.elements.push(element);
         if has_body {
             self.stack.push(index);
-        } else if self.stack.is_empty() {
-            self.root_closed = true;
+        } else {
+            self.resolver.pop();
+            if self.stack.is_empty() {
+                self.root_closed = true;
+            }
         }
         Ok(())
     }
 
     fn close(&mut self) -> Result<(), DashParseError> {
         self.stack.pop().ok_or(DashParseError::NotXml)?;
+        self.resolver.pop();
         if self.stack.is_empty() {
             self.root_closed = true;
         }
@@ -208,11 +228,17 @@ impl Builder {
     }
 }
 
-fn read_element(start: &BytesStart<'_>) -> Result<Element, DashParseError> {
-    let qname = start.name();
-    let name = utf8(qname.local_name().as_ref())?;
-    let prefix = qname.prefix().map(|p| utf8(p.as_ref())).transpose()?;
-    let mut attributes = Vec::new();
+struct RawAttribute<'a> {
+    key: QName<'a>,
+    value: String,
+}
+
+fn read_element(
+    start: &BytesStart<'_>,
+    resolver: &mut NamespaceResolver,
+) -> Result<Element, DashParseError> {
+    let mut raw_attributes = Vec::new();
+    let mut ns_declarations = 0usize;
     for attr in start.attributes() {
         let attr = attr.map_err(|_| DashParseError::NotXml)?;
         if attr.value.len() > MAX_ATTRIBUTE_BYTES {
@@ -226,27 +252,71 @@ fn read_element(start: &BytesStart<'_>) -> Result<Element, DashParseError> {
                 }
                 _ => DashParseError::NotXml,
             })?;
-        let key = attr.key;
-        let local = utf8(key.local_name().as_ref())?;
-        let attr_prefix = key.prefix().map(|p| utf8(p.as_ref())).transpose()?;
-        let declares_namespace =
-            attr_prefix.as_deref() == Some("xmlns") || (attr_prefix.is_none() && local == "xmlns");
-        if declares_namespace && XINCLUDE_NAMESPACES.contains(&value.trim()) {
-            return Err(DashForbidden::XInclude.into());
+        if let Some(declaration) = attr.key.as_namespace_binding() {
+            register_namespace(resolver, declaration, &value, &mut ns_declarations)?;
+        } else {
+            raw_attributes.push(RawAttribute {
+                key: attr.key,
+                value: value.into_owned(),
+            });
         }
+    }
+    let qname = start.name();
+    if qname
+        .prefix()
+        .is_some_and(|prefix| prefix.as_ref() == b"xmlns")
+    {
+        return Err(DashParseError::NotXml);
+    }
+    let (resolved_ns, local_name) = resolver.resolve_element(qname);
+    let namespace = resolve_result(&resolved_ns)?;
+    let name = utf8(local_name.as_ref())?;
+    let mut attributes = Vec::with_capacity(raw_attributes.len());
+    for raw in raw_attributes {
+        let (attr_ns, attr_local) = resolver.resolve_attribute(raw.key);
         attributes.push(Attribute {
-            prefix: attr_prefix,
-            local,
-            value: value.into_owned(),
+            namespace: resolve_result(&attr_ns)?,
+            local: utf8(attr_local.as_ref())?,
+            value: raw.value,
         });
     }
     Ok(Element {
-        prefix,
+        namespace,
         name,
         attributes,
         children: Vec::new(),
         text: String::new(),
     })
+}
+
+fn register_namespace(
+    resolver: &mut NamespaceResolver,
+    declaration: PrefixDeclaration<'_>,
+    value: &str,
+    count: &mut usize,
+) -> Result<(), DashParseError> {
+    if XINCLUDE_NAMESPACES.contains(&value.trim()) {
+        return Err(DashForbidden::XInclude.into());
+    }
+    if *count >= MAX_NS_DECLARATIONS_PER_ELEMENT {
+        return Err(DashParseError::NotXml);
+    }
+    *count += 1;
+    // XML Namespaces 1.0 forbids binding a named prefix to the empty URI.
+    if matches!(declaration, PrefixDeclaration::Named(_)) && value.is_empty() {
+        return Err(DashParseError::NotXml);
+    }
+    resolver
+        .add(declaration, Namespace(value.as_bytes()))
+        .map_err(|_| DashParseError::NotXml)
+}
+
+fn resolve_result(result: &ResolveResult<'_>) -> Result<Option<String>, DashParseError> {
+    match result {
+        ResolveResult::Bound(ns) => utf8(ns.as_ref()).map(Some),
+        ResolveResult::Unbound => Ok(None),
+        ResolveResult::Unknown(_) => Err(DashParseError::NotXml),
+    }
 }
 
 fn utf8(bytes: &[u8]) -> Result<String, DashParseError> {

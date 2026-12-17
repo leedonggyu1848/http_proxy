@@ -22,6 +22,8 @@ pub use model::{
 use error::{MAX_REPRESENTATIONS, MAX_TOTAL_SEGMENTS};
 
 const DASH_NAMESPACE: &str = "urn:mpeg:dash:schema:mpd:2011";
+const XLINK_NAMESPACE: &str = "http://www.w3.org/1999/xlink";
+const CENC_NAMESPACE: &str = "urn:mpeg:cenc:2013";
 const VIDEO_CODECS: &[&str] = &[
     "avc1", "avc3", "hvc1", "hev1", "dvh1", "dvhe", "vp08", "vp09", "av01", "mp4v", "vvc1", "vvi1",
 ];
@@ -98,23 +100,29 @@ fn check_root(doc: &Document, root: &Element) -> Result<(), DashParseError> {
     if root.name != "MPD" {
         return Err(DashParseError::Malformed("MPD"));
     }
-    let namespace = root.attributes.iter().find(|attr| {
-        root.prefix.as_ref().map_or_else(
-            || attr.prefix.is_none() && attr.local == "xmlns",
-            |prefix| attr.prefix.as_deref() == Some("xmlns") && &attr.local == prefix,
-        )
-    });
-    if namespace.is_some_and(|ns| !ns.value.trim().eq_ignore_ascii_case(DASH_NAMESPACE)) {
+    if root
+        .namespace
+        .as_deref()
+        .is_some_and(|ns| ns != DASH_NAMESPACE)
+    {
         return Err(DashParseError::Malformed("MPD namespace"));
     }
     for element in doc.all() {
-        if element.name == "ContentProtection" {
+        let is_dash_protection = (doc.is_root_namespace(element)
+            || element.namespace.as_deref() == Some(DASH_NAMESPACE))
+            && element.name == "ContentProtection";
+        let is_cenc = element.namespace.as_deref() == Some(CENC_NAMESPACE)
+            || element
+                .attributes
+                .iter()
+                .any(|attr| attr.namespace.as_deref() == Some(CENC_NAMESPACE));
+        if is_dash_protection || is_cenc {
             return Err(DashUnsupported::Protected.into());
         }
         if element
             .attributes
             .iter()
-            .any(|attr| attr.prefix.is_some() && attr.local == "href")
+            .any(|attr| attr.namespace.as_deref() == Some(XLINK_NAMESPACE) && attr.local == "href")
         {
             return Err(DashUnsupported::Xlink.into());
         }
