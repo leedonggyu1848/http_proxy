@@ -130,6 +130,13 @@ enum Role {
 }
 
 impl Detector {
+    pub(super) fn new(files: FileHistory) -> Self {
+        Self {
+            files,
+            ..Self::default()
+        }
+    }
+
     pub(super) fn observe<'a>(
         &mut self,
         records: impl IntoIterator<Item = &'a Exchange>,
@@ -190,7 +197,14 @@ impl Detector {
                 candidate.plan_pending = None;
                 continue;
             };
-            if !wait.is_zero() && !candidate.complete(selection) {
+            // Route fully captured VOD through the recording path too. It is
+            // safe to assemble even when the worker is already shutting down.
+            if candidate.complete(selection) {
+                events.push(candidate.record(selection));
+                self.finish(index, events);
+                continue;
+            }
+            if !wait.is_zero() {
                 continue;
             }
             candidate.plan_pending = None;
@@ -200,7 +214,7 @@ impl Detector {
                     .iter()
                     .all(|origin| settings.allows_host(origin.host()))
             {
-                self.overlap.claim(candidate.session, &job.plan);
+                self.overlap.claim(candidate, selection);
                 events.push(Event::Ready {
                     recording: None,
                     job,
@@ -292,16 +306,7 @@ impl Detector {
         let Some(selection) = candidate.select(settings, true) else {
             return;
         };
-        candidate.recording = Some(selection);
-        events.push(Event::Recording(Recording {
-            id: candidate.id,
-            name: candidate.name(),
-            live: candidate.timeline != Timeline::Vod,
-            hls: matches!(candidate.manifest, Manifest::Hls(_)),
-            segments: candidate.cached.len(),
-            bytes: candidate.bytes,
-            quality: selection.height,
-        }));
+        events.push(candidate.record(selection));
         // The final playlist often arrives before the last segment. Wait
         // for that response or the normal stop/idle path if there is a gap.
         if retention == Retention::Exhausted {
@@ -319,6 +324,9 @@ impl Detector {
     }
 
     fn remember_candidate(&mut self, candidate: &Candidate) {
+        if let Some(selection) = candidate.recording {
+            self.overlap.claim(candidate, selection);
+        }
         for url in candidate.manifest.urls(&candidate.url) {
             self.remember(candidate.session, url);
         }
@@ -334,7 +342,7 @@ impl Detector {
     fn finish(&mut self, index: usize, events: &mut Vec<Event>) {
         let candidate = self.remove(index);
         if let Some(selection) = candidate.recording {
-            events.push(candidate.save(selection, &mut self.overlap));
+            events.push(candidate.save(selection));
         }
     }
 
@@ -343,9 +351,9 @@ impl Detector {
             return Event::Incomplete(id);
         };
         let candidate = self.remove(index);
-        candidate.recording.map_or(Event::Incomplete(id), |s| {
-            candidate.save(s, &mut self.overlap)
-        })
+        candidate
+            .recording
+            .map_or(Event::Incomplete(id), |s| candidate.save(s))
     }
 
     pub(super) fn cancel(&mut self, id: RecordId) {
@@ -368,14 +376,20 @@ impl Detector {
         });
     }
 
-    pub(super) fn finish_all(&mut self) -> Vec<Event> {
+    pub(super) fn finish_all(&mut self, settings: &MediaSettings) -> Vec<Event> {
         let mut events = Vec::new();
         for index in (0..self.candidates.len()).rev() {
-            if self
-                .candidates
-                .get(index)
-                .is_some_and(|c| c.recording.is_some())
+            let Some(candidate) = self.candidates.get_mut(index) else {
+                continue;
+            };
+            // A proxy stop or policy change closes the buffering window.
+            // Save the played rendition only, without starting a network job.
+            if candidate.plan_pending.is_some()
+                && let Some(selection) = candidate.select(settings, true)
             {
+                events.push(candidate.record(selection));
+            }
+            if candidate.recording.is_some() {
                 self.finish(index, &mut events);
             }
         }
@@ -454,11 +468,23 @@ impl Candidate {
         Some(Retention::Continue)
     }
 
-    fn save(&self, selection: Selection, overlap: &mut overlap::Overlap) -> Event {
+    fn record(&mut self, selection: Selection) -> Event {
+        self.recording = Some(selection);
+        Event::Recording(Recording {
+            id: self.id,
+            name: self.name(),
+            live: self.timeline != Timeline::Vod,
+            hls: matches!(self.manifest, Manifest::Hls(_)),
+            segments: self.cached.len(),
+            bytes: self.bytes,
+            quality: selection.height,
+        })
+    }
+
+    fn save(&self, selection: Selection) -> Event {
         let Some(job) = self.job(selection, true) else {
             return Event::Incomplete(self.id);
         };
-        overlap.claim(self.session, &job.plan);
         Event::Ready {
             recording: Some(self.id),
             job,

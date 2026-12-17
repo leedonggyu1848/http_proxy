@@ -186,7 +186,7 @@ impl Detector {
             // A later playlist refresh can still reference the saved window.
             self.remember_candidate(&candidate);
             candidate.partial = true;
-            events.push(candidate.save(selection, &mut self.overlap));
+            events.push(candidate.save(selection));
         }
     }
 

@@ -645,3 +645,107 @@ fn repeated_gets_publish_once_per_session_url_and_body() -> TestResult {
     );
     Ok(())
 }
+
+#[test]
+fn ending_full_capture_during_buffering_queues_only_the_captured_video() -> TestResult {
+    use crate::settings::DownloadFormat;
+    for received in [2, 3] {
+        let directory = tempfile::tempdir()?;
+        let mut manager = MediaManager::new(MediaSettings {
+            mode: DownloadMode::Full,
+            directory: directory.path().to_owned(),
+            formats: [DownloadFormat::Hls, DownloadFormat::Jpeg].into(),
+            ..MediaSettings::default()
+        });
+        let mut session = Session::detached(8);
+        session.push_record(captured(
+            "clip.m3u8",
+            b"#EXTM3U\n#EXTINF:10,\na.jpg\n#EXTINF:10,\nb.jpg\n#EXTINF:10,\nc.jpg\n#EXT-X-ENDLIST",
+        )?);
+        for name in ["a.jpg", "b.jpg", "c.jpg"].into_iter().take(received) {
+            session.push_record(captured(name, &[0x47; 564])?);
+        }
+        manager.capture(
+            &session,
+            received + 1,
+            &Storage::unavailable(),
+            Arc::new(|| ()),
+        );
+        manager.configure(MediaSettings::default());
+        manager.poll_workers(true);
+        let [job] = manager.jobs() else {
+            return Err("expected a single recording and no loose JPEGs".into());
+        };
+        assert!(job.recording.is_some());
+        assert_eq!(job.status, Status::Queued);
+        assert_eq!(job.total, received);
+        assert_eq!(job.name, "clip.mp4");
+    }
+    Ok(())
+}
+
+#[test]
+fn changing_stream_policy_preserves_file_history_but_changing_directory_does_not() -> TestResult {
+    use crate::settings::DownloadFormat;
+    let directory = tempfile::tempdir()?;
+    let mut manager = MediaManager::new(MediaSettings {
+        mode: DownloadMode::Playback,
+        directory: directory.path().to_owned(),
+        formats: [DownloadFormat::Jpeg].into(),
+        ..MediaSettings::default()
+    });
+    let mut session = Session::detached(8);
+    for (mode, folder) in [
+        (DownloadMode::Playback, directory.path().to_owned()),
+        (DownloadMode::Full, directory.path().to_owned()),
+        (DownloadMode::Full, directory.path().join("other")),
+    ] {
+        manager.configure(MediaSettings {
+            mode,
+            directory: folder,
+            ..manager.settings.clone()
+        });
+        session.push_record(captured("poster.jpg", b"image")?);
+        manager.capture(&session, 1, &Storage::unavailable(), Arc::new(|| ()));
+    }
+    manager.shutdown();
+    assert_eq!(manager.jobs().len(), 2);
+    for file in ["poster.jpg", "other/poster.jpg"] {
+        assert_eq!(std::fs::read(directory.path().join(file))?, b"image");
+    }
+    Ok(())
+}
+
+#[test]
+fn full_stream_queue_reports_incomplete_instead_of_exporting_mislabeled_jpegs() -> TestResult {
+    use crate::settings::DownloadFormat;
+    let directory = tempfile::tempdir()?;
+    let target = target(&directory);
+    let mut manager = MediaManager::new(MediaSettings {
+        mode: DownloadMode::Playback,
+        directory: target.directory.clone(),
+        formats: [DownloadFormat::Hls, DownloadFormat::Jpeg].into(),
+        ..MediaSettings::default()
+    });
+    for _ in 0..AUTOMATIC_QUEUE_LIMIT {
+        let mut job = manager.new_job(&target);
+        job.automatic = true;
+        job.status = Status::Recording;
+        manager.add(job);
+    }
+    let mut session = Session::detached(8);
+    session.push_record(captured(
+        "film.m3u8",
+        b"#EXTM3U\n#EXTINF:15,\na.jpg\n#EXTINF:15,\nb.jpg\n#EXT-X-ENDLIST",
+    )?);
+    session.push_record(captured("a.jpg", b"a")?);
+    session.push_record(captured("b.jpg", b"b")?);
+    manager.capture(&session, 3, &target.storage, target.wake);
+    manager.finish_capture();
+    manager.poll_workers(true);
+    assert_eq!(manager.jobs().len(), AUTOMATIC_QUEUE_LIMIT + 1);
+    let rejected = manager.jobs().last().ok_or("no status")?;
+    assert_eq!(rejected.status, Status::Incomplete);
+    assert_eq!(rejected.name, "film.mp4");
+    Ok(())
+}

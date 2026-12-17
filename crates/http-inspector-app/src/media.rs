@@ -44,6 +44,7 @@ pub struct MediaManager {
     notice: Option<JobId>,
     pending: Vec<Exchange>,
     workers: Vec<Worker>,
+    file_history: files::FileHistory,
     proxy: Option<SocketAddr>,
 }
 
@@ -111,7 +112,7 @@ impl MediaManager {
                     proxy_addr: proxy.or(self.proxy),
                     wake,
                 };
-                match Worker::new(self.settings.clone(), target) {
+                match Worker::new(self.settings.clone(), target, self.file_history.clone()) {
                     Ok(worker) => self.workers.push(worker),
                     Err(error) => tracing::warn!(%error, "failed to start playback detection"),
                 }
@@ -150,6 +151,7 @@ impl MediaManager {
     pub fn reset(&mut self) {
         self.pending.clear();
         self.workers.clear();
+        self.file_history = files::FileHistory::default();
         for job in &mut self.jobs {
             if job.status == Status::Recording || (job.automatic && !job.running()) {
                 job.cancel();

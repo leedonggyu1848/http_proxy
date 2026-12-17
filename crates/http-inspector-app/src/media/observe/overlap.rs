@@ -8,7 +8,7 @@ use http_inspector_exchange::{Exchange, RecordId, SessionId};
 use http_inspector_hls::HlsUrl;
 
 use super::{
-    Candidate, Event, FilePlan, IDLE, MAX_RESOURCES, MAX_URL_BYTES, Manifest, Plan, Role, Selection,
+    Candidate, Event, FilePlan, IDLE, MAX_RESOURCES, MAX_URL_BYTES, Manifest, Role, Selection,
 };
 use crate::media::files::Resource;
 use crate::session::MAX_RECORDS;
@@ -27,8 +27,8 @@ struct Waiting {
 #[derive(Default)]
 pub(super) struct Overlap {
     waiting: VecDeque<Waiting>,
-    // An automatic VOD plan leaves the detector before playback ends. Keep
-    // exact member keys for later browser requests, without pinning bodies.
+    // Playback can outlast the job, including after cancellation or a
+    // partial save. Retain member keys without pinning bodies or signed URLs.
     claimed: HashSet<Resource>,
     order: VecDeque<Resource>,
 }
@@ -50,6 +50,14 @@ impl Overlap {
             events.push(Event::File(Box::new(file)));
             return;
         }
+        if file.resource.is_some_and(|key| self.claimed.contains(&key)) {
+            return;
+        }
+        if self.waiting.len() >= MAX_RECORDS
+            && let Some(oldest) = self.waiting.pop_front()
+        {
+            events.push(Event::File(Box::new(oldest.file)));
+        }
         let reorder_until = Instant::now() + REORDER;
         self.waiting.push_back(Waiting {
             reorder_until,
@@ -60,27 +68,17 @@ impl Overlap {
         });
     }
 
-    pub(super) fn claim(&mut self, session: SessionId, plan: &Plan) {
-        let mut remember = |url: &HlsUrl| {
-            let key = Resource::new(session, url);
+    pub(super) fn claim(&mut self, candidate: &Candidate, selection: Selection) {
+        // Several renditions can share a URL. The fast lookup table holds
+        // just one role per URL, so enumerate the selected tracks themselves.
+        for url in candidate.members(selection) {
+            let key = Resource::new(candidate.session, url);
             if self.claimed.insert(key) {
                 self.order.push_back(key);
                 if self.order.len() > MAX_RESOURCES
                     && let Some(first) = self.order.pop_front()
                 {
                     self.claimed.remove(&first);
-                }
-            }
-        };
-        match plan {
-            Plan::Hls(plan) => {
-                for part in &plan.segments {
-                    remember(&part.segment.url);
-                }
-            }
-            Plan::Dash(plan) => {
-                for part in plan.tracks().flat_map(|t| &t.segments) {
-                    remember(&part.url);
                 }
             }
         }
@@ -127,16 +125,12 @@ impl Overlap {
                     item.deadline = item.deadline.max(candidate.updated + IDLE);
                     return false;
                 };
-                match *role {
-                    Role::Primary(i) => i == selection.primary,
-                    Role::Audio(i) => Some(i) == selection.audio,
-                    Role::Init => candidate.selected_init(selection, &item.url),
-                }
+                candidate.selected(selection, *role, &item.url)
             });
             if recording {
                 continue;
             }
-            if !done && Instant::now() < item.deadline && self.waiting.len() < MAX_RECORDS {
+            if !done && Instant::now() < item.deadline {
                 self.waiting.push_back(item);
             } else {
                 events.push(Event::File(Box::new(item.file)));
@@ -146,16 +140,33 @@ impl Overlap {
 }
 
 impl Candidate {
-    fn selected_init(&self, selection: Selection, url: &HlsUrl) -> bool {
-        match &self.manifest {
-            Manifest::Hls(variants) => variants
-                .get(selection.primary)
-                .and_then(|v| v.playlist.as_ref()?.init_map.as_ref())
-                .is_some_and(|init| &init.url == url),
-            Manifest::Dash(session) => std::iter::once(selection.primary)
-                .chain(selection.audio)
-                .filter_map(|i| session.manifest.representations.get(i)?.init.as_ref())
-                .any(|init| &init.url == url),
+    fn selected(&self, selection: Selection, role: Role, url: &HlsUrl) -> bool {
+        match role {
+            Role::Primary(i) if i == selection.primary => true,
+            Role::Audio(i) if Some(i) == selection.audio => true,
+            _ => self.members(selection).any(|member| member == url),
         }
+    }
+
+    fn members(&self, selection: Selection) -> impl Iterator<Item = &HlsUrl> {
+        let (media, reps) = match &self.manifest {
+            Manifest::Hls(variants) => (
+                variants
+                    .get(selection.primary)
+                    .and_then(|v| v.playlist.as_ref()),
+                &[][..],
+            ),
+            Manifest::Dash(session) => (None, session.manifest.representations.as_slice()),
+        };
+        let hls = media
+            .into_iter()
+            .flat_map(|p| p.init_map.as_deref().into_iter().chain(&p.segments))
+            .map(|s| &s.url);
+        let dash = std::iter::once(selection.primary)
+            .chain(selection.audio)
+            .filter_map(move |i| reps.get(i))
+            .flat_map(|r| r.init.iter().chain(&r.segments))
+            .map(|s| &s.url);
+        hls.chain(dash)
     }
 }

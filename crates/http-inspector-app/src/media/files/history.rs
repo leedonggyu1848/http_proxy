@@ -4,7 +4,7 @@
 use std::collections::VecDeque;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::SystemTime;
 
 use http_inspector_exchange::SessionId;
@@ -33,6 +33,18 @@ struct Published {
     stamp: (u64, SystemTime),
 }
 
+impl Published {
+    fn matches(&self, plan: &FilePlan, directory: &Path) -> bool {
+        Some(self.resource) == plan.resource
+            && self.name == plan.name
+            && self.path.parent() == Some(directory)
+    }
+
+    fn unchanged(&self, digest: &[u8; 32]) -> bool {
+        &self.digest == digest && stamp(&self.path) == Some(self.stamp)
+    }
+}
+
 fn stamp(path: &Path) -> Option<(u64, SystemTime)> {
     let info = path.symlink_metadata().ok()?;
     info.is_file()
@@ -43,6 +55,37 @@ fn stamp(path: &Path) -> Option<(u64, SystemTime)> {
 pub(in crate::media) struct FileHistory(Arc<Mutex<VecDeque<Published>>>);
 
 impl FileHistory {
+    fn published(&self) -> MutexGuard<'_, VecDeque<Published>> {
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    // Common GETs (including retained image bodies) can skip the temporary
+    // file entirely. For encoded or disk-backed bodies, hash while decoding.
+    pub(super) fn repeated_preview(&self, plan: &FilePlan, directory: &Path) -> bool {
+        if plan.resource.is_none()
+            || !plan.encodings.is_empty()
+            || !self.published().iter().rev().any(|prior| {
+                prior.matches(plan, directory) && prior.stamp.0 == plan.body.observed_bytes()
+            })
+        {
+            return false;
+        }
+        let Some(body) = plan
+            .body
+            .snapshot()
+            .filter(http_inspector_exchange::BodySnapshot::is_complete)
+        else {
+            return false;
+        };
+        let digest = Sha256::digest(body.bytes()).into();
+        self.published()
+            .iter()
+            .rev()
+            .any(|prior| prior.matches(plan, directory) && prior.unchanged(&digest))
+    }
+
     // Concurrent copies run independently. Serialize only the final decision
     // and publication so a failed or cancelled writer cannot claim a file.
     pub(super) fn publish(
@@ -56,20 +99,16 @@ impl FileHistory {
         let Some(resource) = plan.resource else {
             return persist_unique_file(file, directory, &plan.name).map(Some);
         };
-        let mut published = self
-            .0
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut published = self.published();
         // Never wait for a paused transfer while holding the publication lock.
         if state.cancelled.load(std::sync::atomic::Ordering::Acquire) {
             return Err(io::Error::other("cancelled"));
         }
-        if published.iter().rev().any(|prior| {
-            prior.resource == resource
-                && prior.digest == digest
-                && prior.name == plan.name
-                && stamp(&prior.path) == Some(prior.stamp)
-        }) {
+        if published
+            .iter()
+            .rev()
+            .any(|prior| prior.matches(plan, directory) && prior.unchanged(&digest))
+        {
             return Ok(None);
         }
         let path = persist_unique_file(file, directory, &plan.name)?;

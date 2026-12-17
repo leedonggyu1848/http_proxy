@@ -112,6 +112,9 @@ impl FilePlan {
         state: &State,
     ) -> Result<Option<PathBuf>, FileError> {
         state.checkpoint().map_err(|err| write_error(&err))?;
+        if self.history.repeated_preview(self, directory) {
+            return Ok(None);
+        }
         std::fs::create_dir_all(directory).map_err(|err| write_error(&err))?;
         let policy = DownloadPolicy::automatic(vec![]);
         policy

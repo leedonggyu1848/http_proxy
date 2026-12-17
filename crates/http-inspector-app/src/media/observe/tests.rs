@@ -446,7 +446,7 @@ fn hls_reorders_and_rotates_signatures_without_mixing_bodies() -> TestResult {
     );
     p.silent("c.ts?sig=old", "no")?;
     assert_eq!(recording(&p.get("c.ts?sig=new", "yes")?)?, id);
-    let job = ready(p.detector.finish_all())?;
+    let job = ready(p.detector.finish_all(&p.settings))?;
     assert!(job.origins.is_empty() && job.partial);
     assert_eq!(job.quality, Some(720));
     let Plan::Hls(plan) = job.plan else {
@@ -463,7 +463,7 @@ fn hls_reorders_and_rotates_signatures_without_mixing_bodies() -> TestResult {
             .last()
             .is_some_and(|s| s.segment.url.as_str().ends_with("sig=new"))
     );
-    assert!(p.detector.finish_all().is_empty());
+    assert!(p.detector.finish_all(&p.settings).is_empty());
     Ok(())
 }
 
@@ -598,7 +598,7 @@ fn open_template_requires_init_and_rejects_ambiguous_or_protected_traffic() -> T
         p.silent("v/init.mp4", "i")?;
         p.silent("v/00000051.m4s?sig=private", "a")?;
         p.silent("v/00000052.m4s?sig=private", "b")?;
-        assert!(p.detector.finish_all().is_empty());
+        assert!(p.detector.finish_all(&p.settings).is_empty());
     }
     Ok(())
 }
@@ -709,7 +709,7 @@ fn an_interrupted_live_recording_does_not_restart_from_recent_segments() -> Test
     assert!(partial.partial && partial.origins.is_empty());
     p.silent("concert.m3u8?sig=3", &live)?;
     p.silent("c.ts", "c")?;
-    assert!(p.detector.finish_all().is_empty());
+    assert!(p.detector.finish_all(&p.settings).is_empty());
     Ok(())
 }
 
@@ -797,7 +797,7 @@ fn stream_segments_with_image_names_do_not_create_extra_files() -> TestResult {
             }
             events.extend(p.get(pieces.last().ok_or("last")?, "segment")?);
             events.extend(p.get("poster.jpg", "photo")?);
-            events.extend(p.detector.finish_all());
+            events.extend(p.detector.finish_all(&p.settings));
             let files = events
                 .iter()
                 .filter_map(|e| match e {
@@ -841,7 +841,7 @@ fn full_download_claims_only_the_selected_tracks_exact_session_and_urls() -> Tes
     p.silent("c.jpg?sig=two", "distinct URL")?;
     p.session = SessionId::next();
     p.silent("c.jpg?sig=one", "other session")?;
-    let events = p.detector.finish_all();
+    let events = p.detector.finish_all(&p.settings);
     assert!(matches!(events.as_slice(), [Event::File(a), Event::File(b)]
         if a.name == "c.jpg" && b.name == "c.jpg"));
     Ok(())
@@ -860,7 +860,9 @@ fn explicit_fragments_survive_stream_priority_and_unconfirmed_files_are_released
     assert!(super::super::cached(&ready(events)?.plan));
     p.silent("short.m3u8", &VOD.replace(".ts", ".jpg"))?;
     p.silent("a.jpg", "unconfirmed")?;
-    assert!(matches!(p.detector.finish_all().as_slice(), [Event::File(f)] if f.name=="a.jpg"));
+    assert!(
+        matches!(p.detector.finish_all(&p.settings).as_slice(), [Event::File(f)] if f.name=="a.jpg")
+    );
     Ok(())
 }
 
@@ -874,6 +876,60 @@ fn removed_responses_are_not_saved_after_waiting_for_a_playlist() -> TestResult 
     let (_, record, _) = p.detector.recent.back().ok_or("missing response")?;
     p.detector.records_removed(&[record.id()].into());
     assert!(p.detector.wake_after().is_none());
-    assert!(p.detector.finish_all().is_empty());
+    assert!(p.detector.finish_all(&p.settings).is_empty());
+    Ok(())
+}
+
+#[test]
+fn stop_or_cancel_keeps_later_members_of_the_same_track_out_of_files() -> TestResult {
+    use crate::settings::DownloadFormat as F;
+    for cancel in [false, true] {
+        let mut p = Playback::new(DownloadMode::Playback);
+        p.settings.formats.insert(F::Jpeg);
+        p.silent("movie.m3u8", &VOD.replace(".ts", ".jpg"))?;
+        p.silent("a.jpg", "a")?;
+        let id = recording(&p.get("b.jpg", "b")?)?;
+        if cancel {
+            p.detector.cancel(id);
+        } else {
+            assert!(ready(vec![p.detector.stop(id)])?.partial);
+        }
+        p.silent("c.jpg", "late")?;
+        assert!(p.detector.finish_all(&p.settings).is_empty());
+    }
+    Ok(())
+}
+
+#[test]
+fn shared_segments_and_jpeg_mime_take_precedence_over_misleading_ts_suffix() -> TestResult {
+    use crate::settings::DownloadFormat as F;
+    use http::{HeaderValue, header};
+    let mut p = Playback::new(DownloadMode::Full);
+    p.settings.formats.extend([F::Jpeg, F::Ts]);
+    p.settings.quality = MediaQuality::Highest;
+    p.silent("master.m3u8", MASTER)?;
+    p.silent("high.m3u8", VOD)?;
+    p.silent(
+        "low.m3u8",
+        &VOD.replace("b.ts", "low.jpg").replace("c.ts", "end.jpg"),
+    )?;
+    let mut batch = Vec::new();
+    for path in ["a.ts", "b.ts", "c.ts", "low.jpg"] {
+        let record = ExchangeBuilder::http(Method::GET, format!("http://cdn.test/{path}"))?
+            .session(p.session)
+            .respond(
+                ResponseFixture::new(StatusCode::OK)
+                    .header(header::CONTENT_TYPE, HeaderValue::from_static("image/jpeg"))
+                    .body("body", BodyLifecycle::Complete),
+            )?;
+        batch.push(record);
+    }
+    let events = p
+        .detector
+        .observe(&batch, &p.settings, &Storage::unavailable());
+    assert_eq!(ready(events)?.quality, Some(1080));
+    assert!(
+        matches!(p.detector.finish_all(&p.settings).as_slice(), [Event::File(f)] if f.name=="low.jpg")
+    );
     Ok(())
 }
