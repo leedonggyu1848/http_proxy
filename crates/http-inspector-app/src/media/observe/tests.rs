@@ -588,3 +588,34 @@ fn open_template_requires_init_and_rejects_ambiguous_or_protected_traffic() -> T
     }
     Ok(())
 }
+
+#[test]
+fn final_live_manifest_waits_for_the_last_media_response() -> TestResult {
+    for hls in [true, false] {
+        let mut p = Playback::new(DownloadMode::Full);
+        let (url, last, ended) = if hls {
+            let first = VOD.split("#EXTINF:10,\nc.ts").next().ok_or("fixture")?;
+            p.silent("live.m3u8", first)?;
+            p.silent("a.ts", "a")?;
+            recording(&p.get("b.ts", "b")?)?;
+            ("live.m3u8", "c.ts", VOD.to_owned())
+        } else {
+            p.silent("live.mpd", &mpd("dynamic", 1, false))?;
+            p.silent("video.mp4", "init")?;
+            p.silent("video1.m4s", "a")?;
+            recording(&p.get("video2.m4s", "b")?)?;
+            ("live.mpd", "video3.m4s", mpd("static", 1, false))
+        };
+        assert!(matches!(
+            p.get(url, &ended)?.as_slice(),
+            [Event::Recording(_)]
+        ));
+        let job = ready(p.get(last, "c")?)?;
+        assert!(job.origins.is_empty() && !job.partial);
+        match job.plan {
+            Plan::Hls(plan) => assert_eq!(plan.cached_count, 3),
+            Plan::Dash(plan) => assert_eq!(plan.cached_count, 4),
+        }
+    }
+    Ok(())
+}

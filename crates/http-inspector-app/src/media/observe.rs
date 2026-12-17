@@ -198,7 +198,9 @@ impl Detector {
             bytes: candidate.bytes,
             quality: selection.height,
         }));
-        if candidate.ended || (!candidate.live && candidate.complete(selection)) {
+        // The final playlist often arrives before the last segment. Wait
+        // for that response or the normal stop/idle path if there is a gap.
+        if (!candidate.live || candidate.ended) && candidate.complete(selection) {
             self.finish(index, events);
         }
     }
