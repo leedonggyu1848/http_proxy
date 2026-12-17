@@ -16,7 +16,13 @@ mod headers;
 mod manual;
 mod plan;
 mod playlist;
+pub mod transport;
 mod url;
+
+/// Media checks and cached-body copying shared with other streaming formats.
+pub mod media {
+    pub use super::download::{TsSyncWriter, copy_cached_segment, valid_fmp4};
+}
 
 pub use download::{
     HlsDownloadConfig, HlsDownloadError, HlsDownloadHandle, HlsDownloadOutcome, HlsDownloadPhase,

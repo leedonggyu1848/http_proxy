@@ -291,3 +291,37 @@ fn segment_jobs_share_one_allocation_and_release_it_on_cancel() {
     assert!(matches!(result, Err(FetchError::Cancelled)));
     assert_eq!(manual.handle_count(), 1);
 }
+
+#[test]
+fn url_origin_validation_matches_plan_rules() {
+    let manifest = url("https://cdn.example/v/manifest.mpd");
+    let manual = ManualCredentials::for_url_origin(Some(&manifest), ORIGIN, COOKIE_VALUE, "")
+        .unwrap()
+        .unwrap();
+    assert!(manual.approves(&url("https://cdn.example/v/seg.m4s")));
+    assert!(!manual.approves(&url("https://media.example/v/seg.m4s")));
+    assert_eq!(
+        ManualCredentials::for_url_origin(None, ORIGIN, COOKIE_VALUE, "").unwrap_err(),
+        ManualCredentialsError::NotEligible
+    );
+    let http = url("http://cdn.example/v/manifest.mpd");
+    assert_eq!(
+        ManualCredentials::for_url_origin(Some(&http), "http://cdn.example", COOKIE_VALUE, "")
+            .unwrap_err(),
+        ManualCredentialsError::NotEligible
+    );
+    assert_eq!(
+        ManualCredentials::for_url_origin(Some(&manifest), "https://other.example", "", AUTH_VALUE)
+            .unwrap_err(),
+        ManualCredentialsError::OriginMismatch
+    );
+    assert!(
+        ManualCredentials::for_url_origin(None, "", " ", "")
+            .unwrap()
+            .is_none()
+    );
+    assert_eq!(
+        ManualCredentials::for_url_origin(Some(&manifest), ORIGIN, "a\r\nb", "").unwrap_err(),
+        ManualCredentialsError::InvalidCookie
+    );
+}
