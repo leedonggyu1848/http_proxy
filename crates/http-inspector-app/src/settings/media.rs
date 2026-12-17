@@ -90,15 +90,17 @@ impl MediaSettings {
         {
             return Err(MediaSettingsError::Limits);
         }
-        if !self
-            .allow_domains
-            .iter()
-            .chain(&self.exclude_domains)
-            .all(|host| valid_domain(host))
+        if !Self::valid_domains(&self.allow_domains) || !Self::valid_domains(&self.exclude_domains)
         {
             return Err(MediaSettingsError::Domains);
         }
         Ok(())
+    }
+
+    /// Validate one domain list independently of errors in other preferences.
+    #[must_use]
+    pub fn valid_domains(domains: &[String]) -> bool {
+        domains.iter().all(|host| valid_domain(host))
     }
 
     /// Rules match a whole domain or one of its subdomains. An exclusion wins

@@ -148,13 +148,26 @@ impl Draft {
                 }
             });
         });
+        let size = egui::vec2(ui.spacing().interact_size.x, Layout::INPUT_HEIGHT);
         row(ui, text.minimum, |ui| {
-            ui.add(egui::DragValue::new(&mut values.min_duration_secs).range(0..=86_400));
+            ui.add(
+                egui::DragValue::new(&mut values.min_duration_secs)
+                    .min_size(size)
+                    .range(0..=86_400),
+            );
             ui.label(text.segments);
-            ui.add(egui::DragValue::new(&mut values.min_segments).range(1..=20));
+            ui.add(
+                egui::DragValue::new(&mut values.min_segments)
+                    .min_size(size)
+                    .range(1..=20),
+            );
         });
         row(ui, text.concurrent, |ui| {
-            ui.add(egui::DragValue::new(&mut values.concurrency).range(1..=8));
+            ui.add(
+                egui::DragValue::new(&mut values.concurrency)
+                    .min_size(size)
+                    .range(1..=8),
+            );
             ui.checkbox(&mut values.record_live, text.record_live);
             ui.checkbox(&mut values.notify, text.notify);
         });
@@ -171,24 +184,18 @@ impl Draft {
                 .accessible_name(text.folder);
             browse = save.browse_button(ui, lang).clicked();
         });
-        let invalid_domains = error == Some(MediaSettingsError::Domains);
-        let invalid_allow = invalid_domains && {
-            let mut policy = values.clone();
-            policy.exclude_domains.clear();
-            policy.validate().is_err()
-        };
         for (label, value, hint, invalid) in [
             (
                 text.allow,
                 &mut self.allow,
                 "example.org, example.net",
-                invalid_allow,
+                error.is_some() && !MediaSettings::valid_domains(&values.allow_domains),
             ),
             (
                 text.exclude,
                 &mut self.exclude,
                 "ads.example.org",
-                invalid_domains && !invalid_allow,
+                error.is_some() && !MediaSettings::valid_domains(&values.exclude_domains),
             ),
         ] {
             row(ui, label, |ui| {
@@ -259,6 +266,52 @@ mod tests {
         assert_eq!(saved.directory, output.path());
         assert_eq!(settings.media_downloads(), saved);
         assert_eq!(settings.save_directory().as_deref(), Some(home.path()));
+        Ok(())
+    }
+
+    #[test]
+    fn controls_keep_input_height_and_show_all_invalid_fields() -> Result<(), &'static str> {
+        let context = egui::Context::default();
+        context.enable_accesskit();
+        let lang = Language::English;
+        let mut draft = Draft::new(&MediaSettings::default());
+        draft.directory = "relative".into();
+        draft.allow = "bad domain".into();
+        draft.exclude = "https://bad".into();
+        let save = SaveControls::new();
+        let mut output = context.run_ui(egui::RawInput::default(), |ui| {
+            egui::CentralPanel::default().show(ui, |ui| {
+                let _ = draft.show(ui, lang, &save);
+            });
+        });
+        output.textures_delta.clear();
+        let tree = output
+            .platform_output
+            .accesskit_update
+            .ok_or("missing widget tree")?;
+        let mut controls = 0;
+        for (_, node) in tree.nodes {
+            if node.role() == egui::Role::SpinButton {
+                let rect = node.bounds().ok_or("missing numeric field bounds")?;
+                assert!(
+                    (rect.height() - f64::from(Layout::INPUT_HEIGHT)).abs() < f64::EPSILON,
+                    "{rect:?}"
+                );
+                controls += 1;
+            }
+        }
+        assert_eq!(controls, 3);
+        let occurrences = |label: &str| {
+            output
+                .shapes
+                .iter()
+                .filter(|shape| {
+                    matches!(&shape.shape, egui::Shape::Text(text) if text.galley.text() == label)
+                })
+                .count()
+        };
+        assert_eq!(occurrences(lang.downloads().bad_directory), 1);
+        assert_eq!(occurrences(lang.downloads().bad_domains), 2);
         Ok(())
     }
 }
