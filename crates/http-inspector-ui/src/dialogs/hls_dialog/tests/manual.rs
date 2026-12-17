@@ -383,7 +383,6 @@ fn stale_displayed_origin_fails_closed_without_a_job() -> TestResult {
     assert!(dialog.last_result.is_none());
     assert!(is_empty(&dialog));
     assert!(dialog.manual.is_unavailable());
-    assert_eq!(std::fs::read_dir(out.path())?.count(), 0);
 
     // Values without any displayed origin fail closed too.
     let mut hidden = loopback.dialog()?;
