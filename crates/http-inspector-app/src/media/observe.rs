@@ -107,6 +107,12 @@ struct Candidate {
     partial: bool,
 }
 
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum Retention {
+    Continue,
+    Exhausted,
+}
+
 #[derive(Clone, Copy)]
 enum Role {
     Primary(usize),
@@ -192,12 +198,12 @@ impl Detector {
     ) {
         let mut remaining = self.metadata_remaining();
         for index in (0..self.candidates.len()).rev() {
-            if self
+            if let Some(retention) = self
                 .candidates
                 .get_mut(index)
-                .is_some_and(|c| c.accept(record, url, storage, &mut remaining))
+                .and_then(|c| c.accept(record, url, storage, &mut remaining))
             {
-                self.advance(index, settings, events);
+                self.advance(index, settings, retention, events);
             }
         }
     }
@@ -206,7 +212,13 @@ impl Detector {
         MAX_METADATA.saturating_sub(self.candidates.iter().map(|c| c.metadata).sum())
     }
 
-    fn advance(&mut self, index: usize, settings: &MediaSettings, events: &mut Vec<Event>) {
+    fn advance(
+        &mut self,
+        index: usize,
+        settings: &MediaSettings,
+        retention: Retention,
+        events: &mut Vec<Event>,
+    ) {
         let pinned: usize = self.candidates.iter().map(|c| c.cached.len()).sum();
         let Some(candidate) = self.candidates.get_mut(index) else {
             return;
@@ -235,13 +247,16 @@ impl Detector {
             name: candidate.name(),
             live: candidate.timeline != Timeline::Vod,
             hls: matches!(candidate.manifest, Manifest::Hls(_)),
-            segments: candidate.seen.len(),
+            segments: candidate.cached.len(),
             bytes: candidate.bytes,
             quality: selection.height,
         }));
         // The final playlist often arrives before the last segment. Wait
         // for that response or the normal stop/idle path if there is a gap.
-        if candidate.timeline != Timeline::Live && candidate.complete(selection) {
+        if retention == Retention::Exhausted {
+            candidate.partial = true;
+            self.finish(index, events);
+        } else if candidate.timeline != Timeline::Live && candidate.complete(selection) {
             self.finish(index, events);
         }
     }
@@ -336,18 +351,15 @@ impl Candidate {
         url: &HlsUrl,
         storage: &Storage,
         remaining: &mut usize,
-    ) -> bool {
+    ) -> Option<Retention> {
         if record.session() != self.session || self.cached.contains_key(url) {
-            return false;
+            return None;
         }
-        let Some(role) = self
+        let role = self
             .resources
             .get(url)
             .copied()
-            .or_else(|| self.register_observed(url, remaining))
-        else {
-            return false;
-        };
+            .or_else(|| self.register_observed(url, remaining))?;
         let cache = cached_body(record, storage);
         match role {
             Role::Primary(index) => {
@@ -357,13 +369,18 @@ impl Candidate {
             Role::Audio(index) => self.audio = Some(index),
             Role::Init => {}
         }
-        self.updated = Instant::now();
         self.origins.insert(url.origin());
         if let Some(body) = cache {
+            self.updated = Instant::now();
             self.bytes = self.bytes.saturating_add(body.observed_bytes);
             self.cached.insert(url.clone(), body);
+        } else if storage
+            .store()
+            .is_some_and(|s| s.limit_reached() || s.low_disk_space())
+        {
+            return Some(Retention::Exhausted);
         }
-        true
+        Some(Retention::Continue)
     }
 
     fn save(&self, selection: Selection) -> Event {

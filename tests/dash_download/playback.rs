@@ -385,3 +385,34 @@ async fn unbounded_dash_live_preserves_frame_order_without_fetching_missing_hist
     assert_eq!(server.hits.values().sum::<usize>(), 3);
     Ok(())
 }
+
+#[tokio::test]
+async fn live_flushes_retained_segments_when_the_body_store_fills() -> TestResult {
+    let (mut routes, mpd) = build_ts_and_hybrid_mpd(media_fixtures()?);
+    routes.insert(
+        "/ts/live.mpd".into(),
+        HttpRoute::ok(
+            "application/dash+xml",
+            mpd.replace("type=\"static\"", "type=\"dynamic\"")
+                .into_bytes(),
+        ),
+    );
+    let (upstream, server) = spawn_http_server(routes).await?;
+    let root = tempfile::tempdir()?;
+    let mut player = Player::start(upstream, root.path(), DownloadMode::Full);
+    for path in ["ts/live.mpd", "ts/muxed-0.ts", "ts/muxed-1.ts"] {
+        player.play(path).await?;
+    }
+    player.wait(|job| job.status == Status::Recording).await?;
+    player.storage.set_limit_mib(0);
+    player.play("ts/muxed-2.ts").await?;
+    player.wait(|job| !job.status.active()).await?;
+    assert!(player.storage.status().is_some_and(|s| s.limit_reached));
+    player.session.stop_proxy();
+    check_saved(&player.manager, false, false)?;
+    let server = server
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    assert_eq!(server.hits.values().sum::<usize>(), 4);
+    Ok(())
+}

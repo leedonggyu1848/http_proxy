@@ -10,8 +10,8 @@ use http_inspector_hls::{
 };
 
 use super::{
-    Candidate, Detector, Event, MAX_CANDIDATES, MAX_METADATA, MAX_RESOURCES, MAX_URL_BYTES, Role,
-    Timeline, identity,
+    Candidate, Detector, Event, MAX_CANDIDATES, MAX_METADATA, MAX_RESOURCES, MAX_URL_BYTES,
+    Retention, Role, Timeline, identity,
 };
 use crate::settings::MediaSettings;
 use crate::storage::Storage;
@@ -161,12 +161,17 @@ impl Detector {
             self.candidates.remove(index);
         }
         let mut remaining = self.metadata_remaining().saturating_sub(candidate.metadata);
+        let mut retention = Retention::Continue;
         for (target, earlier, _) in &self.recent {
-            candidate.accept(earlier, target, storage, &mut remaining);
+            if candidate.accept(earlier, target, storage, &mut remaining)
+                == Some(Retention::Exhausted)
+            {
+                retention = Retention::Exhausted;
+            }
         }
         let index = self.candidates.len();
         self.candidates.push(candidate);
-        self.advance(index, settings, events);
+        self.advance(index, settings, retention, events);
     }
 
     // A child response can finish before its master. Absorb any outstanding
