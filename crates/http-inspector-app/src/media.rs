@@ -5,6 +5,7 @@ mod job;
 mod observe;
 mod worker;
 
+use std::collections::HashSet;
 use std::net::SocketAddr;
 use std::path::PathBuf;
 
@@ -116,7 +117,17 @@ impl MediaManager {
         self.proxy = None;
     }
 
-    /// Explicit deletion invalidates all outstanding observation results.
+    /// Forget deleted evidence without cancelling downloads or recordings.
+    /// An unrelated domain can be removed while a live capture is running.
+    pub fn records_removed(&mut self, removed: &HashSet<RecordId>) {
+        self.pending
+            .retain(|record| !removed.contains(&record.id()));
+        for worker in &mut self.workers {
+            worker.records_removed(removed);
+        }
+    }
+
+    /// Clearing the session invalidates all outstanding observation results.
     /// Display-list eviction alone must leave a live recording intact.
     pub fn reset(&mut self) {
         self.pending.clear();

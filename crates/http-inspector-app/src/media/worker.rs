@@ -1,6 +1,7 @@
 //! Keep parsing, storage barriers and live-recording timers off the UI thread.
 //! At most one batch is in flight and one is collecting on the UI side.
 
+use std::collections::HashSet;
 use std::sync::mpsc::{self, Receiver, SyncSender};
 use std::time::{Duration, Instant};
 
@@ -16,6 +17,7 @@ const TICK: Duration = Duration::from_secs(5);
 struct Batch {
     records: Vec<Exchange>,
     controls: Vec<Control>,
+    removed: HashSet<RecordId>,
     finish: bool,
 }
 
@@ -65,6 +67,12 @@ impl Worker {
         bound(&mut self.pending.records);
     }
 
+    pub(super) fn records_removed(&mut self, removed: &HashSet<RecordId>) {
+        self.pending.records.retain(|r| !removed.contains(&r.id()));
+        self.pending.removed.extend(removed);
+        self.dispatch();
+    }
+
     pub(super) fn control(&mut self, command: Control) {
         if !self.pending.controls.contains(&command) {
             self.pending.controls.push(command);
@@ -108,6 +116,7 @@ impl Worker {
         if self.busy
             || (self.pending.records.is_empty()
                 && self.pending.controls.is_empty()
+                && self.pending.removed.is_empty()
                 && !self.pending.finish)
         {
             return;
@@ -139,6 +148,9 @@ fn run(
         let ack = batch.is_some();
         let done = batch.as_ref().is_some_and(|batch| batch.finish);
         if let Some(batch) = batch {
+            if !batch.removed.is_empty() {
+                detector.records_removed(&batch.removed);
+            }
             for record in batch.records {
                 events.extend(detector.observe(&record, settings, &target.storage));
             }

@@ -236,6 +236,19 @@ impl Detector {
         }
     }
 
+    pub(super) fn records_removed(&mut self, removed: &HashSet<RecordId>) {
+        self.recent
+            .retain(|(_, record, _)| !removed.contains(&record.id()));
+        self.candidates.retain(|candidate| {
+            candidate.recording.is_some()
+                || (!removed.contains(&candidate.id)
+                    && !candidate
+                        .cached
+                        .values()
+                        .any(|s| removed.contains(&s.record_id)))
+        });
+    }
+
     pub(super) fn finish_all(&mut self) -> Vec<Event> {
         let mut events = Vec::new();
         for index in (0..self.candidates.len()).rev() {

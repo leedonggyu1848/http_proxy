@@ -487,3 +487,21 @@ fn highest_skips_unobserved_origins_instead_of_fetching_them() -> TestResult {
     assert!(job.origins.iter().all(|o| o.host() == "cdn.test"));
     Ok(())
 }
+
+#[test]
+fn domain_deletion_forgets_pending_evidence_and_preserves_other_recordings() -> TestResult {
+    let mut p = Playback::new(DownloadMode::Playback);
+    p.silent("music/index.m3u8", VOD)?;
+    p.silent("music/a.ts", "a")?;
+    let id = recording(&p.get("music/b.ts", "b")?)?;
+    p.silent("other/index.m3u8", VOD)?;
+    p.silent("other/a.ts", "a")?;
+    let (_, deleted, _) = p.detector.recent.back().ok_or("missing deleted record")?;
+    p.detector.records_removed(&HashSet::from([deleted.id()]));
+    p.silent("other/index.m3u8", VOD)?;
+    p.silent("other/b.ts", "b")?;
+    assert!(
+        matches!(p.detector.stop(id), Event::Ready {recording: Some(found), ..} if found == id)
+    );
+    Ok(())
+}
