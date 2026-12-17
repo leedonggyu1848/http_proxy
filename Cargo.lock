@@ -1933,6 +1933,7 @@ dependencies = [
  "http-inspector-analysis",
  "http-inspector-content",
  "http-inspector-core",
+ "http-inspector-dash",
  "http-inspector-exchange",
  "http-inspector-file",
  "http-inspector-hls",
@@ -2019,7 +2020,9 @@ dependencies = [
  "http-inspector-hls",
  "http-inspector-store",
  "quick-xml",
+ "tempfile",
  "thiserror 2.0.21",
+ "tokio",
 ]
 
 [[package]]
@@ -2193,6 +2196,7 @@ dependencies = [
  "http-inspector-cli",
  "http-inspector-content",
  "http-inspector-core",
+ "http-inspector-dash",
  "http-inspector-exchange",
  "http-inspector-hls",
  "http-inspector-host",

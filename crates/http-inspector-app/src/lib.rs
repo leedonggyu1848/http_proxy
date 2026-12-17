@@ -13,6 +13,7 @@ pub use http_inspector_content as content;
 pub use http_inspector_interop as interop;
 
 pub mod capture;
+pub mod dash;
 /// Captured exchange types and helpers used by app consumers.
 ///
 /// The proxy owns the writers for exchanges, body previews, and tunnels.

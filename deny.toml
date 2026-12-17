@@ -113,6 +113,7 @@ wrappers = [
 	"http-inspector-app",
 	"http-inspector-cli",
 	"http-inspector-core",
+	"http-inspector-dash",
 	"http-inspector-hls",
 	"http-inspector-host",
 	"http-inspector-store",
@@ -154,6 +155,10 @@ name = "http-inspector-core"
 wrappers = ["http-inspector-app", "http-proxy"]
 
 [[bans.deny]]
+name = "http-inspector-dash"
+wrappers = ["http-inspector-app", "http-proxy"]
+
+[[bans.deny]]
 name = "http-inspector-encoding"
 wrappers = ["http-inspector-content", "http-inspector-hls", "http-inspector-interop", "http-inspector-store"]
 
@@ -165,6 +170,7 @@ wrappers = [
 	"http-inspector-cli",
 	"http-inspector-content",
 	"http-inspector-core",
+	"http-inspector-dash",
 	"http-inspector-exchange", # Enables test-support for its own tests
 	"http-inspector-hls",
 	"http-inspector-interop",
@@ -178,7 +184,7 @@ wrappers = ["http-inspector-app", "http-inspector-interop", "http-inspector-sett
 
 [[bans.deny]]
 name = "http-inspector-hls"
-wrappers = ["http-inspector-app", "http-proxy"]
+wrappers = ["http-inspector-app", "http-inspector-dash", "http-proxy"]
 
 [[bans.deny]]
 name = "http-inspector-host"
@@ -202,6 +208,7 @@ name = "http-inspector-store"
 wrappers = [
 	"http-inspector-app",
 	"http-inspector-core",
+	"http-inspector-dash",
 	"http-inspector-hls",
 	"http-proxy",
 ]

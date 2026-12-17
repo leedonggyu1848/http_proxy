@@ -10,11 +10,14 @@ use tokio::net::TcpStream;
 
 #[path = "proxy.rs"]
 mod proxy;
+#[path = "tls.rs"]
+mod tls;
 
 pub use proxy::{
     HEADER_LIMIT, TEST_TIMEOUT, TestError, TestResult, exchange_through, next_record, read_headers,
     read_headers_within, settled, settled_within, wait_for_body_end,
 };
+pub use tls::loopback_tls_acceptor;
 
 /// The largest request head [`read_request`] accepts.
 const REQUEST_HEAD_LIMIT: usize = 64 * 1024;

@@ -14,7 +14,9 @@ http-inspector-exchange.workspace = true
 http-inspector-hls.workspace = true
 http-inspector-store.workspace = true
 quick-xml.workspace = true
+tempfile.workspace = true
 thiserror.workspace = true
+tokio.workspace = true
 
 [dev-dependencies]
 http-inspector-exchange = { workspace = true, features = ["test-support"] }
