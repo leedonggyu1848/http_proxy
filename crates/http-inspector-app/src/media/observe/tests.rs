@@ -1,0 +1,383 @@
+use super::*;
+use crate::settings::MediaQuality;
+use http_inspector_exchange::{BodyLifecycle, ExchangeBuilder, ResponseFixture};
+
+type TestResult = Result<(), Box<dyn std::error::Error>>;
+const VOD: &str =
+    "#EXTM3U\n#EXTINF:10,\na.ts\n#EXTINF:10,\nb.ts\n#EXTINF:10,\nc.ts\n#EXT-X-ENDLIST";
+const MASTER: &str = "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=2000,RESOLUTION=1920x1080\nhigh.m3u8\n#EXT-X-STREAM-INF:BANDWIDTH=1000,RESOLUTION=1280x720\nlow.m3u8";
+const INIT: &str =
+    "#EXTM3U\n#EXT-X-MAP:URI=\"init.mp4\"\n#EXTINF:15,\na.m4s\n#EXTINF:15,\nb.m4s\n#EXT-X-ENDLIST";
+
+struct Playback {
+    settings: MediaSettings,
+    detector: Detector,
+    session: SessionId,
+}
+
+impl Playback {
+    fn new(mode: DownloadMode) -> Self {
+        Self {
+            settings: MediaSettings {
+                mode,
+                ..MediaSettings::default()
+            },
+            detector: Detector::default(),
+            session: SessionId::next(),
+        }
+    }
+
+    fn get(&mut self, path: &str, body: &str) -> Result<Vec<Event>, Box<dyn std::error::Error>> {
+        let url = format!("http://cdn.test/{path}");
+        let record = ExchangeBuilder::http(Method::GET, &url)?
+            .session(self.session)
+            .respond(
+                ResponseFixture::new(StatusCode::OK)
+                    .body(body.as_bytes().to_vec(), BodyLifecycle::Complete),
+            )?;
+        Ok(self
+            .detector
+            .observe(&record, &self.settings, &Storage::unavailable()))
+    }
+
+    fn silent(&mut self, path: &str, body: &str) -> TestResult {
+        assert!(
+            self.get(path, body)?.is_empty(),
+            "unexpected event for {path}"
+        );
+        Ok(())
+    }
+}
+
+fn ready(events: Vec<Event>) -> Result<Ready, &'static str> {
+    events
+        .into_iter()
+        .find_map(|event| match event {
+            Event::Ready { job, .. } => Some(job),
+            _ => None,
+        })
+        .ok_or("missing ready event")
+}
+
+fn recording(events: &[Event]) -> Result<RecordId, &'static str> {
+    let Some(Event::Recording(r)) = events.first() else {
+        return Err("missing recording");
+    };
+    Ok(r.id)
+}
+
+#[test]
+fn only_distinct_same_session_playback_triggers_once() -> TestResult {
+    let mut p = Playback::new(DownloadMode::Full);
+    p.silent("a.ts", "a")?;
+    p.silent("title.m3u8?sig=1", VOD)?;
+    p.silent("a.ts", "a")?;
+    let original = p.session;
+    p.session = SessionId::next();
+    p.silent("b.ts", "b")?;
+    p.session = original;
+    let replay = ExchangeBuilder::http(Method::GET, "http://cdn.test/b.ts")?
+        .session(original)
+        .replay_of(RecordId::next())
+        .respond(
+            ResponseFixture::new(StatusCode::OK).body(b"b".to_vec(), BodyLifecycle::Complete),
+        )?;
+    assert!(
+        p.detector
+            .observe(&replay, &p.settings, &Storage::unavailable())
+            .is_empty()
+    );
+    let job = ready(p.get("b.ts", "b")?)?;
+    assert_eq!(job.origins.len(), 1);
+    let Plan::Hls(plan) = job.plan else {
+        return Err("expected HLS".into());
+    };
+    assert_eq!(plan.suggested_file_name, "title.mp4");
+    assert_eq!((plan.cached_count, plan.missing_count), (2, 1));
+    assert!(plan.reference.is_none());
+    assert!(
+        matches!(plan.segments.last().map(|s| &s.source),Some(hls::SegmentSource::Fetch {headers}) if headers.is_empty())
+    );
+    p.silent("title.m3u8?sig=2", VOD)?;
+    p.silent("c.ts", "c")
+}
+
+#[test]
+fn rejects_off_short_protected_and_unobserved_origins() -> TestResult {
+    for (mode, manifest) in [
+        (DownloadMode::Off, VOD.to_owned()),
+        (DownloadMode::Full, VOD.replace("10,", "9,")),
+        (DownloadMode::Full, VOD.replace("10,", "NaN,")),
+        (
+            DownloadMode::Full,
+            VOD.replace("c.ts", "https://elsewhere.test/c.ts"),
+        ),
+        (
+            DownloadMode::Full,
+            VOD.replace("#EXTM3U", "#EXTM3U\n#EXT-X-KEY:METHOD=AES-128,URI=\"key\""),
+        ),
+    ] {
+        let mut p = Playback::new(mode);
+        p.silent("title.m3u8", &manifest)?;
+        p.silent("a.ts", "a")?;
+        p.silent("b.ts", "b")?;
+    }
+    let mut p = Playback::new(DownloadMode::Full);
+    p.settings.exclude_domains = vec!["cdn.test".to_owned()];
+    p.silent("title.m3u8", VOD)?;
+    p.silent("a.ts", "a")?;
+    p.silent("b.ts", "b")
+}
+
+#[test]
+fn protected_master_suppresses_clear_looking_child() -> TestResult {
+    let mut p = Playback::new(DownloadMode::Full);
+    p.silent(
+        "master.m3u8",
+        &MASTER.replace(
+            "#EXTM3U",
+            "#EXTM3U\n#EXT-X-SESSION-KEY:METHOD=SAMPLE-AES,URI=\"key\"",
+        ),
+    )?;
+    p.silent("low.m3u8", VOD)?;
+    p.silent("a.ts", "a")?;
+    p.silent("b.ts", "b")
+}
+
+#[test]
+fn master_uses_played_variant_or_highest_captured_within_cap() -> TestResult {
+    for (quality, expected) in [
+        (MediaQuality::Current, 720),
+        (MediaQuality::Highest, 1080),
+        (MediaQuality::UpTo720, 720),
+        (MediaQuality::UpTo1080, 1080),
+    ] {
+        let mut p = Playback::new(DownloadMode::Full);
+        p.settings.quality = quality;
+        p.silent("master.m3u8", MASTER)?;
+        p.silent("high.m3u8", &VOD.replace(".ts", "1.ts"))?;
+        p.silent("low.m3u8", VOD)?;
+        p.silent("a1.ts", "a")?;
+        let job = ready(p.get("b.ts", "b")?)?;
+        assert_eq!(job.quality, Some(expected));
+        p.silent("high.m3u8", &VOD.replace(".ts", "1.ts"))?;
+        p.silent("b1.ts", "b")?;
+    }
+    Ok(())
+}
+
+#[test]
+fn capture_requires_init_and_finishes_on_last_required_body() -> TestResult {
+    let mut p = Playback::new(DownloadMode::Playback);
+    p.silent("title.m3u8", INIT)?;
+    p.silent("a.m4s", "a")?;
+    let id = recording(&p.get("b.m4s", "b")?)?;
+    assert!(matches!(p.detector.stop(id), Event::Incomplete(_)));
+    let mut p = Playback::new(DownloadMode::Playback);
+    p.silent("title.m3u8", INIT)?;
+    p.silent("init.mp4", "init")?;
+    p.silent("b.m4s", "b")?;
+    let events = p.get("a.m4s", "a")?;
+    let id = recording(&events)?;
+    assert!(matches!(events.last(),Some(Event::Ready {recording:Some(i),..}) if *i == id));
+    let job = ready(events)?;
+    assert!(job.origins.is_empty() && !job.partial);
+    let Plan::Hls(plan) = job.plan else {
+        return Err("expected HLS".into());
+    };
+    assert_eq!(plan.segments.len(), 3);
+    for (index, s) in plan.segments.iter().enumerate() {
+        assert!(s.is_cached());
+        assert_eq!(s.segment.index, index);
+    }
+    Ok(())
+}
+
+#[test]
+fn inactivity_saves_seek_gaps_in_manifest_order_and_never_fetches() -> TestResult {
+    let mut p = Playback::new(DownloadMode::Playback);
+    p.silent("title.m3u8", VOD)?;
+    p.silent("c.ts", "c")?;
+    let events = p.get("a.ts", "a")?;
+    assert!(
+        matches!(events.as_slice(), [Event::Recording(r)] if r.segments==2 && r.bytes==2 && !r.live)
+    );
+    for candidate in &mut p.detector.candidates {
+        candidate.updated -= IDLE;
+    }
+    let job = ready(p.detector.tick())?;
+    assert!(job.origins.is_empty() && job.partial);
+    let Plan::Hls(plan) = job.plan else {
+        return Err("expected HLS".into());
+    };
+    assert_eq!(plan.cached_count, 2);
+    assert_eq!(plan.missing_count, 0);
+    assert_eq!(
+        plan.segments.first().map(|s| s.segment.url.path()),
+        Some("/a.ts")
+    );
+    assert_eq!(
+        plan.segments.last().map(|s| s.segment.url.path()),
+        Some("/c.ts")
+    );
+    Ok(())
+}
+
+#[test]
+fn live_hls_rolls_until_endlist_or_cancel() -> TestResult {
+    let mut p = Playback::new(DownloadMode::Full);
+    let first = "#EXTM3U\n#EXT-X-MEDIA-SEQUENCE:15\n#EXTINF:3,\na.ts\n#EXTINF:3,\nb.ts";
+    let second = "#EXTM3U\n#EXT-X-MEDIA-SEQUENCE:16\n#EXTINF:3,\nb.ts\n#EXTINF:3,\nc.ts";
+    p.silent("live.m3u8", first)?;
+    p.silent("a.ts", "a")?;
+    let id = recording(&p.get("b.ts", "b")?)?;
+    assert_eq!(recording(&p.get("live.m3u8", second)?)?, id);
+    assert_eq!(recording(&p.get("c.ts", "c")?)?, id);
+    let job = ready(p.get("live.m3u8", &format!("{second}\n#EXT-X-ENDLIST"))?)?;
+    assert!(job.origins.is_empty() && !job.partial);
+    let Plan::Hls(plan) = job.plan else {
+        return Err("expected HLS".into());
+    };
+    assert_eq!(plan.cached_count, 3);
+    let mut p = Playback::new(DownloadMode::Playback);
+    p.silent("live.m3u8", first)?;
+    p.silent("a.ts", "a")?;
+    let id = recording(&p.get("b.ts", "b")?)?;
+    p.detector.cancel(id);
+    p.silent("live.m3u8", second)
+}
+
+fn mpd(kind: &str, first: u8, audio: bool) -> String {
+    let track = |t: &str, n: u8, duration: u8| {
+        use std::fmt::Write;
+        let mut segments = String::new();
+        for i in first..first + n {
+            let _ = write!(&mut segments, r#"<SegmentURL media="{t}{i}.m4s"/>"#);
+        }
+        format!(
+            r#"<AdaptationSet contentType="{t}" mimeType="{t}/mp4"><Representation id="{t}" bandwidth="2000" height="720"><SegmentList duration="{duration}"><Initialization sourceURL="{t}.mp4"/>{segments}</SegmentList></Representation></AdaptationSet>"#
+        )
+    };
+    let audio = if audio {
+        track("audio", 6, 5)
+    } else {
+        String::new()
+    };
+    format!(
+        r#"<MPD xmlns="urn:mpeg:dash:schema:mpd:2011" type="{kind}" mediaPresentationDuration="PT30S"><Period>{}{audio}</Period></MPD>"#,
+        track("video", 3, 10)
+    )
+}
+
+#[test]
+fn dash_keeps_complete_audio_even_when_boundaries_differ() -> TestResult {
+    let mut p = Playback::new(DownloadMode::Playback);
+    p.silent("film.mpd", &mpd("static", 1, true))?;
+    for path in [
+        "audio.mp4",
+        "video.mp4",
+        "video1.m4s",
+        "audio1.m4s",
+        "audio2.m4s",
+        "audio3.m4s",
+        "audio4.m4s",
+        "audio5.m4s",
+        "audio6.m4s",
+    ] {
+        p.silent(path, "x")?;
+    }
+    let id = recording(&p.get("video2.m4s", "y")?)?;
+    let events = p.get("video3.m4s", "z")?;
+    assert_eq!(recording(&events)?, id);
+    let job = ready(events)?;
+    assert!(job.origins.is_empty() && !job.partial);
+    let Plan::Dash(plan) = job.plan else {
+        return Err("expected DASH".into());
+    };
+    assert_eq!(plan.audio.as_ref().map(|a| a.cached_count), Some(7));
+    assert_eq!((plan.cached_count, plan.missing_count), (11, 0));
+    Ok(())
+}
+
+#[test]
+fn dash_partial_keeps_only_synchronized_audio() -> TestResult {
+    for matched in [true, false] {
+        let mut p = Playback::new(DownloadMode::Playback);
+        p.silent("film.mpd", &mpd("static", 1, true))?;
+        for path in [
+            "audio.mp4",
+            "video.mp4",
+            "video1.m4s",
+            "audio1.m4s",
+            "audio2.m4s",
+            "audio5.m4s",
+        ] {
+            p.silent(path, "x")?;
+        }
+        if matched {
+            p.silent("audio6.m4s", "x")?;
+        }
+        let id = recording(&p.get("video3.m4s", "z")?)?;
+        let job = ready(vec![p.detector.stop(id)])?;
+        assert!(job.partial && job.origins.is_empty());
+        let Plan::Dash(plan) = job.plan else {
+            return Err("expected DASH".into());
+        };
+        assert_eq!(plan.audio.is_some(), matched);
+        assert_eq!(plan.missing_count, 0);
+    }
+    Ok(())
+}
+
+#[test]
+fn dynamic_dash_deduplicates_overlapping_windows_and_never_fetches() -> TestResult {
+    let mut p = Playback::new(DownloadMode::Full);
+    p.silent("live.mpd", &mpd("dynamic", 1, false))?;
+    p.silent("video.mp4", "i")?;
+    p.silent("video1.m4s", "a")?;
+    let id = recording(&p.get("video2.m4s", "b")?)?;
+    assert_eq!(
+        recording(&p.get("live.mpd", &mpd("dynamic", 2, false))?)?,
+        id
+    );
+    for path in ["video3.m4s", "video4.m4s"] {
+        assert_eq!(recording(&p.get(path, "x")?)?, id);
+    }
+    let job = ready(vec![p.detector.stop(id)])?;
+    assert!(job.origins.is_empty() && job.partial);
+    let Plan::Dash(plan) = job.plan else {
+        return Err("expected DASH".into());
+    };
+    assert_eq!((plan.cached_count, plan.missing_count), (5, 0));
+    Ok(())
+}
+
+#[test]
+fn dash_primary_evidence_controls_auto_fetch_and_caps() -> TestResult {
+    let low = mpd("static", 1, false);
+    let start = low.find("<AdaptationSet").ok_or("missing video")?;
+    let end = low.find("</Period>").ok_or("missing period")?;
+    let high = low
+        .get(start..end)
+        .ok_or("invalid fixture")?
+        .replace("720", "1080")
+        .replace("video1", "high1")
+        .replace("video2", "high2")
+        .replace("video3", "high3")
+        .replace("id=\"video\"", "id=\"high\"");
+    let manifest = low.replace("</Period>", &format!("{high}</Period>"));
+    for (quality, height) in [
+        (MediaQuality::Current, 720),
+        (MediaQuality::Highest, 1080),
+        (MediaQuality::UpTo720, 720),
+    ] {
+        let mut p = Playback::new(DownloadMode::Full);
+        p.settings.quality = quality;
+        p.silent("vod.mpd", &manifest)?;
+        p.silent("high1.m4s", "x")?;
+        let job = ready(p.get("video2.m4s", "x")?)?;
+        assert_eq!(job.quality, Some(height));
+        assert_eq!(job.origins.len(), 1);
+    }
+    Ok(())
+}
