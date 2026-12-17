@@ -60,9 +60,6 @@ impl InspectorApp {
     fn counts(&self, shown: Option<usize>, lang: Language) -> Vec<StatusItem> {
         let records = self.session.records();
         let mut items = Vec::new();
-        if self.dialogs.downloads.visible() {
-            return items;
-        }
         match self.layout.main_view {
             MainView::Requests => {
                 // The request area counted the rows it showed this frame.

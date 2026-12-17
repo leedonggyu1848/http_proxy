@@ -301,20 +301,17 @@ impl OverviewTimelineWidget {
                 changed = Some(SelectionChange::Clear);
             }
         }
-        let hover = match selection.and_then(|range| {
-            response
-                .hover_pos()
-                .and_then(|p| selection_hit(timeline, range, canvas, p.x))
-        }) {
-            Some(SelectionHit::LeftHandle | SelectionHit::RightHandle) => {
-                egui::CursorIcon::ResizeHorizontal
-            }
+        let hit = self.drag.map(|drag| drag.hit).or_else(|| {
+            let pointer = response.hover_pos()?;
+            selection_hit(timeline, selection?, canvas, pointer.x)
+        });
+        let cursor = match hit {
             Some(SelectionHit::Body) if response.dragged() => egui::CursorIcon::Grabbing,
             Some(SelectionHit::Body) => egui::CursorIcon::Grab,
-            _ => egui::CursorIcon::Crosshair,
+            _ => egui::CursorIcon::ResizeHorizontal,
         };
         response
-            .on_hover_cursor(hover)
+            .on_hover_and_drag_cursor(cursor)
             .on_hover_text(lang.requests().tooltips.timeline_overview);
         changed
     }

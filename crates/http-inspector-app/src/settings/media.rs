@@ -1,4 +1,4 @@
-//! Opt-in, per-user media preferences. A broken policy must never silently
+//! Per-user media preferences. A broken policy must never silently
 //! turn a restricted automatic download into an unrestricted one.
 
 mod formats;
@@ -166,14 +166,40 @@ fn valid_domain(raw: &str) -> bool {
 }
 
 impl Settings {
-    /// Missing, incompatible and malformed files all leave automatic saving off.
+    /// Only first use enables the defaults. Unreadable or invalid saved
+    /// restrictions must never silently enable unrestricted downloads.
     #[must_use]
     pub fn media_downloads(&self) -> MediaSettings {
-        self.directory()
-            .and_then(|directory| fs::read(directory.join(FILE)).ok())
-            .and_then(|bytes| serde_json::from_slice::<MediaSettings>(&bytes).ok())
-            .filter(|policy| policy.validate().is_ok())
-            .unwrap_or_default()
+        let Some(directory) = self.directory() else {
+            return MediaSettings::default();
+        };
+        let path = directory.join(FILE);
+        match fs::read(&path) {
+            Ok(bytes) => serde_json::from_slice::<MediaSettings>(&bytes)
+                .ok()
+                .filter(|policy| policy.validate().is_ok())
+                .unwrap_or_default(),
+            Err(error)
+                if error.kind() == io::ErrorKind::NotFound
+                    && path
+                        .symlink_metadata()
+                        .is_err_and(|e| e.kind() == io::ErrorKind::NotFound) =>
+            {
+                let mut policy = MediaSettings {
+                    mode: DownloadMode::Full,
+                    ..MediaSettings::default()
+                };
+                policy
+                    .formats
+                    .extend([DownloadFormat::Jpeg, DownloadFormat::Png]);
+                if policy.validate().is_ok() {
+                    policy
+                } else {
+                    MediaSettings::default()
+                }
+            }
+            Err(_) => MediaSettings::default(),
+        }
     }
 
     pub fn save_media_downloads(&self, policy: &MediaSettings) -> Result<(), SaveError> {
@@ -204,6 +230,10 @@ mod tests {
             allow_domains: vec!["cdn.example".into()],
             ..MediaSettings::default()
         };
+        let initial = settings.media_downloads();
+        assert_eq!(initial.mode, DownloadMode::Full);
+        assert!(initial.has_streams() && initial.has_files());
+        settings.save_media_downloads(&MediaSettings::default())?;
         assert_eq!(settings.media_downloads().mode, DownloadMode::Off);
         settings.save_media_downloads(&policy)?;
         assert_eq!(settings.media_downloads(), policy);

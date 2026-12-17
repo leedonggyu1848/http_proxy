@@ -13,7 +13,7 @@ fn frame(
     selection: Option<TimeRange>,
     time: &mut f64,
     events: Vec<egui::Event>,
-) -> (Option<SelectionChange>, egui::Rect) {
+) -> (Option<SelectionChange>, egui::Rect, egui::CursorIcon) {
     *time += 0.05;
     let mut result = None;
     let mut rect = egui::Rect::NOTHING;
@@ -32,7 +32,7 @@ fn frame(
         rect = widget.last_rect.unwrap_or(egui::Rect::NOTHING);
     });
     output.textures_delta.clear();
-    (result, rect)
+    (result, rect, output.platform_output.cursor_icon)
 }
 
 #[expect(
@@ -69,7 +69,7 @@ fn drag(
             modifiers: egui::Modifiers::NONE,
         }],
     );
-    let (moved, _) = frame(
+    let (moved, _, cursor) = frame(
         context,
         widget,
         timeline,
@@ -77,8 +77,14 @@ fn drag(
         time,
         vec![egui::Event::PointerMoved(to)],
     );
+    let expected = if matches!(widget.drag.map(|drag| drag.hit), Some(SelectionHit::Body)) {
+        egui::CursorIcon::Grabbing
+    } else {
+        egui::CursorIcon::ResizeHorizontal
+    };
+    assert_eq!(cursor, expected);
     let selection = moved.map_or(selection, SelectionChange::value);
-    let (released, _) = frame(
+    let (released, _, _) = frame(
         context,
         widget,
         timeline,
@@ -124,7 +130,7 @@ fn drag_selects_moves_resizes_and_clears_range() {
     )
     .unwrap_or_else(|| unreachable!("fixture contains spans"));
     let mut time = 0.0;
-    let (_, rect) = frame(
+    let (_, rect, _) = frame(
         &context,
         &mut widget,
         &timeline,

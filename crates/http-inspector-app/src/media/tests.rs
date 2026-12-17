@@ -173,6 +173,7 @@ fn mixed_queue_respects_slots_pause_cancel_and_retry() -> TestResult {
             quality: Some(720),
         },
         &target,
+        None,
     );
     manager.poll();
     let first = manager.jobs().first().ok_or("missing first")?.id;
@@ -322,6 +323,7 @@ fn disabling_playback_flushes_the_inflight_batch_without_accepting_network_jobs(
             quality: None,
         },
         &target,
+        None,
     );
     assert!(manager.jobs().is_empty());
 
@@ -747,5 +749,73 @@ fn full_stream_queue_reports_incomplete_instead_of_exporting_mislabeled_jpegs() 
     let rejected = manager.jobs().last().ok_or("no status")?;
     assert_eq!(rejected.status, Status::Incomplete);
     assert_eq!(rejected.name, "film.mp4");
+    Ok(())
+}
+
+#[test]
+fn full_failure_falls_back_once_in_the_same_row_before_or_after_capture_ends() -> TestResult {
+    let directory = tempfile::tempdir()?;
+    let target = target(&directory);
+    for finished in [false, true] {
+        let mut manager = MediaManager::new(MediaSettings {
+            mode: DownloadMode::Full,
+            directory: directory.path().to_owned(),
+            ..MediaSettings::default()
+        });
+        let id = RecordId::next();
+        let info = Recording {
+            id,
+            name: "clip.ts".into(),
+            live: false,
+            segments: 1,
+            bytes: 564,
+            hls: true,
+            quality: Some(720),
+        };
+        let captured = Ready {
+            plan: Plan::Hls(Box::new(hls_plan()?)),
+            origins: Vec::new(),
+            partial: true,
+            quality: Some(720),
+        };
+        let mut full = hls_plan()?;
+        let origin = full.playlist.url.origin();
+        full.suggested_file_name = "full.ts".into();
+        manager.automatic(
+            Ready {
+                plan: Plan::Hls(Box::new(full)),
+                origins: vec![origin],
+                partial: false,
+                quality: Some(1080),
+            },
+            &target,
+            Some(info),
+        );
+        let mut pending = Some(captured);
+        if finished {
+            manager.finalize(id, pending.take().ok_or("missing capture")?, &target);
+        }
+        let job = manager.recording(id).ok_or("missing row")?;
+        let row = job.id;
+        job.finish_as(if finished {
+            Status::Auth
+        } else {
+            Status::Failed
+        });
+        assert!(job.fall_back());
+        if let Some(ready) = pending {
+            assert_eq!(job.status, Status::Recording);
+            assert_eq!(job.completed, 1);
+            manager.finalize(id, ready, &target);
+        }
+        assert_eq!(manager.jobs().len(), 1);
+        let job = manager.job_mut(row).ok_or("lost row")?;
+        assert_eq!(job.status, Status::Queued);
+        assert_eq!(job.quality, Some(720));
+        assert!(job.can_flush());
+        job.finish_as(Status::Failed);
+        assert!(!job.fall_back());
+        assert_eq!(manager.settings().mode, DownloadMode::Full);
+    }
     Ok(())
 }
