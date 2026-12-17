@@ -2,6 +2,9 @@
 //! generated muxed TS fixture for both protocols so the saved streams can be
 //! fully decoded, including after the manifest has left the request table.
 
+#[path = "playback/files.rs"]
+mod files;
+
 use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
