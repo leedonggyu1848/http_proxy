@@ -90,3 +90,23 @@ fn replay_needs_a_running_proxy() -> Result<(), Box<dyn Error>> {
     let _dropped = capture.stop();
     Ok(())
 }
+
+#[test]
+fn hiding_credentials_drops_collected_values() {
+    let mut capture = Capture::detached();
+    assert!(!capture.credentials_shown());
+    let mut headers = http::HeaderMap::new();
+    let _ = headers.insert(http::header::COOKIE, http::HeaderValue::from_static("id=7"));
+
+    capture.set_credentials_shown(true);
+    capture.credentials().record(
+        http_inspector_exchange::RecordId::next(),
+        http_inspector_exchange::credentials::CredentialSide::Request,
+        &headers,
+    );
+    assert_eq!(capture.credentials().len(), 1);
+
+    capture.set_credentials_shown(false);
+    assert!(!capture.credentials_shown());
+    assert!(capture.credentials().is_empty());
+}

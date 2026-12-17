@@ -38,7 +38,7 @@ pub mod exchange {
         PhaseSpan, ProcessAncestor, ProcessIdentity, ProcessInfo, ProcessLookupWriter,
         ProcessUnavailable, ReadBodyOutcome, RecordId, SendCompleteHandle, SessionId, Timing,
         TunnelPreview, TunnelSnapshot, TunnelState, UpstreamConnection, WebSocketFrame,
-        http_semantics,
+        credentials, http_semantics,
     };
     #[cfg(feature = "test-support")]
     pub use http_inspector_exchange::{

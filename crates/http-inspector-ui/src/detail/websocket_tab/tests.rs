@@ -370,6 +370,7 @@ fn detail_view_falls_back_to_headers_when_record_has_no_websocket()
         tab: DetailTab::WebSocket,
         body_mode: ViewMode::Pretty,
         field_menu_enabled: true,
+        credentials: None,
         process_filter_active: false,
         body_saving: &body_saving,
         save: &save,

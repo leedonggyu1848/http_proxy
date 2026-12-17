@@ -774,3 +774,29 @@ fn replay_save_uses_the_displayed_response_after_clearing_the_session()
     app.stop_proxy();
     Ok(())
 }
+
+#[test]
+fn settings_menu_turns_credential_display_on_and_off() -> Result<(), Box<dyn std::error::Error>> {
+    let mut app = test_app(egui::Context::default());
+    let size = Layout::WINDOW;
+    let mut time = 0.1;
+    let text = Language::English.toolbar();
+    assert!(!app.session.capture().credentials_shown());
+    let drawn = render_settled(&mut app, size);
+    let settings = text_center(&drawn, text.settings)?;
+    let mut drawn = click_point(&mut app, size, &mut time, settings);
+    // The menu settles its position over the frames after it opens.
+    for _ in 0..3 {
+        time += 0.05;
+        drawn = collect_text_shapes(&run_app_frame(&mut app, size, time, Vec::new()).shapes);
+    }
+    let checkbox = text_center(&drawn, text.show_credentials)?;
+
+    let drawn = click_point(&mut app, size, &mut time, checkbox);
+    assert!(app.session.capture().credentials_shown());
+    assert!(has_text(&drawn, text.show_credentials));
+
+    let _drawn = click_point(&mut app, size, &mut time, checkbox);
+    assert!(!app.session.capture().credentials_shown());
+    Ok(())
+}

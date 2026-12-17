@@ -8,6 +8,7 @@
 #![forbid(unsafe_code)]
 
 pub mod capture;
+pub mod credentials;
 mod exchange;
 #[cfg(feature = "test-support")]
 mod exchange_builder;

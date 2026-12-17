@@ -502,6 +502,9 @@ fn finalize_response(
     if let Some(log) = context.capture.log.as_ref() {
         log.response_head(context.capture.id(), response.headers());
     }
+    context
+        .capture
+        .record_response_credentials(response.headers());
     let response_body = response_body_preview(response.headers());
     context.capture.settle(Outcome::Response(captured_response(
         &response,

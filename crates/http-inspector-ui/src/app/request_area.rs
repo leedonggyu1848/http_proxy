@@ -227,6 +227,8 @@ impl RequestArea<'_> {
             body_saving: &self.session.body_saving,
             save: self.save,
             field_menu_enabled: self.list.requests.search.field_menu_enabled(),
+            credentials: Some(self.session.capture().credentials())
+                .filter(|vault| vault.is_enabled()),
             lang: self.list.lang,
         };
         detail.show(

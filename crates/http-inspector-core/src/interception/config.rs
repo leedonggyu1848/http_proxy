@@ -1,3 +1,4 @@
+use http_inspector_exchange::credentials::CredentialVault;
 use http_inspector_store::body_store::BodyStore;
 use http_inspector_trust::HttpsInspection;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
@@ -22,6 +23,7 @@ pub struct ProxyConfig {
     pub(super) max_idle_per_host: usize,
     pub(super) idle_timeout: Duration,
     pub(super) body_store: Option<BodyStore>,
+    pub(super) credentials: Option<CredentialVault>,
 }
 
 impl ProxyConfig {
@@ -39,6 +41,7 @@ impl ProxyConfig {
             max_idle_per_host: DEFAULT_MAX_IDLE_PER_HOST,
             idle_timeout: DEFAULT_IDLE_TIMEOUT,
             body_store: None,
+            credentials: None,
         }
     }
 
@@ -104,6 +107,14 @@ impl ProxyConfig {
     #[must_use]
     pub fn with_body_store(mut self, store: BodyStore) -> Self {
         self.body_store = Some(store);
+        self
+    }
+
+    /// Shares `vault`, which keeps original credential header values while
+    /// it is enabled. Without it, this run never keeps them.
+    #[must_use]
+    pub fn with_credential_vault(mut self, vault: CredentialVault) -> Self {
+        self.credentials = Some(vault);
         self
     }
 
