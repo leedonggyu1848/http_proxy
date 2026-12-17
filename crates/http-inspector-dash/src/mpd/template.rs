@@ -80,6 +80,21 @@ fn parse_tag(tag: &str) -> Option<(Identifier, usize)> {
     Some((identifier, width))
 }
 
+/// Find one numeric identifier. Several slots could require ambiguous splitting.
+pub(super) fn numeric_slot(template: &str) -> Result<(bool, usize), DashParseError> {
+    let mut slot = None;
+    for (_, piece) in pieces(template)? {
+        if let Some((tag @ (Identifier::Number | Identifier::Time), width)) = piece
+            && slot
+                .replace((tag == Identifier::Time, width.max(1)))
+                .is_some()
+        {
+            return Err(DashUnsupported::UnsupportedTemplate.into());
+        }
+    }
+    slot.ok_or_else(|| DashUnsupported::UnsupportedTemplate.into())
+}
+
 /// Validates `template` and reports which per-segment identifiers it uses.
 pub(super) fn inspect(template: &str) -> Result<TemplateUse, DashParseError> {
     let mut used = TemplateUse::default();

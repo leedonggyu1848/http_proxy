@@ -140,7 +140,7 @@ fn read_manifest(
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum DashSegmentRole {
     Init,
-    /// Media segment with its index in [`DashRepresentation::segments`].
+    /// Media position in the presentation. Live templates may skip indices.
     Media(usize),
     /// Complete single-file representation (bare `BaseURL` or in-file `SegmentBase`),
     /// fetched once without a separate initialization segment.

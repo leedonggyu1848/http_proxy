@@ -3,6 +3,7 @@
 mod addressing;
 mod duration;
 mod error;
+mod live;
 mod model;
 mod template;
 mod xml;
@@ -92,6 +93,7 @@ pub(super) fn parse_manifest(
             set,
             set_index,
             period_level,
+            live,
             period_base: &period_base,
             period_nanos,
         };
@@ -245,6 +247,7 @@ struct SetScope<'a, 'b> {
     set: &'a Element,
     set_index: usize,
     period_level: Level<'a>,
+    live: bool,
     period_base: &'b HlsUrl,
     period_nanos: Option<u64>,
 }
@@ -335,7 +338,7 @@ impl<'a> SetScope<'a, '_> {
             has_own_base_url,
             period_nanos: self.period_nanos,
         };
-        let plan = addressing::plan(doc, &levels, target)?;
+        let plan = addressing::plan(doc, &levels, target, self.live)?;
         let single_file = plan.is_single_file();
         let dimension = |name: &'static str| -> Result<Option<u32>, DashParseError> {
             inherited(name)
@@ -369,6 +372,7 @@ impl<'a> SetScope<'a, '_> {
                 language: inherited("lang").map(|l| l.trim().to_owned()),
                 label,
                 single_file,
+                live_template: plan.live_template(target)?,
                 init: None,
                 segments: Vec::new(),
             },

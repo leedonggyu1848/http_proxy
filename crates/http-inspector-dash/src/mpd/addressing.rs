@@ -10,6 +10,7 @@ use super::error::{
     DashLimit, DashParseError, DashUnsupported, MAX_SEGMENTS_PER_REPRESENTATION,
     MAX_TIMELINE_ENTRIES, MAX_TOTAL_URL_BYTES, MAX_URL_BYTES,
 };
+use super::live::{LiveTemplate, OpenRun};
 use super::model::{DashContainer, DashSegment};
 use super::template::{self, TemplateValues};
 use super::xml::{Document, Element};
@@ -75,6 +76,7 @@ pub(super) enum Layout {
         last_nanos: u64,
     },
     Timeline(Vec<Run>),
+    Observed(OpenRun),
 }
 
 /// Validated addressing for one representation, before URL expansion.
@@ -114,6 +116,7 @@ pub(super) fn plan<'a>(
     doc: &'a Document,
     levels: &[Level<'a>],
     target: Target<'_>,
+    live: bool,
 ) -> Result<SegmentPlan<'a>, DashParseError> {
     let has_template = levels.iter().any(|l| l.template.is_some());
     let has_list = levels.iter().any(|l| l.list.is_some());
@@ -125,7 +128,12 @@ pub(super) fn plan<'a>(
         levels.iter().rev().filter_map(|l| l.get(kind)).collect()
     };
     if has_template {
-        plan_template(doc, &elements(Kind::Template), target)
+        plan_template(
+            doc,
+            &elements(Kind::Template),
+            target,
+            live && target.period_nanos.is_none(),
+        )
     } else if has_list {
         plan_list(doc, &elements(Kind::List), target)
     } else if has_base {
@@ -195,6 +203,7 @@ fn plan_template<'a>(
     doc: &'a Document,
     elements: &[&'a Element],
     target: Target<'_>,
+    open: bool,
 ) -> Result<SegmentPlan<'a>, DashParseError> {
     let media = inherited(elements, "media").ok_or(DashUnsupported::MissingAddressing)?;
     let used = template::inspect(media)?;
@@ -219,18 +228,50 @@ fn plan_template<'a>(
         .map(|raw| parse_u64(raw, "SegmentTemplate@presentationTimeOffset"))
         .transpose()?
         .unwrap_or(0);
+    let observed = |duration, time| -> Result<Layout, DashParseError> {
+        let end_number = inherited(elements, "endNumber")
+            .map(|s| parse_u64(s, "SegmentTemplate@endNumber"))
+            .transpose()?;
+        if end_number.is_some_and(|end| end < start_number) {
+            return Err(DashParseError::Malformed("SegmentTemplate@endNumber"));
+        }
+        Ok(Layout::Observed(OpenRun {
+            duration,
+            timescale,
+            start_number,
+            end_number,
+            time,
+            offset,
+        }))
+    };
     let layout = if let Some(timeline) = inherited_child(doc, elements, "SegmentTimeline")? {
         if !used.number && !used.time {
             return Err(DashUnsupported::UnsupportedTemplate.into());
         }
-        Layout::Timeline(timeline_runs(doc, timeline, timescale, offset, target)?)
+        let mut entries = doc.children(timeline, "S");
+        if open
+            && let Some(entry) = entries.next()
+            && entry.attr("r").map(str::trim) == Some("-1")
+            && entries.next().is_none()
+        {
+            let duration =
+                positive(entry.attr("d"), "S@d")?.ok_or(DashParseError::Malformed("S@d"))?;
+            let time = parse_u64(entry.attr("t").unwrap_or("0"), "S@t")?;
+            observed(duration, time)?
+        } else {
+            Layout::Timeline(timeline_runs(doc, timeline, timescale, offset, target)?)
+        }
     } else {
         if used.time || !used.number {
             return Err(DashUnsupported::UnsupportedTemplate.into());
         }
         let duration = positive(inherited(elements, "duration"), "SegmentTemplate@duration")?
             .ok_or(DashUnsupported::MissingAddressing)?;
-        duration_layout(duration, timescale, target)?
+        if open {
+            observed(duration, 0)?
+        } else {
+            duration_layout(duration, timescale, target)?
+        }
     };
     Ok(SegmentPlan::Template {
         media,
@@ -565,11 +606,26 @@ fn plan_single<'a>(
     Ok(SegmentPlan::Single)
 }
 
-fn ticks_to_millis(ticks: u64, timescale: u64) -> u64 {
+pub(super) fn ticks_to_millis(ticks: u64, timescale: u64) -> u64 {
     u64::try_from(u128::from(ticks) * 1000 / u128::from(timescale)).unwrap_or(u64::MAX)
 }
 
 impl SegmentPlan<'_> {
+    pub(super) fn live_template(
+        &self,
+        target: Target<'_>,
+    ) -> Result<Option<LiveTemplate>, DashParseError> {
+        let Self::Template {
+            layout: Layout::Observed(run),
+            media,
+            ..
+        } = self
+        else {
+            return Ok(None);
+        };
+        LiveTemplate::compile(media, target, *run).map(Some)
+    }
+
     /// Number of media segments, excluding the initialization segment.
     pub(super) fn media_count(&self) -> u64 {
         match self {
@@ -581,6 +637,10 @@ impl SegmentPlan<'_> {
                 layout: Layout::Timeline(runs),
                 ..
             } => runs.iter().map(|run| run.count).sum(),
+            Self::Template {
+                layout: Layout::Observed(_),
+                ..
+            } => 0,
             Self::List { media, .. } => media.len() as u64,
             Self::Single => 1,
         }
@@ -711,6 +771,7 @@ fn layout_times(layout: &Layout, timescale: u64) -> Box<dyn Iterator<Item = (u64
                 (index.saturating_mul(*duration), ms)
             }))
         }
+        Layout::Observed(_) => Box::new(std::iter::empty()),
         Layout::Timeline(runs) => Box::new(runs.iter().flat_map(move |run| {
             let ms = ticks_to_millis(run.duration, timescale);
             (0..run.count).map(move |k| (run.start.saturating_add(k * run.duration), ms))

@@ -1,7 +1,8 @@
 //! MPEG-DASH (MPD) parsing and archive-aware download planning.
 //!
-//! [`inspect_playback_session`] additionally accepts bounded snapshots of
-//! dynamic manifests for capture-only recording.
+//! [`inspect_playback_session`] also accepts live windows and open templates
+//! for capture-only recording. [`DashRepresentation::observed_segment`] matches
+//! one observed request at a time without estimating the current live edge.
 //!
 //! The parser never performs I/O: it reads a bounded, non-resolving XML tree,
 //! rejects DTDs, processing instructions, custom entities, `XInclude` and
