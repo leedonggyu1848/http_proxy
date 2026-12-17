@@ -40,6 +40,8 @@ use tokio::time::timeout;
 use tokio_rustls::TlsAcceptor;
 
 pub mod common;
+#[path = "dash_download/playback.rs"]
+mod playback;
 
 use common::{
     ReceivedRequest, TEST_TIMEOUT, TestError, TestResult, loopback_tls_acceptor, next_record,
