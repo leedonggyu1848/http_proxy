@@ -90,6 +90,35 @@ fn custom_extensions_cannot_override_a_specific_response_format() -> TestResult 
 }
 
 #[test]
+fn plain_text_preserves_an_explicit_custom_extension() -> TestResult {
+    let record = captured("session.log", response("text/plain; charset=utf-8"))?;
+    let mut selected = settings(&[F::Text]);
+    let file = FilePlan::from_record(&record, &selected).ok_or("TXT only")?;
+    assert_eq!(
+        (file.name.as_str(), file.format.as_str()),
+        ("session.txt", "TXT")
+    );
+
+    selected.extra_extensions = vec![".LoG".into(), "jpg".into()];
+    let file = FilePlan::from_record(&record, &selected).ok_or("TXT and LOG")?;
+    assert_eq!(
+        (file.name.as_str(), file.format.as_str()),
+        ("session.log", "LOG")
+    );
+
+    let page = captured("session.log", response("text/html"))?;
+    assert!(FilePlan::from_record(&page, &selected).is_none());
+    selected.formats.insert(F::Jpeg);
+    let photo = captured("photo.jpg", response("image/jpeg"))?;
+    let file = FilePlan::from_record(&photo, &selected).ok_or("JPEG and JPG")?;
+    assert_eq!(
+        (file.name.as_str(), file.format.as_str()),
+        ("photo.jpg", "JPEG")
+    );
+    Ok(())
+}
+
+#[test]
 fn custom_suffixes_and_disposition_use_a_single_safe_component() -> TestResult {
     let mut selected = settings(&[F::Jpeg]);
     selected.extra_extensions = vec![".WaSm".into()];

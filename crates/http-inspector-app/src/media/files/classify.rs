@@ -84,6 +84,14 @@ fn select<'a>(
 ) -> Option<(&'a str, String)> {
     let format = by_extension(suffix);
     if let Some(kind) = format.filter(|kind| settings.formats.contains(kind)) {
+        // A plain text response may be a log with its own selected suffix.
+        if kind == DownloadFormat::Text
+            && let Some(ext) = candidate
+            && by_extension(ext).is_none()
+            && selected_extra(ext, settings)
+        {
+            return Some((ext, ext.to_ascii_uppercase()));
+        }
         let ext = candidate
             .filter(|s| by_extension(s) == Some(kind))
             .unwrap_or(suffix);
@@ -97,19 +105,16 @@ fn select<'a>(
         || matches!(suffix, "" | "txt") || suffix == ext,
         |kind| format == Some(kind),
     );
-    if !compatible {
-        return None;
-    }
-    settings
-        .extra_extensions
-        .iter()
-        .any(|entry| {
-            entry
-                .strip_prefix('.')
-                .unwrap_or(entry)
-                .eq_ignore_ascii_case(ext)
-        })
-        .then(|| (ext, ext.to_ascii_uppercase()))
+    (compatible && selected_extra(ext, settings)).then(|| (ext, ext.to_ascii_uppercase()))
+}
+
+fn selected_extra(ext: &str, settings: &MediaSettings) -> bool {
+    settings.extra_extensions.iter().any(|entry| {
+        entry
+            .strip_prefix('.')
+            .unwrap_or(entry)
+            .eq_ignore_ascii_case(ext)
+    })
 }
 
 fn by_extension(suffix: &str) -> Option<DownloadFormat> {
