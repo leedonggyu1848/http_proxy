@@ -632,3 +632,26 @@ fn playback_distinguishes_live_windows_from_manual_and_static_plans() -> TestRes
     }
     Ok(())
 }
+
+#[test]
+fn empty_automatic_origins_deny_missing_segments_even_if_counts_are_wrong() -> TestResult {
+    use crate::{DashDownloadConfig, DashDownloadError, DashDownloadOutcome, start_dash_download};
+
+    let record = manifest_record(SessionId::next())?;
+    let inspected = inspect_dash_session(&record, None)?;
+    let selection = DashSelection {
+        audio: None,
+        ..inspected.default_selection
+    };
+    let mut plan = build_download_plan(&inspected, selection, &[], None)?;
+    plan.missing_count = 0;
+    let dir = tempfile::tempdir()?;
+    let config =
+        DashDownloadConfig::new(plan, dir.path().to_owned(), None).with_automatic_origins(vec![]);
+    let outcome = start_dash_download(config, || {})?.wait();
+    assert!(matches!(outcome,
+        DashDownloadOutcome::Failed(DashDownloadError::Transfer {detail, .. })
+        if detail.contains("origin not approved")));
+    assert_eq!(std::fs::read_dir(dir.path())?.count(), 0);
+    Ok(())
+}

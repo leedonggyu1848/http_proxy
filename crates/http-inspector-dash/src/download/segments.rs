@@ -98,7 +98,8 @@ async fn run_fetches(
     let fetcher = MediaFetcher::new(
         ctx.config.additional_upstream_root.clone(),
         ctx.config.proxy_addr,
-    );
+    )
+    .with_policy(ctx.config.policy.clone());
     let semaphore = Arc::new(Semaphore::new(
         ctx.config.max_concurrency.clamp(1, MAX_ALLOWED_CONCURRENCY),
     ));

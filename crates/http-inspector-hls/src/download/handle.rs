@@ -162,6 +162,9 @@ fn run_download_job(
             "could not create output directory: {error}"
         )));
     }
+    if let Err(error) = config.policy.check_space(&config.output_directory, 0) {
+        return HlsDownloadOutcome::Failed(HlsDownloadError::Io(error.to_string()));
+    }
     let work_dir = match tempfile::tempdir_in(&config.output_directory) {
         Ok(dir) => dir,
         Err(error) => {

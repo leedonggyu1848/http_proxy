@@ -27,6 +27,7 @@ struct FetchJob {
     url: HlsUrl,
     headers: SafeRequestHeaders,
     manual: Option<ManualCredentials>,
+    automatic: bool,
     temp_path: PathBuf,
 }
 
@@ -62,9 +63,14 @@ pub(super) fn download_missing_segments(
             SegmentSource::Cached(_) => None,
             SegmentSource::Fetch { headers } => Some(FetchJob {
                 index: seg.segment.index,
-                name: segment_display_name(seg),
+                name: segment_display_name(seg, config),
                 url: seg.segment.url.clone(),
-                headers: headers.clone(),
+                automatic: config.policy.is_automatic(),
+                headers: if config.policy.is_automatic() {
+                    headers.for_cross_origin_redirect()
+                } else {
+                    headers.clone()
+                },
                 manual: manual
                     .filter(|manual| {
                         manual.approves_plan(&config.plan) && manual.approves(&seg.segment.url)
@@ -92,12 +98,12 @@ pub(super) fn download_missing_segments(
         }
     };
 
+    let mut base_fetcher =
+        SegmentFetcher::new(config.additional_upstream_root.clone(), config.proxy_addr);
+    base_fetcher.policy = config.policy.clone();
     let ctx = FetchRunnerContext {
         concurrency: config.max_concurrency.clamp(1, MAX_ALLOWED_CONCURRENCY),
-        base_fetcher: SegmentFetcher::new(
-            config.additional_upstream_root.clone(),
-            config.proxy_addr,
-        ),
+        base_fetcher,
         shared: Arc::clone(shared),
         cancel_tx: cancel_tx.clone(),
         cancel_rx,
@@ -223,7 +229,7 @@ fn record_segment_fetch_result(
             Err(TaskFailure::Cancelled)
         }
         Err(error) => {
-            let mapped = map_fetch_error(job.index, &job.name, &job.url, error);
+            let mapped = map_fetch_error(job, error);
             let status_code = match &mapped {
                 HlsDownloadError::HttpStatus { status, .. } => Some(*status),
                 _ => None,
@@ -246,20 +252,20 @@ enum TaskFailure {
     Error(HlsDownloadError),
 }
 
-fn map_fetch_error(
-    segment_index: usize,
-    segment_name: &str,
-    segment_url: &HlsUrl,
-    error: FetchError,
-) -> HlsDownloadError {
+fn map_fetch_error(job: &FetchJob, error: FetchError) -> HlsDownloadError {
+    let segment_index = job.index;
     let segment_number = segment_index + 1;
-    let name = segment_name.to_owned();
+    let name = job.name.clone();
     match error {
         FetchError::HttpStatus { status, reason } => HlsDownloadError::HttpStatus {
             segment_index,
             segment_number,
             segment_name: name,
-            segment_url: segment_url.as_str().to_owned(),
+            segment_url: if job.automatic {
+                String::new()
+            } else {
+                job.url.as_str().to_owned()
+            },
             status,
             reason,
         },

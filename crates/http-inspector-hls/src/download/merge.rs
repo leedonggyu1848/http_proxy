@@ -185,13 +185,14 @@ fn copy_segment(
     work_dir: &TempDir,
     writer: &mut impl io::Write,
 ) -> io::Result<u64> {
+    let mut checked = config.policy.writer(work_dir.path(), writer);
     match &seg.source {
         SegmentSource::Cached(cached) => {
-            copy_cached_segment(cached, config.body_store.as_ref(), writer)
+            copy_cached_segment(cached, config.body_store.as_ref(), &mut checked)
         }
         SegmentSource::Fetch { .. } => {
             let path = segment_temp_path(work_dir.path(), seg.segment.index);
-            copy_file_to(&path, writer)
+            copy_file_to(&path, &mut checked)
         }
     }
 }
@@ -217,7 +218,9 @@ fn write_segment_bytes(
             )
             .map_err(|e| HlsDownloadError::Io(e.to_string()))?
             {
-                return Err(HlsDownloadError::InvalidFmp4(segment_display_name(seg)));
+                return Err(HlsDownloadError::InvalidFmp4(segment_display_name(
+                    seg, config,
+                )));
             }
         }
         copied
@@ -229,7 +232,7 @@ fn write_segment_bytes(
             return Err(HlsDownloadError::NotMpegTs {
                 segment_index: seg.segment.index,
                 segment_number: seg.segment.index + 1,
-                segment_name: segment_display_name(seg),
+                segment_name: segment_display_name(seg, config),
             });
         }
         result
@@ -244,7 +247,7 @@ fn write_segment_bytes(
             SegmentSource::Cached(_) => HlsDownloadError::CacheRead {
                 segment_index: seg.segment.index,
                 segment_number: seg.segment.index + 1,
-                segment_name: segment_display_name(seg),
+                segment_name: segment_display_name(seg, config),
                 detail: error.to_string(),
             },
             SegmentSource::Fetch { .. } => HlsDownloadError::Io(format!(
@@ -306,6 +309,9 @@ pub(super) fn merge_segments_in_order(
     }
 
     if config.plan.convert_to_mp4 {
+        if let Err(error) = config.policy.check_space(work_dir.path(), total_bytes) {
+            return HlsDownloadOutcome::Failed(HlsDownloadError::Io(error.to_string()));
+        }
         shared.set_phase(super::types::HlsDownloadPhase::Converting);
         notify();
         match super::mp4::convert(&temp_output, work_dir, &shared.cancelled) {
@@ -406,7 +412,10 @@ pub(super) fn segment_temp_path(dir: &Path, index: usize) -> PathBuf {
     dir.join(format!("seg_{index:06}.part"))
 }
 
-pub(super) fn segment_display_name(seg: &SegmentPlan) -> String {
+pub(super) fn segment_display_name(seg: &SegmentPlan, config: &HlsDownloadConfig) -> String {
+    if config.policy.is_automatic() {
+        return format!("segment-{}", seg.segment.index + 1);
+    }
     seg.segment
         .url
         .last_path_segment()

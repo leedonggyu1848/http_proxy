@@ -17,6 +17,7 @@ mod manual;
 mod pause;
 mod plan;
 mod playlist;
+mod policy;
 pub mod transport;
 mod url;
 
