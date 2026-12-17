@@ -159,7 +159,7 @@ fn start_job(
     })
 }
 
-fn run_job(
+pub(super) fn run_job(
     config: &DashDownloadConfig,
     credentials: Option<ManualCredentials>,
     shared: &Arc<SharedProgress>,
@@ -210,6 +210,9 @@ fn run_job(
         Ok(None) => return DashDownloadOutcome::Cancelled,
         Err(error) => return DashDownloadOutcome::Failed(error),
     };
+    if shared.is_cancelled() {
+        return DashDownloadOutcome::Cancelled;
+    }
     let [primary, audio @ ..] = assembled.as_slice() else {
         return DashDownloadOutcome::Failed(DashDownloadError::EmptyTrack(
             config.plan.primary.kind,
@@ -218,6 +221,9 @@ fn run_job(
 
     shared.set_phase(DashDownloadPhase::Muxing);
     notify();
+    if shared.is_cancelled() {
+        return DashDownloadOutcome::Cancelled;
+    }
     let (output, total_bytes) = match mux(
         (primary, config.plan.primary.kind),
         audio.first(),

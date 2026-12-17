@@ -19,17 +19,19 @@ use http_inspector_app::dash as app_dash;
 use http_inspector_app::storage::Storage;
 use http_inspector_core::interception::{ProxyConfig, ProxyHandle};
 use http_inspector_dash::{
-    DashContainer, DashDownloadConfig, DashDownloadError, DashDownloadOutcome, DashDownloadPlan,
-    DashInspectError, DashResource, DashSegmentPlan, DashSegmentRole, DashSegmentSource,
-    DashSelection, DashSelectionError, DashStartError, DashTrackKind, DashTrackPlan,
-    build_download_plan, inspect_dash_session, is_dash_manifest_record, start_dash_download,
-    start_dash_download_with_manual,
+    DashContainer, DashDownloadConfig, DashDownloadError, DashDownloadOutcome, DashDownloadPhase,
+    DashDownloadPlan, DashInspectError, DashResource, DashSegmentPlan, DashSegmentRole,
+    DashSegmentSource, DashSelection, DashSelectionError, DashStartError, DashTrackKind,
+    DashTrackPlan, build_download_plan, inspect_dash_session, is_dash_manifest_record,
+    start_dash_download, start_dash_download_with_manual,
 };
 use http_inspector_exchange::{
-    BodyLifecycle, Exchange, ExchangeBuilder, Outcome, RecordId, ResponseFixture, SessionId,
+    BodyLifecycle, BodySide, Exchange, ExchangeBuilder, Outcome, RecordId, ResponseFixture,
+    SessionId,
 };
 use http_inspector_hls::{HlsUrl, ManualCredentials, ManualCredentialsError};
 use http_inspector_store::BodyStore;
+use http_inspector_store::body_store::BodyRecorder;
 use tempfile::TempDir;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
@@ -1821,6 +1823,80 @@ async fn cancellation_and_drop_clean_up_temp_files_without_publishing_output() -
     };
     timeout(TEST_TIMEOUT, clean).await?;
     assert_eq!(dir_entry_count(out_drop.path())?, 0);
+    Ok(())
+}
+
+#[tokio::test]
+async fn cancelling_single_file_cached_download_during_assembling_skips_muxing() -> TestResult {
+    let fixtures = media_fixtures()?;
+    let mpd_xml = br#"<?xml version="1.0" encoding="utf-8"?>
+<MPD type="static" mediaPresentationDuration="PT2S">
+  <Period id="0">
+    <AdaptationSet contentType="video" mimeType="video/mp4">
+      <Representation id="v-single" bandwidth="500000" width="160" height="90" codecs="avc1.64000c">
+        <BaseURL>video-single.mp4</BaseURL>
+        <SegmentBase indexRange="700-799">
+          <Initialization range="0-699" />
+        </SegmentBase>
+      </Representation>
+    </AdaptationSet>
+  </Period>
+</MPD>"#;
+    let store_dir = TempDir::new()?;
+    let store = BodyStore::open(store_dir.path())?;
+    let session = SessionId::next();
+    let mpd = captured_http_mpd(session, "http://cdn.test/sb/demo.mpd", mpd_xml)?;
+    let media = ExchangeBuilder::http(Method::GET, "http://cdn.test/sb/video-single.mp4")?
+        .session(session)
+        .respond(
+            ResponseFixture::new(StatusCode::OK)
+                .body(fixtures.single_video_mp4.clone(), BodyLifecycle::Complete),
+        )?;
+    let mut recorder = BodyRecorder::new(store.clone(), media.id().value(), BodySide::Response);
+    recorder.observe(&fixtures.single_video_mp4);
+    recorder.end(BodyLifecycle::Complete);
+    wait_for_body_store(&store, &media).await?;
+
+    let inspected = inspect_dash_session(&mpd, Some(&store))?;
+    let plan = build_download_plan(
+        &inspected,
+        inspected.default_selection,
+        &[mpd, media],
+        Some(&store),
+    )?;
+    assert_eq!(plan.cached_count, 1);
+    assert_eq!(plan.missing_count, 0);
+
+    // Pause the worker inside its first notify (Assembling), cancel, then resume.
+    let (entered_tx, entered_rx) = std::sync::mpsc::sync_channel::<()>(1);
+    let (resume_tx, resume_rx) = std::sync::mpsc::sync_channel::<()>(1);
+    let notify_count = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let worker_count = Arc::clone(&notify_count);
+    let resume_rx = Mutex::new(resume_rx);
+    let out_dir = TempDir::new()?;
+    let handle = start_dash_download(
+        DashDownloadConfig::new(plan, out_dir.path().to_path_buf(), Some(store)),
+        move || {
+            if worker_count.fetch_add(1, std::sync::atomic::Ordering::AcqRel) == 0 {
+                let _ = entered_tx.send(());
+                let _ = resume_rx
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .recv_timeout(TEST_TIMEOUT);
+            }
+        },
+    )?;
+
+    entered_rx.recv_timeout(TEST_TIMEOUT)?;
+    assert_eq!(handle.progress().phase, DashDownloadPhase::Assembling);
+    handle.cancel();
+    let _ = resume_tx.send(());
+
+    let outcome = tokio::task::spawn_blocking(move || handle.wait()).await?;
+    assert_eq!(outcome, DashDownloadOutcome::Cancelled);
+    // Only two notifications: Assembling then Finished (never Muxing).
+    assert_eq!(notify_count.load(std::sync::atomic::Ordering::Acquire), 2);
+    assert_eq!(dir_entry_count(out_dir.path())?, 0);
     Ok(())
 }
 

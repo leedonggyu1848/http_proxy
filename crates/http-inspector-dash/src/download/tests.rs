@@ -1,13 +1,31 @@
 #![expect(clippy::unwrap_used, reason = "synthetic fixtures in tests")]
 
 use std::ffi::OsString;
-use std::io::Write as _;
+use std::io::{self, Write as _};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 
-use super::assemble::{AssembledTrack, valid_whole_fmp4};
-use super::mux::arguments;
-use super::types::{DashDownloadError, DashResource};
+use http::{Method, StatusCode};
+use http_inspector_exchange::{
+    BodyLifecycle, BodySide, ExchangeBuilder, ResponseFixture, SessionId,
+};
+use http_inspector_hls::CachedSegment;
+use http_inspector_store::BodyStore;
+use http_inspector_store::body_store::BodyRecorder;
+use tokio::sync::watch;
+
+use super::assemble::{
+    AssembledTrack, CANCEL_CHUNK_BYTES, CancellableWriter, Source, copy_resource_cancellable,
+    valid_whole_fmp4,
+};
+use super::handle::run_job;
+use super::mux::{arguments, mux};
+use super::progress::SharedProgress;
+use super::types::{
+    DashDownloadConfig, DashDownloadError, DashDownloadOutcome, DashDownloadPhase, DashResource,
+};
 use crate::mpd::{DashContainer, DashTrackKind};
-use crate::plan::DashSegmentRole;
+use crate::plan::{DashSegmentRole, build_download_plan, inspect_dash_session};
 
 fn track(dir: &std::path::Path, name: &str, container: DashContainer) -> AssembledTrack {
     let path = dir.join(name);
@@ -168,4 +186,175 @@ fn valid_whole_fmp4_accepts_fragmented_and_progressive_and_rejects_partial() {
         file.write_all(&invalid).unwrap();
         assert!(!valid_whole_fmp4(&mut file, 0, invalid.len() as u64).unwrap());
     }
+}
+
+/// Sink that flips `cancelled` right after accepting its first non-empty write.
+struct CancelAfterFirstWrite<'a> {
+    cancelled: &'a AtomicBool,
+    written: usize,
+}
+
+impl io::Write for CancelAfterFirstWrite<'_> {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        self.written += buf.len();
+        if !buf.is_empty() {
+            self.cancelled.store(true, Ordering::Release);
+        }
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+#[test]
+fn cancellable_writer_stops_write_all_after_first_chunk() {
+    let payload = vec![0xAB; CANCEL_CHUNK_BYTES * 8];
+    let cancelled = AtomicBool::new(false);
+    let mut sink = CancelAfterFirstWrite {
+        cancelled: &cancelled,
+        written: 0,
+    };
+    let mut writer = CancellableWriter::new(&mut sink, &cancelled);
+    let result = writer.write_all(&payload);
+    assert!(result.is_err());
+    assert!(writer.is_aborted());
+    assert_eq!(sink.written, CANCEL_CHUNK_BYTES);
+}
+
+#[test]
+fn copy_resource_cancellable_stops_mid_copy_for_body_store_and_fetched_file() {
+    let total_size = CANCEL_CHUNK_BYTES * 8;
+    let payload = [
+        mp4_box(*b"ftyp", b"iso5"),
+        mp4_box(*b"moov", b"head"),
+        mp4_box(*b"mdat", &vec![0x55; total_size]),
+    ]
+    .concat();
+
+    // 1) Disk-backed BodyStore cached segment (> preview size).
+    let store_dir = tempfile::tempdir().unwrap();
+    let store = BodyStore::open(store_dir.path()).unwrap();
+    let exchange = ExchangeBuilder::http(Method::GET, "http://cdn.test/vod/single.mp4")
+        .unwrap()
+        .respond(
+            ResponseFixture::new(StatusCode::OK).body(payload.clone(), BodyLifecycle::Complete),
+        )
+        .unwrap();
+    let mut recorder = BodyRecorder::new(store.clone(), exchange.id().value(), BodySide::Response);
+    recorder.observe(&payload);
+    recorder.end(BodyLifecycle::Complete);
+    // Wait deterministically for the BodyStore writer barrier via CachedSegment lookup.
+    let cached = loop {
+        if let Some(cached) = CachedSegment::from_complete_response(&exchange, Some(&store)) {
+            break cached;
+        }
+        std::thread::yield_now();
+    };
+    let cancelled = AtomicBool::new(false);
+    let mut sink = CancelAfterFirstWrite {
+        cancelled: &cancelled,
+        written: 0,
+    };
+    let result =
+        copy_resource_cancellable(Source::Cached(&cached), Some(&store), &mut sink, &cancelled)
+            .unwrap();
+    assert_eq!(result, None);
+    assert!(sink.written > 0 && sink.written <= CANCEL_CHUNK_BYTES);
+
+    // 2) Fetched temporary `.part` file.
+    let file_dir = tempfile::tempdir().unwrap();
+    let part_path = file_dir.path().join("t0-000000.part");
+    std::fs::write(&part_path, &payload).unwrap();
+    let cancelled = AtomicBool::new(false);
+    let mut sink = CancelAfterFirstWrite {
+        cancelled: &cancelled,
+        written: 0,
+    };
+    let result =
+        copy_resource_cancellable(Source::Fetched(part_path), None, &mut sink, &cancelled).unwrap();
+    assert_eq!(result, None);
+    assert!(sink.written > 0 && sink.written <= CANCEL_CHUNK_BYTES);
+}
+
+#[test]
+fn mux_skips_ffmpeg_when_already_cancelled() {
+    let dir = tempfile::tempdir().unwrap();
+    // Nonexistent input would fail canonicalize/ffmpeg if mux did not short-circuit.
+    let missing = AssembledTrack {
+        path: dir.path().join("does-not-exist.mp4"),
+        container: DashContainer::Fmp4,
+    };
+    let cancelled = AtomicBool::new(true);
+    let result = mux(
+        (&missing, DashTrackKind::Video),
+        None,
+        dir.path(),
+        &cancelled,
+    )
+    .unwrap();
+    assert!(result.is_none());
+    assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
+}
+
+#[test]
+fn cancelling_single_segment_cached_job_during_assembling_never_enters_muxing() {
+    let mpd_xml = br#"<?xml version="1.0" encoding="utf-8"?>
+<MPD type="static" mediaPresentationDuration="PT2S">
+  <Period id="0">
+    <AdaptationSet contentType="video" mimeType="video/mp4">
+      <Representation id="v" bandwidth="500000" width="160" height="90">
+        <BaseURL>single.mp4</BaseURL>
+        <SegmentBase indexRange="100-199"><Initialization range="0-99" /></SegmentBase>
+      </Representation>
+    </AdaptationSet>
+  </Period>
+</MPD>"#;
+    let payload = [
+        mp4_box(*b"ftyp", b"iso5"),
+        mp4_box(*b"moov", b"head"),
+        mp4_box(*b"mdat", &[0x11; 64]),
+    ]
+    .concat();
+    let session = SessionId::next();
+    let mpd = ExchangeBuilder::http(Method::GET, "http://cdn.test/vod/demo.mpd")
+        .unwrap()
+        .session(session)
+        .respond(
+            ResponseFixture::new(StatusCode::OK).body(mpd_xml.to_vec(), BodyLifecycle::Complete),
+        )
+        .unwrap();
+    let media = ExchangeBuilder::http(Method::GET, "http://cdn.test/vod/single.mp4")
+        .unwrap()
+        .session(session)
+        .respond(ResponseFixture::new(StatusCode::OK).body(payload, BodyLifecycle::Complete))
+        .unwrap();
+    let inspected = inspect_dash_session(&mpd, None).unwrap();
+    let plan =
+        build_download_plan(&inspected, inspected.default_selection, &[mpd, media], None).unwrap();
+    assert_eq!(plan.cached_count, 1);
+    assert_eq!(plan.missing_count, 0);
+
+    let out_dir = tempfile::tempdir().unwrap();
+    let config = DashDownloadConfig::new(plan, out_dir.path().to_path_buf(), None);
+    let shared = Arc::new(SharedProgress::from_plan(&config.plan));
+    let (cancel_tx, cancel_rx) = watch::channel(false);
+    let phases: Arc<Mutex<Vec<DashDownloadPhase>>> = Arc::default();
+    let notify_shared = Arc::clone(&shared);
+    let notify_phases = Arc::clone(&phases);
+    let notify: Arc<dyn Fn() + Send + Sync> = Arc::new(move || {
+        let phase = notify_shared.snapshot().phase;
+        notify_phases.lock().unwrap().push(phase);
+        if phase == DashDownloadPhase::Assembling {
+            notify_shared.cancelled.store(true, Ordering::Release);
+        }
+    });
+
+    let outcome = run_job(&config, None, &shared, &cancel_tx, cancel_rx, &notify);
+    assert_eq!(outcome, DashDownloadOutcome::Cancelled);
+    let observed = phases.lock().unwrap().clone();
+    assert!(observed.contains(&DashDownloadPhase::Assembling));
+    assert!(!observed.contains(&DashDownloadPhase::Muxing));
+    assert_eq!(std::fs::read_dir(out_dir.path()).unwrap().count(), 0);
 }

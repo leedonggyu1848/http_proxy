@@ -9,7 +9,7 @@ use std::ffi::OsString;
 use std::io;
 use std::path::Path;
 use std::process::Command;
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use http_inspector_hls::media::{FfmpegError, run_ffmpeg};
 use tempfile::NamedTempFile;
@@ -98,6 +98,9 @@ pub(super) fn mux(
     work_dir: &Path,
     cancelled: &AtomicBool,
 ) -> Result<Option<(NamedTempFile, u64)>, DashDownloadError> {
+    if cancelled.load(Ordering::Acquire) {
+        return Ok(None);
+    }
     let io_error = |error: io::Error| DashDownloadError::Io(error.to_string());
     let output = tempfile::Builder::new()
         .prefix("mux-")

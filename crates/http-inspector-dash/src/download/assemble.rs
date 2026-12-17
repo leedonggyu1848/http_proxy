@@ -4,6 +4,7 @@
 use std::fs::{File, OpenOptions};
 use std::io::{self, BufWriter, Read as _, Seek as _, SeekFrom, Write as _};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use http_inspector_hls::media::{TsSyncWriter, copy_cached_segment, valid_fmp4};
 use http_inspector_store::BodyStore;
@@ -16,6 +17,8 @@ use crate::plan::{DashSegmentRole, DashSegmentSource, DashTrackPlan};
 
 /// Combined size limit of all assembled tracks (8 GiB).
 pub(super) const MAX_TOTAL_BYTES: u64 = 8 * 1024 * 1024 * 1024;
+/// Maximum bytes written before re-checking the cancellation flag.
+pub(super) const CANCEL_CHUNK_BYTES: usize = 64 * 1024;
 
 /// One assembled elementary track ready for muxing.
 pub(super) struct AssembledTrack {
@@ -54,7 +57,8 @@ pub(super) fn check_track(track: &DashTrackPlan) -> Result<(), DashDownloadError
 
 /// Writes track `track_index` to `<work_dir>/track<N>.<ext>`.
 ///
-/// Returns `Ok(None)` when cancelled between segments.
+/// Returns `Ok(None)` when cancelled before, during, or after copying any
+/// resource.
 pub(super) fn assemble_track(
     track_index: usize,
     track: &DashTrackPlan,
@@ -76,58 +80,25 @@ pub(super) fn assemble_track(
         .truncate(true)
         .open(&path)
         .map_err(io_error)?;
+    let assembler = TrackAssembler {
+        track_index,
+        track,
+        work_dir,
+        body_store,
+        cancelled: &shared.cancelled,
+    };
     let mut position = 0_u64;
     for (index, seg) in track.segments.iter().enumerate() {
-        if shared.is_cancelled() {
+        let Some(written) = assembler.append_segment(&mut file, position, index, seg)? else {
             return Ok(None);
-        }
-        let resource = DashResource {
-            track: track.kind,
-            role: seg.role,
-        };
-        let mut writer = BufWriter::new(&mut file);
-        let written = match track.container {
-            DashContainer::Fmp4 => {
-                let written = copy_resource(
-                    seg_source(track_index, index, seg, work_dir),
-                    body_store,
-                    &mut writer,
-                )
-                .map_err(|error| read_error(resource, &seg.source, &error))?;
-                writer.flush().map_err(io_error)?;
-                drop(writer);
-                let end = position
-                    .checked_add(written)
-                    .ok_or(DashDownloadError::TooLarge)?;
-                let valid = match seg.role {
-                    DashSegmentRole::Init => valid_fmp4(&mut file, position, end, true),
-                    DashSegmentRole::Media(_) => valid_fmp4(&mut file, position, end, false),
-                    DashSegmentRole::Whole => valid_whole_fmp4(&mut file, position, end),
-                }
-                .map_err(io_error)?;
-                if !valid {
-                    return Err(DashDownloadError::InvalidMedia { resource });
-                }
-                written
-            }
-            DashContainer::MpegTs => {
-                let mut ts = TsSyncWriter::new(&mut writer);
-                let copied = copy_resource(
-                    seg_source(track_index, index, seg, work_dir),
-                    body_store,
-                    &mut ts,
-                )
-                .and_then(|_| ts.finish());
-                if ts.is_rejected() {
-                    return Err(DashDownloadError::InvalidMedia { resource });
-                }
-                let written = copied.map_err(|error| read_error(resource, &seg.source, &error))?;
-                writer.flush().map_err(io_error)?;
-                written
-            }
         };
         if written == 0 {
-            return Err(DashDownloadError::InvalidMedia { resource });
+            return Err(DashDownloadError::InvalidMedia {
+                resource: DashResource {
+                    track: track.kind,
+                    role: seg.role,
+                },
+            });
         }
         position += written;
         *total = total.saturating_add(written);
@@ -135,11 +106,90 @@ pub(super) fn assemble_track(
             return Err(DashDownloadError::TooLarge);
         }
     }
+    if shared.is_cancelled() {
+        return Ok(None);
+    }
     file.sync_all().map_err(io_error)?;
     Ok(Some(AssembledTrack {
         path,
         container: track.container,
     }))
+}
+
+struct TrackAssembler<'a> {
+    track_index: usize,
+    track: &'a DashTrackPlan,
+    work_dir: &'a Path,
+    body_store: Option<&'a BodyStore>,
+    cancelled: &'a AtomicBool,
+}
+
+impl TrackAssembler<'_> {
+    fn append_segment(
+        &self,
+        file: &mut File,
+        position: u64,
+        index: usize,
+        seg: &crate::plan::DashSegmentPlan,
+    ) -> Result<Option<u64>, DashDownloadError> {
+        if self.cancelled.load(Ordering::Acquire) {
+            return Ok(None);
+        }
+        let io_error = |error: io::Error| DashDownloadError::Io(error.to_string());
+        let resource = DashResource {
+            track: self.track.kind,
+            role: seg.role,
+        };
+        let source = seg_source(self.track_index, index, seg, self.work_dir);
+        let mut writer = BufWriter::new(&mut *file);
+        match self.track.container {
+            DashContainer::Fmp4 => {
+                let Some(written) =
+                    copy_resource_cancellable(source, self.body_store, &mut writer, self.cancelled)
+                        .map_err(|error| read_error(resource, &seg.source, &error))?
+                else {
+                    return Ok(None);
+                };
+                writer.flush().map_err(io_error)?;
+                drop(writer);
+                if self.cancelled.load(Ordering::Acquire) {
+                    return Ok(None);
+                }
+                let end = position
+                    .checked_add(written)
+                    .ok_or(DashDownloadError::TooLarge)?;
+                let valid = match seg.role {
+                    DashSegmentRole::Init => valid_fmp4(file, position, end, true),
+                    DashSegmentRole::Media(_) => valid_fmp4(file, position, end, false),
+                    DashSegmentRole::Whole => valid_whole_fmp4(file, position, end),
+                }
+                .map_err(io_error)?;
+                if !valid {
+                    return Err(DashDownloadError::InvalidMedia { resource });
+                }
+                Ok(Some(written))
+            }
+            DashContainer::MpegTs => {
+                let mut ts = TsSyncWriter::new(&mut writer);
+                let copied =
+                    copy_resource_cancellable(source, self.body_store, &mut ts, self.cancelled);
+                if self.cancelled.load(Ordering::Acquire) {
+                    return Ok(None);
+                }
+                let copied = match copied {
+                    Ok(Some(_)) => ts.finish(),
+                    Ok(None) => return Ok(None),
+                    Err(error) => Err(error),
+                };
+                if ts.is_rejected() {
+                    return Err(DashDownloadError::InvalidMedia { resource });
+                }
+                let written = copied.map_err(|error| read_error(resource, &seg.source, &error))?;
+                writer.flush().map_err(io_error)?;
+                Ok(Some(written))
+            }
+        }
+    }
 }
 
 /// Checks top-level ISO BMFF boxes for one self-contained MP4 file (`Whole`).
@@ -200,7 +250,7 @@ pub(super) fn valid_whole_fmp4(file: &mut File, start: u64, end: u64) -> io::Res
     Ok(saw_ftyp && saw_moov && saw_mdat && !open_fragment)
 }
 
-enum Source<'a> {
+pub(super) enum Source<'a> {
     Cached(&'a http_inspector_hls::CachedSegment),
     Fetched(PathBuf),
 }
@@ -217,15 +267,66 @@ fn seg_source<'a>(
     }
 }
 
-fn copy_resource(
+/// Limits each underlying `write` to [`CANCEL_CHUNK_BYTES`] and stops with a
+/// non-`Interrupted` error once `cancelled` is set so `write_all` and
+/// `io::copy` exit promptly instead of retrying.
+pub(super) struct CancellableWriter<'a, W> {
+    inner: &'a mut W,
+    cancelled: &'a AtomicBool,
+    aborted: bool,
+}
+
+impl<'a, W> CancellableWriter<'a, W> {
+    pub(super) const fn new(inner: &'a mut W, cancelled: &'a AtomicBool) -> Self {
+        Self {
+            inner,
+            cancelled,
+            aborted: false,
+        }
+    }
+
+    pub(super) const fn is_aborted(&self) -> bool {
+        self.aborted
+    }
+}
+
+impl<W: io::Write> io::Write for CancellableWriter<'_, W> {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        if self.cancelled.load(Ordering::Acquire) {
+            self.aborted = true;
+            return Err(io::Error::other("cancelled"));
+        }
+        let chunk = buf.get(..buf.len().min(CANCEL_CHUNK_BYTES)).unwrap_or(buf);
+        self.inner.write(chunk)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        if self.cancelled.load(Ordering::Acquire) {
+            self.aborted = true;
+            return Err(io::Error::other("cancelled"));
+        }
+        self.inner.flush()
+    }
+}
+
+/// Copies `source` into `output`, checking `cancelled` every chunk.
+///
+/// Returns `Ok(None)` when cancelled mid-copy.
+pub(super) fn copy_resource_cancellable(
     source: Source<'_>,
     body_store: Option<&BodyStore>,
     output: &mut impl io::Write,
-) -> io::Result<u64> {
-    match source {
-        Source::Cached(cached) => copy_cached_segment(cached, body_store, output),
-        Source::Fetched(path) => io::copy(&mut io::BufReader::new(File::open(path)?), output),
+    cancelled: &AtomicBool,
+) -> io::Result<Option<u64>> {
+    let mut writer = CancellableWriter::new(output, cancelled);
+    let result = match source {
+        Source::Cached(cached) => copy_cached_segment(cached, body_store, &mut writer),
+        Source::Fetched(path) => io::copy(&mut io::BufReader::new(File::open(path)?), &mut writer),
+    };
+    if writer.is_aborted() || cancelled.load(Ordering::Acquire) {
+        return Ok(None);
     }
+    result.map(Some)
 }
 
 fn read_error(
