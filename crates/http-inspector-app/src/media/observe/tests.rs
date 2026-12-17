@@ -936,15 +936,23 @@ fn shared_segments_and_jpeg_mime_take_precedence_over_misleading_ts_suffix() -> 
 
 #[test]
 fn a_full_reorder_queue_does_not_release_the_first_video_fragment() -> TestResult {
+    check_gallery(0)?;
+    check_gallery(crate::session::MAX_RECORDS / 2)
+}
+
+fn check_gallery(first_segment: usize) -> TestResult {
     use crate::session::MAX_RECORDS;
     use crate::settings::DownloadFormat as F;
     let mut p = Playback::new(DownloadMode::Playback);
     p.settings.formats.insert(F::Jpeg);
     p.silent("movie.m3u8", &VOD.replace(".ts", ".jpg"))?;
-    p.silent("a.jpg", "segment")?;
+    // Put a full queue's worth of responses after the first segment.
+    let second_segment = first_segment + MAX_RECORDS;
     let mut batch = Vec::new();
-    for i in 1..=MAX_RECORDS {
-        let path = if i == MAX_RECORDS {
+    for i in 0..=second_segment {
+        let path = if i == first_segment {
+            "a.jpg".to_owned()
+        } else if i == second_segment {
             "b.jpg".to_owned()
         } else {
             format!("poster-{i}.jpg")
@@ -957,12 +965,16 @@ fn a_full_reorder_queue_does_not_release_the_first_video_fragment() -> TestResul
                 )?,
         );
     }
-    let mut events = p
-        .detector
-        .observe(&batch, &p.settings, &Storage::unavailable());
+    let mut events = Vec::new();
+    for records in batch.chunks(MAX_RECORDS) {
+        events.extend(
+            p.detector
+                .observe(records, &p.settings, &Storage::unavailable()),
+        );
+    }
     events.extend(p.detector.finish_all(&p.settings));
     let mut files = 0;
-    for event in events {
+    for event in &events {
         if let Event::File(file) = event {
             assert!(
                 file.name.starts_with("poster-"),
@@ -972,7 +984,15 @@ fn a_full_reorder_queue_does_not_release_the_first_video_fragment() -> TestResul
             files += 1;
         }
     }
-    assert_eq!(files, MAX_RECORDS - 1);
+    assert_eq!(files, batch.len() - 2);
+    let Plan::Hls(plan) = ready(events)?.plan else {
+        return Err("expected HLS".into());
+    };
+    assert_eq!((plan.cached_count, plan.missing_count), (2, 0));
+    assert_eq!(
+        plan.segments.first().map(|s| s.segment.url.path()),
+        Some("/a.jpg")
+    );
     Ok(())
 }
 
