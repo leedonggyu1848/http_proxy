@@ -1,0 +1,443 @@
+//! Manual credential input: lifetime, scoping, and egui state hygiene.
+//! Every value here is synthetic.
+
+use super::*;
+use crate::dialogs::hls_dialog::manual::cookie_id;
+
+type TestResult = Result<(), Box<dyn std::error::Error>>;
+
+const SECRET_COOKIE: &str = "synthetic-cookie-value";
+const SECRET_AUTH: &str = "Bearer synthetic-token-value";
+
+/// Host used by tests that never start a worker; nothing connects to it.
+const RENDER_HOST: &str = "cdn.test";
+
+/// Two captured media playlists on one origin, each with its first segment cached.
+fn playlist_exchanges(
+    scheme: &str,
+    authority: &str,
+) -> Result<(Vec<Exchange>, Exchange), Box<dyn std::error::Error>> {
+    let session = SessionId::next();
+    let url = |path: &str| format!("{scheme}://{authority}/live/{path}");
+    let master = fixture_exchange(
+        session,
+        &url("master.m3u8"),
+        CHROME_UA,
+        "application/vnd.apple.mpegurl",
+        b"#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=2000000\n720p/index.m3u8\n#EXT-X-STREAM-INF:BANDWIDTH=900000\n360p/index.m3u8\n",
+    )?;
+    let mut records = vec![master.clone()];
+    for quality in ["720p", "360p"] {
+        records.push(fixture_exchange(
+            session,
+            &url(&format!("{quality}/index.m3u8")),
+            CHROME_UA,
+            "application/vnd.apple.mpegurl",
+            b"#EXTM3U\n#EXTINF:4.0,\nseg0.ts\n#EXTINF:4.0,\nseg1.ts\n#EXT-X-ENDLIST\n",
+        )?);
+        records.push(fixture_exchange(
+            session,
+            &url(&format!("{quality}/seg0.ts")),
+            CHROME_UA,
+            "video/mp2t",
+            &[0x47; 188],
+        )?);
+    }
+    Ok((records, master))
+}
+
+fn dialog(scheme: &str) -> Result<HlsDialog, Box<dyn std::error::Error>> {
+    let (records, master) = playlist_exchanges(scheme, RENDER_HOST)?;
+    make_dialog_with_plan(&records, &master)
+}
+
+/// A loopback listener that keeps the ephemeral port reserved, so a worker that
+/// starts in a test can only ever reach 127.0.0.1 and never resolves a name.
+#[expect(
+    clippy::disallowed_types,
+    reason = "test reserves a loopback port so a started worker cannot reach any other host"
+)]
+struct Loopback {
+    _listener: std::net::TcpListener,
+    authority: String,
+}
+
+#[expect(
+    clippy::disallowed_types,
+    reason = "test reserves a loopback port so a started worker cannot reach any other host"
+)]
+impl Loopback {
+    fn bind() -> std::io::Result<Self> {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0")?;
+        let authority = format!("127.0.0.1:{}", listener.local_addr()?.port());
+        Ok(Self {
+            _listener: listener,
+            authority,
+        })
+    }
+
+    fn dialog(&self) -> Result<HlsDialog, Box<dyn std::error::Error>> {
+        let (records, master) = playlist_exchanges("https", &self.authority)?;
+        let dialog = make_dialog_with_plan(&records, &master)?;
+        assert_loopback(&dialog)?;
+        Ok(dialog)
+    }
+}
+
+fn assert_loopback(dialog: &HlsDialog) -> TestResult {
+    let media = dialog
+        .selected_entry()
+        .and_then(HlsVariantEntry::media)
+        .ok_or("missing media plan")?;
+    assert_eq!(media.playlist.url.host(), "127.0.0.1");
+    for segment in &media.segments {
+        assert_eq!(segment.segment.url.host(), "127.0.0.1");
+    }
+    Ok(())
+}
+
+fn start(dialog: &mut HlsDialog, ctx: &egui::Context, out: &tempfile::TempDir) {
+    dialog.start_download(out.path().to_path_buf(), &Storage::unavailable(), None, ctx);
+}
+
+fn frame(ctx: &egui::Context, dialog: &mut HlsDialog, input: egui::RawInput) -> Vec<HlsAction> {
+    frame_output(ctx, dialog, input).0
+}
+
+/// Runs one real frame and returns the actions with the platform commands it emitted.
+fn frame_output(
+    ctx: &egui::Context,
+    dialog: &mut HlsDialog,
+    input: egui::RawInput,
+) -> (Vec<HlsAction>, Vec<egui::OutputCommand>) {
+    let save = SaveControls::new();
+    let mut actions = Vec::new();
+    let mut out = ctx.run_ui(input, |ui| {
+        actions = dialog.show(ui.ctx(), true, &save, Language::English);
+    });
+    out.textures_delta.clear();
+    (actions, out.platform_output.commands)
+}
+
+fn at(time: f64, events: Vec<egui::Event>) -> egui::RawInput {
+    egui::RawInput {
+        time: Some(time),
+        events,
+        ..egui::RawInput::default()
+    }
+}
+
+fn type_secret(ctx: &egui::Context, dialog: &mut HlsDialog, text: &str) {
+    frame(ctx, dialog, at(0.0, Vec::new()));
+    ctx.memory_mut(|memory| memory.request_focus(cookie_id()));
+    frame(ctx, dialog, at(0.05, Vec::new()));
+    frame(
+        ctx,
+        dialog,
+        at(0.1, vec![egui::Event::Text(text.to_owned())]),
+    );
+}
+
+fn fill(dialog: &mut HlsDialog) {
+    dialog.manual.set_values(SECRET_COOKIE, SECRET_AUTH);
+}
+
+fn is_empty(dialog: &HlsDialog) -> bool {
+    dialog.manual.values_empty()
+}
+
+#[test]
+fn https_origin_shows_inputs_and_http_shows_one_line() -> TestResult {
+    let ctx = egui::Context::default();
+    let mut https = dialog("https")?;
+    frame(&ctx, &mut https, at(0.0, Vec::new()));
+    assert!(https.manual.is_shown());
+    assert_eq!(https.manual_origin().as_deref(), Some("https://cdn.test"));
+
+    let mut http = dialog("http")?;
+    frame(&ctx, &mut http, at(0.0, Vec::new()));
+    assert!(!http.manual.is_shown());
+    assert_eq!(http.manual_origin(), None);
+    Ok(())
+}
+
+#[test]
+fn every_transition_drops_values() -> TestResult {
+    let ctx = egui::Context::default();
+    let mut dialog = dialog("https")?;
+
+    fill(&mut dialog);
+    dialog.select_variant(1);
+    assert!(is_empty(&dialog), "variant change");
+
+    fill(&mut dialog);
+    dialog.cancel_download();
+    assert!(is_empty(&dialog), "cancel");
+
+    fill(&mut dialog);
+    dialog.discard_manual();
+    assert!(is_empty(&dialog), "folder error");
+
+    fill(&mut dialog);
+    dialog.close();
+    assert!(is_empty(&dialog), "close");
+
+    let mut dialog = self::dialog("https")?;
+    frame(&ctx, &mut dialog, at(0.0, Vec::new()));
+    fill(&mut dialog);
+    dialog.manual.follow(Some("https://other.test".to_owned()));
+    assert!(is_empty(&dialog), "origin change");
+    Ok(())
+}
+
+#[test]
+fn manual_auth_debug_hides_values() {
+    let auth = hls::ManualAuth {
+        displayed_origin: "https://cdn.test".to_owned(),
+        cookie: SECRET_COOKIE.to_owned(),
+        authorization: SECRET_AUTH.to_owned(),
+    };
+    let shown = format!("{auth:?}");
+    assert!(!shown.contains(SECRET_COOKIE));
+    assert!(!shown.contains("synthetic-token"));
+}
+
+#[test]
+fn actions_never_carry_values() -> TestResult {
+    let ctx = egui::Context::default();
+    let mut dialog = dialog("https")?;
+    type_secret(&ctx, &mut dialog, SECRET_COOKIE);
+    assert_eq!(dialog.manual.cookie_value(), SECRET_COOKIE);
+    let actions = frame(&ctx, &mut dialog, at(0.3, Vec::new()));
+    assert!(!format!("{actions:?}").contains("synthetic"));
+    Ok(())
+}
+
+#[test]
+fn undo_cannot_restore_dropped_text() -> TestResult {
+    let ctx = egui::Context::default();
+    let mut dialog = dialog("https")?;
+    type_secret(&ctx, &mut dialog, SECRET_COOKIE);
+    frame(&ctx, &mut dialog, at(2.0, Vec::new()));
+    assert_eq!(dialog.manual.cookie_value(), SECRET_COOKIE);
+
+    dialog.manual.clear();
+    frame(&ctx, &mut dialog, at(2.1, Vec::new()));
+    assert!(is_empty(&dialog));
+
+    let undo = egui::Event::Key {
+        key: Key::Z,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: egui::Modifiers {
+            ctrl: true,
+            command: true,
+            ..egui::Modifiers::default()
+        },
+    };
+    ctx.memory_mut(|memory| memory.request_focus(cookie_id()));
+    frame(&ctx, &mut dialog, at(4.0, vec![undo]));
+    assert!(is_empty(&dialog), "undo must not bring dropped text back");
+    Ok(())
+}
+
+#[test]
+fn arrow_keys_in_a_field_do_not_change_the_variant() -> TestResult {
+    let ctx = egui::Context::default();
+    let mut dialog = dialog("https")?;
+    frame(&ctx, &mut dialog, at(0.0, Vec::new()));
+    ctx.memory_mut(|memory| memory.request_focus(cookie_id()));
+    frame(&ctx, &mut dialog, at(0.05, Vec::new()));
+    let down = egui::Event::Key {
+        key: Key::ArrowDown,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: egui::Modifiers::default(),
+    };
+    let actions = frame(&ctx, &mut dialog, at(0.1, vec![down.clone()]));
+    assert!(!actions.contains(&HlsAction::SelectVariant(1)));
+
+    ctx.memory_mut(|memory| memory.surrender_focus(cookie_id()));
+    frame(&ctx, &mut dialog, at(0.2, Vec::new()));
+    let actions = frame(&ctx, &mut dialog, at(0.3, vec![down]));
+    assert!(actions.contains(&HlsAction::SelectVariant(1)));
+    Ok(())
+}
+
+#[test]
+fn refresh_drops_values_and_hides_inputs() -> TestResult {
+    let ctx = egui::Context::default();
+    let mut dialog = dialog("https")?;
+    frame(&ctx, &mut dialog, at(0.0, Vec::new()));
+    fill(&mut dialog);
+    let (records, master) = playlist_exchanges("https", RENDER_HOST)?;
+    dialog.open(master, records, Storage::unavailable(), &ctx);
+    assert!(is_empty(&dialog), "refresh must drop typed values");
+    assert_eq!(dialog.manual_origin(), None);
+    frame(&ctx, &mut dialog, at(0.1, Vec::new()));
+    assert!(!dialog.manual.is_shown());
+    Ok(())
+}
+
+#[test]
+fn rejected_cookie_survives_the_next_render() -> TestResult {
+    let ctx = egui::Context::default();
+    let loopback = Loopback::bind()?;
+    let out = tempfile::tempdir()?;
+    let mut dialog = loopback.dialog()?;
+    frame(&ctx, &mut dialog, at(0.0, Vec::new()));
+    dialog
+        .manual
+        .set_values("synthetic\r\nX-Injected: 1", SECRET_AUTH);
+    start(&mut dialog, &ctx, &out);
+    assert!(!dialog.is_downloading());
+    assert!(dialog.last_result.is_none());
+    assert!(
+        is_empty(&dialog),
+        "both values leave the dialog on a start attempt"
+    );
+    assert_eq!(dialog.manual.invalid_flags(), (true, false));
+
+    for time in [0.2, 0.3] {
+        frame(&ctx, &mut dialog, at(time, Vec::new()));
+        assert!(dialog.manual.is_shown());
+        assert_eq!(dialog.manual.invalid_flags(), (true, false), "after render");
+        assert!(is_empty(&dialog));
+    }
+
+    // Typing in the rejected field clears its message.
+    type_secret(&ctx, &mut dialog, "fresh");
+    frame(&ctx, &mut dialog, at(0.5, Vec::new()));
+    assert_eq!(dialog.manual.invalid_flags(), (false, false));
+    Ok(())
+}
+
+#[test]
+fn valid_start_moves_values_out_and_a_second_start_is_refused() -> TestResult {
+    let ctx = egui::Context::default();
+    let loopback = Loopback::bind()?;
+    let out = tempfile::tempdir()?;
+    let mut dialog = loopback.dialog()?;
+    frame(&ctx, &mut dialog, at(0.0, Vec::new()));
+    fill(&mut dialog);
+    start(&mut dialog, &ctx, &out);
+    assert!(is_empty(&dialog));
+    assert!(dialog.is_downloading());
+    frame(&ctx, &mut dialog, at(0.1, Vec::new()));
+    assert!(
+        !dialog.manual.is_shown(),
+        "hidden while the task owns the values"
+    );
+
+    // Values forced in while downloading are dropped and never start a second task.
+    fill(&mut dialog);
+    start(&mut dialog, &ctx, &out);
+    assert!(is_empty(&dialog));
+    dialog.close();
+    Ok(())
+}
+
+#[test]
+fn start_without_a_usable_plan_still_drops_values() -> TestResult {
+    let ctx = egui::Context::default();
+    let out = tempfile::tempdir()?;
+
+    // No plan at all.
+    let mut empty = HlsDialog::default();
+    empty.manual.follow(Some("https://127.0.0.1:1".to_owned()));
+    fill(&mut empty);
+    start(&mut empty, &ctx, &out);
+    assert!(is_empty(&empty));
+    assert!(!empty.is_downloading());
+
+    // Refresh in flight keeps the old plan but must not start from it.
+    let loopback = Loopback::bind()?;
+    let mut dialog = loopback.dialog()?;
+    frame(&ctx, &mut dialog, at(0.0, Vec::new()));
+    let (records, master) = playlist_exchanges("https", &loopback.authority)?;
+    dialog.open(master, records, Storage::unavailable(), &ctx);
+    assert!(dialog.inspecting.is_some());
+    dialog
+        .manual
+        .follow(Some(format!("https://{}", loopback.authority)));
+    fill(&mut dialog);
+    start(&mut dialog, &ctx, &out);
+    assert!(is_empty(&dialog));
+    assert!(!dialog.is_downloading(), "no start while inspecting");
+    Ok(())
+}
+
+#[test]
+fn stale_displayed_origin_never_receives_values() -> TestResult {
+    let ctx = egui::Context::default();
+    let loopback = Loopback::bind()?;
+    let out = tempfile::tempdir()?;
+    let mut dialog = loopback.dialog()?;
+    frame(&ctx, &mut dialog, at(0.0, Vec::new()));
+    dialog.manual.follow(Some("https://other.test".to_owned()));
+    fill(&mut dialog);
+    start(&mut dialog, &ctx, &out);
+    assert!(is_empty(&dialog));
+    // The attempt proceeds as an unauthenticated download, not as an error.
+    assert!(dialog.is_downloading());
+    dialog.close();
+    Ok(())
+}
+
+#[test]
+fn variant_change_drops_values_even_on_the_same_origin() -> TestResult {
+    let ctx = egui::Context::default();
+    let mut dialog = dialog("https")?;
+    frame(&ctx, &mut dialog, at(0.0, Vec::new()));
+    let before = dialog.manual_origin();
+    fill(&mut dialog);
+    dialog.select_variant(dialog.selected_variant);
+    assert!(
+        !is_empty(&dialog),
+        "selecting the same variant is not a change"
+    );
+    dialog.select_variant(1);
+    assert!(is_empty(&dialog));
+    assert_eq!(
+        dialog.manual_origin(),
+        before,
+        "both variants share the origin"
+    );
+    frame(&ctx, &mut dialog, at(0.1, Vec::new()));
+    assert!(is_empty(&dialog), "still empty after the next render");
+    Ok(())
+}
+
+#[test]
+fn copy_and_cut_never_reach_the_clipboard_or_selection() -> TestResult {
+    let ctx = egui::Context::default();
+    let mut dialog = dialog("https")?;
+    type_secret(&ctx, &mut dialog, SECRET_COOKIE);
+    let select_all = egui::Event::Key {
+        key: Key::A,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: egui::Modifiers {
+            ctrl: true,
+            command: true,
+            ..egui::Modifiers::default()
+        },
+    };
+    let (_, commands) = frame_output(&ctx, &mut dialog, at(0.2, vec![select_all]));
+    let (_, copied) = frame_output(&ctx, &mut dialog, at(0.3, vec![egui::Event::Copy]));
+    let (_, cut) = frame_output(&ctx, &mut dialog, at(0.4, vec![egui::Event::Cut]));
+    for command in commands.iter().chain(&copied).chain(&cut) {
+        let shown = format!("{command:?}");
+        assert!(!shown.contains("synthetic"), "{shown}");
+        assert!(!matches!(command, egui::OutputCommand::CopyText(_)));
+        assert!(!matches!(
+            command,
+            egui::OutputCommand::TextSelectionSettled(_)
+        ));
+    }
+    assert!(is_empty(&dialog), "cut still removes the selection");
+    Ok(())
+}

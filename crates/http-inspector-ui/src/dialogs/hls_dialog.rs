@@ -9,7 +9,7 @@ use eframe::egui::{self, Key, RichText};
 use http_inspector_app::exchange::{Exchange, RecordId};
 use http_inspector_app::hls::{
     self, HlsDownload, HlsDownloadOutcome, HlsDownloadProgress, HlsInspectError, HlsSessionPlan,
-    HlsVariantEntry, SegmentStatus,
+    HlsVariantEntry, ManualStartError, SegmentStatus,
 };
 use http_inspector_app::storage::Storage;
 
@@ -21,11 +21,13 @@ use crate::style::tokens::{Layout, Space, TypeScale};
 
 const POLL_INTERVAL: Duration = Duration::from_millis(100);
 
+mod manual;
 mod progress;
 mod segments;
 mod variants;
 mod widgets;
 
+use manual::ManualInput;
 use progress::{render_outcome_line, render_progress_row};
 use segments::render_segments_section;
 use variants::render_variants_table;
@@ -66,6 +68,7 @@ pub(crate) struct HlsDialog {
     selected_variant: usize,
     download: Option<ActiveDownload>,
     last_result: Option<FinishedDownload>,
+    manual: ManualInput,
 }
 
 struct ActiveDownload {
@@ -105,6 +108,7 @@ impl HlsDialog {
         let previous_variant = same_record.then_some(self.selected_variant);
         self.source_record_id = Some(playlist_record.id());
         self.inspect_error = None;
+        self.manual.clear();
         if !same_record {
             self.plan = None;
             self.download = None;
@@ -133,16 +137,25 @@ impl HlsDialog {
         self.inspect_error = None;
         self.last_result = None;
         self.selected_variant = 0;
+        self.manual.clear();
+    }
+
+    /// Drops any typed credentials without changing anything else.
+    pub(crate) fn discard_manual(&mut self) {
+        self.manual.clear();
     }
 
     /// Switches the selected quality variant when no download is active.
-    pub(crate) const fn select_variant(&mut self, index: usize) {
+    pub(crate) fn select_variant(&mut self, index: usize) {
         if self.download.is_some() {
             return;
         }
         if let Some(plan) = &self.plan
             && index < plan.variants.len()
         {
+            if index != self.selected_variant {
+                self.manual.clear();
+            }
             self.selected_variant = index;
         }
     }
@@ -155,18 +168,38 @@ impl HlsDialog {
         proxy_addr: Option<SocketAddr>,
         context: &egui::Context,
     ) {
-        if self.download.is_some() {
+        // The typed values leave the dialog first, whatever happens next.
+        let auth = self.manual.take_auth();
+        if self.download.is_some() || self.inspecting.is_some() {
             return;
         }
         let Some(media_plan) = self
             .selected_entry()
             .and_then(HlsVariantEntry::media)
+            .filter(|media| media.can_download())
             .cloned()
         else {
             return;
         };
+        // Only the origin that was on screen may receive the values.
+        let auth = auth.filter(|auth| {
+            ManualInput::eligible_origin(&media_plan)
+                .is_some_and(|origin| origin == auth.displayed_origin)
+        });
         let wake = super::background_task::wake(context);
-        match hls::start_download(media_plan, output_directory, proxy_addr, storage, wake) {
+        let started = match auth {
+            Some(auth) => hls::start_download_with_manual(
+                media_plan,
+                output_directory,
+                proxy_addr,
+                storage,
+                wake,
+                auth,
+            ),
+            None => hls::start_download(media_plan, output_directory, proxy_addr, storage, wake)
+                .map_err(ManualStartError::Download),
+        };
+        match started {
             Ok(handle) => {
                 let progress = handle.progress();
                 self.last_result = None;
@@ -176,7 +209,8 @@ impl HlsDialog {
                     progress,
                 });
             }
-            Err(error) => {
+            Err(ManualStartError::Credentials(error)) => self.manual.reject(error),
+            Err(ManualStartError::Download(error)) => {
                 self.last_result = Some(FinishedDownload {
                     variant_index: self.selected_variant,
                     outcome: HlsDownloadOutcome::Failed(error),
@@ -187,7 +221,8 @@ impl HlsDialog {
     }
 
     /// Cancels an active download without closing the dialog.
-    pub(crate) fn cancel_download(&self) {
+    pub(crate) fn cancel_download(&mut self) {
+        self.manual.clear();
         if let Some(active) = &self.download {
             active.handle.cancel();
         }
@@ -211,12 +246,14 @@ impl HlsDialog {
             TaskPoll::Ready(result) => result,
             TaskPoll::Disconnected => {
                 self.inspecting = None;
+                self.manual.clear();
                 self.inspect_error = Some(HlsInspectFailure::WorkerDisconnected);
                 self.plan = None;
                 return;
             }
         };
         self.inspecting = None;
+        self.manual.clear();
         match result {
             Ok(Ok(plan)) => {
                 let keep_selection =
@@ -284,7 +321,7 @@ impl HlsDialog {
 
     /// Renders the modal dialog when open and returns any user action.
     pub(crate) fn show(
-        &self,
+        &mut self,
         context: &egui::Context,
         escape_enabled: bool,
         save: &SaveControls,
@@ -293,6 +330,7 @@ impl HlsDialog {
         if !self.is_open() {
             return Vec::new();
         }
+        self.manual.follow(self.manual_origin());
         let mut actions = self
             .handle_keyboard(context)
             .into_iter()
@@ -324,6 +362,7 @@ impl HlsDialog {
             ui.separator();
             actions.extend(self.render_body(ui, lang));
             ui.separator();
+            self.render_manual(ui, lang);
             if self.is_downloading() {
                 save.directory_summary(ui, lang);
             } else {
@@ -348,7 +387,7 @@ impl HlsDialog {
     }
 
     fn handle_keyboard(&self, context: &egui::Context) -> Option<HlsAction> {
-        if self.download.is_some() {
+        if self.download.is_some() || context.egui_wants_keyboard_input() {
             return None;
         }
         let plan = self.plan.as_ref()?;
@@ -365,6 +404,42 @@ impl HlsDialog {
                 None
             }
         })
+    }
+
+    /// Origin the inputs apply to: the selected playlist, only while idle and downloadable.
+    fn manual_origin(&self) -> Option<String> {
+        if self.is_downloading() || self.inspecting.is_some() {
+            return None;
+        }
+        self.selected_entry()
+            .and_then(HlsVariantEntry::media)
+            .and_then(ManualInput::eligible_origin)
+    }
+
+    fn render_manual(&mut self, ui: &mut egui::Ui, lang: Language) {
+        if self.manual.is_shown() {
+            self.manual.show(ui, lang);
+            return;
+        }
+        let plain_http = !self.is_downloading()
+            && self.inspecting.is_none()
+            && self
+                .selected_entry()
+                .and_then(HlsVariantEntry::media)
+                .is_some_and(|media| {
+                    media.can_download()
+                        && media.missing_count > 0
+                        && media.playlist.url.as_str().starts_with("http://")
+                });
+        if plain_http {
+            let palette = Palette::of(ui);
+            ui.add(
+                egui::Label::new(
+                    RichText::new(lang.hls().manual_https_only).color(palette.secondary),
+                )
+                .wrap(),
+            );
+        }
     }
 
     fn render_body(&self, ui: &mut egui::Ui, lang: Language) -> Option<HlsAction> {
