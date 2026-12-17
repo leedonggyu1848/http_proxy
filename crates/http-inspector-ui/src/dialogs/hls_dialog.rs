@@ -24,7 +24,7 @@ const POLL_INTERVAL: Duration = Duration::from_millis(100);
 mod progress;
 mod segments;
 mod variants;
-mod widgets;
+pub(super) mod widgets;
 
 use super::manual_auth::{ManualInput, ManualScope};
 use progress::{render_outcome_line, render_progress_row};

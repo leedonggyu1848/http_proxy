@@ -21,11 +21,11 @@ use http_inspector_app::storage::SaveFormat;
 use http_inspector_app::storage::map_export_text;
 
 use super::stacked::StackedState;
-use super::state::{HlsSessionError, SessionError};
+use super::state::{DashSessionError, HlsSessionError, SessionError};
 use super::{InspectorApp, MainView};
 use crate::dialogs::{
-    browser_panel::BrowserAction, bulk_save::BulkAction, ca_panel, har_dialog,
-    hls_dialog::HlsAction, replay_panel::ReplayAction, save::BrowseSource,
+    browser_panel::BrowserAction, bulk_save::BulkAction, ca_panel, dash_dialog::DashAction,
+    har_dialog, hls_dialog::HlsAction, replay_panel::ReplayAction, save::BrowseSource,
 };
 use crate::i18n::LanguagePreference;
 use crate::map::{MapAction, MapExportFormat};
@@ -66,6 +66,8 @@ pub(crate) enum AppAction {
     OpenReplay(RecordId),
     OpenHls(RecordId),
     Hls(HlsAction),
+    OpenDash(RecordId),
+    Dash(DashAction),
     CopyCurl(RecordId),
     CopyText(String),
     SetCurlRedactions(RedactedHeaders),
@@ -101,6 +103,7 @@ impl InspectorApp {
         }
         self.dialogs.save.expire_notice();
         self.dialogs.hls.poll(context);
+        self.dialogs.dash.poll(context);
         self.session.body_saving.poll(context);
         self.session.body_saving.expire_notice();
         self.poll_range_plan(context);
@@ -210,6 +213,8 @@ impl InspectorApp {
             AppAction::OpenReplay(id) => self.open_replay_record(id),
             AppAction::OpenHls(id) => self.open_hls(context, id),
             AppAction::Hls(action) => self.apply_hls_action(context, frame, action),
+            AppAction::OpenDash(id) => self.open_dash(context, id),
+            AppAction::Dash(action) => self.apply_dash_action(context, frame, action),
             AppAction::CopyText(text) => context.copy_text(text),
             AppAction::CopyCurl(id) => {
                 if let Some(record) = self.record(id).cloned() {
@@ -333,6 +338,7 @@ impl InspectorApp {
 
     pub(crate) fn clear_session(&mut self) {
         self.dialogs.hls.close();
+        self.dialogs.dash.close();
         self.dialogs.delete_domains.close();
         self.session.service.clear();
         self.requests.clear();
@@ -388,6 +394,14 @@ impl InspectorApp {
         {
             self.dialogs.hls.close();
         }
+        if self
+            .dialogs
+            .dash
+            .source_record_id()
+            .is_some_and(|id| removed.contains(&id))
+        {
+            self.dialogs.dash.close();
+        }
         self.layout.history.records_removed(&removed);
         self.map.records_removed(self.session.analysis().url_map());
     }
@@ -430,6 +444,58 @@ impl InspectorApp {
             HlsAction::CancelDownload => self.dialogs.hls.cancel_download(),
             HlsAction::Close => self.dialogs.hls.close(),
             HlsAction::SaveMenu(action) => self.apply_save_menu(context, frame, action),
+        }
+    }
+
+    fn open_dash(&mut self, context: &egui::Context, id: RecordId) {
+        let Some(record) = self.record(id).cloned() else {
+            return;
+        };
+        let records: Vec<Exchange> = self.session.records().iter().cloned().collect();
+        let store = self.session.body_saving.storage().clone();
+        self.dialogs.dash.open(record, records, store, context);
+    }
+
+    fn apply_dash_action(
+        &mut self,
+        context: &egui::Context,
+        frame: &eframe::Frame,
+        action: DashAction,
+    ) {
+        match action {
+            DashAction::SelectPrimary(index) => {
+                let records: Vec<Exchange> = self.session.records().iter().cloned().collect();
+                let store = self.session.body_saving.storage().clone();
+                self.dialogs.dash.select_primary(index, &records, &store);
+            }
+            DashAction::SelectAudio(audio) => {
+                let records: Vec<Exchange> = self.session.records().iter().cloned().collect();
+                let store = self.session.body_saving.storage().clone();
+                self.dialogs.dash.select_audio(audio, &records, &store);
+            }
+            DashAction::Refresh => {
+                if let Some(id) = self.dialogs.dash.source_record_id() {
+                    self.open_dash(context, id);
+                }
+            }
+            DashAction::Download => match self.dialogs.save.directory() {
+                Ok(directory) => {
+                    let store = self.session.body_saving.storage().clone();
+                    let proxy_addr = self.session.capture().proxy_addr();
+                    self.dialogs
+                        .dash
+                        .start_download(directory, &store, proxy_addr, context);
+                }
+                Err(error) => {
+                    self.dialogs.dash.discard_manual();
+                    self.report_error(SessionError::DashDownload(DashSessionError::Directory(
+                        error,
+                    )));
+                }
+            },
+            DashAction::CancelDownload => self.dialogs.dash.cancel_download(),
+            DashAction::Close => self.dialogs.dash.close(),
+            DashAction::SaveMenu(action) => self.apply_save_menu(context, frame, action),
         }
     }
 

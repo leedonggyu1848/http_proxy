@@ -5,6 +5,7 @@
 //! produce compiler errors until localized for every [`Language`](super::Language).
 
 mod content;
+mod dash;
 mod diagnostics;
 mod hls;
 mod labels;
@@ -12,6 +13,7 @@ mod proxy;
 mod replay;
 
 pub use content::*;
+pub use dash::*;
 pub use diagnostics::*;
 pub use hls::*;
 pub use labels::*;

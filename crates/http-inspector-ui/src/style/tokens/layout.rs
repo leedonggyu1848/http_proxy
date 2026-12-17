@@ -55,6 +55,14 @@ pub(crate) struct HlsSegmentColumns {
     pub(crate) name_min: f32,
 }
 
+/// Fixed and minimum widths of the DASH video and audio representation tables in points.
+pub(crate) struct DashTrackColumns {
+    pub(crate) lead: f32,
+    pub(crate) bitrate: f32,
+    pub(crate) codec_min: f32,
+    pub(crate) id: f32,
+}
+
 /// Fixed and minimum widths of the WebSocket frame table columns in points.
 pub(crate) struct WebSocketColumns {
     pub(crate) time: f32,
@@ -278,6 +286,14 @@ impl Layout {
         duration: 80.0,
         status: 112.0,
         name_min: 160.0,
+    };
+    pub(crate) const DASH_TRACKS_HEIGHT: f32 = 104.0;
+    pub(crate) const DASH_SEGMENTS_HEIGHT: f32 = 160.0;
+    pub(crate) const DASH_TRACK_COLUMNS: DashTrackColumns = DashTrackColumns {
+        lead: 100.0,
+        bitrate: 92.0,
+        codec_min: 72.0,
+        id: 96.0,
     };
     pub(crate) const WEBSOCKET_COLUMNS: WebSocketColumns = WebSocketColumns {
         time: 78.0,

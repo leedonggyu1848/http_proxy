@@ -4,7 +4,11 @@ use eframe::egui::{self, RichText};
 
 use crate::style::tokens::{Layout, Radius, StrokeWidth, ThemeTokens, TypeScale};
 
-pub(super) fn primary_button(ui: &mut egui::Ui, label: &str, enabled: bool) -> egui::Response {
+pub(in crate::dialogs) fn primary_button(
+    ui: &mut egui::Ui,
+    label: &str,
+    enabled: bool,
+) -> egui::Response {
     let tokens = ThemeTokens::for_theme(ui.ctx().theme());
     let button = if enabled {
         let primary = tokens.primary_action;
@@ -22,7 +26,7 @@ pub(super) fn primary_button(ui: &mut egui::Ui, label: &str, enabled: bool) -> e
     ui.add_enabled(enabled, button)
 }
 
-pub(super) fn header_col(
+pub(in crate::dialogs) fn header_col(
     header: &mut egui_extras::TableRow<'_, '_>,
     title: &str,
     numeric: bool,
@@ -71,7 +75,7 @@ fn paint_header_cell(ui: &egui::Ui, last: bool) {
     );
 }
 
-pub(super) fn paint_row_cell(ui: &egui::Ui, selection_bar: bool, last: bool) {
+pub(in crate::dialogs) fn paint_row_cell(ui: &egui::Ui, selection_bar: bool, last: bool) {
     let tokens = ThemeTokens::for_theme(ui.ctx().theme());
     let band = cell_band(ui, last);
     let painter = ui.painter();
@@ -88,4 +92,31 @@ pub(super) fn paint_row_cell(ui: &egui::Ui, selection_bar: bool, last: bool) {
         );
         painter.rect_filled(bar, Radius::PANE, tokens.accent.primary);
     }
+}
+
+/// Spinner, progress bar, and one monospace detail text on a wrapping row.
+pub(in crate::dialogs) fn progress_row(ui: &mut egui::Ui, fraction: f32, detail: String) {
+    let tokens = ThemeTokens::for_theme(ui.ctx().theme());
+    ui.horizontal_wrapped(|ui| {
+        ui.spinner();
+        let radius = egui::CornerRadius::same(Radius::MICRO);
+        let resp = ui
+            .scope(|ui| {
+                ui.visuals_mut().extreme_bg_color = tokens.surfaces.chrome;
+                ui.add(
+                    egui::ProgressBar::new(fraction)
+                        .desired_width(Layout::HLS_PROGRESS_WIDTH)
+                        .fill(tokens.accent.primary)
+                        .corner_radius(radius),
+                )
+            })
+            .inner;
+        ui.painter().rect_stroke(
+            resp.rect,
+            radius,
+            egui::Stroke::new(StrokeWidth::STRUCTURAL, tokens.borders.control),
+            egui::StrokeKind::Inside,
+        );
+        ui.label(RichText::new(detail).monospace().size(TypeScale::STATUS));
+    });
 }

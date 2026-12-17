@@ -47,6 +47,15 @@ impl InspectorApp {
                     .map(AppAction::Hls),
             );
         }
+        if self.dialogs.dash.is_open() {
+            actions.extend(
+                self.dialogs
+                    .dash
+                    .show(context, lower_escape, &self.dialogs.save, lang)
+                    .into_iter()
+                    .map(AppAction::Dash),
+            );
+        }
         if delete_dialog_open {
             actions.extend(
                 self.dialogs

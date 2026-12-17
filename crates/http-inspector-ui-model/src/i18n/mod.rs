@@ -261,6 +261,12 @@ impl Language {
         dialogs::replay::ReplayText::for_language(self)
     }
 
+    /// Returns the DASH media dialog UI text catalog for this language.
+    #[must_use]
+    pub const fn dash(self) -> &'static dialogs::dash::DashText {
+        dialogs::dash::DashText::for_language(self)
+    }
+
     /// Returns the HLS media dialog UI text catalog for this language.
     #[must_use]
     pub const fn hls(self) -> &'static dialogs::hls::HlsText {

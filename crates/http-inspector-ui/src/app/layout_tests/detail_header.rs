@@ -38,6 +38,112 @@ fn hls_playlist_record() -> Result<Exchange, Box<dyn std::error::Error>> {
     Ok(ExchangeBuilder::http(Method::GET, "http://fixture.test/index.m3u8")?.respond(response)?)
 }
 
+fn dash_manifest_record() -> Result<Exchange, Box<dyn std::error::Error>> {
+    let response = ResponseFixture::new(StatusCode::OK)
+        .header(
+            HeaderName::from_static("content-type"),
+            HeaderValue::from_static("application/dash+xml"),
+        )
+        .body(
+            b"<MPD type=\"static\" mediaPresentationDuration=\"PT3S\"></MPD>".to_vec(),
+            BodyLifecycle::Complete,
+        );
+    Ok(ExchangeBuilder::http(Method::GET, "http://fixture.test/demo.mpd")?.respond(response)?)
+}
+
+#[test]
+fn dash_action_uses_full_and_compact_labels_at_supported_sizes() -> TestResult {
+    for language in [Language::English, Language::Korean] {
+        for (size, stacked) in [
+            (Layout::WINDOW, false),
+            ([1160.0, 600.0], false),
+            ([800.0, 600.0], true),
+            (Layout::MIN_WINDOW, true),
+        ] {
+            let mut app = test_app(egui::Context::default());
+            app.layout.language = LanguageSettings::fixed(language);
+            let record = dash_manifest_record()?;
+            assert!(http_inspector_app::dash::is_dash_manifest_record(&record));
+            app.requests.selected = Some(record.id());
+            let _evicted = app.session.service.records_mut().push(record);
+
+            if stacked {
+                let list = render_settled(&mut app, size);
+                click(&mut app, size, find_center(&list, "/demo.mpd")?);
+            }
+            let drawn = render_settled(&mut app, size);
+            let full = language.detail().dash_media;
+            let compact = language.detail().dash_media_compact;
+            let use_full = stacked || (size[0] > 1200.0 && language == Language::Korean);
+            let expected = if use_full { full } else { compact };
+            let dash = drawn
+                .iter()
+                .find(|item| item.text == expected)
+                .ok_or_else(|| {
+                    format!(
+                        "missing DASH button {expected:?} at {size:?}: {:?}",
+                        drawn.iter().map(|item| &item.text).collect::<Vec<_>>()
+                    )
+                })?;
+            assert!(dash.rect.right() <= size[0]);
+            assert!(
+                !drawn
+                    .iter()
+                    .any(|item| item.text.starts_with("DASH") && item.text.ends_with('…'))
+            );
+            if !use_full {
+                assert!(!drawn.iter().any(|item| item.text == full));
+            }
+            let resend = if use_full {
+                language.shared().edit_and_resend
+            } else {
+                language.shared().edit_and_resend_compact
+            };
+            let resend_y = text_center_y(&drawn, resend)?;
+            assert!((dash.rect.center().y - resend_y).abs() < 4.0);
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn compact_dash_action_keeps_full_accessibility_name_and_tooltip() -> TestResult {
+    for language in [Language::English, Language::Korean] {
+        let mut app = test_app(egui::Context::default());
+        app.layout.language = LanguageSettings::fixed(language);
+        let record = dash_manifest_record()?;
+        app.requests.selected = Some(record.id());
+        let _evicted = app.session.service.records_mut().push(record);
+
+        let size = if language == Language::English {
+            Layout::WINDOW
+        } else {
+            [1160.0, 600.0]
+        };
+        let drawn = render_settled(&mut app, size);
+        let button =
+            find_center(&drawn, language.detail().dash_media_compact).map_err(|error| {
+                format!(
+                    "{error}: {:?}",
+                    drawn.iter().map(|item| &item.text).collect::<Vec<_>>()
+                )
+            })?;
+        let labels = collect_accesskit_button_labels(&mut app, size)?;
+        assert!(
+            labels
+                .iter()
+                .any(|label| label == language.detail().dash_media)
+        );
+        let hovered = hover_text(&mut app, size, button);
+        assert!(
+            hovered
+                .iter()
+                .any(|item| item.text == language.detail().dash_media)
+        );
+    }
+    Ok(())
+}
+
 #[test]
 fn hls_action_uses_full_and_compact_labels_at_supported_sizes() -> TestResult {
     for language in [Language::English, Language::Korean] {

@@ -1,6 +1,8 @@
 //! Toolbar controls, launch port choice, and clipboard actions.
 
-use crate::app::state::{HlsSessionError, MainView, RangeMergeError, SessionError};
+use crate::app::state::{
+    DashSessionError, HlsSessionError, MainView, RangeMergeError, SessionError,
+};
 use crate::dialogs::save::localize_directory_error;
 use crate::i18n::{Language, domain, toolbar};
 use crate::map::MapAction;
@@ -65,6 +67,12 @@ fn session_error_text(error: &SessionError, lang: Language) -> String {
                 HlsSessionError::Directory(io_err) => localize_directory_error(io_err, lang),
             };
             toolbar::hls_download_failed(lang, &detail)
+        }
+        SessionError::DashDownload(err) => {
+            let detail = match err {
+                DashSessionError::Directory(io_err) => localize_directory_error(io_err, lang),
+            };
+            toolbar::dash_download_failed(lang, &detail)
         }
     }
 }
