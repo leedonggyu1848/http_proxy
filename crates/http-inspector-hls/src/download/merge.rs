@@ -276,7 +276,7 @@ pub(super) fn merge_segments_in_order(
     {
         let mut writer = io::BufWriter::new(temp_output.as_file_mut());
         for seg in &config.plan.segments {
-            if shared.cancelled.load(Ordering::Acquire) {
+            if !shared.pause.before_assembly(&shared.cancelled) {
                 return HlsDownloadOutcome::Cancelled;
             }
             match write_segment_bytes(seg, config, work_dir, &mut writer, total_bytes) {
@@ -298,7 +298,7 @@ pub(super) fn merge_segments_in_order(
             "segment count mismatch during merge".to_owned(),
         ));
     }
-    if shared.cancelled.load(Ordering::Acquire) {
+    if !shared.pause.before_assembly(&shared.cancelled) {
         return HlsDownloadOutcome::Cancelled;
     }
     if let Err(error) = temp_output.as_file_mut().sync_all() {

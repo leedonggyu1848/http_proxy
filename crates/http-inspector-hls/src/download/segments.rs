@@ -173,7 +173,7 @@ fn spawn_segment_job(
         let Ok(_permit) = permit_sem.acquire_owned().await else {
             return Err(TaskFailure::Cancelled);
         };
-        if *task_cancel.borrow() {
+        if !task_shared.pause.before_fetch(&task_shared.cancelled).await || *task_cancel.borrow() {
             return Err(TaskFailure::Cancelled);
         }
         task_shared.set_segment_status(job.index, SegmentStatus::Downloading);

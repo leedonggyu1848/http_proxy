@@ -78,7 +78,9 @@ pub fn inspect_dash_session(
     inspect_session(record, body_store, ManifestUse::Manual).map(|(plan, _)| plan)
 }
 
-/// Inspects a captured playback snapshot. A true second value identifies a live
+/// Inspects a captured playback snapshot.
+///
+/// A true second value identifies a live
 /// window whose segments should only be saved from observed responses. The
 /// parser never predicts future segments or fetches an updated manifest.
 pub fn inspect_playback_session(

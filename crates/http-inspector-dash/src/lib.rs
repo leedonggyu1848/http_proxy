@@ -27,6 +27,10 @@
 #![forbid(unsafe_code)]
 
 mod download;
+#[expect(
+    clippy::redundant_pub_crate,
+    reason = "internal parser modes must remain private outside this crate"
+)]
 mod mpd;
 mod plan;
 

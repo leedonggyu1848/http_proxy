@@ -149,3 +149,97 @@ fn enables_download_and_marks_cached_segments_when_chrome_ts_exists()
     );
     Ok(())
 }
+
+fn sample_plan(host: &str) -> Result<MediaDownloadPlan, Box<dyn std::error::Error>> {
+    let session = SessionId::next();
+    let playlist = response_exchange(
+        session,
+        &format!("{host}/playlist.m3u8"),
+        Some(CHROME_UA),
+        None,
+        "application/vnd.apple.mpegurl",
+        b"#EXTM3U\n#EXTINF:2,\n0.ts\n#EXTINF:2,\n1.ts\n#EXTINF:2,\n2.ts\n#EXT-X-ENDLIST\n",
+    )?;
+    let first = response_exchange(
+        session,
+        &format!("{host}/0.ts"),
+        Some(CHROME_UA),
+        None,
+        "video/mp2t",
+        &[0x47; 188],
+    )?;
+    let inspected = inspect_hls_session(&playlist, &[first], None)?;
+    let mut plan = inspected
+        .variants
+        .first()
+        .and_then(HlsVariantEntry::media)
+        .ok_or("missing media")?
+        .clone();
+    plan.convert_to_mp4 = false;
+    Ok(plan)
+}
+
+#[tokio::test]
+async fn pausing_holds_queued_fetches_and_keeps_completed_segments()
+-> Result<(), Box<dyn std::error::Error>> {
+    use std::time::Duration;
+
+    use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+    use tokio::net::TcpListener;
+    use tokio::time::timeout;
+
+    use crate::{HlsDownloadConfig, HlsDownloadOutcome, start_hls_download};
+
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let host = format!("http://{}", listener.local_addr()?);
+    let plan = sample_plan(&host)?;
+    let deadline = Duration::from_secs(5);
+    for cancel in [false, true] {
+        let dir = tempfile::tempdir()?;
+        let mut config = HlsDownloadConfig::new(plan.clone(), dir.path().to_owned(), None);
+        config.max_concurrency = 1;
+        let handle = start_hls_download(config, || {})?;
+        for request in 0..2 {
+            let (mut socket, _) = timeout(deadline, listener.accept()).await??;
+            socket.read_exact(&mut [0; 4]).await?;
+            if request == 0 {
+                handle.set_paused(true);
+            }
+            socket
+                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 188\r\n\r\n")
+                .await?;
+            socket.write_all(&[0x47; 188]).await?;
+            if request == 0 {
+                timeout(deadline, async {
+                    while handle.progress().downloaded_segments != 1 {
+                        tokio::task::yield_now().await;
+                    }
+                })
+                .await?;
+                assert!(
+                    timeout(Duration::from_millis(100), listener.accept())
+                        .await
+                        .is_err()
+                );
+                if cancel {
+                    handle.cancel();
+                    break;
+                }
+                handle.set_paused(false);
+            }
+        }
+        let outcome =
+            timeout(deadline, tokio::task::spawn_blocking(move || handle.wait())).await??;
+        if cancel {
+            assert_eq!(outcome, HlsDownloadOutcome::Cancelled);
+            assert_eq!(std::fs::read_dir(dir.path())?.count(), 0);
+        } else {
+            let HlsDownloadOutcome::Completed(summary) = outcome else {
+                return Err("resume did not complete".into());
+            };
+            assert_eq!(summary.downloaded_segments, 2);
+            assert_eq!(std::fs::read(summary.path)?, [0x47; 188 * 3]);
+        }
+    }
+    Ok(())
+}

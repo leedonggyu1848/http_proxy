@@ -166,7 +166,7 @@ fn spawn_fetch_job(
         let Ok(_permit) = semaphore.acquire_owned().await else {
             return Err(TaskFailure::Cancelled);
         };
-        if *cancel.borrow() {
+        if !shared.pause.before_fetch(&shared.cancelled).await || *cancel.borrow() {
             return Err(TaskFailure::Cancelled);
         }
         shared.set_status(job.track, job.index, SegmentStatus::Downloading);

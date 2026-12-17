@@ -89,6 +89,9 @@ pub(super) fn assemble_track(
     };
     let mut position = 0_u64;
     for (index, seg) in track.segments.iter().enumerate() {
+        if !shared.pause.before_assembly(&shared.cancelled) {
+            return Ok(None);
+        }
         let Some(written) = assembler.append_segment(&mut file, position, index, seg)? else {
             return Ok(None);
         };

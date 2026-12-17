@@ -14,6 +14,7 @@ mod headers;
     reason = "crate-wide items of a private module; `pub` would trip `unreachable_pub`"
 )]
 mod manual;
+mod pause;
 mod plan;
 mod playlist;
 pub mod transport;
@@ -25,6 +26,7 @@ pub mod media {
     pub use super::download::{
         FfmpegError, TsSyncWriter, copy_cached_segment, run_ffmpeg, valid_fmp4,
     };
+    pub use super::pause::PauseGate;
 }
 
 pub use download::{

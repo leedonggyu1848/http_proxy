@@ -298,8 +298,7 @@ fn mux_skips_ffmpeg_when_already_cancelled() {
     assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
 }
 
-#[test]
-fn cancelling_single_segment_cached_job_during_assembling_never_enters_muxing() {
+fn cached_config(output: &std::path::Path) -> DashDownloadConfig {
     let mpd_xml = br#"<?xml version="1.0" encoding="utf-8"?>
 <MPD type="static" mediaPresentationDuration="PT2S">
   <Period id="0">
@@ -336,8 +335,40 @@ fn cancelling_single_segment_cached_job_during_assembling_never_enters_muxing() 
     assert_eq!(plan.cached_count, 1);
     assert_eq!(plan.missing_count, 0);
 
+    DashDownloadConfig::new(plan, output.to_owned(), None)
+}
+
+#[test]
+fn cancelling_paused_assembly_wakes_the_worker_and_removes_private_files() {
+    use std::sync::mpsc;
+    use std::time::Duration;
+
     let out_dir = tempfile::tempdir().unwrap();
-    let config = DashDownloadConfig::new(plan, out_dir.path().to_path_buf(), None);
+    let config = cached_config(out_dir.path());
+    let (started, assembling) = mpsc::channel();
+    let (release, proceed) = mpsc::channel();
+    let proceed = Mutex::new(Some(proceed));
+    let handle = super::start_dash_download(config, move || {
+        let gate = proceed.lock().unwrap().take();
+        if let Some(receiver) = gate {
+            started.send(()).unwrap();
+            receiver.recv_timeout(Duration::from_secs(5)).unwrap();
+        }
+    })
+    .unwrap();
+    assembling.recv_timeout(Duration::from_secs(5)).unwrap();
+    assert_eq!(handle.progress().phase, DashDownloadPhase::Assembling);
+    handle.set_paused(true);
+    release.send(()).unwrap();
+    handle.cancel();
+    assert_eq!(handle.wait(), DashDownloadOutcome::Cancelled);
+    assert_eq!(std::fs::read_dir(out_dir.path()).unwrap().count(), 0);
+}
+
+#[test]
+fn cancelling_single_segment_cached_job_during_assembling_never_enters_muxing() {
+    let out_dir = tempfile::tempdir().unwrap();
+    let config = cached_config(out_dir.path());
     let shared = Arc::new(SharedProgress::from_plan(&config.plan));
     let (cancel_tx, cancel_rx) = watch::channel(false);
     let phases: Arc<Mutex<Vec<DashDownloadPhase>>> = Arc::default();

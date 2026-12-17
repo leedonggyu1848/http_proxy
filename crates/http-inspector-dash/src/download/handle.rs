@@ -38,9 +38,16 @@ impl DashDownloadHandle {
         self.shared.snapshot()
     }
 
+    /// Pauses or resumes between segments. In-flight requests and an already
+    /// running ffmpeg process can finish.
+    pub fn set_paused(&self, paused: bool) {
+        self.shared.pause.set_paused(paused);
+    }
+
     /// Stops fetches, assembly, and `ffmpeg`; temporary files are removed.
     pub fn cancel(&self) {
         self.shared.cancelled.store(true, Ordering::Release);
+        self.set_paused(false);
         let _ = self.cancel_tx.send(true);
     }
 
@@ -198,7 +205,7 @@ pub(super) fn run_job(
     if let Some(outcome) = fetched {
         return outcome;
     }
-    if shared.is_cancelled() {
+    if !shared.pause.before_assembly(&shared.cancelled) {
         shared.mark_remaining_cancelled();
         return DashDownloadOutcome::Cancelled;
     }
@@ -210,7 +217,7 @@ pub(super) fn run_job(
         Ok(None) => return DashDownloadOutcome::Cancelled,
         Err(error) => return DashDownloadOutcome::Failed(error),
     };
-    if shared.is_cancelled() {
+    if !shared.pause.before_assembly(&shared.cancelled) {
         return DashDownloadOutcome::Cancelled;
     }
     let [primary, audio @ ..] = assembled.as_slice() else {
