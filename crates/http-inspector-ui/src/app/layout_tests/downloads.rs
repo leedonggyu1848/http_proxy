@@ -377,3 +377,76 @@ fn check_populated_layout(app: &mut InspectorApp) -> Result<(), String> {
     }
     Ok(())
 }
+
+#[test]
+fn inline_errors_preserve_typing_and_focus_across_download_fields() -> TestResult {
+    use super::support::render_frame;
+    let size = Layout::WINDOW;
+    let mut app = test_app(egui::Context::default());
+    let temp = tempfile::tempdir()?;
+    let settings = Settings::at(temp.path());
+    let mut policy = settings.media_downloads();
+    policy.directory = temp.path().to_owned();
+    settings.save_media_downloads(&policy)?;
+    app.dialogs = Dialogs::with_settings(settings.clone());
+    let text = app.language().downloads();
+    choose(&mut app, size, text.title)?;
+    choose(&mut app, size, text.preferences)?;
+    let select_all = egui::Event::Key {
+        key: egui::Key::A,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: egui::Modifiers::COMMAND,
+    };
+    let mut previous = None;
+    for (label, invalid, error, valid, suffix) in [
+        (
+            "example.org, example.net",
+            "bad domain",
+            text.bad_domains,
+            "good",
+            ".example",
+        ),
+        (
+            "ads.example.org",
+            "https://bad",
+            text.bad_domains,
+            "blocked",
+            ".example",
+        ),
+        (
+            temp.path().to_str().ok_or("test directory")?,
+            "relative",
+            text.bad_directory,
+            "/tmp",
+            "/media",
+        ),
+    ] {
+        choose(&mut app, size, label)?;
+        let focused = app.context.memory(egui::Memory::focused);
+        assert!(focused.is_some());
+        assert_ne!(focused, previous);
+        previous = focused;
+        let _ = render_frame(&mut app, size, vec![select_all.clone()]);
+        for c in invalid.chars() {
+            let _ = render_frame(&mut app, size, vec![egui::Event::Text(c.to_string())]);
+        }
+        let drawn = render_settled(&mut app, size);
+        assert!(drawn.iter().any(|item| item.text == error));
+        assert_eq!(app.context.memory(egui::Memory::focused), focused);
+        assert!(drawn.iter().any(|item| item.text == invalid));
+        let _ = render_frame(&mut app, size, vec![select_all.clone()]);
+        let _ = render_frame(&mut app, size, vec![egui::Event::Text(valid.to_owned())]);
+        let drawn = render_settled(&mut app, size);
+        assert!(!drawn.iter().any(|item| item.text == error));
+        assert_eq!(app.context.memory(egui::Memory::focused), focused);
+        let _ = render_frame(&mut app, size, vec![egui::Event::Text(suffix.to_owned())]);
+    }
+    choose(&mut app, size, "Save")?;
+    let saved = settings.media_downloads();
+    assert_eq!(saved.allow_domains, ["good.example"]);
+    assert_eq!(saved.exclude_domains, ["blocked.example"]);
+    assert_eq!(saved.directory, std::path::Path::new("/tmp/media"));
+    Ok(())
+}
