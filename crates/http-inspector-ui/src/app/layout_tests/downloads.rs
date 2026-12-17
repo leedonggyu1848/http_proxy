@@ -225,3 +225,39 @@ fn submit(
         )
         .map_err(|_| "fixture start failed")?)
 }
+
+#[test]
+fn narrow_filter_keeps_match_options_and_help_in_reach() -> TestResult {
+    use crate::i18n::domain;
+    use http_inspector_app::analysis::search::{MatchOptions, SearchScope};
+
+    let size = Layout::MIN_WINDOW;
+    for lang in [Language::English, Language::Korean] {
+        let mut app = test_app(egui::Context::default());
+        app.layout.language = LanguageSettings::fixed(lang);
+        let scope = SearchScope::ResponseBody;
+        app.requests.search.search_now(
+            (
+                "users[",
+                scope,
+                MatchOptions {
+                    regex: true,
+                    ..MatchOptions::default()
+                },
+            ),
+            app.session.records(),
+            &app.context.clone(),
+        );
+        let label = crate::workbench::text::menu_label(domain::search_scope(lang, scope));
+        choose(&mut app, size, &label)?;
+        let drawn = render_settled(&mut app, size);
+        for expected in ["Aa", ".*", "?"] {
+            assert!(drawn.iter().any(|item| item.text == expected), "{expected}");
+        }
+        choose(&mut app, size, domain::search_scope(lang, SearchScope::Url))?;
+        let items = render_settled(&mut app, size);
+        assert!(items.iter().any(|item| item.text == "URL ▼"));
+        assert!(!egui::Popup::is_any_open(&app.context));
+    }
+    Ok(())
+}

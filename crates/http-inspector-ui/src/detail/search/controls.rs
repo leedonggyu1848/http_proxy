@@ -32,6 +32,11 @@ impl RequestSearch {
         let mut settings = self.settings().clone();
         let diagnostics = self.parsed().diagnostics.as_slice();
         let regex = settings.options.regex;
+        let error = if self.regex_error().is_some() {
+            Some(detail.invalid_filter)
+        } else {
+            (!diagnostics.is_empty()).then_some(detail.invalid_condition)
+        };
         let field = Field::new(width)
             .hint(if regex {
                 detail.filter_regex
@@ -40,11 +45,7 @@ impl RequestSearch {
             })
             .search(lang.detail().tooltips.clear_filter)
             .monospace()
-            .error(if self.regex_error().is_some() {
-                Some(detail.invalid_filter)
-            } else {
-                (!diagnostics.is_empty()).then_some(detail.invalid_condition)
-            });
+            .error(error);
         let mut layouter = |ui: &egui::Ui, buffer: &dyn egui::TextBuffer, _| {
             let text = buffer.as_str();
             let errors = if text == self.settings().text {
@@ -61,7 +62,8 @@ impl RequestSearch {
             &mut settings.text,
             field,
             |ui| {
-                let compact = width < Layout::MIN_WINDOW[0] - Layout::MIN_DETAIL_WIDTH;
+                let reserved = error.map_or(0.0, |label| controls::button_width(ui, label));
+                let compact = width - reserved < Layout::MIN_DETAIL_WIDTH;
                 if !compact {
                     filter_help(ui, Layout::PANE_BUTTON_HEIGHT, lang);
                 }
@@ -220,13 +222,6 @@ fn options(
             height,
         ))
         .ui(ui, |ui| {
-            if compact {
-                ui.horizontal(|ui| {
-                    switches(ui);
-                    filter_help(ui, height, lang);
-                });
-                ui.separator();
-            }
             for option in SearchScope::ALL {
                 if ui
                     .selectable_value(scope, option, domain::search_scope(lang, option))
@@ -234,6 +229,13 @@ fn options(
                 {
                     ui.close();
                 }
+            }
+            if compact {
+                ui.separator();
+                ui.horizontal(|ui| {
+                    switches(ui);
+                    filter_help(ui, height, lang);
+                });
             }
         })
         .0
