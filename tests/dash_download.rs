@@ -1873,34 +1873,38 @@ async fn cancelling_single_file_cached_download_during_assembling_skips_muxing()
     assert_eq!(plan.missing_count, 0);
 
     // Pause the worker inside its first notify (Assembling), cancel, then resume.
-    let (entered_tx, entered_rx) = std::sync::mpsc::sync_channel::<()>(1);
+    let (notify_tx, notify_rx) = std::sync::mpsc::channel();
     let (resume_tx, resume_rx) = std::sync::mpsc::sync_channel::<()>(1);
-    let notify_count = Arc::new(std::sync::atomic::AtomicUsize::new(0));
-    let worker_count = Arc::clone(&notify_count);
-    let resume_rx = Mutex::new(resume_rx);
+    let resume_rx = Mutex::new(Some(resume_rx));
     let out_dir = TempDir::new()?;
     let handle = start_dash_download(
         DashDownloadConfig::new(plan, out_dir.path().to_path_buf(), Some(store)),
         move || {
-            if worker_count.fetch_add(1, std::sync::atomic::Ordering::AcqRel) == 0 {
-                let _ = entered_tx.send(());
-                let _ = resume_rx
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner)
-                    .recv_timeout(TEST_TIMEOUT);
+            let _ = notify_tx.send(());
+            let first = resume_rx
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .take();
+            if let Some(resume) = first {
+                let _ = resume.recv_timeout(TEST_TIMEOUT);
             }
         },
     )?;
 
-    entered_rx.recv_timeout(TEST_TIMEOUT)?;
+    notify_rx.recv_timeout(TEST_TIMEOUT)?;
     assert_eq!(handle.progress().phase, DashDownloadPhase::Assembling);
     handle.cancel();
     let _ = resume_tx.send(());
 
     let outcome = tokio::task::spawn_blocking(move || handle.wait()).await?;
     assert_eq!(outcome, DashDownloadOutcome::Cancelled);
-    // Only two notifications: Assembling then Finished (never Muxing).
-    assert_eq!(notify_count.load(std::sync::atomic::Ordering::Acquire), 2);
+    // The result and final callback can arrive in either order. Observe the
+    // second notification and the producer's exit to rule out a Muxing phase.
+    notify_rx.recv_timeout(TEST_TIMEOUT)?;
+    assert_eq!(
+        notify_rx.recv_timeout(TEST_TIMEOUT),
+        Err(std::sync::mpsc::RecvTimeoutError::Disconnected)
+    );
     assert_eq!(dir_entry_count(out_dir.path())?, 0);
     Ok(())
 }
