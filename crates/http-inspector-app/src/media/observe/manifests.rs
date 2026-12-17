@@ -11,7 +11,7 @@ use http_inspector_hls::{
 
 use super::{
     Candidate, Detector, Event, MAX_CANDIDATES, MAX_METADATA, MAX_RESOURCES, MAX_URL_BYTES, Role,
-    identity,
+    Timeline, identity,
 };
 use crate::settings::MediaSettings;
 use crate::storage::Storage;
@@ -226,9 +226,9 @@ impl Candidate {
             url,
             manifest: Manifest::Hls(Vec::new()),
             updated: Instant::now(),
-            live: false,
-            ended: false,
+            timeline: Timeline::Vod,
             recording: None,
+            plan_pending: false,
             resources: HashMap::new(),
             metadata: 0,
             current: None,
@@ -251,7 +251,7 @@ impl Candidate {
         let Manifest::Dash(session) = &mut self.manifest else {
             return None;
         };
-        if !self.live {
+        if self.timeline != Timeline::Live {
             return None;
         }
         let reps = &mut session.manifest.representations;
@@ -316,10 +316,14 @@ impl Candidate {
                     }
                     self.remap(&mapping)?;
                 }
-                self.live |= variants
-                    .iter()
-                    .filter_map(|v| v.playlist.as_ref())
-                    .any(|p| !p.end_list);
+                if self.recording.is_none()
+                    && variants
+                        .iter()
+                        .filter_map(|v| v.playlist.as_ref())
+                        .any(|p| !p.end_list)
+                {
+                    self.timeline = Timeline::Live;
+                }
                 self.manifest = Manifest::Hls(variants);
             }
             Update::Media(media) => self.refresh_media(media)?,
@@ -339,13 +343,12 @@ impl Candidate {
                         .collect();
                     self.remap(&mapping)?;
                 }
-                if (self.live || self.recording.is_some())
+                if (self.timeline != Timeline::Vod || self.recording.is_some())
                     && let Manifest::Dash(old) = &mut self.manifest
                 {
                     self.partial |= extend_dash(old, &mut session, &self.cached);
                 }
-                self.ended = self.live && !live;
-                self.live |= live;
+                self.timeline.update(live);
                 self.manifest = Manifest::Dash(Box::new(session));
             }
         }
@@ -398,7 +401,7 @@ impl Candidate {
             .iter_mut()
             .enumerate()
             .find(|(_, v)| identity(&v.url) == identity(&media.url))?;
-        if (self.live || self.recording.is_some())
+        if (self.timeline != Timeline::Vod || self.recording.is_some())
             && let Some(previous) = &mut variant.playlist
         {
             if previous.init_map.as_ref().map(|s| identity(&s.url))
@@ -424,9 +427,8 @@ impl Candidate {
             media.media_sequence = previous.media_sequence;
         }
         if self.recording.is_none_or(|s| s.primary == index) {
-            self.ended = self.live && media.end_list;
+            self.timeline.update(!media.end_list);
         }
-        self.live |= !media.end_list;
         variant.playlist = Some(media);
         Some(())
     }

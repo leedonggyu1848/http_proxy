@@ -151,9 +151,7 @@ fn run(
             if !batch.removed.is_empty() {
                 detector.records_removed(&batch.removed);
             }
-            for record in batch.records {
-                events.extend(detector.observe(&record, settings, &target.storage));
-            }
+            events.extend(detector.observe(&batch.records, settings, &target.storage));
             for control in batch.controls {
                 match control {
                     Control::Stop(id) => events.push(detector.stop(id)),

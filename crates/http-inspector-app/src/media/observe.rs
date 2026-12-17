@@ -68,15 +68,33 @@ pub(super) struct Detector {
     finished: VecDeque<(SessionId, String)>,
 }
 
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum Timeline {
+    Vod,
+    Live,
+    // A stream stays capture-only after its final playlist arrives.
+    Ended,
+}
+
+impl Timeline {
+    fn update(&mut self, live: bool) {
+        if live {
+            *self = Self::Live;
+        } else if *self == Self::Live {
+            *self = Self::Ended;
+        }
+    }
+}
+
 struct Candidate {
     session: SessionId,
     id: RecordId,
     url: HlsUrl,
     manifest: Manifest,
     updated: Instant,
-    live: bool,
-    ended: bool,
+    timeline: Timeline,
     recording: Option<Selection>,
+    plan_pending: bool,
     resources: HashMap<HlsUrl, Role>,
     metadata: usize,
     // The signature of a repeated request can rotate without advancing playback.
@@ -99,26 +117,62 @@ enum Role {
 impl Detector {
     pub(super) fn observe(
         &mut self,
-        record: &Exchange,
+        records: &[Exchange],
         settings: &MediaSettings,
         storage: &Storage,
     ) -> Vec<Event> {
         let mut events = Vec::new();
+        for record in records {
+            self.observe_one(record, settings, storage, &mut events);
+        }
+        // Several segments can finish in one UI poll. Decide which resources
+        // to fetch only after accounting for all those completed responses.
+        for index in (0..self.candidates.len()).rev() {
+            let Some(candidate) = self.candidates.get_mut(index) else {
+                continue;
+            };
+            if std::mem::take(&mut candidate.plan_pending)
+                && candidate.timeline == Timeline::Vod
+                && candidate.seen.len() >= settings.min_segments
+                && let Some(selection) = candidate.select(settings, false)
+                && let Some(job) = candidate.job(selection, false)
+                && job
+                    .origins
+                    .iter()
+                    .all(|origin| settings.allows_host(origin.host()))
+            {
+                events.push(Event::Ready {
+                    recording: None,
+                    job,
+                });
+                self.remove(index);
+            }
+        }
+        events
+    }
+
+    fn observe_one(
+        &mut self,
+        record: &Exchange,
+        settings: &MediaSettings,
+        storage: &Storage,
+        events: &mut Vec<Event>,
+    ) {
         if settings.mode == DownloadMode::Off
             || record.replay_of().is_some()
             || record.request().method() != Method::GET
             || record.request().target().len() > MAX_URL_BYTES
             || !matches!(record.outcome(), Outcome::Response(r) if r.status() == StatusCode::OK && r.body().observed_bytes() > 0)
         {
-            return events;
+            return;
         }
         let Ok(url) = HlsUrl::parse_absolute(record.request().target()) else {
-            return events;
+            return;
         };
         if hls::is_hls_playlist_record(record) || dash::is_dash_manifest_record(record) {
-            self.manifest(record, url, settings, storage, &mut events);
+            self.manifest(record, url, settings, storage, events);
         } else if settings.allows_host(url.host()) {
-            self.segment(record, &url, settings, storage, &mut events);
+            self.segment(record, &url, settings, storage, events);
             // A small reorder buffer covers parallel responses without rescanning
             // the session or pinning every unrelated request.
             self.recent.push_back((url, record.clone(), Instant::now()));
@@ -126,7 +180,6 @@ impl Detector {
                 self.recent.pop_front();
             }
         }
-        events
     }
 
     fn segment(
@@ -169,30 +222,18 @@ impl Detector {
         if candidate.seen.len() < settings.min_segments {
             return;
         }
-        let capture = candidate.live || settings.mode == DownloadMode::Playback;
-        let Some(selection) = candidate.select(settings, capture) else {
-            return;
-        };
-        if !capture {
-            if let Some(job) = candidate.job(selection, false)
-                && job
-                    .origins
-                    .iter()
-                    .all(|origin| settings.allows_host(origin.host()))
-            {
-                events.push(Event::Ready {
-                    recording: None,
-                    job,
-                });
-                self.remove(index);
-            }
+        if candidate.timeline == Timeline::Vod && settings.mode == DownloadMode::Full {
+            candidate.plan_pending = true;
             return;
         }
+        let Some(selection) = candidate.select(settings, true) else {
+            return;
+        };
         candidate.recording = Some(selection);
         events.push(Event::Recording(Recording {
             id: candidate.id,
             name: candidate.name(),
-            live: candidate.live,
+            live: candidate.timeline != Timeline::Vod,
             hls: matches!(candidate.manifest, Manifest::Hls(_)),
             segments: candidate.seen.len(),
             bytes: candidate.bytes,
@@ -200,7 +241,7 @@ impl Detector {
         }));
         // The final playlist often arrives before the last segment. Wait
         // for that response or the normal stop/idle path if there is a gap.
-        if (!candidate.live || candidate.ended) && candidate.complete(selection) {
+        if candidate.timeline != Timeline::Live && candidate.complete(selection) {
             self.finish(index, events);
         }
     }

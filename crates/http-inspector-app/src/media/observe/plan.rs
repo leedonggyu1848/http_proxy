@@ -10,7 +10,7 @@ use http_inspector_hls::{
 };
 use http_inspector_store::body_store::sanitize_file_name;
 
-use super::{Candidate, Manifest, Plan, Ready};
+use super::{Candidate, Manifest, Plan, Ready, Timeline};
 use crate::settings::{MediaQuality, MediaSettings};
 
 #[derive(Clone, Copy)]
@@ -69,7 +69,7 @@ impl Candidate {
                     .primary_candidates()
                     .filter(|(i, r)| eligible(*i, r.height))
                     .filter(|(_, r)| {
-                        self.live
+                        self.timeline != Timeline::Vod
                             || self.recording.is_some()
                             || min_secs == 0
                             || manifest
@@ -111,7 +111,7 @@ impl Candidate {
     }
 
     fn eligible_hls(&self, media: &MediaPlaylist, capture: bool, min_secs: u32) -> bool {
-        let long_enough = self.live
+        let long_enough = self.timeline != Timeline::Vod
             || (media.end_list
                 && (self.recording.is_some()
                     || media.total_duration_secs() >= f64::from(min_secs)));
@@ -157,7 +157,7 @@ impl Candidate {
     }
 
     pub(super) fn job(&self, selection: Selection, capture: bool) -> Option<Ready> {
-        let mut partial = self.partial || self.live && !self.ended;
+        let mut partial = self.partial || self.timeline == Timeline::Live;
         let mut origins = self.origins.clone();
         origins.insert(self.url.origin());
         let plan = match &self.manifest {

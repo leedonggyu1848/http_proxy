@@ -37,7 +37,7 @@ impl Playback {
             )?;
         Ok(self
             .detector
-            .observe(&record, &self.settings, &Storage::unavailable()))
+            .observe(&[record], &self.settings, &Storage::unavailable()))
     }
 
     fn silent(&mut self, path: &str, body: &str) -> TestResult {
@@ -84,7 +84,7 @@ fn only_distinct_same_session_playback_triggers_once() -> TestResult {
         )?;
     assert!(
         p.detector
-            .observe(&replay, &p.settings, &Storage::unavailable())
+            .observe(&[replay], &p.settings, &Storage::unavailable())
             .is_empty()
     );
     let job = ready(p.get("b.ts", "b")?)?;
@@ -615,6 +615,46 @@ fn final_live_manifest_waits_for_the_last_media_response() -> TestResult {
         match job.plan {
             Plan::Hls(plan) => assert_eq!(plan.cached_count, 3),
             Plan::Dash(plan) => assert_eq!(plan.cached_count, 4),
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn full_download_reuses_the_entire_batch_and_checks_late_master_protection() -> TestResult {
+    for protected in [false, true] {
+        let mut p = Playback::new(DownloadMode::Full);
+        p.silent("low.m3u8", VOD)?;
+        let mut batch = Vec::new();
+        for path in ["a.ts", "b.ts", "c.ts", "master.m3u8"] {
+            let body = match path {
+                "master.m3u8" if protected => MASTER.replace(
+                    "#EXTM3U",
+                    "#EXTM3U\n#EXT-X-SESSION-KEY:METHOD=AES-128,URI=\"secret\"",
+                ),
+                "master.m3u8" => MASTER.to_owned(),
+                _ => path.to_owned(),
+            };
+            let record = ExchangeBuilder::http(Method::GET, format!("http://cdn.test/{path}"))?
+                .session(p.session)
+                .respond(
+                    ResponseFixture::new(StatusCode::OK)
+                        .body(body.into_bytes(), BodyLifecycle::Complete),
+                )?;
+            batch.push(record);
+        }
+        let events = p
+            .detector
+            .observe(&batch, &p.settings, &Storage::unavailable());
+        if protected {
+            assert!(events.is_empty());
+        } else {
+            let job = ready(events)?;
+            assert_eq!(job.quality, Some(720));
+            let Plan::Hls(plan) = job.plan else {
+                return Err("expected HLS".into());
+            };
+            assert_eq!((plan.cached_count, plan.missing_count), (3, 0));
         }
     }
     Ok(())
