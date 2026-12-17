@@ -23,8 +23,15 @@
 
 #![forbid(unsafe_code)]
 
+mod download;
 mod mpd;
 mod plan;
+
+pub use download::{
+    DashDownloadConfig, DashDownloadError, DashDownloadHandle, DashDownloadOutcome,
+    DashDownloadPhase, DashDownloadProgress, DashDownloadSummary, DashResource, DashStartError,
+    DashTrackProgress, start_dash_download, start_dash_download_with_manual,
+};
 
 pub use mpd::{
     DashContainer, DashExcluded, DashForbidden, DashLimit, DashManifest, DashParseError,

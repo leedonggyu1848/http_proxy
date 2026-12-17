@@ -18,12 +18,6 @@ use http_inspector_hls::{
     start_hls_download, start_hls_download_with_manual,
 };
 use http_inspector_store::BodyStore;
-use rcgen::{
-    BasicConstraints, CertificateParams, DistinguishedName, DnType, ExtendedKeyUsagePurpose, IsCa,
-    Issuer, KeyPair, KeyUsagePurpose,
-};
-use rustls::ServerConfig;
-use rustls::pki_types::PrivatePkcs8KeyDer;
 use tempfile::TempDir;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
@@ -34,8 +28,8 @@ use tokio_rustls::TlsAcceptor;
 pub mod common;
 
 use common::{
-    ReceivedRequest, TEST_TIMEOUT, TestResult, next_record, read_request, settled,
-    wait_for_body_end,
+    ReceivedRequest, TEST_TIMEOUT, TestResult, loopback_tls_acceptor, next_record, read_request,
+    settled, wait_for_body_end,
 };
 
 const CHROME_UA: &str = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
@@ -961,36 +955,6 @@ async fn merges_fmp4_init_and_mixed_sources_in_order() -> TestResult {
 
 const SYNTHETIC_COOKIE: &str = "sid=synthetic-session-cookie";
 const SYNTHETIC_AUTHORIZATION: &str = "Bearer synthetic-bearer-token";
-
-/// Builds an in-memory CA and `localhost` leaf; only the public root PEM leaves memory.
-fn loopback_tls_acceptor() -> TestResult<(TlsAcceptor, String)> {
-    let now = time::OffsetDateTime::now_utc();
-    let root_key = KeyPair::generate()?;
-    let mut root_params = CertificateParams::default();
-    root_params.not_before = now - time::Duration::days(1);
-    root_params.not_after = now + time::Duration::days(30);
-    root_params.is_ca = IsCa::Ca(BasicConstraints::Constrained(0));
-    root_params.key_usages = vec![KeyUsagePurpose::KeyCertSign];
-    let mut root_name = DistinguishedName::new();
-    root_name.push(DnType::CommonName, "HLS Manual Test Root");
-    root_params.distinguished_name = root_name;
-    let root_pem = root_params.self_signed(&root_key)?.pem();
-    let issuer = Issuer::new(root_params, root_key);
-
-    let server_key = KeyPair::generate()?;
-    let mut server_params = CertificateParams::new(vec!["localhost".to_owned()])?;
-    server_params.not_before = now - time::Duration::days(1);
-    server_params.not_after = now + time::Duration::days(7);
-    server_params.extended_key_usages = vec![ExtendedKeyUsagePurpose::ServerAuth];
-    server_params.key_usages = vec![KeyUsagePurpose::DigitalSignature];
-    let certificate = server_params.signed_by(&server_key, &issuer)?;
-    let private_key = PrivatePkcs8KeyDer::from(server_key.serialize_der()).into();
-    let mut config = ServerConfig::builder()
-        .with_no_client_auth()
-        .with_single_cert(vec![certificate.der().clone()], private_key)?;
-    config.alpn_protocols = vec![b"http/1.1".to_vec()];
-    Ok((TlsAcceptor::from(Arc::new(config)), root_pem))
-}
 
 /// `(cookie, authorization)` seen on each segment request.
 type SeenCredentials = Arc<Mutex<Vec<(Option<String>, Option<String>)>>>;

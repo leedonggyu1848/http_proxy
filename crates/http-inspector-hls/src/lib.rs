@@ -19,9 +19,12 @@ mod playlist;
 pub mod transport;
 mod url;
 
-/// Media checks and cached-body copying shared with other streaming formats.
+/// Media checks, cached-body copying, and the `ffmpeg` runner shared with other
+/// streaming formats.
 pub mod media {
-    pub use super::download::{TsSyncWriter, copy_cached_segment, valid_fmp4};
+    pub use super::download::{
+        FfmpegError, TsSyncWriter, copy_cached_segment, run_ffmpeg, valid_fmp4,
+    };
 }
 
 pub use download::{
