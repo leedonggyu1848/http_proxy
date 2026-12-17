@@ -262,3 +262,55 @@ async fn playback_waits_for_separate_audio_even_when_video_finishes_first() -> T
     assert_eq!(server.hits.values().sum::<usize>(), chunks.len() + 3);
     Ok(())
 }
+
+#[tokio::test]
+async fn proxy_stop_flushes_a_rolling_hls_recording_with_its_init_section() -> TestResult {
+    let fixtures = media_fixtures()?;
+    let mut routes = super::fmp4_routes_for_capture(fixtures)?;
+    for route in routes.values_mut() {
+        route.forbid_sensitive = false;
+    }
+    let header = "#EXTM3U\n#EXT-X-TARGETDURATION:1\n#EXT-X-MAP:URI=\"init-stream0.m4s\"";
+    for sequence in 1..=2 {
+        let playlist = format!(
+            "{header}\n#EXT-X-MEDIA-SEQUENCE:{sequence}\n#EXTINF:1,\nchunk-stream0-{sequence:05}.m4s\n"
+        );
+        routes.insert(
+            format!("/vod/news.m3u8?sig={sequence}"),
+            HttpRoute::ok("application/vnd.apple.mpegurl", playlist.into_bytes()),
+        );
+    }
+    let (upstream, server) = spawn_http_server(routes).await?;
+    let root = tempfile::tempdir()?;
+    let mut player = Player::start(upstream, root.path(), DownloadMode::Full);
+    let output = root.path().join("output");
+    std::fs::create_dir_all(&output)?;
+    let old = output.join("news.mp4");
+    std::fs::write(&old, b"previous")?;
+    for path in [
+        "vod/news.m3u8?sig=1",
+        "vod/init-stream0.m4s",
+        "vod/chunk-stream0-00001.m4s",
+        "vod/news.m3u8?sig=2",
+        "vod/chunk-stream0-00002.m4s",
+    ] {
+        player.play(path).await?;
+    }
+    player.wait(|job| job.status == Status::Recording).await?;
+    player.session.stop_proxy();
+    player.wait(|job| !job.status.active()).await?;
+    let job = player.manager.jobs().first().ok_or("no live job")?;
+    assert!(job.live);
+    assert_eq!(job.status, Status::Partial);
+    assert_eq!(job.reused, 3);
+    let path = job.path.as_ref().ok_or("missing recording")?;
+    assert_eq!(std::fs::read(&old)?, b"previous");
+    assert_ne!(*path, old);
+    let streams = verify_mp4_streams(path)?;
+    assert!(streams.iter().any(|(kind, _)| kind == "video"));
+    let server = server
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    assert_eq!(server.hits.values().sum::<usize>(), 5);
+    Ok(())
+}
