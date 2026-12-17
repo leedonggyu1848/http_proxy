@@ -44,6 +44,7 @@ pub struct MediaManager {
     notice: Option<JobId>,
     pending: Vec<Exchange>,
     workers: Vec<Worker>,
+    file_history: files::FileHistory,
     proxy: Option<SocketAddr>,
 }
 
@@ -111,7 +112,7 @@ impl MediaManager {
                     proxy_addr: proxy.or(self.proxy),
                     wake,
                 };
-                match Worker::new(self.settings.clone(), target) {
+                match Worker::new(self.settings.clone(), target, self.file_history.clone()) {
                     Ok(worker) => self.workers.push(worker),
                     Err(error) => tracing::warn!(%error, "failed to start playback detection"),
                 }
@@ -150,6 +151,7 @@ impl MediaManager {
     pub fn reset(&mut self) {
         self.pending.clear();
         self.workers.clear();
+        self.file_history = files::FileHistory::default();
         for job in &mut self.jobs {
             if job.status == Status::Recording || (job.automatic && !job.running()) {
                 job.cancel();
@@ -184,6 +186,7 @@ impl MediaManager {
                 job.wait();
             }
         }
+        self.jobs.retain(|job| !job.duplicate());
     }
 
     #[must_use]
@@ -371,11 +374,16 @@ impl MediaManager {
     /// and cancelling transfers keep their slot until their engine exits.
     pub fn poll(&mut self) {
         self.poll_workers(false);
-        for job in &mut self.jobs {
-            if job.poll() && self.settings.notify {
+        self.jobs.retain_mut(|job| {
+            let finished = job.poll();
+            if job.duplicate() {
+                return false;
+            }
+            if finished && self.settings.notify {
                 self.notice = Some(job.id);
             }
-        }
+            true
+        });
         let mut slots = self.slots();
         for job in self
             .jobs

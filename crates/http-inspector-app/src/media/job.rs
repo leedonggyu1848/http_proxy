@@ -439,6 +439,10 @@ impl Job {
         }
     }
 
+    pub(super) const fn duplicate(&self) -> bool {
+        matches!(self.outcome, Some(Completion::File(FileOutcome::Duplicate)))
+    }
+
     pub(super) fn poll(&mut self) -> bool {
         let outcome = match &self.handle {
             Some(Handle::File(handle)) => handle.try_finish().map(Completion::File),
@@ -478,6 +482,7 @@ impl Job {
             Completion::File(FileOutcome::Completed(path, bytes)) => {
                 self.published(path, *bytes, 0)
             }
+            Completion::File(FileOutcome::Duplicate) => Status::Completed,
             Completion::File(FileOutcome::Failed(error)) => {
                 self.file_error = Some(*error);
                 Status::Failed

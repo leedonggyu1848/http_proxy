@@ -249,7 +249,7 @@ impl Candidate {
             updated: Instant::now(),
             timeline: Timeline::Vod,
             recording: None,
-            plan_pending: false,
+            plan_pending: None,
             resources: HashMap::new(),
             metadata: 0,
             current: None,

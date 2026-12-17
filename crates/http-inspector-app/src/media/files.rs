@@ -2,6 +2,9 @@
 //! holding the request, its credentials or the rest of the response headers.
 
 mod classify;
+mod history;
+
+pub(super) use history::{FileHistory, Resource};
 
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
@@ -14,7 +17,8 @@ use http_inspector_exchange::{
     BodyLifecycle, BodyPreview, BodySide, BodySnapshot, Exchange, Outcome, RecordId,
 };
 use http_inspector_hls::{HlsUrl, media::PauseGate, transport::DownloadPolicy};
-use http_inspector_store::{PreviewBodies, body_store::persist_unique_file};
+use http_inspector_store::PreviewBodies;
+use sha2::{Digest, Sha256};
 
 use super::FileError;
 use crate::{Wake, settings::MediaSettings, storage::Storage};
@@ -23,13 +27,20 @@ use crate::{Wake, settings::MediaSettings, storage::Storage};
 pub(super) struct FilePlan {
     pub(super) name: String,
     pub(super) format: String,
-    id: RecordId,
+    pub(super) id: RecordId,
+    pub(super) resource: Option<Resource>,
+    history: FileHistory,
     body: BodyPreview,
     encodings: Vec<String>,
 }
 
-impl FilePlan {
-    pub(super) fn from_record(record: &Exchange, settings: &MediaSettings) -> Option<Self> {
+impl FileHistory {
+    pub(super) fn plan(
+        &self,
+        record: &Exchange,
+        url: &HlsUrl,
+        settings: &MediaSettings,
+    ) -> Option<FilePlan> {
         let Outcome::Response(response) = record.outcome() else {
             return None;
         };
@@ -47,12 +58,14 @@ impl FilePlan {
         {
             return None;
         }
-        let url = HlsUrl::parse_absolute(request.target()).ok()?;
         if !settings.allows_host(url.host()) {
             return None;
         }
-        let (name, format) = classify::file(&url, response, settings)?;
-        Some(Self {
+        let (name, format) = classify::file(url, response, settings)?;
+        Some(FilePlan {
+            resource: (request.method() == Method::GET && response.status() == StatusCode::OK)
+                .then(|| Resource::new(record.session(), url)),
+            history: self.clone(),
             name,
             format,
             id: record.id(),
@@ -64,7 +77,9 @@ impl FilePlan {
                 .collect(),
         })
     }
+}
 
+impl FilePlan {
     fn copy(&self, storage: &Storage, writer: &mut impl Write) -> Result<u64, FileError> {
         if let Some(snapshot) = self.body.snapshot().filter(BodySnapshot::is_complete) {
             return PreviewBodies::copy_complete_decoded_to(
@@ -95,8 +110,11 @@ impl FilePlan {
         directory: &Path,
         storage: &Storage,
         state: &State,
-    ) -> Result<PathBuf, FileError> {
+    ) -> Result<Option<PathBuf>, FileError> {
         state.checkpoint().map_err(|err| write_error(&err))?;
+        if self.history.repeated_preview(self, directory) {
+            return Ok(None);
+        }
         std::fs::create_dir_all(directory).map_err(|err| write_error(&err))?;
         let policy = DownloadPolicy::automatic(vec![]);
         policy
@@ -104,8 +122,10 @@ impl FilePlan {
             .map_err(|err| write_error(&err))?;
         let mut file =
             tempfile::NamedTempFile::new_in(directory).map_err(|err| write_error(&err))?;
+        let mut digest = Sha256::new();
         {
             let mut writer = ProgressWriter {
+                digest: &mut digest,
                 inner: policy.writer(directory, file.as_file_mut()),
                 state,
                 failure: None,
@@ -121,7 +141,9 @@ impl FilePlan {
         }
         file.as_file().sync_all().map_err(|err| write_error(&err))?;
         state.checkpoint().map_err(|err| write_error(&err))?;
-        persist_unique_file(file, directory, &self.name).map_err(|err| write_error(&err))
+        self.history
+            .publish(self, file, directory, digest.finalize().into(), state)
+            .map_err(|err| write_error(&err))
     }
 }
 
@@ -161,6 +183,7 @@ impl State {
 
 struct ProgressWriter<'a, W> {
     inner: W,
+    digest: &'a mut Sha256,
     state: &'a State,
     failure: Option<FileError>,
 }
@@ -173,6 +196,9 @@ impl<W: Write> Write for ProgressWriter<'_, W> {
                 self.failure = Some(write_error(err));
             }
         })?;
+        if let Some(bytes) = buf.get(..written) {
+            self.digest.update(bytes);
+        }
         self.state
             .bytes
             .fetch_add(written as u64, Ordering::Relaxed);
@@ -186,6 +212,7 @@ impl<W: Write> Write for ProgressWriter<'_, W> {
 
 pub(super) enum FileOutcome {
     Completed(PathBuf, u64),
+    Duplicate,
     Failed(FileError),
     Cancelled,
 }
@@ -209,7 +236,10 @@ impl FileHandle {
             .name("save-response".into())
             .spawn(move || {
                 let outcome = match plan.save(&directory, &storage, &worker) {
-                    Ok(path) => FileOutcome::Completed(path, worker.bytes.load(Ordering::Relaxed)),
+                    Ok(Some(path)) => {
+                        FileOutcome::Completed(path, worker.bytes.load(Ordering::Relaxed))
+                    }
+                    Ok(None) => FileOutcome::Duplicate,
                     Err(_) if worker.cancelled.load(Ordering::Acquire) => FileOutcome::Cancelled,
                     Err(error) => FileOutcome::Failed(error),
                 };

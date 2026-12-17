@@ -8,11 +8,12 @@ use http_inspector_dash::{self as dash, DashDownloadPlan};
 use http_inspector_exchange::{BodySide, Exchange, Outcome, RecordId, SessionId};
 use http_inspector_hls::{self as hls, CachedSegment, HlsUrl, MediaDownloadPlan, Origin};
 
-use super::files::FilePlan;
+use super::files::{FileHistory, FilePlan};
 use crate::settings::{DownloadMode, MediaSettings};
 use crate::storage::Storage;
 
 mod manifests;
+mod overlap;
 mod plan;
 
 #[cfg(test)]
@@ -22,6 +23,10 @@ use manifests::Manifest;
 use plan::Selection;
 
 const IDLE: Duration = Duration::from_secs(90);
+// Initial player buffering often spans multiple polls. Stop waiting as soon
+// as the selected tracks are complete, on a quiet interval, or at the cap.
+const BUFFER_QUIET: Duration = Duration::from_secs(1);
+const BUFFER_LIMIT: Duration = Duration::from_secs(3);
 const MAX_CANDIDATES: usize = 16;
 const MAX_RECENT: usize = 64;
 const MAX_FINISHED: usize = 256;
@@ -65,6 +70,8 @@ pub(super) enum Event {
 
 #[derive(Default)]
 pub(super) struct Detector {
+    files: FileHistory,
+    overlap: overlap::Overlap,
     candidates: Vec<Candidate>,
     recent: VecDeque<(HlsUrl, Exchange, Instant)>,
     finished: VecDeque<(SessionId, String)>,
@@ -96,7 +103,7 @@ struct Candidate {
     updated: Instant,
     timeline: Timeline,
     recording: Option<Selection>,
-    plan_pending: bool,
+    plan_pending: Option<Instant>,
     resources: HashMap<HlsUrl, Role>,
     metadata: usize,
     // The signature of a repeated request can rotate without advancing playback.
@@ -123,6 +130,13 @@ enum Role {
 }
 
 impl Detector {
+    pub(super) fn new(files: FileHistory) -> Self {
+        Self {
+            files,
+            ..Self::default()
+        }
+    }
+
     pub(super) fn observe<'a>(
         &mut self,
         records: impl IntoIterator<Item = &'a Exchange>,
@@ -136,29 +150,72 @@ impl Detector {
         let files = settings.has_files();
         let streams = settings.has_streams();
         for record in records {
-            if files && let Some(file) = FilePlan::from_record(record, settings) {
-                events.push(Event::File(Box::new(file)));
+            if record.request().target_truncated()
+                || (!files && record.request().target().len() > MAX_URL_BYTES)
+            {
+                continue;
+            }
+            let Ok(url) = HlsUrl::parse_absolute(record.request().target()) else {
+                continue;
+            };
+            if files && let Some(file) = self.files.plan(record, &url, settings) {
+                if streams {
+                    self.overlap
+                        .offer(record, &url, file, &self.candidates, &mut events);
+                } else {
+                    events.push(Event::File(Box::new(file)));
+                }
             }
             if streams {
-                self.observe_one(record, settings, storage, &mut events);
+                self.observe_one(record, url, settings, storage, &mut events);
             }
         }
-        // Several segments can finish in one UI poll. Decide which resources
-        // to fetch only after accounting for all those completed responses.
+        self.collect(settings, &mut events);
+        events
+    }
+
+    pub(super) fn wake_after(&self) -> Option<Duration> {
+        self.candidates
+            .iter()
+            .filter_map(Candidate::buffer_wait)
+            .chain(self.overlap.wake_after())
+            .min()
+    }
+
+    fn collect(&mut self, settings: &MediaSettings, events: &mut Vec<Event>) {
         for index in (0..self.candidates.len()).rev() {
             let Some(candidate) = self.candidates.get_mut(index) else {
                 continue;
             };
-            if std::mem::take(&mut candidate.plan_pending)
-                && candidate.timeline == Timeline::Vod
-                && candidate.seen.len() >= settings.min_segments
-                && let Some(selection) = candidate.select(settings, false)
-                && let Some(job) = candidate.job(selection, false)
+            let Some(wait) = candidate.buffer_wait() else {
+                continue;
+            };
+            if candidate.timeline != Timeline::Vod || candidate.seen.len() < settings.min_segments {
+                candidate.plan_pending = None;
+                continue;
+            }
+            let Some(selection) = candidate.select(settings, false) else {
+                candidate.plan_pending = None;
+                continue;
+            };
+            // Route fully captured VOD through the recording path too. It is
+            // safe to assemble even when the worker is already shutting down.
+            if candidate.complete(selection) {
+                events.push(candidate.record(selection));
+                self.finish(index, events);
+                continue;
+            }
+            if !wait.is_zero() {
+                continue;
+            }
+            candidate.plan_pending = None;
+            if let Some(job) = candidate.job(selection, false)
                 && job
                     .origins
                     .iter()
                     .all(|origin| settings.allows_host(origin.host()))
             {
+                self.overlap.claim(candidate, selection);
                 events.push(Event::Ready {
                     recording: None,
                     job,
@@ -166,12 +223,13 @@ impl Detector {
                 self.remove(index);
             }
         }
-        events
+        self.overlap.resolve(&self.candidates, events, false);
     }
 
     fn observe_one(
         &mut self,
         record: &Exchange,
+        url: HlsUrl,
         settings: &MediaSettings,
         storage: &Storage,
         events: &mut Vec<Event>,
@@ -183,9 +241,6 @@ impl Detector {
         {
             return;
         }
-        let Ok(url) = HlsUrl::parse_absolute(record.request().target()) else {
-            return;
-        };
         if hls::is_hls_playlist_record(record) || dash::is_dash_manifest_record(record) {
             self.manifest(record, url, settings, storage, events);
         } else if settings.allows_host(url.host()) {
@@ -246,22 +301,13 @@ impl Detector {
             return;
         }
         if candidate.timeline == Timeline::Vod && settings.mode == DownloadMode::Full {
-            candidate.plan_pending = true;
+            candidate.plan_pending.get_or_insert_with(Instant::now);
             return;
         }
         let Some(selection) = candidate.select(settings, true) else {
             return;
         };
-        candidate.recording = Some(selection);
-        events.push(Event::Recording(Recording {
-            id: candidate.id,
-            name: candidate.name(),
-            live: candidate.timeline != Timeline::Vod,
-            hls: matches!(candidate.manifest, Manifest::Hls(_)),
-            segments: candidate.cached.len(),
-            bytes: candidate.bytes,
-            quality: selection.height,
-        }));
+        events.push(candidate.record(selection));
         // The final playlist often arrives before the last segment. Wait
         // for that response or the normal stop/idle path if there is a gap.
         if retention == Retention::Exhausted {
@@ -279,6 +325,9 @@ impl Detector {
     }
 
     fn remember_candidate(&mut self, candidate: &Candidate) {
+        if let Some(selection) = candidate.recording {
+            self.overlap.claim(candidate, selection);
+        }
         for url in candidate.manifest.urls(&candidate.url) {
             self.remember(candidate.session, url);
         }
@@ -315,6 +364,7 @@ impl Detector {
     }
 
     pub(super) fn records_removed(&mut self, removed: &HashSet<RecordId>) {
+        self.overlap.removed(removed);
         self.recent
             .retain(|(_, record, _)| !removed.contains(&record.id()));
         self.candidates.retain(|candidate| {
@@ -327,21 +377,28 @@ impl Detector {
         });
     }
 
-    pub(super) fn finish_all(&mut self) -> Vec<Event> {
+    pub(super) fn finish_all(&mut self, settings: &MediaSettings) -> Vec<Event> {
         let mut events = Vec::new();
         for index in (0..self.candidates.len()).rev() {
-            if self
-                .candidates
-                .get(index)
-                .is_some_and(|c| c.recording.is_some())
+            let Some(candidate) = self.candidates.get_mut(index) else {
+                continue;
+            };
+            // A proxy stop or policy change closes the buffering window.
+            // Save the played rendition only, without starting a network job.
+            if candidate.plan_pending.is_some()
+                && let Some(selection) = candidate.select(settings, true)
             {
+                events.push(candidate.record(selection));
+            }
+            if candidate.recording.is_some() {
                 self.finish(index, &mut events);
             }
         }
+        self.overlap.resolve(&self.candidates, &mut events, true);
         events
     }
 
-    pub(super) fn tick(&mut self) -> Vec<Event> {
+    pub(super) fn tick(&mut self, settings: &MediaSettings) -> Vec<Event> {
         let mut events = Vec::new();
         self.recent.retain(|(_, _, at)| at.elapsed() < IDLE);
         for index in (0..self.candidates.len()).rev() {
@@ -355,11 +412,21 @@ impl Detector {
                 }
             }
         }
+        self.collect(settings, &mut events);
         events
     }
 }
 
 impl Candidate {
+    fn buffer_wait(&self) -> Option<Duration> {
+        let started = self.plan_pending?;
+        Some(
+            BUFFER_LIMIT
+                .saturating_sub(started.elapsed())
+                .min(BUFFER_QUIET.saturating_sub(self.updated.elapsed())),
+        )
+    }
+
     fn accept(
         &mut self,
         record: &Exchange,
@@ -402,12 +469,27 @@ impl Candidate {
         Some(Retention::Continue)
     }
 
+    fn record(&mut self, selection: Selection) -> Event {
+        self.recording = Some(selection);
+        Event::Recording(Recording {
+            id: self.id,
+            name: self.name(),
+            live: self.timeline != Timeline::Vod,
+            hls: matches!(self.manifest, Manifest::Hls(_)),
+            segments: self.cached.len(),
+            bytes: self.bytes,
+            quality: selection.height,
+        })
+    }
+
     fn save(&self, selection: Selection) -> Event {
-        self.job(selection, true)
-            .map_or(Event::Incomplete(self.id), |job| Event::Ready {
-                recording: Some(self.id),
-                job,
-            })
+        let Some(job) = self.job(selection, true) else {
+            return Event::Incomplete(self.id);
+        };
+        Event::Ready {
+            recording: Some(self.id),
+            job,
+        }
     }
 }
 
