@@ -8,18 +8,28 @@ use std::time::Duration;
 
 use flate2::Compression;
 use flate2::write::GzEncoder;
+use http::header::{HeaderName, HeaderValue, USER_AGENT};
+use http::{Method, StatusCode};
 use http_inspector_core::interception::{ProxyConfig, ProxyHandle};
-use http_inspector_exchange::{Exchange, Outcome};
+use http_inspector_exchange::{BodyLifecycle, Exchange, ExchangeBuilder, Outcome, ResponseFixture};
 use http_inspector_hls::{
-    HlsBlockedReason, HlsDownloadConfig, HlsDownloadError, HlsDownloadOutcome, SegmentSource,
-    UnsupportedHlsFeature, inspect_hls_session, is_hls_playlist_record, start_hls_download,
+    HlsBlockedReason, HlsDownloadConfig, HlsDownloadError, HlsDownloadOutcome, ManualCredentials,
+    SegmentSource, UnsupportedHlsFeature, inspect_hls_session, is_hls_playlist_record,
+    start_hls_download, start_hls_download_with_manual,
 };
 use http_inspector_store::BodyStore;
+use rcgen::{
+    BasicConstraints, CertificateParams, DistinguishedName, DnType, ExtendedKeyUsagePurpose, IsCa,
+    Issuer, KeyPair, KeyUsagePurpose,
+};
+use rustls::ServerConfig;
+use rustls::pki_types::PrivatePkcs8KeyDer;
 use tempfile::TempDir;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::Notify;
 use tokio::time::timeout;
+use tokio_rustls::TlsAcceptor;
 
 pub mod common;
 
@@ -946,5 +956,216 @@ async fn merges_fmp4_init_and_mixed_sources_in_order() -> TestResult {
     );
     assert_eq!(std::fs::read(summary.path)?, [init, first, second].concat());
     proxy.stop()?;
+    Ok(())
+}
+
+const SYNTHETIC_COOKIE: &str = "sid=synthetic-session-cookie";
+const SYNTHETIC_AUTHORIZATION: &str = "Bearer synthetic-bearer-token";
+
+/// Builds an in-memory CA and `localhost` leaf; only the public root PEM leaves memory.
+fn loopback_tls_acceptor() -> TestResult<(TlsAcceptor, String)> {
+    let now = time::OffsetDateTime::now_utc();
+    let root_key = KeyPair::generate()?;
+    let mut root_params = CertificateParams::default();
+    root_params.not_before = now - time::Duration::days(1);
+    root_params.not_after = now + time::Duration::days(30);
+    root_params.is_ca = IsCa::Ca(BasicConstraints::Constrained(0));
+    root_params.key_usages = vec![KeyUsagePurpose::KeyCertSign];
+    let mut root_name = DistinguishedName::new();
+    root_name.push(DnType::CommonName, "HLS Manual Test Root");
+    root_params.distinguished_name = root_name;
+    let root_pem = root_params.self_signed(&root_key)?.pem();
+    let issuer = Issuer::new(root_params, root_key);
+
+    let server_key = KeyPair::generate()?;
+    let mut server_params = CertificateParams::new(vec!["localhost".to_owned()])?;
+    server_params.not_before = now - time::Duration::days(1);
+    server_params.not_after = now + time::Duration::days(7);
+    server_params.extended_key_usages = vec![ExtendedKeyUsagePurpose::ServerAuth];
+    server_params.key_usages = vec![KeyUsagePurpose::DigitalSignature];
+    let certificate = server_params.signed_by(&server_key, &issuer)?;
+    let private_key = PrivatePkcs8KeyDer::from(server_key.serialize_der()).into();
+    let mut config = ServerConfig::builder()
+        .with_no_client_auth()
+        .with_single_cert(vec![certificate.der().clone()], private_key)?;
+    config.alpn_protocols = vec![b"http/1.1".to_vec()];
+    Ok((TlsAcceptor::from(Arc::new(config)), root_pem))
+}
+
+/// `(cookie, authorization)` seen on each segment request.
+type SeenCredentials = Arc<Mutex<Vec<(Option<String>, Option<String>)>>>;
+
+/// Serves TS segments over TLS only when both synthetic credentials are present.
+async fn spawn_protected_tls_server(acceptor: TlsAcceptor) -> TestResult<(u16, SeenCredentials)> {
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let port = listener.local_addr()?.port();
+    let seen: SeenCredentials = Arc::default();
+    let server_seen = Arc::clone(&seen);
+    tokio::spawn(async move {
+        while let Ok((stream, _)) = listener.accept().await {
+            let acceptor = acceptor.clone();
+            let seen = Arc::clone(&server_seen);
+            tokio::spawn(async move {
+                let Ok(mut tls) = acceptor.accept(stream).await else {
+                    return;
+                };
+                let Ok(head) = common::read_headers(&mut tls).await else {
+                    return;
+                };
+                let head = String::from_utf8_lossy(&head).into_owned();
+                let find = |name: &str| {
+                    head.lines().find_map(|line| {
+                        let (key, value) = line.split_once(':')?;
+                        key.eq_ignore_ascii_case(name)
+                            .then(|| value.trim().to_owned())
+                    })
+                };
+                let (cookie, authorization) = (find("cookie"), find("authorization"));
+                let allowed = cookie.as_deref() == Some(SYNTHETIC_COOKIE)
+                    && authorization.as_deref() == Some(SYNTHETIC_AUTHORIZATION);
+                seen.lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .push((cookie, authorization));
+                let response = if allowed {
+                    let body = fake_ts_packets(0x21, 4);
+                    let mut out = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: video/mp2t\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                        body.len()
+                    )
+                    .into_bytes();
+                    out.extend_from_slice(&body);
+                    out
+                } else {
+                    b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                        .to_vec()
+                };
+                let _ = tls.write_all(&response).await;
+                let _ = tls.shutdown().await;
+            });
+        }
+    });
+    Ok((port, seen))
+}
+
+fn chrome_https_capture(url: &str, body: Option<&[u8]>) -> TestResult<Exchange> {
+    let builder = ExchangeBuilder::inspected_https(Method::GET, url)?
+        .header(USER_AGENT, HeaderValue::from_static(CHROME_UA));
+    Ok(match body {
+        Some(body) => builder.respond(
+            ResponseFixture::new(StatusCode::OK)
+                .header(
+                    HeaderName::from_static("content-type"),
+                    HeaderValue::from_static("application/vnd.apple.mpegurl"),
+                )
+                .body(body.to_vec(), BodyLifecycle::Complete),
+        )?,
+        None => builder.in_flight()?,
+    })
+}
+
+fn snapshot(seen: &SeenCredentials) -> Vec<(Option<String>, Option<String>)> {
+    seen.lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .clone()
+}
+
+async fn run_download(
+    config: HlsDownloadConfig,
+    credentials: Option<ManualCredentials>,
+    manual_entry: bool,
+) -> TestResult<HlsDownloadOutcome> {
+    let handle = if manual_entry {
+        start_hls_download_with_manual(config, credentials, || {})
+            .map_err(|error| format!("{error:?}"))?
+    } else {
+        start_hls_download(config, || {})?
+    };
+    Ok(tokio::task::spawn_blocking(move || handle.wait()).await?)
+}
+
+#[tokio::test]
+async fn manual_credentials_unlock_protected_https_segments_over_tls() -> TestResult {
+    let (acceptor, root_pem) = loopback_tls_acceptor()?;
+    let (port, seen) = spawn_protected_tls_server(acceptor).await?;
+    let work = TempDir::new()?;
+    let root_path = work.path().join("upstream-root.pem");
+    std::fs::write(&root_path, root_pem)?;
+
+    let base = format!("https://localhost:{port}");
+    let playlist = chrome_https_capture(
+        &format!("{base}/v/index.m3u8"),
+        Some(b"#EXTM3U\n#EXTINF:4.0,\nseg0.ts\n#EXTINF:4.0,\nseg1.ts\n#EXT-X-ENDLIST\n"),
+    )?;
+    let reference = chrome_https_capture(&format!("{base}/v/seg0.ts"), None)?;
+    let records = vec![playlist.clone(), reference];
+    let session = inspect_hls_session(&playlist, &records, None)?;
+    let mut media = session
+        .variants
+        .first()
+        .and_then(|variant| variant.media())
+        .ok_or("missing media plan")?
+        .clone();
+    // Synthetic TS payloads are not convertible; keep the merged .ts output.
+    media.convert_to_mp4 = false;
+    assert!(media.can_download(), "{:?}", media.blocked);
+    let origin = media
+        .manual_credentials_origin()
+        .ok_or("HTTPS fetch plan must accept manual credentials")?;
+    assert_eq!(origin, base);
+
+    let config = |name: &str| -> TestResult<(HlsDownloadConfig, std::path::PathBuf)> {
+        let out = work.path().join(name);
+        std::fs::create_dir(&out)?;
+        Ok((
+            HlsDownloadConfig::new(media.clone(), out.clone(), None)
+                .with_additional_upstream_root(Some(root_path.clone())),
+            out,
+        ))
+    };
+
+    // Default entry point and blank manual input both send no credentials.
+    let (default_config, default_out) = config("default")?;
+    assert!(matches!(
+        run_download(default_config, None, false).await?,
+        HlsDownloadOutcome::Failed(HlsDownloadError::HttpStatus { status: 403, .. })
+    ));
+    let blank = ManualCredentials::for_plan(&media, &origin, "", "  ")?;
+    assert!(blank.is_none());
+    let (blank_config, blank_out) = config("blank")?;
+    assert!(matches!(
+        run_download(blank_config, blank, true).await?,
+        HlsDownloadOutcome::Failed(HlsDownloadError::HttpStatus { status: 403, .. })
+    ));
+    for out in [default_out, blank_out] {
+        assert_eq!(std::fs::read_dir(out)?.count(), 0);
+    }
+    let seen_default = snapshot(&seen);
+    assert_ne!(seen_default.len(), 0);
+    assert!(
+        seen_default
+            .iter()
+            .all(|(cookie, auth)| cookie.is_none() && auth.is_none())
+    );
+
+    // Manually supplied pair succeeds, and the server sees exactly those values.
+    seen.lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .clear();
+    let manual =
+        ManualCredentials::for_plan(&media, &origin, SYNTHETIC_COOKIE, SYNTHETIC_AUTHORIZATION)?;
+    assert!(manual.is_some());
+    let (manual_config, manual_out) = config("manual")?;
+    let outcome = run_download(manual_config, manual, true).await?;
+    let HlsDownloadOutcome::Completed(summary) = outcome else {
+        return Err(format!("expected completed download, got {outcome:?}").into());
+    };
+    assert_eq!(summary.downloaded_segments, 2);
+    assert!(summary.path.starts_with(&manual_out));
+    let seen = snapshot(&seen);
+    assert_eq!(seen.len(), 2);
+    assert!(seen.iter().all(|(cookie, auth)| {
+        cookie.as_deref() == Some(SYNTHETIC_COOKIE)
+            && auth.as_deref() == Some(SYNTHETIC_AUTHORIZATION)
+    }));
     Ok(())
 }

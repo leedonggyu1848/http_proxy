@@ -10,8 +10,9 @@ use tokio::runtime::Builder as RuntimeBuilder;
 use tokio::sync::{Semaphore, watch};
 use tokio::task::JoinSet;
 
-use super::super::fetch::{FetchError, SegmentFetcher, fetch_segment_to_file};
+use super::super::fetch::{FetchError, FetchRequest, SegmentFetcher, fetch_segment_to_file};
 use super::super::headers::SafeRequestHeaders;
+use super::super::manual::ManualCredentials;
 use super::super::plan::SegmentSource;
 use super::super::url::HlsUrl;
 use super::merge::{segment_display_name, segment_temp_path};
@@ -25,6 +26,7 @@ struct FetchJob {
     name: String,
     url: HlsUrl,
     headers: SafeRequestHeaders,
+    manual: Option<ManualCredentials>,
     temp_path: PathBuf,
 }
 
@@ -37,14 +39,21 @@ struct FetchRunnerContext {
     notify: Arc<dyn Fn() + Send + Sync>,
 }
 
+/// Download configuration plus the manual credentials owned by the worker.
+pub(super) struct JobInputs<'a> {
+    pub(super) config: &'a HlsDownloadConfig,
+    pub(super) manual: Option<&'a ManualCredentials>,
+}
+
 pub(super) fn download_missing_segments(
-    config: &HlsDownloadConfig,
+    inputs: &JobInputs<'_>,
     work_dir: &TempDir,
     shared: &Arc<SharedProgress>,
     cancel_tx: &watch::Sender<bool>,
     cancel_rx: watch::Receiver<bool>,
     notify: &Arc<dyn Fn() + Send + Sync>,
 ) -> Option<HlsDownloadOutcome> {
+    let JobInputs { config, manual } = *inputs;
     let jobs: Vec<FetchJob> = config
         .plan
         .segments
@@ -56,6 +65,11 @@ pub(super) fn download_missing_segments(
                 name: segment_display_name(seg),
                 url: seg.segment.url.clone(),
                 headers: headers.clone(),
+                manual: manual
+                    .filter(|manual| {
+                        manual.approves_plan(&config.plan) && manual.approves(&seg.segment.url)
+                    })
+                    .cloned(),
                 temp_path: segment_temp_path(work_dir.path(), seg.segment.index),
             }),
         })
@@ -169,8 +183,11 @@ fn spawn_segment_job(
         let bytes_notify = Arc::clone(&task_notify);
         let result = fetch_segment_to_file(
             &fetcher,
-            &job.url,
-            &job.headers,
+            FetchRequest {
+                url: &job.url,
+                headers: &job.headers,
+                manual: job.manual.as_ref(),
+            },
             &job.temp_path,
             &mut task_cancel,
             move |delta| {

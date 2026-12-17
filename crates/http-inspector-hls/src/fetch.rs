@@ -8,7 +8,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use bytes::Bytes;
-use http::header::{CONTENT_ENCODING, HOST, LOCATION};
+use http::header::{AUTHORIZATION, CONTENT_ENCODING, COOKIE, HOST, LOCATION};
 use http::{Method, Request, Response, StatusCode};
 use http_body_util::{BodyExt as _, Empty};
 use http_inspector_encoding::{EmptyTokens, Encodings};
@@ -22,6 +22,7 @@ use tokio::time::timeout;
 use tokio_rustls::TlsConnector;
 
 use super::headers::SafeRequestHeaders;
+use super::manual::{ManualChain, ManualCredentials};
 use super::url::{HlsUrl, HttpScheme};
 use http_inspector_trust::{Destination, build_upstream_connector};
 
@@ -83,29 +84,44 @@ pub(crate) enum FetchError {
     Io(io::Error),
 }
 
+/// First request of a redirect chain.
+pub(crate) struct FetchRequest<'a> {
+    pub(crate) url: &'a HlsUrl,
+    pub(crate) headers: &'a SafeRequestHeaders,
+    pub(crate) manual: Option<&'a ManualCredentials>,
+}
+
 /// Fetches `url` into `destination_path`, following safe redirects and decoding `Content-Encoding`.
 pub(crate) async fn fetch_segment_to_file(
     fetcher: &SegmentFetcher,
-    initial_url: &HlsUrl,
-    initial_headers: &SafeRequestHeaders,
+    initial: FetchRequest<'_>,
     destination_path: &Path,
     cancel: &mut watch::Receiver<bool>,
     on_bytes: impl Fn(u64) + Send + Sync,
 ) -> Result<u64, FetchError> {
-    let mut current_url = initial_url.clone();
-    let mut current_headers = initial_headers.clone();
+    let mut current_url = initial.url.clone();
+    let mut current_headers = initial.headers.clone();
+    let mut manual_chain = ManualChain::start(initial.manual, initial.url);
 
     for redirect_count in 0..=MAX_REDIRECTS {
         if *cancel.borrow() {
             return Err(FetchError::Cancelled);
         }
-        let response = send_get_request(fetcher, &current_url, &current_headers, cancel).await?;
+        let response = send_get_request(
+            fetcher,
+            &current_url,
+            &current_headers,
+            manual_chain.credentials_for(&current_url),
+            cancel,
+        )
+        .await?;
         let status = response.status();
         if is_redirect(status) {
             if redirect_count == MAX_REDIRECTS {
                 return Err(FetchError::TooManyRedirects);
             }
             let next_url = resolve_redirect(&current_url, &response)?;
+            manual_chain.redirect(&current_url, &next_url);
             if next_url.origin() != current_url.origin() {
                 current_headers = current_headers.for_cross_origin_redirect();
             }
@@ -150,11 +166,12 @@ async fn send_get_request(
     fetcher: &SegmentFetcher,
     url: &HlsUrl,
     headers: &SafeRequestHeaders,
+    manual: Option<&ManualCredentials>,
     cancel: &mut watch::Receiver<bool>,
 ) -> Result<Response<Incoming>, FetchError> {
     let addresses = resolve_addresses(url, fetcher.proxy_addr, cancel).await?;
     let tcp = connect_tcp(&addresses, cancel).await?;
-    let request = build_http_request(url, headers)?;
+    let request = build_http_request(url, headers, manual)?;
 
     match url.scheme() {
         HttpScheme::Http => send_over_io(tcp, request, cancel).await,
@@ -221,9 +238,10 @@ async fn connect_tcp(
     .map_err(|error| FetchError::Network(format!("connection failed: {error}")))
 }
 
-fn build_http_request(
+pub(super) fn build_http_request(
     url: &HlsUrl,
     headers: &SafeRequestHeaders,
+    manual: Option<&ManualCredentials>,
 ) -> Result<Request<Empty<Bytes>>, FetchError> {
     let mut builder = Request::builder()
         .method(Method::GET)
@@ -231,6 +249,14 @@ fn build_http_request(
         .header(HOST, url.authority());
     for (name, value) in headers.iter() {
         builder = builder.header(name, value);
+    }
+    if let Some(manual) = manual.filter(|manual| manual.approves(url)) {
+        if let Some(cookie) = manual.cookie() {
+            builder = builder.header(COOKIE, cookie.clone());
+        }
+        if let Some(authorization) = manual.authorization() {
+            builder = builder.header(AUTHORIZATION, authorization.clone());
+        }
     }
     builder
         .body(Empty::new())
