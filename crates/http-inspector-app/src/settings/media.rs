@@ -39,6 +39,10 @@ pub enum MediaQuality {
 #[serde(deny_unknown_fields)]
 pub struct MediaSettings {
     pub mode: DownloadMode,
+    /// Remember an explicit selection when switching automatic saving off.
+    /// Re-enabling playback-only capture must not enable network requests.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub paused_mode: Option<DownloadMode>,
     #[serde(default = "default_formats")]
     pub formats: BTreeSet<DownloadFormat>,
     #[serde(default)]
@@ -58,6 +62,7 @@ impl Default for MediaSettings {
     fn default() -> Self {
         Self {
             mode: DownloadMode::Off,
+            paused_mode: None,
             formats: default_formats(),
             extra_extensions: Vec::new(),
             quality: MediaQuality::Current,
