@@ -1942,6 +1942,7 @@ dependencies = [
  "http-inspector-settings",
  "http-inspector-store",
  "http-inspector-trust",
+ "serde",
  "serde_json",
  "tempfile",
  "thiserror 2.0.21",
