@@ -50,18 +50,19 @@ impl ManualInput {
     /// Moves the values out for one download attempt, leaving the inputs empty.
     ///
     /// The origin stays, so a rejection shown afterwards survives the next render
-    /// while the same plan is selected.
-    pub(super) fn take_auth(&mut self) -> Option<ManualAuth> {
+    /// while the same plan is selected. With no origin on screen the label is
+    /// empty, which the app layer rejects for any non-blank value.
+    pub(super) fn take_auth(&mut self) -> ManualAuth {
         let cookie = std::mem::take(&mut self.cookie);
         let authorization = std::mem::take(&mut self.authorization);
         self.cookie_invalid = false;
         self.authorization_invalid = false;
         self.unavailable = false;
-        Some(ManualAuth {
-            displayed_origin: self.origin.clone()?,
+        ManualAuth {
+            displayed_origin: self.origin.clone().unwrap_or_default(),
             cookie,
             authorization,
-        })
+        }
     }
 
     /// Shows which field was rejected after a failed start. Values are already dropped.
@@ -79,6 +80,11 @@ impl ManualInput {
     pub(super) fn set_values(&mut self, cookie: &str, authorization: &str) {
         cookie.clone_into(&mut self.cookie);
         authorization.clone_into(&mut self.authorization);
+    }
+
+    #[cfg(test)]
+    pub(super) const fn is_unavailable(&self) -> bool {
+        self.unavailable
     }
 
     #[cfg(test)]

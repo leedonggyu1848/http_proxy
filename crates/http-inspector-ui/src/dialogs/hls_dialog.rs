@@ -181,24 +181,16 @@ impl HlsDialog {
         else {
             return;
         };
-        // Only the origin that was on screen may receive the values.
-        let auth = auth.filter(|auth| {
-            ManualInput::eligible_origin(&media_plan)
-                .is_some_and(|origin| origin == auth.displayed_origin)
-        });
         let wake = super::background_task::wake(context);
-        let started = match auth {
-            Some(auth) => hls::start_download_with_manual(
-                media_plan,
-                output_directory,
-                proxy_addr,
-                storage,
-                wake,
-                auth,
-            ),
-            None => hls::start_download(media_plan, output_directory, proxy_addr, storage, wake)
-                .map_err(ManualStartError::Download),
-        };
+        // Non-blank values that do not match the plan fail closed in the app layer.
+        let started = hls::start_download_with_manual(
+            media_plan,
+            output_directory,
+            proxy_addr,
+            storage,
+            wake,
+            auth,
+        );
         match started {
             Ok(handle) => {
                 let progress = handle.progress();

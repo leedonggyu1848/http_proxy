@@ -370,7 +370,7 @@ fn start_without_a_usable_plan_still_drops_values() -> TestResult {
 }
 
 #[test]
-fn stale_displayed_origin_never_receives_values() -> TestResult {
+fn stale_displayed_origin_fails_closed_without_a_job() -> TestResult {
     let ctx = egui::Context::default();
     let loopback = Loopback::bind()?;
     let out = tempfile::tempdir()?;
@@ -379,8 +379,32 @@ fn stale_displayed_origin_never_receives_values() -> TestResult {
     dialog.manual.follow(Some("https://other.test".to_owned()));
     fill(&mut dialog);
     start(&mut dialog, &ctx, &out);
+    assert!(!dialog.is_downloading(), "no job for a stale origin");
+    assert!(dialog.last_result.is_none());
     assert!(is_empty(&dialog));
-    // The attempt proceeds as an unauthenticated download, not as an error.
+    assert!(dialog.manual.is_unavailable());
+    assert_eq!(std::fs::read_dir(out.path())?.count(), 0);
+
+    // Values without any displayed origin fail closed too.
+    let mut hidden = loopback.dialog()?;
+    hidden.manual.set_values(SECRET_COOKIE, "");
+    start(&mut hidden, &ctx, &out);
+    assert!(!hidden.is_downloading());
+    assert!(is_empty(&hidden));
+    assert!(hidden.manual.is_unavailable());
+    Ok(())
+}
+
+#[test]
+fn blank_values_with_a_stale_origin_use_the_anonymous_path() -> TestResult {
+    let ctx = egui::Context::default();
+    let loopback = Loopback::bind()?;
+    let out = tempfile::tempdir()?;
+    let mut dialog = loopback.dialog()?;
+    frame(&ctx, &mut dialog, at(0.0, Vec::new()));
+    dialog.manual.follow(Some("https://other.test".to_owned()));
+    dialog.manual.set_values("  ", "");
+    start(&mut dialog, &ctx, &out);
     assert!(dialog.is_downloading());
     dialog.close();
     Ok(())
