@@ -362,6 +362,18 @@ fn collect_cached_segments(
     cached
 }
 
+impl CachedSegment {
+    /// Captures `record` for reuse when it is a complete `200 OK` response with
+    /// a decodable body in the preview or in `body_store`.
+    #[must_use]
+    pub fn from_complete_response(
+        record: &Exchange,
+        body_store: Option<&BodyStore>,
+    ) -> Option<Self> {
+        as_cached_segment(record, body_store)
+    }
+}
+
 fn as_cached_segment(record: &Exchange, body_store: Option<&BodyStore>) -> Option<CachedSegment> {
     let Outcome::Response(response) = record.outcome() else {
         return None;

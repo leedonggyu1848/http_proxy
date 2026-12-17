@@ -1,0 +1,23 @@
+[package]
+name = "http-inspector-dash"
+description = "Static MPEG-DASH manifest parsing and download planning for HTTP Inspector"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+http.workspace = true
+http-inspector-exchange.workspace = true
+http-inspector-hls.workspace = true
+http-inspector-store.workspace = true
+quick-xml.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+http-inspector-exchange = { workspace = true, features = ["test-support"] }
+
+[lints]
+workspace = true
