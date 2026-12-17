@@ -50,14 +50,11 @@ impl Candidate {
                 let (primary, variant) = variants
                     .iter()
                     .enumerate()
-                    .filter(|(i, v)| {
-                        eligible(*i, v.height)
-                            && v.playlist.as_ref().is_some_and(|media| {
-                                self.live
-                                    || media.end_list
-                                        && (self.recording.is_some()
-                                            || media.total_duration_secs() >= f64::from(min_secs))
-                            })
+                    .filter(|(i, v)| eligible(*i, v.height))
+                    .filter(|(_, v)| {
+                        v.playlist
+                            .as_ref()
+                            .is_some_and(|p| self.eligible_hls(p, capture, min_secs))
                     })
                     .max_by_key(|(_, v)| (v.height, v.bandwidth))?;
                 Some(Selection {
@@ -84,6 +81,13 @@ impl Candidate {
                                 })
                                 .is_some_and(|d| d >= u64::from(min_secs) * 1000)
                     })
+                    .filter(|(_, r)| {
+                        capture
+                            || r.init
+                                .iter()
+                                .chain(&r.segments)
+                                .all(|s| self.reachable(&s.url, &session.source_url))
+                    })
                     .max_by_key(|(_, r)| (r.height, r.bandwidth))?;
                 let audio = if rep.kind == DashTrackKind::Video {
                     self.audio
@@ -99,6 +103,26 @@ impl Candidate {
                 })
             }
         }
+    }
+
+    fn reachable(&self, url: &HlsUrl, manifest: &HlsUrl) -> bool {
+        let origin = url.origin();
+        self.origins.contains(&origin) || origin == self.url.origin() || origin == manifest.origin()
+    }
+
+    fn eligible_hls(&self, media: &MediaPlaylist, capture: bool, min_secs: u32) -> bool {
+        let long_enough = self.live
+            || (media.end_list
+                && (self.recording.is_some()
+                    || media.total_duration_secs() >= f64::from(min_secs)));
+        long_enough
+            && (capture
+                || media
+                    .init_map
+                    .as_deref()
+                    .into_iter()
+                    .chain(&media.segments)
+                    .all(|s| self.reachable(&s.url, &media.url)))
     }
 
     pub(super) fn complete(&self, selection: Selection) -> bool {

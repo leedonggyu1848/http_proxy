@@ -469,3 +469,21 @@ fn incompatible_init_preserves_playable_prefix() -> TestResult {
     assert_eq!(plan.cached_count, 3);
     Ok(())
 }
+
+#[test]
+fn highest_skips_unobserved_origins_instead_of_fetching_them() -> TestResult {
+    let mut p = Playback::new(DownloadMode::Full);
+    p.settings.quality = MediaQuality::Highest;
+    p.silent("master.m3u8", MASTER)?;
+    let high = VOD
+        .replace("a.ts", "high-a.ts")
+        .replace("b.ts", "high-b.ts")
+        .replace("c.ts", "http://other.test/c.ts");
+    p.silent("high.m3u8", &high)?;
+    p.silent("low.m3u8", VOD)?;
+    p.silent("a.ts", "a")?;
+    let job = ready(p.get("b.ts", "b")?)?;
+    assert_eq!(job.quality, Some(720));
+    assert!(job.origins.iter().all(|o| o.host() == "cdn.test"));
+    Ok(())
+}
