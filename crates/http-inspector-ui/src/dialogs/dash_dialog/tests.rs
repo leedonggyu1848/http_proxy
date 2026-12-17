@@ -11,6 +11,7 @@ use http_inspector_app::dash::{
 use http_inspector_app::exchange::{
     BodyLifecycle, Exchange, ExchangeBuilder, ResponseFixture, SessionId,
 };
+use http_inspector_app::media::{MediaManager, Status};
 use http_inspector_app::storage::Storage;
 
 use super::segments::SegmentTrack;
@@ -221,7 +222,13 @@ fn frame_output(
     let save = SaveControls::new();
     let mut actions = Vec::new();
     let mut out = ctx.run_ui(input, |ui| {
-        actions = dialog.show(ui.ctx(), true, &save, Language::English);
+        actions = dialog.show(
+            ui.ctx(),
+            true,
+            &save,
+            Language::English,
+            &MediaManager::default(),
+        );
     });
     out.textures_delta.clear();
     (actions, out.platform_output.commands)
@@ -255,7 +262,7 @@ fn frame_text(
     let save = SaveControls::new();
     let warm_time = input.time.unwrap_or(0.0);
     let mut warm = ctx.run_ui(at(warm_time, Vec::new()), |ui| {
-        let _ = dialog.show(ui.ctx(), true, &save, lang);
+        let _ = dialog.show(ui.ctx(), true, &save, lang, &MediaManager::default());
     });
     warm.textures_delta.clear();
     let mut out = ctx.run_ui(
@@ -264,7 +271,7 @@ fn frame_text(
             ..input
         },
         |ui| {
-            let _ = dialog.show(ui.ctx(), true, &save, lang);
+            let _ = dialog.show(ui.ctx(), true, &save, lang, &MediaManager::default());
         },
     );
     out.textures_delta.clear();
@@ -286,8 +293,19 @@ fn type_secret(ctx: &egui::Context, dialog: &mut DashDialog, text: &str) {
     );
 }
 
-fn start(dialog: &mut DashDialog, ctx: &egui::Context, out: &tempfile::TempDir) {
-    dialog.start_download(out.path().to_path_buf(), &Storage::unavailable(), None, ctx);
+fn start(
+    dialog: &mut DashDialog,
+    ctx: &egui::Context,
+    out: &tempfile::TempDir,
+    manager: &mut MediaManager,
+) {
+    dialog.start_download(
+        out.path().to_path_buf(),
+        &Storage::unavailable(),
+        None,
+        ctx,
+        manager,
+    );
 }
 
 #[test]
@@ -407,7 +425,7 @@ fn renders_metadata_duration_excluded_and_both_languages() -> TestResult {
     ] {
         dialog.last_result = Some(FinishedDownload {
             selection: sel,
-            outcome,
+            outcome: Some(outcome),
             track_statuses: vec![vec![
                 SegmentStatus::Cached,
                 SegmentStatus::Done,
@@ -454,6 +472,7 @@ fn signed_url_query_never_appears_in_rendered_text_or_debug() -> TestResult {
 fn unsupported_manifest_shows_reason_and_disables_download() -> TestResult {
     let ctx = egui::Context::default();
     let out = tempfile::tempdir()?;
+    let mut manager = MediaManager::default();
     let mut dialog = DashDialog {
         source_record_id: Some(http_inspector_app::exchange::RecordId::new(1)),
         inspect_error: Some(DashInspectFailure::Inspect(DashInspectError::Parse(
@@ -474,7 +493,7 @@ fn unsupported_manifest_shows_reason_and_disables_download() -> TestResult {
     );
 
     dialog.manual.set_values(SECRET_COOKIE, SECRET_AUTH);
-    start(&mut dialog, &ctx, &out);
+    start(&mut dialog, &ctx, &out, &mut manager);
     assert!(!dialog.is_downloading());
     assert!(dialog.manual.values_empty());
     Ok(())
@@ -561,7 +580,7 @@ fn every_transition_drops_manual_values() -> TestResult {
 
     // Cancel drops values.
     dialog.manual.set_values(SECRET_COOKIE, SECRET_AUTH);
-    dialog.cancel_download();
+    dialog.cancel_download(&mut MediaManager::default());
     assert!(dialog.manual.values_empty(), "cancel");
 
     // Save-folder error path drops values.
@@ -684,6 +703,7 @@ fn rejected_credentials_survive_next_render_and_never_duplicate_http_notice() ->
     let ctx = egui::Context::default();
     let loopback = Loopback::bind()?;
     let out = tempfile::tempdir()?;
+    let mut manager = MediaManager::default();
 
     // Invalid cookie control char survives renders until edited.
     let (_, _, mut dialog) = loopback.dialog()?;
@@ -691,7 +711,7 @@ fn rejected_credentials_survive_next_render_and_never_duplicate_http_notice() ->
     dialog
         .manual
         .set_values("synthetic\r\nX-Injected: 1", SECRET_AUTH);
-    start(&mut dialog, &ctx, &out);
+    start(&mut dialog, &ctx, &out, &mut manager);
     assert!(!dialog.is_downloading());
     assert!(dialog.manual.values_empty());
     assert_eq!(dialog.manual.invalid_flags(), (true, false));
@@ -707,7 +727,7 @@ fn rejected_credentials_survive_next_render_and_never_duplicate_http_notice() ->
     frame(&ctx, &mut stale, at(0.0, Vec::new()));
     stale.manual.follow(Some("https://stale.test".to_owned()));
     stale.manual.set_values(SECRET_COOKIE, SECRET_AUTH);
-    start(&mut stale, &ctx, &out);
+    start(&mut stale, &ctx, &out, &mut manager);
     assert!(!stale.is_downloading());
     assert!(stale.manual.values_empty());
     for (time, lang, expected) in [
@@ -724,7 +744,7 @@ fn rejected_credentials_survive_next_render_and_never_duplicate_http_notice() ->
     frame(&ctx, &mut http, at(0.0, Vec::new()));
     http.manual.follow(Some("https://stale.test".to_owned()));
     http.manual.set_values(SECRET_COOKIE, SECRET_AUTH);
-    start(&mut http, &ctx, &out);
+    start(&mut http, &ctx, &out, &mut manager);
     assert!(!http.is_downloading());
     let text = frame_text(&ctx, &mut http, at(1.0, Vec::new()), Language::English);
     assert_eq!(text.matches(HTTPS_ONLY_EN).count(), 1, "{text}");
@@ -737,10 +757,11 @@ fn valid_start_moves_values_out_hides_inputs_and_locks_selection() -> TestResult
     let ctx = egui::Context::default();
     let loopback = Loopback::bind()?;
     let out = tempfile::tempdir()?;
+    let mut manager = MediaManager::default();
     let (records, _, mut dialog) = loopback.dialog()?;
     frame(&ctx, &mut dialog, at(0.0, Vec::new()));
     dialog.manual.set_values(SECRET_COOKIE, SECRET_AUTH);
-    start(&mut dialog, &ctx, &out);
+    start(&mut dialog, &ctx, &out, &mut manager);
     assert!(dialog.manual.values_empty());
     assert!(dialog.is_downloading());
 
@@ -755,13 +776,66 @@ fn valid_start_moves_values_out_hides_inputs_and_locks_selection() -> TestResult
 
     // Second start while active drops any forced values.
     dialog.manual.set_values(SECRET_COOKIE, SECRET_AUTH);
-    start(&mut dialog, &ctx, &out);
+    start(&mut dialog, &ctx, &out, &mut manager);
     assert!(dialog.manual.values_empty());
 
-    dialog.cancel_download();
+    assert_eq!(manager.jobs().len(), 1);
+    let id = dialog.download.as_ref().ok_or("missing job")?.id;
+    let job = manager.job(id).ok_or("missing job")?;
+    assert_eq!(job.quality, Some(1080));
+    assert!(
+        dialog
+            .segment_statuses_for_track(SegmentTrack::Primary, Some(job))
+            .is_some()
+    );
+    assert!(
+        dialog
+            .segment_statuses_for_track(SegmentTrack::Audio, Some(job))
+            .is_some()
+    );
+    dialog.cancel_download(&mut manager);
+    assert_eq!(
+        manager.job(id).map(|job| job.status),
+        Some(Status::Cancelling)
+    );
     dialog.close();
     assert!(!dialog.is_open());
     assert!(!dialog.is_downloading());
+    Ok(())
+}
+
+#[test]
+fn closing_keeps_the_job_and_busy_credentials_require_auth_in_downloads() -> TestResult {
+    let ctx = egui::Context::default();
+    let loopback = Loopback::bind()?;
+    let out = tempfile::tempdir()?;
+    let mut manager = MediaManager::new(http_inspector_app::settings::MediaSettings {
+        concurrency: 1,
+        ..Default::default()
+    });
+    let (_, _, mut first) = loopback.dialog()?;
+    start(&mut first, &ctx, &out, &mut manager);
+    let id = first.download.as_ref().ok_or("missing job")?.id;
+    first.close();
+    assert_eq!(manager.job(id).map(|job| job.status), Some(Status::Running));
+    let (records, _, mut waiting) = loopback.dialog()?;
+    frame(&ctx, &mut waiting, at(0.0, Vec::new()));
+    waiting.manual.set_values(SECRET_COOKIE, SECRET_AUTH);
+    start(&mut waiting, &ctx, &out, &mut manager);
+    assert_eq!(
+        manager.jobs().last().map(|job| job.status),
+        Some(Status::Auth)
+    );
+    assert!(!waiting.is_downloading());
+    assert!(waiting.manual.values_empty());
+    let text = frame_text(&ctx, &mut waiting, at(0.2, Vec::new()), Language::Korean);
+    assert!(text.contains("다운로드 · 인증 필요"), "{text}");
+    assert!(!waiting.manual.is_shown());
+    start(&mut waiting, &ctx, &out, &mut manager);
+    assert_eq!(manager.jobs().len(), 2);
+    waiting.select_primary(1, &records, &Storage::unavailable());
+    assert!(waiting.can_start());
+    manager.cancel(id);
     Ok(())
 }
 

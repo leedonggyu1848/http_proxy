@@ -24,7 +24,7 @@ fn playlist_exchanges(
         &url("master.m3u8"),
         CHROME_UA,
         "application/vnd.apple.mpegurl",
-        b"#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=2000000\n720p/index.m3u8\n#EXT-X-STREAM-INF:BANDWIDTH=900000\n360p/index.m3u8\n",
+        b"#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=2000000,RESOLUTION=1280x720\n720p/index.m3u8\n#EXT-X-STREAM-INF:BANDWIDTH=900000\n360p/index.m3u8\n",
     )?;
     let mut records = vec![master.clone()];
     for quality in ["720p", "360p"] {
@@ -96,8 +96,19 @@ fn assert_loopback(dialog: &HlsDialog) -> TestResult {
     Ok(())
 }
 
-fn start(dialog: &mut HlsDialog, ctx: &egui::Context, out: &tempfile::TempDir) {
-    dialog.start_download(out.path().to_path_buf(), &Storage::unavailable(), None, ctx);
+fn start(
+    dialog: &mut HlsDialog,
+    ctx: &egui::Context,
+    out: &tempfile::TempDir,
+    manager: &mut MediaManager,
+) {
+    dialog.start_download(
+        out.path().to_path_buf(),
+        &Storage::unavailable(),
+        None,
+        ctx,
+        manager,
+    );
 }
 
 fn frame(ctx: &egui::Context, dialog: &mut HlsDialog, input: egui::RawInput) -> Vec<HlsAction> {
@@ -113,7 +124,13 @@ fn frame_output(
     let save = SaveControls::new();
     let mut actions = Vec::new();
     let mut out = ctx.run_ui(input, |ui| {
-        actions = dialog.show(ui.ctx(), true, &save, Language::English);
+        actions = dialog.show(
+            ui.ctx(),
+            true,
+            &save,
+            Language::English,
+            &MediaManager::default(),
+        );
     });
     out.textures_delta.clear();
     (actions, out.platform_output.commands)
@@ -141,9 +158,19 @@ fn frame_text(
     input: egui::RawInput,
     lang: Language,
 ) -> String {
+    managed_frame_text(ctx, dialog, input, lang, &MediaManager::default())
+}
+
+fn managed_frame_text(
+    ctx: &egui::Context,
+    dialog: &mut HlsDialog,
+    input: egui::RawInput,
+    lang: Language,
+    manager: &MediaManager,
+) -> String {
     let save = SaveControls::new();
     let mut out = ctx.run_ui(input, |ui| {
-        let _ = dialog.show(ui.ctx(), true, &save, lang);
+        let _ = dialog.show(ui.ctx(), true, &save, lang, manager);
     });
     out.textures_delta.clear();
     let mut text = String::new();
@@ -205,7 +232,7 @@ fn every_transition_drops_values() -> TestResult {
     assert!(is_empty(&dialog), "variant change");
 
     fill(&mut dialog);
-    dialog.cancel_download();
+    dialog.cancel_download(&mut MediaManager::default());
     assert!(is_empty(&dialog), "cancel");
 
     fill(&mut dialog);
@@ -320,12 +347,13 @@ fn rejected_cookie_survives_the_next_render() -> TestResult {
     let ctx = egui::Context::default();
     let loopback = Loopback::bind()?;
     let out = tempfile::tempdir()?;
+    let mut manager = MediaManager::default();
     let mut dialog = loopback.dialog()?;
     frame(&ctx, &mut dialog, at(0.0, Vec::new()));
     dialog
         .manual
         .set_values("synthetic\r\nX-Injected: 1", SECRET_AUTH);
-    start(&mut dialog, &ctx, &out);
+    start(&mut dialog, &ctx, &out, &mut manager);
     assert!(!dialog.is_downloading());
     assert!(dialog.last_result.is_none());
     assert!(
@@ -353,10 +381,11 @@ fn valid_start_moves_values_out_and_a_second_start_is_refused() -> TestResult {
     let ctx = egui::Context::default();
     let loopback = Loopback::bind()?;
     let out = tempfile::tempdir()?;
+    let mut manager = MediaManager::default();
     let mut dialog = loopback.dialog()?;
     frame(&ctx, &mut dialog, at(0.0, Vec::new()));
     fill(&mut dialog);
-    start(&mut dialog, &ctx, &out);
+    start(&mut dialog, &ctx, &out, &mut manager);
     assert!(is_empty(&dialog));
     assert!(dialog.is_downloading());
     frame(&ctx, &mut dialog, at(0.1, Vec::new()));
@@ -367,9 +396,63 @@ fn valid_start_moves_values_out_and_a_second_start_is_refused() -> TestResult {
 
     // Values forced in while downloading are dropped and never start a second task.
     fill(&mut dialog);
-    start(&mut dialog, &ctx, &out);
+    start(&mut dialog, &ctx, &out, &mut manager);
     assert!(is_empty(&dialog));
+    assert_eq!(manager.jobs().len(), 1);
+    let id = dialog.download.as_ref().ok_or("missing job")?.id;
+    assert!(
+        dialog
+            .segment_statuses_for_selected(manager.job(id))
+            .is_some()
+    );
     dialog.close();
+    assert!(dialog.download.is_none());
+    let job = manager.job(id).ok_or("close removed job")?;
+    assert_eq!(job.status, Status::Running);
+    assert_eq!(job.quality, Some(720));
+    manager.cancel(id);
+    Ok(())
+}
+
+#[test]
+fn queued_and_paused_jobs_remain_locked_until_explicit_cancel() -> TestResult {
+    let ctx = egui::Context::default();
+    let loopback = Loopback::bind()?;
+    let out = tempfile::tempdir()?;
+    let mut manager = MediaManager::new(http_inspector_app::settings::MediaSettings {
+        concurrency: 1,
+        ..Default::default()
+    });
+    let mut first = loopback.dialog()?;
+    start(&mut first, &ctx, &out, &mut manager);
+    let mut queued = loopback.dialog()?;
+    frame(&ctx, &mut queued, at(0.0, Vec::new()));
+    start(&mut queued, &ctx, &out, &mut manager);
+    let id = queued.download.as_ref().ok_or("missing queued job")?.id;
+    for (time, paused, expected) in [(0.1, false, "Queued"), (0.2, true, "Paused")] {
+        manager.pause(id, paused);
+        queued.poll(&ctx, &manager);
+        let text = managed_frame_text(
+            &ctx,
+            &mut queued,
+            at(time, Vec::new()),
+            Language::English,
+            &manager,
+        );
+        assert!(text.contains(expected), "{text}");
+        assert!(!queued.manual.is_shown());
+        queued.select_variant(1);
+        assert_eq!(queued.selected_variant, 0);
+    }
+    queued.cancel_download(&mut manager);
+    queued.poll(&ctx, &manager);
+    assert!(!queued.is_downloading());
+    assert!(matches!(
+        queued.last_result.and_then(|result| result.outcome),
+        Some(HlsDownloadOutcome::Cancelled)
+    ));
+    assert_eq!(manager.active_count(), 1);
+    first.cancel_download(&mut manager);
     Ok(())
 }
 
@@ -377,12 +460,13 @@ fn valid_start_moves_values_out_and_a_second_start_is_refused() -> TestResult {
 fn start_without_a_usable_plan_still_drops_values() -> TestResult {
     let ctx = egui::Context::default();
     let out = tempfile::tempdir()?;
+    let mut manager = MediaManager::default();
 
     // No plan at all.
     let mut empty = HlsDialog::default();
     empty.manual.follow(Some("https://127.0.0.1:1".to_owned()));
     fill(&mut empty);
-    start(&mut empty, &ctx, &out);
+    start(&mut empty, &ctx, &out, &mut manager);
     assert!(is_empty(&empty));
     assert!(!empty.is_downloading());
 
@@ -397,7 +481,7 @@ fn start_without_a_usable_plan_still_drops_values() -> TestResult {
         .manual
         .follow(Some(format!("https://{}", loopback.authority)));
     fill(&mut dialog);
-    start(&mut dialog, &ctx, &out);
+    start(&mut dialog, &ctx, &out, &mut manager);
     assert!(is_empty(&dialog));
     assert!(!dialog.is_downloading(), "no start while inspecting");
     Ok(())
@@ -408,11 +492,12 @@ fn stale_displayed_origin_fails_closed_without_a_job() -> TestResult {
     let ctx = egui::Context::default();
     let loopback = Loopback::bind()?;
     let out = tempfile::tempdir()?;
+    let mut manager = MediaManager::default();
     let mut dialog = loopback.dialog()?;
     frame(&ctx, &mut dialog, at(0.0, Vec::new()));
     dialog.manual.follow(Some("https://other.test".to_owned()));
     fill(&mut dialog);
-    start(&mut dialog, &ctx, &out);
+    start(&mut dialog, &ctx, &out, &mut manager);
     assert!(!dialog.is_downloading(), "no job for a stale origin");
     assert!(dialog.last_result.is_none());
     assert!(is_empty(&dialog));
@@ -421,7 +506,7 @@ fn stale_displayed_origin_fails_closed_without_a_job() -> TestResult {
     // Values without any displayed origin fail closed too.
     let mut hidden = loopback.dialog()?;
     hidden.manual.set_values(SECRET_COOKIE, "");
-    start(&mut hidden, &ctx, &out);
+    start(&mut hidden, &ctx, &out, &mut manager);
     assert!(!hidden.is_downloading());
     assert!(is_empty(&hidden));
     assert!(hidden.manual.is_unavailable());
@@ -433,11 +518,12 @@ fn blank_values_with_a_stale_origin_use_the_anonymous_path() -> TestResult {
     let ctx = egui::Context::default();
     let loopback = Loopback::bind()?;
     let out = tempfile::tempdir()?;
+    let mut manager = MediaManager::default();
     let mut dialog = loopback.dialog()?;
     frame(&ctx, &mut dialog, at(0.0, Vec::new()));
     dialog.manual.follow(Some("https://other.test".to_owned()));
     dialog.manual.set_values("  ", "");
-    start(&mut dialog, &ctx, &out);
+    start(&mut dialog, &ctx, &out, &mut manager);
     assert!(dialog.is_downloading());
     dialog.close();
     Ok(())
@@ -522,12 +608,13 @@ fn rejection_on_an_eligible_plan_survives_the_next_frames_until_a_field_changes(
     let ctx = egui::Context::default();
     let loopback = Loopback::bind()?;
     let out = tempfile::tempdir()?;
+    let mut manager = MediaManager::default();
     for field in ["Cookie", "Authorization"] {
         let mut dialog = loopback.dialog()?;
         frame(&ctx, &mut dialog, at(0.0, Vec::new()));
         dialog.manual.follow(Some("https://stale.test".to_owned()));
         fill(&mut dialog);
-        start(&mut dialog, &ctx, &out);
+        start(&mut dialog, &ctx, &out, &mut manager);
         assert!(!dialog.is_downloading());
         assert!(is_empty(&dialog));
 
@@ -561,12 +648,13 @@ fn rejection_on_an_ineligible_plan_shows_the_fixed_reason_once() -> TestResult {
     let ctx = egui::Context::default();
     let loopback = Loopback::bind()?;
     let out = tempfile::tempdir()?;
+    let mut manager = MediaManager::default();
     let mut dialog = cache_only_dialog(&loopback)?;
     frame(&ctx, &mut dialog, at(0.0, Vec::new()));
     assert!(!dialog.manual.is_shown(), "cache-only plan has no inputs");
     dialog.manual.follow(Some("https://stale.test".to_owned()));
     fill(&mut dialog);
-    start(&mut dialog, &ctx, &out);
+    start(&mut dialog, &ctx, &out, &mut manager);
     assert!(!dialog.is_downloading());
     assert!(is_empty(&dialog));
 
@@ -593,12 +681,13 @@ fn http_notice_is_not_duplicated_by_a_rejection() -> TestResult {
     let ctx = egui::Context::default();
     let loopback = Loopback::bind()?;
     let out = tempfile::tempdir()?;
+    let mut manager = MediaManager::default();
     let (records, master) = playlist_exchanges("http", &loopback.authority)?;
     let mut dialog = make_dialog_with_plan(&records, &master)?;
     frame(&ctx, &mut dialog, at(0.0, Vec::new()));
     dialog.manual.follow(Some("https://stale.test".to_owned()));
     fill(&mut dialog);
-    start(&mut dialog, &ctx, &out);
+    start(&mut dialog, &ctx, &out, &mut manager);
     assert!(!dialog.is_downloading());
     let text = frame_text(&ctx, &mut dialog, at(1.0, Vec::new()), Language::English);
     assert_eq!(text.matches(HTTPS_ONLY_EN).count(), 1, "{text}");

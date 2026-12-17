@@ -1,8 +1,24 @@
-//! Shared HLS dialog widgets: the primary button and table cell painting.
+//! Shared widgets for manual HLS and DASH downloads.
 
 use eframe::egui::{self, RichText};
 
+use http_inspector_app::media::Status;
+
+use crate::i18n::Language;
 use crate::style::tokens::{Layout, Radius, StrokeWidth, ThemeTokens, TypeScale};
+
+pub(in crate::dialogs) const fn queue_label(status: Status, lang: Language) -> &'static str {
+    match status {
+        Status::Paused => lang.downloads().paused,
+        Status::Cancelling => lang.downloads().cancelling,
+        _ => lang.hls().seg_queued,
+    }
+}
+
+pub(in crate::dialogs) fn auth_prompt(ui: &mut egui::Ui, lang: Language) {
+    let text = lang.downloads();
+    ui.label(format!("{} · {}", text.title, text.auth));
+}
 
 pub(in crate::dialogs) fn primary_button(
     ui: &mut egui::Ui,
