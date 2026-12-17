@@ -135,7 +135,8 @@ impl MediaSettings {
     /// File choices do not change the selected stream or its destination.
     /// Compare the rest of the policy too, so new fields default to a reset.
     pub(crate) fn same_stream_policy(&self, other: &Self) -> bool {
-        if !self.has_streams()
+        if !self.enabled()
+            || !other.enabled()
             || DownloadFormat::STREAMS
                 .iter()
                 .any(|kind| self.formats.contains(kind) != other.formats.contains(kind))

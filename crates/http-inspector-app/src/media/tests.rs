@@ -468,3 +468,126 @@ fn selecting_images_during_a_recording_keeps_stream_and_response_boundaries() ->
     assert_eq!(file.name, "after.jpg");
     Ok(())
 }
+
+fn receiving_jpeg() -> (Session, BodyPreviewWriter) {
+    let mut session = Session::detached(4);
+    let writer = ExchangeWriter::start(
+        RecordId::next(),
+        SessionId::next(),
+        CaptureSource::HttpProxy,
+        CapturedRequest::new(
+            Method::GET,
+            "http://cdn.test/still.jpg".into(),
+            HeaderPreview::default(),
+            vec![],
+        ),
+    );
+    let body = BodyPreviewWriter::new(100);
+    assert!(writer.settle(Outcome::Response(CapturedResponse::new(
+        StatusCode::OK,
+        Version::HTTP_11,
+        "OK".into(),
+        HeaderPreview::default(),
+        body.preview(),
+    ))));
+    body.observe(b"first");
+    session.push_record(writer.exchange().clone());
+    (session, body)
+}
+
+#[test]
+fn a_pending_file_survives_adding_a_second_file_type() -> TestResult {
+    use crate::settings::DownloadFormat;
+    let directory = tempfile::tempdir()?;
+    let mut manager = MediaManager::new(MediaSettings {
+        mode: DownloadMode::Full,
+        formats: [DownloadFormat::Jpeg].into(),
+        directory: directory.path().to_owned(),
+        ..MediaSettings::default()
+    });
+    let (session, body) = receiving_jpeg();
+    manager.capture(&session, 1, &Storage::unavailable(), Arc::new(|| ()));
+    let mut policy = manager.settings().clone();
+    policy.formats.insert(DownloadFormat::Html);
+    manager.configure(policy);
+    body.observe(b"-last");
+    body.complete();
+    manager.capture(&session, 0, &Storage::unavailable(), Arc::new(|| ()));
+    manager.shutdown();
+    assert_eq!(
+        std::fs::read(directory.path().join("still.jpg"))?,
+        b"first-last"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_pending_file_completed_after_the_last_frame_is_flushed_at_shutdown() -> TestResult {
+    let directory = tempfile::tempdir()?;
+    let mut manager = MediaManager::new(MediaSettings {
+        mode: DownloadMode::Full,
+        formats: [crate::settings::DownloadFormat::Jpeg].into(),
+        directory: directory.path().to_owned(),
+        ..MediaSettings::default()
+    });
+    let (session, body) = receiving_jpeg();
+    manager.capture(&session, 1, &Storage::unavailable(), Arc::new(|| ()));
+    body.complete();
+    manager.shutdown();
+    assert_eq!(std::fs::read(directory.path().join("still.jpg"))?, b"first");
+    Ok(())
+}
+
+#[test]
+fn late_results_survive_many_more_recently_started_file_jobs() -> TestResult {
+    let directory = tempfile::tempdir()?;
+    let target = target(&directory);
+    let mut manager = MediaManager::default();
+    let mut video = manager.new_job(&target);
+    video.queue(Plan::Hls(Box::new(hls_plan()?)), target.clone(), None);
+    video.pause(true);
+    let id = manager.add(video);
+    for _ in 0..HISTORY_LIMIT {
+        let mut job = manager.new_job(&target);
+        job.file_format = Some("JPEG".into());
+        job.status = Status::Completed;
+        manager.add(job);
+    }
+    manager.poll();
+    manager.pause(id, false);
+    manager.poll();
+    manager.job_mut(id).ok_or("lost video")?.wait();
+    manager.poll();
+    assert_eq!(manager.jobs().len(), HISTORY_LIMIT);
+    assert_eq!(
+        manager.job(id).map(|job| job.status),
+        Some(Status::Completed)
+    );
+    Ok(())
+}
+
+#[test]
+fn late_authentication_challenges_keep_their_retry_plan() -> TestResult {
+    let directory = tempfile::tempdir()?;
+    let target = target(&directory);
+    let mut manager = MediaManager::default();
+    let mut video = manager.new_job(&target);
+    video.queue(Plan::Hls(Box::new(hls_plan()?)), target.clone(), None);
+    video.pause(true);
+    let id = manager.add(video);
+    for _ in 0..RETRY_LIMIT {
+        let mut job = manager.new_job(&target);
+        job.queue(Plan::Hls(Box::new(hls_plan()?)), target.clone(), None);
+        job.cancel();
+        manager.add(job);
+    }
+    manager.poll();
+    manager.job_mut(id).ok_or("lost video")?.status = Status::Auth;
+    manager.poll();
+    assert!(manager.job(id).is_some_and(Job::can_retry));
+    assert_eq!(
+        manager.jobs().iter().filter(|job| job.can_retry()).count(),
+        RETRY_LIMIT
+    );
+    Ok(())
+}

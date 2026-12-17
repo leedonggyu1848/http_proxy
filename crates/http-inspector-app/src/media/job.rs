@@ -116,6 +116,7 @@ pub struct Job {
     pub directory: PathBuf,
     pub origin: Option<String>,
     pub(super) recording: Option<RecordId>,
+    pub(super) finished_order: Option<u64>,
     success: Status,
     request: Option<Request>,
     handle: Option<Handle>,
@@ -144,6 +145,7 @@ impl Job {
             directory,
             origin: None,
             recording: None,
+            finished_order: None,
             success: Status::Completed,
             request: None,
             handle: None,
@@ -242,6 +244,7 @@ impl Job {
     }
 
     pub(super) fn retry(&mut self) {
+        self.finished_order = None;
         self.status = Status::Queued;
         self.progress = None;
         self.outcome = None;
@@ -453,6 +456,7 @@ impl Job {
     }
 
     fn finish(&mut self, mut outcome: Completion) {
+        self.finished_order = None;
         if let Completion::Hls(HlsDownloadOutcome::Failed(HlsDownloadError::HttpStatus {
             segment_url,
             ..

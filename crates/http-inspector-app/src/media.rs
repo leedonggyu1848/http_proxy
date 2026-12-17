@@ -40,6 +40,7 @@ pub struct MediaManager {
     settings: MediaSettings,
     jobs: Vec<Job>,
     next_id: u64,
+    finished_count: u64,
     notice: Option<JobId>,
     pending: Vec<Exchange>,
     workers: Vec<Worker>,
@@ -100,7 +101,9 @@ impl MediaManager {
             arrived,
             self.settings.has_files(),
         );
-        if !ready.is_empty() {
+        // A pending body can reach EOF between the last GUI frame and exit.
+        // Keep a worker with its storage and target available for that flush.
+        if !ready.is_empty() || (self.settings.has_files() && !self.pending.is_empty()) {
             if self.workers.last().is_none_or(|worker| worker.finishing) {
                 let target = Target {
                     directory: self.settings.directory.clone(),
@@ -508,22 +511,35 @@ impl MediaManager {
     }
 
     fn prune(&mut self) {
-        let mut retry = 0;
-        for job in self.jobs.iter_mut().rev().filter(|job| job.can_retry()) {
-            retry += 1;
-            if retry > RETRY_LIMIT {
-                job.forget_request();
+        // Do not reorder the table or queue. A long-running video can finish
+        // after hundreds of files created later, and is then the newest result.
+        let before = self.finished_count;
+        for job in &mut self.jobs {
+            if !job.status.active() && job.finished_order.is_none() {
+                self.finished_count += 1;
+                job.finished_order = Some(self.finished_count);
             }
         }
-        let mut remove = (self.jobs.len() - self.active_count()).saturating_sub(HISTORY_LIMIT);
-        self.jobs.retain(|job| {
-            if remove > 0 && !job.status.active() {
-                remove -= 1;
-                false
-            } else {
-                true
-            }
-        });
+        if before == self.finished_count {
+            return;
+        }
+        let mut results: Vec<_> = self
+            .jobs
+            .iter_mut()
+            .filter_map(|job| job.finished_order.map(|order| (order, job)))
+            .collect();
+        results.sort_unstable_by_key(|(order, _)| std::cmp::Reverse(*order));
+        for (_, job) in results
+            .iter_mut()
+            .filter(|(_, job)| job.can_retry())
+            .skip(RETRY_LIMIT)
+        {
+            job.forget_request();
+        }
+        if let Some(cutoff) = results.get(HISTORY_LIMIT).map(|(order, _)| *order) {
+            self.jobs
+                .retain(|job| job.finished_order.is_none_or(|order| order > cutoff));
+        }
     }
 }
 
