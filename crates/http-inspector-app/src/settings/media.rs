@@ -52,8 +52,7 @@ impl Default for MediaSettings {
             mode: DownloadMode::Off,
             quality: MediaQuality::Current,
             directory: paths::home_directory(|key| std::env::var_os(key))
-                .map(|home| home.join("Downloads").join("HTTP Inspector"))
-                .unwrap_or_default(),
+                .map_or_default(|home| home.join("Downloads").join("HTTP Inspector")),
             min_duration_secs: 30,
             min_segments: 2,
             concurrency: 2,
