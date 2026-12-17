@@ -99,8 +99,68 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - name: Install macOS build dependencies
-        if: runner.os == 'macOS'
+        if: runner.os == 'macOS' && matrix.os != 'macos-15-intel'
         run: brew install nss ffmpeg
+      - name: Install macOS Intel build dependencies
+        if: matrix.os == 'macos-15-intel'
+        run: brew install nss
+      - name: Install FFmpeg for macOS Intel
+        if: matrix.os == 'macos-15-intel'
+        shell: bash
+        env:
+          MINIFORGE_URL: https://github.com/conda-forge/miniforge/releases/download/26.9.4-2/Miniforge3-26.9.4-2-MacOSX-x86_64.sh
+          MINIFORGE_SHA256: 30e82ce68875fc50b917a3a541ea0516272866584187f7ea980ce8eaf715807d
+          FFMPEG_VERSION: 9.1.0
+          FFMPEG_BUILD: gpl_h7d80a67_102
+          FFMPEG_SHA256: 9718a2976fc5ea4137d2788059d639eae989c8d9cae01da5a2b968889e5c81c2
+        run: |
+          # macOS 15 Intel에는 Homebrew ffmpeg bottle이 없어 소스 빌드로 장시간 정체된다.
+          # conda-forge의 사전 빌드된 osx-64 GPL FFmpeg를 격리된 경로에 설치하고
+          # ffmpeg·ffprobe 심볼릭 링크만 PATH에 노출한다.
+          set -euo pipefail
+          installer="$RUNNER_TEMP/Miniforge3-26.9.4-2-MacOSX-x86_64.sh"
+          miniforge_prefix="$RUNNER_TEMP/miniforge"
+          pkgs_dir="$RUNNER_TEMP/conda-pkgs"
+          ffmpeg_env="$RUNNER_TEMP/ffmpeg-env"
+          ffmpeg_bin="$RUNNER_TEMP/ffmpeg-bin"
+
+          curl --fail --silent --show-error --location \
+            --proto '=https' --tlsv1.2 \
+            --retry 3 --retry-delay 5 \
+            -o "$installer" \
+            "$MINIFORGE_URL"
+          printf '%s  %s\n' "$MINIFORGE_SHA256" "$installer" | shasum -a 256 --check -
+
+          bash "$installer" -b -p "$miniforge_prefix"
+          CONDA_SUBDIR=osx-64 CONDA_PKGS_DIRS="$pkgs_dir" \
+            "$miniforge_prefix/bin/conda" create --yes --quiet \
+            --prefix "$ffmpeg_env" \
+            --override-channels -c conda-forge \
+            "ffmpeg=${FFMPEG_VERSION}=${FFMPEG_BUILD}"
+          printf '%s  %s\n' "$FFMPEG_SHA256" "$pkgs_dir/ffmpeg-${FFMPEG_VERSION}-${FFMPEG_BUILD}.conda" \
+            | shasum -a 256 --check -
+
+          mkdir -p "$ffmpeg_bin"
+          ln -sf "$ffmpeg_env/bin/ffmpeg" "$ffmpeg_bin/ffmpeg"
+          ln -sf "$ffmpeg_env/bin/ffprobe" "$ffmpeg_bin/ffprobe"
+          echo "$ffmpeg_bin" >> "$GITHUB_PATH"
+
+          ffmpeg_file=$(file -L "$ffmpeg_bin/ffmpeg")
+          ffprobe_file=$(file -L "$ffmpeg_bin/ffprobe")
+          grep -q 'Mach-O 64-bit executable x86_64' <<< "$ffmpeg_file"
+          grep -q 'Mach-O 64-bit executable x86_64' <<< "$ffprobe_file"
+          "$ffmpeg_bin/ffmpeg" -version
+          "$ffmpeg_bin/ffprobe" -version
+          "$ffmpeg_bin/ffmpeg" -nostdin -hide_banner -v error -y \
+            -f lavfi -i testsrc=size=16x16:rate=1:duration=1 \
+            -f lavfi -i sine=frequency=440:duration=1 \
+            -c:v libx264 -pix_fmt yuv420p -c:a aac \
+            -f mp4 "$RUNNER_TEMP/ffmpeg-smoke.mp4"
+          probe_out=$("$ffmpeg_bin/ffprobe" -v error -show_entries stream=codec_type,codec_name -of csv=p=0 \
+            "$RUNNER_TEMP/ffmpeg-smoke.mp4")
+          grep -q 'h264,video' <<< "$probe_out"
+          grep -q 'aac,audio' <<< "$probe_out"
+          rm -f "$RUNNER_TEMP/ffmpeg-smoke.mp4"
       - name: Install Linux build dependencies
         if: runner.os == 'Linux'
         run: |
