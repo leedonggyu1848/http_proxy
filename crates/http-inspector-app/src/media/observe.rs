@@ -274,10 +274,14 @@ impl Detector {
 
     fn remove(&mut self, index: usize) -> Candidate {
         let candidate = self.candidates.remove(index);
+        self.remember_candidate(&candidate);
+        candidate
+    }
+
+    fn remember_candidate(&mut self, candidate: &Candidate) {
         for url in candidate.manifest.urls(&candidate.url) {
             self.remember(candidate.session, url);
         }
-        candidate
     }
 
     fn remember(&mut self, session: SessionId, url: &HlsUrl) {
@@ -377,7 +381,13 @@ impl Candidate {
                 self.seen.insert(identity(url));
                 self.current = Some(index);
             }
-            Role::Audio(index) => self.audio = Some(index),
+            Role::Audio(index) => {
+                // Audio can arrive after recording starts. Once a track was
+                // actually played, later language preloads must not replace it.
+                if self.recording.is_none() || self.audio.is_none() {
+                    self.audio = Some(index);
+                }
+            }
             Role::Init => {}
         }
         self.origins.insert(url.origin());

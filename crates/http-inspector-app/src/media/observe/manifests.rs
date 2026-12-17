@@ -136,7 +136,8 @@ impl Detector {
         });
         let Some(mut update) = Update::parse(record, &url, settings, storage) else {
             if let Some(index) = existing {
-                self.candidates.remove(index).interrupt(events);
+                let candidate = self.candidates.remove(index);
+                self.interrupt(candidate, events);
             }
             return;
         };
@@ -153,7 +154,7 @@ impl Detector {
             return;
         }
         if candidate.refresh(update).is_none() || candidate.metadata > MAX_METADATA {
-            candidate.interrupt(events);
+            self.interrupt(candidate, events);
             return;
         }
         while self.candidates.len() >= MAX_CANDIDATES
@@ -161,7 +162,7 @@ impl Detector {
                 > MAX_METADATA
         {
             let Some(index) = self.candidates.iter().position(|c| c.recording.is_none()) else {
-                candidate.interrupt(events);
+                self.interrupt(candidate, events);
                 return;
             };
             self.candidates.remove(index);
@@ -178,6 +179,15 @@ impl Detector {
         let index = self.candidates.len();
         self.candidates.push(candidate);
         self.advance(index, settings, retention, events);
+    }
+
+    fn interrupt(&mut self, mut candidate: Candidate, events: &mut Vec<Event>) {
+        if let Some(selection) = candidate.recording {
+            // A later playlist refresh can still reference the saved window.
+            self.remember_candidate(&candidate);
+            candidate.partial = true;
+            events.push(candidate.save(selection));
+        }
     }
 
     // A child response can finish before its master. Absorb any outstanding
@@ -299,13 +309,6 @@ impl Candidate {
         };
         self.resources.insert(url.clone(), role);
         Some(role)
-    }
-
-    fn interrupt(mut self, events: &mut Vec<Event>) {
-        self.partial = true;
-        if let Some(selection) = self.recording {
-            events.push(self.save(selection));
-        }
     }
 
     fn refresh(&mut self, update: Update) -> Option<()> {

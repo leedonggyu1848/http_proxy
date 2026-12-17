@@ -683,3 +683,61 @@ fn hls_and_dash_are_independent_even_in_one_session() -> TestResult {
     }
     Ok(())
 }
+
+#[test]
+fn an_interrupted_live_recording_does_not_restart_from_recent_segments() -> TestResult {
+    let mut p = Playback::new(DownloadMode::Playback);
+    let live = VOD.replace("#EXT-X-ENDLIST", "");
+    p.silent("concert.m3u8?sig=1", &live)?;
+    p.silent("a.ts", "a")?;
+    recording(&p.get("b.ts", "b")?)?;
+    let partial = ready(p.get("concert.m3u8?sig=2", "#EXTM3U\n#EXT-X-TARGETDURATION:10")?)?;
+    assert!(partial.partial && partial.origins.is_empty());
+    p.silent("concert.m3u8?sig=3", &live)?;
+    p.silent("c.ts", "c")?;
+    assert!(p.detector.finish_all().is_empty());
+    Ok(())
+}
+
+#[test]
+fn dash_keeps_the_first_played_audio_track_after_video_starts() -> TestResult {
+    let mut p = Playback::new(DownloadMode::Playback);
+    let initial = mpd("dynamic", 1, true);
+    let start = initial
+        .find(r#"<AdaptationSet contentType="audio""#)
+        .ok_or("missing audio")?;
+    let end = initial.find("</Period>").ok_or("missing period")?;
+    let dubbed = initial
+        .get(start..end)
+        .ok_or("bad audio fixture")?
+        .replace("id=\"audio\"", "id=\"dub\"")
+        .replace("audio.mp4", "dub.mp4")
+        .replace("media=\"audio", "media=\"dub");
+    let manifest = initial.replace("</Period>", &format!("{dubbed}</Period>"));
+    p.silent("film.mpd", &manifest)?;
+    p.silent("video.mp4", "init")?;
+    p.silent("video1.m4s", "v1")?;
+    let id = recording(&p.get("video2.m4s", "v2")?)?;
+    // The selected language arrives after the video. A preload of a different
+    // audio track must not displace the already synchronized twenty seconds.
+    for path in [
+        "dub.mp4",
+        "dub1.m4s",
+        "dub2.m4s",
+        "dub3.m4s",
+        "dub4.m4s",
+        "audio.mp4",
+        "audio5.m4s",
+    ] {
+        assert_eq!(recording(&p.get(path, "audio")?)?, id);
+    }
+    let job = ready(vec![p.detector.stop(id)])?;
+    let Plan::Dash(plan) = job.plan else {
+        return Err("expected DASH".into());
+    };
+    let audio = plan.audio.ok_or("lost first audio selection")?;
+    assert_eq!(audio.representation_id, "dub");
+    assert_eq!(audio.cached_count, 5);
+    assert_eq!(plan.missing_count, 0);
+    Ok(())
+}
