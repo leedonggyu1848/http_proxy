@@ -75,21 +75,38 @@ impl ManualCredentials {
         cookie: &str,
         authorization: &str,
     ) -> Result<Option<Self>, ManualCredentialsError> {
+        let eligible = plan.manual_credentials_origin().map(|_| &plan.playlist.url);
+        Self::for_url_origin(eligible, approved_origin, cookie, authorization)
+    }
+
+    /// Validates both inputs against the HTTPS origin of `eligible`.
+    ///
+    /// `eligible` is the resource the caller allows credentials for (an HLS
+    /// media playlist or a DASH manifest), or `None` when the current plan
+    /// cannot accept them. `approved_origin` is the `https://authority` label
+    /// that was shown next to the inputs and must still match `eligible`.
+    /// Blank inputs are absent; `Ok(None)` when both are absent.
+    pub fn for_url_origin(
+        eligible: Option<&HlsUrl>,
+        approved_origin: &str,
+        cookie: &str,
+        authorization: &str,
+    ) -> Result<Option<Self>, ManualCredentialsError> {
         let cookie = parse_value(cookie).map_err(|()| ManualCredentialsError::InvalidCookie)?;
         let authorization = parse_value(authorization)
             .map_err(|()| ManualCredentialsError::InvalidAuthorization)?;
         if cookie.is_none() && authorization.is_none() {
             return Ok(None);
         }
-        let Some(label) = plan.manual_credentials_origin() else {
+        let Some(url) = eligible.filter(|url| url.scheme() == HttpScheme::Https) else {
             return Err(ManualCredentialsError::NotEligible);
         };
-        if label != approved_origin {
+        if origin_label(url) != approved_origin {
             return Err(ManualCredentialsError::OriginMismatch);
         }
         Ok(Some(Self {
             inner: Arc::new(Inner {
-                approved: plan.playlist.url.origin(),
+                approved: url.origin(),
                 cookie,
                 authorization,
             }),
@@ -97,7 +114,8 @@ impl ManualCredentials {
     }
 
     /// Reports whether `url` is exactly the approved HTTPS origin.
-    pub(crate) fn approves(&self, url: &HlsUrl) -> bool {
+    #[must_use]
+    pub fn approves(&self, url: &HlsUrl) -> bool {
         url.scheme() == HttpScheme::Https && url.origin() == self.inner.approved
     }
 
@@ -118,6 +136,11 @@ impl ManualCredentials {
     pub(crate) fn handle_count(&self) -> usize {
         Arc::strong_count(&self.inner)
     }
+}
+
+/// The `https://authority` label shown to the user for an HTTPS URL.
+fn origin_label(url: &HlsUrl) -> String {
+    format!("https://{}", url.authority())
 }
 
 /// Parses one optional value; blank input is `Ok(None)`.
@@ -172,7 +195,7 @@ impl MediaDownloadPlan {
         let url = &self.playlist.url;
         let fetches = self.segments.iter().any(|seg| !seg.is_cached());
         (url.scheme() == HttpScheme::Https && self.can_download() && fetches)
-            .then(|| format!("https://{}", url.authority()))
+            .then(|| origin_label(url))
     }
 }
 

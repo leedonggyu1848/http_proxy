@@ -45,7 +45,7 @@ fn find_sync_offset(buf: &[u8]) -> Option<usize> {
 /// Writer that drops any bytes before the first MPEG-TS sync offset and passes
 /// the rest through. It fails with `InvalidData` (and sets `rejected`) when no
 /// sync offset exists in the leading bytes.
-struct TsSyncWriter<'a, W: io::Write> {
+pub struct TsSyncWriter<'a, W: io::Write> {
     inner: &'a mut W,
     head: Vec<u8>,
     synced: bool,
@@ -54,7 +54,8 @@ struct TsSyncWriter<'a, W: io::Write> {
 }
 
 impl<'a, W: io::Write> TsSyncWriter<'a, W> {
-    const fn new(inner: &'a mut W) -> Self {
+    /// Wraps `inner`; call [`Self::finish`] after the last write.
+    pub const fn new(inner: &'a mut W) -> Self {
         Self {
             inner,
             head: Vec::new(),
@@ -83,8 +84,18 @@ impl<'a, W: io::Write> TsSyncWriter<'a, W> {
         Ok(())
     }
 
+    /// Reports whether the input was rejected as not MPEG-TS.
+    #[must_use]
+    pub const fn is_rejected(&self) -> bool {
+        self.rejected
+    }
+
     /// Judges segments shorter than the search window; returns bytes written.
-    fn finish(&mut self) -> io::Result<u64> {
+    ///
+    /// # Errors
+    ///
+    /// Fails with `InvalidData` when no sync offset was found.
+    pub fn finish(&mut self) -> io::Result<u64> {
         if !self.synced {
             self.sync_and_flush_head()?;
         }
@@ -116,9 +127,16 @@ impl<W: io::Write> io::Write for TsSyncWriter<'_, W> {
     }
 }
 
-// Check top-level ISO BMFF boxes in the temporary output. Skip payloads by
-// seeking so even large mdat boxes need no extra buffering or second copy.
-fn valid_fmp4(file: &mut File, start: u64, end: u64, init: bool) -> io::Result<bool> {
+/// Checks the top-level ISO BMFF boxes of `file` in `start..end`.
+///
+/// An initialization segment (`init`) needs `ftyp` then `moov`; a media segment
+/// needs complete `moof`+`mdat` pairs. Payloads are skipped by seeking, so even
+/// large `mdat` boxes need no extra buffering. Leaves the cursor at `end`.
+///
+/// # Errors
+///
+/// Returns read and seek errors from `file`.
+pub fn valid_fmp4(file: &mut File, start: u64, end: u64, init: bool) -> io::Result<bool> {
     let mut pos = start;
     let mut header = false;
     let mut complete = false;
@@ -324,7 +342,13 @@ pub(super) fn merge_segments_in_order(
     })
 }
 
-fn copy_cached_segment(
+/// Writes the decoded body of a captured, complete response to `output`.
+///
+/// # Errors
+///
+/// Fails when the body is unavailable, decoding fails, or the decoded body
+/// exceeds 512 MiB.
+pub fn copy_cached_segment(
     cached: &CachedSegment,
     body_store: Option<&BodyStore>,
     output: &mut impl io::Write,
