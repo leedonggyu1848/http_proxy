@@ -15,8 +15,8 @@ use crate::settings::{MediaQuality, MediaSettings};
 
 #[derive(Clone, Copy)]
 pub(super) struct Selection {
-    primary: usize,
-    audio: Option<usize>,
+    pub(super) primary: usize,
+    pub(super) audio: Option<usize>,
     pub(super) height: Option<u32>,
 }
 
@@ -86,7 +86,9 @@ impl Candidate {
                     })
                     .max_by_key(|(_, r)| (r.height, r.bandwidth))?;
                 let audio = if rep.kind == DashTrackKind::Video {
-                    self.audio.or(session.default_selection.audio)
+                    self.audio
+                        .or_else(|| self.recording.and_then(|s| s.audio))
+                        .or(session.default_selection.audio)
                 } else {
                     None
                 };

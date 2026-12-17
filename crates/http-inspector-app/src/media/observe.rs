@@ -25,6 +25,8 @@ const MAX_CANDIDATES: usize = 16;
 const MAX_RECENT: usize = 64;
 const MAX_FINISHED: usize = 256;
 const MAX_RESOURCES: usize = 40_000;
+const MAX_URL_BYTES: usize = 8 * 1024;
+const MAX_METADATA: usize = MAX_RESOURCES * 400;
 const MAX_PINNED: usize = 8192;
 
 #[derive(Clone)]
@@ -76,6 +78,7 @@ struct Candidate {
     ended: bool,
     recording: Option<Selection>,
     resources: HashMap<HlsUrl, Role>,
+    metadata: usize,
     // The signature of a repeated request can rotate without advancing playback.
     seen: HashSet<String>,
     current: Option<usize>,
@@ -104,6 +107,7 @@ impl Detector {
         if settings.mode == DownloadMode::Off
             || record.replay_of().is_some()
             || record.request().method() != Method::GET
+            || record.request().target().len() > MAX_URL_BYTES
             || !matches!(record.outcome(), Outcome::Response(r) if r.status() == StatusCode::OK && r.body().observed_bytes() > 0)
         {
             return events;

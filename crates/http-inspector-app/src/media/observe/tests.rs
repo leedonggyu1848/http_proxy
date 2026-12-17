@@ -381,3 +381,91 @@ fn dash_primary_evidence_controls_auto_fetch_and_caps() -> TestResult {
     }
     Ok(())
 }
+
+#[test]
+fn reordered_dash_pins_selected_track_and_finishes_before_incompatible_update() -> TestResult {
+    let mut p = Playback::new(DownloadMode::Full);
+    let initial = mpd("dynamic", 1, false);
+    p.silent("live.mpd", &initial)?;
+    p.silent("video.mp4", "init")?;
+    p.silent("video1.m4s", "a")?;
+    let id = recording(&p.get("video2.m4s", "b")?)?;
+    let next = mpd("dynamic", 2, false);
+    let other = next
+        .replace("720", "1080")
+        .replace("id=\"video\"", "id=\"other\"")
+        .replace("media=\"video", "media=\"high")
+        .replace("video.mp4", "other.mp4");
+    let extra = other
+        .split_once("<Period>")
+        .and_then(|(_, s)| s.split_once("</Period>"))
+        .ok_or("invalid fixture")?
+        .0;
+    let reordered = next.replace("<Period>", &format!("<Period>{extra}"));
+    assert_eq!(recording(&p.get("live.mpd", &reordered)?)?, id);
+    assert_eq!(recording(&p.get("video3.m4s", "c")?)?, id);
+    let job = ready(p.get("live.mpd", &other)?)?;
+    assert!(job.partial && job.origins.is_empty());
+    let Plan::Dash(plan) = job.plan else {
+        return Err("expected DASH".into());
+    };
+    assert_eq!(plan.primary.representation_id, "video");
+    assert_eq!(plan.cached_count, 4);
+    Ok(())
+}
+
+#[test]
+fn hls_reorders_and_rotates_signatures_without_mixing_bodies() -> TestResult {
+    let mut p = Playback::new(DownloadMode::Playback);
+    let manifest = VOD
+        .replace("#EXT-X-ENDLIST", "")
+        .replace(".ts", ".ts?sig=old");
+    p.silent("low.m3u8", &manifest)?;
+    p.silent("master.m3u8", MASTER)?;
+    p.silent("a.ts?sig=old", "a")?;
+    let id = recording(&p.get("b.ts?sig=old", "b")?)?;
+    let reordered = "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1000,RESOLUTION=1280x720\nlow.m3u8\n#EXT-X-STREAM-INF:BANDWIDTH=2000,RESOLUTION=1920x1080\nhigh.m3u8";
+    assert_eq!(recording(&p.get("master.m3u8", reordered)?)?, id);
+    assert_eq!(
+        recording(&p.get("low.m3u8", &manifest.replace("old", "new"))?)?,
+        id
+    );
+    p.silent("c.ts?sig=old", "no")?;
+    assert_eq!(recording(&p.get("c.ts?sig=new", "yes")?)?, id);
+    let job = ready(p.detector.finish_all())?;
+    assert!(job.origins.is_empty() && job.partial);
+    assert_eq!(job.quality, Some(720));
+    let Plan::Hls(plan) = job.plan else {
+        return Err("expected HLS".into());
+    };
+    assert_eq!(plan.cached_count, 3);
+    assert!(
+        plan.segments
+            .first()
+            .is_some_and(|s| s.segment.url.as_str().ends_with("sig=old"))
+    );
+    assert!(
+        plan.segments
+            .last()
+            .is_some_and(|s| s.segment.url.as_str().ends_with("sig=new"))
+    );
+    assert!(p.detector.finish_all().is_empty());
+    Ok(())
+}
+
+#[test]
+fn incompatible_init_preserves_playable_prefix() -> TestResult {
+    let mut p = Playback::new(DownloadMode::Playback);
+    let manifest = INIT.replace("#EXT-X-ENDLIST", "");
+    p.silent("live.m3u8", &manifest)?;
+    p.silent("init.mp4", "init")?;
+    p.silent("a.m4s", "a")?;
+    recording(&p.get("b.m4s", "b")?)?;
+    let job = ready(p.get("live.m3u8", &manifest.replace("init.mp4", "changed.mp4"))?)?;
+    assert!(job.partial && job.origins.is_empty());
+    let Plan::Hls(plan) = job.plan else {
+        return Err("expected HLS".into());
+    };
+    assert_eq!(plan.cached_count, 3);
+    Ok(())
+}

@@ -3,11 +3,16 @@
 use std::collections::{HashMap, HashSet};
 use std::time::Instant;
 
-use http_inspector_dash::{self as dash, DashSessionPlan};
+use http_inspector_dash::{self as dash, DashRepresentation, DashSessionPlan};
 use http_inspector_exchange::{BodySide, Exchange, ReadBodyOutcome};
-use http_inspector_hls::{self as hls, HlsUrl, MediaPlaylist, Playlist, VariantStream};
+use http_inspector_hls::{
+    self as hls, CachedSegment, HlsUrl, MediaPlaylist, Playlist, VariantStream,
+};
 
-use super::{Candidate, Detector, Event, MAX_CANDIDATES, MAX_RESOURCES, Role, identity};
+use super::{
+    Candidate, Detector, Event, MAX_CANDIDATES, MAX_METADATA, MAX_RESOURCES, MAX_URL_BYTES, Role,
+    identity,
+};
 use crate::settings::MediaSettings;
 use crate::storage::Storage;
 
@@ -18,6 +23,7 @@ pub(super) enum Manifest {
 
 pub(super) struct Variant {
     url: HlsUrl,
+    codecs: Option<String>,
     pub(super) height: Option<u32>,
     pub(super) bandwidth: u64,
     pub(super) playlist: Option<MediaPlaylist>,
@@ -53,6 +59,9 @@ impl Update {
             .filter(|s| !s.trim_start().starts_with('#'))
             .count();
         if count > MAX_RESOURCES || count.saturating_mul(url.as_str().len()) > 8 * 1024 * 1024 {
+            return None;
+        }
+        if text.lines().any(|s| s.len() > MAX_URL_BYTES) {
             return None;
         }
         let protected = text
@@ -91,6 +100,7 @@ impl Variant {
             .and_then(|(_, height)| height.parse().ok());
         Self {
             url: variant.url,
+            codecs: variant.codecs,
             height,
             bandwidth: variant
                 .bandwidth
@@ -120,11 +130,7 @@ impl Detector {
         });
         let Some(mut update) = Update::parse(record, &url, settings, storage) else {
             if let Some(index) = existing {
-                let mut candidate = self.candidates.remove(index);
-                candidate.partial = true;
-                if let Some(selection) = candidate.recording {
-                    events.push(candidate.save(selection));
-                }
+                self.candidates.remove(index).interrupt(events);
             }
             return;
         };
@@ -140,23 +146,16 @@ impl Detector {
             }
             return;
         }
-        if !candidate.refresh(update) {
+        if candidate.refresh(update).is_none() || candidate.metadata > MAX_METADATA {
+            candidate.interrupt(events);
             return;
         }
         while self.candidates.len() >= MAX_CANDIDATES
-            || self
-                .candidates
-                .iter()
-                .map(|c| c.resources.len())
-                .sum::<usize>()
-                + candidate.resources.len()
-                > MAX_RESOURCES
+            || self.candidates.iter().map(|c| c.metadata).sum::<usize>() + candidate.metadata
+                > MAX_METADATA
         {
             let Some(index) = self.candidates.iter().position(|c| c.recording.is_none()) else {
-                candidate.partial = true;
-                if let Some(selection) = candidate.recording {
-                    events.push(candidate.save(selection));
-                }
+                candidate.interrupt(events);
                 return;
             };
             self.candidates.remove(index);
@@ -168,6 +167,7 @@ impl Detector {
         self.candidates.push(candidate);
         self.advance(index, settings, events);
     }
+
     // A child response can finish before its master. Absorb any outstanding
     // playlists and replay the recent requests against their new indices.
     fn attach_variants(
@@ -229,6 +229,7 @@ impl Candidate {
             ended: false,
             recording: None,
             resources: HashMap::new(),
+            metadata: 0,
             current: None,
             audio: None,
             seen: HashSet::new(),
@@ -239,74 +240,145 @@ impl Candidate {
         }
     }
 
-    fn refresh(&mut self, update: Update) -> bool {
+    fn interrupt(mut self, events: &mut Vec<Event>) {
+        self.partial = true;
+        if let Some(selection) = self.recording {
+            events.push(self.save(selection));
+        }
+    }
+
+    fn refresh(&mut self, update: Update) -> Option<()> {
         match update {
             Update::Master(mut variants, _) => {
                 if let Manifest::Hls(old) = &mut self.manifest {
-                    for v in &mut variants {
-                        if let Some(previous) = old
-                            .iter_mut()
-                            .find(|p| identity(&p.url) == identity(&v.url))
+                    let mut mapping = vec![None; old.len()];
+                    for (index, v) in variants.iter_mut().enumerate() {
+                        if let Some((mapped, previous)) =
+                            mapping.iter_mut().zip(&mut *old).find(|(_, p)| {
+                                identity(&p.url) == identity(&v.url)
+                                    && p.height == v.height
+                                    && p.codecs == v.codecs
+                            })
                         {
+                            *mapped = Some(index);
                             v.playlist = previous.playlist.take();
                         }
                     }
+                    self.remap(&mapping)?;
                 }
+                self.live |= variants
+                    .iter()
+                    .filter_map(|v| v.playlist.as_ref())
+                    .any(|p| !p.end_list);
                 self.manifest = Manifest::Hls(variants);
             }
-            Update::Media(mut media) => {
-                let Manifest::Hls(variants) = &mut self.manifest else {
-                    return false;
-                };
-                if variants.is_empty() {
-                    variants.push(Variant {
-                        url: media.url.clone(),
-                        height: None,
-                        bandwidth: 0,
-                        playlist: None,
-                    });
-                }
-                let Some(variant) = variants
-                    .iter_mut()
-                    .find(|v| identity(&v.url) == identity(&media.url))
-                else {
-                    return false;
-                };
-                {
-                    if self.live
-                        && let Some(previous) = variant.playlist.take()
-                    {
-                        self.partial |= extend_hls(previous, &mut media);
-                    }
-                    self.ended = self.live && media.end_list;
-                    self.live |= !media.end_list;
-                    variant.playlist = Some(media);
-                }
-            }
+            Update::Media(media) => self.refresh_media(media)?,
             Update::Dash(mut session, live) => {
-                if self.live
+                if let Manifest::Dash(old) = &self.manifest {
+                    let mapping: Vec<_> = old
+                        .manifest
+                        .representations
+                        .iter()
+                        .map(|p| {
+                            session
+                                .manifest
+                                .representations
+                                .iter()
+                                .position(|r| same_track(p, r))
+                        })
+                        .collect();
+                    self.remap(&mapping)?;
+                }
+                if (self.live || self.recording.is_some())
                     && let Manifest::Dash(old) = &mut self.manifest
                 {
-                    self.partial |= extend_dash(old, &mut session);
+                    self.partial |= extend_dash(old, &mut session, &self.cached);
                 }
                 self.ended = self.live && !live;
                 self.live |= live;
                 self.manifest = Manifest::Dash(Box::new(session));
             }
         }
-        if let Manifest::Hls(variants) = &self.manifest {
-            self.live |= variants
-                .iter()
-                .filter_map(|v| v.playlist.as_ref())
-                .any(|p| !p.end_list);
-        }
         self.resources = self.manifest.resources();
+        self.metadata = self.manifest.cost();
         self.cached
             .retain(|url, _| self.resources.contains_key(url));
+        self.bytes = self
+            .cached
+            .values()
+            .fold(0_u64, |n, c| n.saturating_add(c.observed_bytes));
+        let members: HashSet<_> = self.resources.keys().map(identity).collect();
+        self.seen.retain(|k| members.contains(k));
         if self.recording.is_none() {
             self.updated = Instant::now();
         }
-        true
+        Some(())
+    }
+
+    // Representation indices belong to one snapshot. Translate every active
+    // selection before replacing it, or finish the previous playable window.
+    fn remap(&mut self, mapping: &[Option<usize>]) -> Option<()> {
+        let lookup = |index| mapping.get(index).copied().flatten();
+        if let Some(mut selection) = self.recording {
+            selection.primary = lookup(selection.primary)?;
+            if let Some(audio) = selection.audio {
+                selection.audio = Some(lookup(audio)?);
+            }
+            self.recording = Some(selection);
+        }
+        self.current = self.current.and_then(lookup);
+        self.audio = self.audio.and_then(lookup);
+        Some(())
+    }
+
+    fn refresh_media(&mut self, mut media: MediaPlaylist) -> Option<()> {
+        let Manifest::Hls(variants) = &mut self.manifest else {
+            return None;
+        };
+        if variants.is_empty() {
+            variants.push(Variant {
+                url: media.url.clone(),
+                height: None,
+                codecs: None,
+                bandwidth: 0,
+                playlist: None,
+            });
+        }
+        let (index, variant) = variants
+            .iter_mut()
+            .enumerate()
+            .find(|(_, v)| identity(&v.url) == identity(&media.url))?;
+        if (self.live || self.recording.is_some())
+            && let Some(previous) = &mut variant.playlist
+        {
+            if previous.init_map.as_ref().map(|s| identity(&s.url))
+                != media.init_map.as_ref().map(|s| identity(&s.url))
+            {
+                return None;
+            }
+            if previous
+                .init_map
+                .as_ref()
+                .is_some_and(|init| self.cached.contains_key(&init.url))
+            {
+                media.init_map = previous.init_map.take();
+            }
+            let next = previous.segments.last()?.media_sequence.saturating_add(1);
+            let overlap = merge_window(
+                &mut previous.segments,
+                &mut media.segments,
+                &self.cached,
+                |s| &s.url,
+            );
+            self.partial |= !overlap && next != media.media_sequence;
+            media.media_sequence = previous.media_sequence;
+        }
+        if self.recording.is_none_or(|s| s.primary == index) {
+            self.ended = self.live && media.end_list;
+        }
+        self.live |= !media.end_list;
+        variant.playlist = Some(media);
+        Some(())
     }
 }
 
@@ -317,6 +389,34 @@ impl Manifest {
             Self::Dash(_) => &[],
         };
         std::iter::once(url).chain(variants.iter().map(|v| &v.url))
+    }
+
+    // Charge for each segment even when a manifest repeats the same URL.
+    fn cost(&self) -> usize {
+        let cost = |url: &HlsUrl| url.as_str().len().max(MAX_METADATA / MAX_RESOURCES);
+        match self {
+            Self::Hls(variants) => variants
+                .iter()
+                .map(|v| {
+                    cost(&v.url)
+                        + v.playlist.as_ref().map_or(0, |p| {
+                            p.init_map
+                                .as_deref()
+                                .into_iter()
+                                .chain(&p.segments)
+                                .map(|s| cost(&s.url) + s.title.as_ref().map_or(0, String::len))
+                                .sum::<usize>()
+                        })
+                })
+                .sum(),
+            Self::Dash(session) => session
+                .manifest
+                .representations
+                .iter()
+                .flat_map(|r| r.init.iter().chain(&r.segments))
+                .map(|s| cost(&s.url))
+                .sum(),
+        }
     }
 
     fn resources(&self) -> HashMap<HlsUrl, Role> {
@@ -355,41 +455,77 @@ impl Manifest {
     }
 }
 
-fn extend_hls(mut old: MediaPlaylist, new: &mut MediaPlaylist) -> bool {
-    if old.init_map.as_ref().map(|s| &s.url) != new.init_map.as_ref().map(|s| &s.url) {
-        return true;
-    }
-    let last = old.segments.last().map_or(0, |s| s.media_sequence);
-    let gap = new.media_sequence > last.saturating_add(1);
-    old.segments
-        .extend(new.segments.drain(..).filter(|s| s.media_sequence > last));
-    new.segments = old.segments;
-    new.media_sequence = old.media_sequence;
-    gap
+fn same_track(left: &DashRepresentation, right: &DashRepresentation) -> bool {
+    left.id == right.id
+        && left.adaptation_set_id == right.adaptation_set_id
+        && left.kind == right.kind
+        && left.height == right.height
+        && left.language == right.language
+        && left.container == right.container
+        && left.codecs == right.codecs
+        && left.init.as_ref().map(|s| identity(&s.url))
+            == right.init.as_ref().map(|s| identity(&s.url))
 }
 
-fn extend_dash(old: &mut DashSessionPlan, new: &mut DashSessionPlan) -> bool {
+fn extend_dash(
+    old: &mut DashSessionPlan,
+    new: &mut DashSessionPlan,
+    cached: &HashMap<HlsUrl, CachedSegment>,
+) -> bool {
     let mut gap = false;
     for rep in &mut new.manifest.representations {
-        let Some(previous) = old.manifest.representations.iter_mut().find(|p| {
-            p.id == rep.id
-                && p.adaptation_set_id == rep.adaptation_set_id
-                && p.kind == rep.kind
-                && p.codecs == rep.codecs
-                && p.init.as_ref().map(|i| &i.url) == rep.init.as_ref().map(|i| &i.url)
-        }) else {
-            gap = true;
+        let Some(previous) = old
+            .manifest
+            .representations
+            .iter_mut()
+            .find(|p| same_track(p, rep))
+        else {
             continue;
         };
-        let known: HashSet<_> = previous.segments.iter().map(|s| identity(&s.url)).collect();
-        let before = rep.segments.len();
-        rep.segments.retain(|s| !known.contains(&identity(&s.url)));
-        gap |= before == rep.segments.len();
-        previous.segments.append(&mut rep.segments);
-        rep.segments = std::mem::take(&mut previous.segments);
-        for (index, segment) in rep.segments.iter_mut().enumerate() {
-            segment.index = index;
+        if previous
+            .init
+            .as_ref()
+            .is_some_and(|init| cached.contains_key(&init.url))
+        {
+            rep.init = previous.init.take();
+        }
+        gap |= !merge_window(&mut previous.segments, &mut rep.segments, cached, |s| {
+            &s.url
+        });
+        for (index, s) in rep.segments.iter_mut().enumerate() {
+            s.index = index;
         }
     }
     gap
+}
+
+// Retain an already captured segment with its original exact signed URL.
+// For pending segments use the latest signature from the overlapping window.
+fn merge_window<T>(
+    old: &mut Vec<T>,
+    new: &mut Vec<T>,
+    cached: &HashMap<HlsUrl, CachedSegment>,
+    url: fn(&T) -> &HlsUrl,
+) -> bool {
+    let positions: HashMap<_, _> = old
+        .iter()
+        .enumerate()
+        .map(|(i, s)| (identity(url(s)), i))
+        .collect();
+    let mut overlap = false;
+    for segment in new.drain(..) {
+        if let Some(prior) = positions
+            .get(&identity(url(&segment)))
+            .and_then(|i| old.get_mut(*i))
+        {
+            overlap = true;
+            if !cached.contains_key(url(prior)) {
+                *prior = segment;
+            }
+        } else {
+            old.push(segment);
+        }
+    }
+    *new = std::mem::take(old);
+    overlap
 }
