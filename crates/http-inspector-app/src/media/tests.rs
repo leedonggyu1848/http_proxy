@@ -1,0 +1,303 @@
+use std::sync::Arc;
+
+use http::{HeaderValue, Method, StatusCode, Version};
+use http_inspector_exchange::{
+    BodyLifecycle, BodyPreviewWriter, CaptureSource, CapturedRequest, CapturedResponse,
+    ExchangeBuilder, ExchangeWriter, HeaderPreview, Outcome, ResponseFixture, SessionId,
+};
+
+use super::*;
+use crate::{dash, hls};
+
+type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
+
+fn captured(path: &str, body: &[u8]) -> TestResult<Exchange> {
+    Ok(
+        ExchangeBuilder::inspected_https(Method::GET, format!("https://example.test/{path}"))?
+            .header(
+                http::header::USER_AGENT,
+                HeaderValue::from_static("Chrome/111"),
+            )
+            .respond(
+                ResponseFixture::new(StatusCode::OK).body(body.to_vec(), BodyLifecycle::Complete),
+            )?,
+    )
+}
+
+fn target(directory: &tempfile::TempDir) -> Target {
+    Target {
+        directory: directory.path().to_owned(),
+        storage: Storage::unavailable(),
+        wake: Arc::new(|| ()),
+        proxy_addr: None,
+    }
+}
+
+fn auth(cookie: &str) -> ManualAuth {
+    ManualAuth {
+        displayed_origin: "https://example.test".to_owned(),
+        cookie: cookie.to_owned(),
+        authorization: String::new(),
+    }
+}
+
+fn hls_plan() -> TestResult<MediaDownloadPlan> {
+    let manifest = captured(
+        "clip.m3u8?signature=hidden",
+        b"#EXTM3U\n#EXTINF:30,\na.ts\n#EXT-X-ENDLIST\n",
+    )?;
+    let media = captured("a.ts", &[0x47; 188 * 3])?;
+    let session = hls::inspect_captured(
+        &manifest,
+        &[manifest.clone(), media],
+        &Storage::unavailable(),
+    )?;
+    let mut plan = session
+        .variants
+        .first()
+        .and_then(hls::HlsVariantEntry::media)
+        .ok_or("missing plan")?
+        .clone();
+    plan.convert_to_mp4 = false;
+    plan.suggested_file_name = "clip.ts".to_owned();
+    Ok(plan)
+}
+
+fn dash_plan() -> TestResult<DashDownloadPlan> {
+    let mpd = captured(
+        "dash.mpd?sig=hidden",
+        br#"<MPD type="static" mediaPresentationDuration="PT2S">
+        <Period><AdaptationSet contentType="video" mimeType="video/mp4">
+        <Representation id="v1" bandwidth="500000" width="320" height="180">
+        <SegmentTemplate initialization="init.m4s" media="$Number$.m4s" duration="1"/>
+        </Representation></AdaptationSet></Period></MPD>"#,
+    )?;
+    let storage = Storage::unavailable();
+    let session = dash::inspect_captured(&mpd, &storage)?;
+    Ok(dash::build_plan(
+        &session,
+        session.default_selection,
+        &[mpd],
+        &storage,
+    )?)
+}
+
+#[test]
+fn arrival_pending_body_eviction_and_replay_are_handled_once() -> TestResult {
+    let mut session = Session::detached(1);
+    let mut pending = Vec::new();
+    let writer = ExchangeWriter::start(
+        RecordId::next(),
+        SessionId::next(),
+        CaptureSource::HttpProxy,
+        CapturedRequest::new(
+            Method::GET,
+            "http://cdn.test/late.ts".into(),
+            HeaderPreview::default(),
+            vec![],
+        ),
+    );
+    let arrived = session.push_record(writer.exchange().clone()).arrived;
+    assert!(worker::settled(&mut pending, &session, arrived).is_empty());
+    let body = BodyPreviewWriter::new(100);
+    assert!(writer.settle(Outcome::Response(CapturedResponse::new(
+        StatusCode::OK,
+        Version::HTTP_11,
+        "OK".into(),
+        HeaderPreview::default(),
+        body.preview(),
+    ))));
+    body.observe(b"prefix");
+    let replay = ExchangeBuilder::http(Method::GET, "http://cdn.test/late.ts")?
+        .replay_of(writer.exchange().id())
+        .respond(
+            ResponseFixture::new(StatusCode::OK).body(b"body".to_vec(), BodyLifecycle::Complete),
+        )?;
+    let arrived = session.push_record(replay).arrived;
+    assert!(worker::settled(&mut pending, &session, arrived).is_empty());
+    body.complete();
+    let ready = worker::settled(&mut pending, &session, 0);
+    assert_eq!(ready.len(), 1);
+    assert_eq!(
+        ready.first().map(Exchange::id),
+        Some(writer.exchange().id())
+    );
+    assert!(worker::settled(&mut pending, &session, 0).is_empty());
+    Ok(())
+}
+
+#[test]
+fn disabled_and_reset_capture_do_not_dispatch_older_requests() -> TestResult {
+    let directory = tempfile::tempdir()?;
+    let mut manager = MediaManager::default();
+    let mut session = Session::detached(8);
+    let storage = Storage::unavailable();
+    session.push_record(captured(
+        "clip.m3u8",
+        b"#EXTM3U\n#EXTINF:30,\na.ts\n#EXT-X-ENDLIST",
+    )?);
+    manager.capture(&session, 1, &storage, Arc::new(|| ()));
+    assert!(manager.workers.is_empty());
+    manager.configure(MediaSettings {
+        directory: directory.path().to_owned(),
+        mode: DownloadMode::Full,
+        min_segments: 1,
+        ..MediaSettings::default()
+    });
+    manager.capture(&session, 0, &storage, Arc::new(|| ()));
+    assert!(manager.workers.is_empty());
+    session.push_record(captured("a.ts", b"body")?);
+    manager.capture(&session, 1, &storage, Arc::new(|| ()));
+    manager.poll();
+    manager.reset();
+    manager.shutdown();
+    assert!(manager.jobs().is_empty());
+    Ok(())
+}
+
+#[test]
+fn mixed_queue_respects_slots_pause_cancel_and_retry() -> TestResult {
+    let directory = tempfile::tempdir()?;
+    let target = target(&directory);
+    let mut manager = MediaManager::new(MediaSettings {
+        concurrency: 1,
+        directory: target.directory.clone(),
+        ..MediaSettings::default()
+    });
+    manager.automatic(
+        Ready {
+            plan: Plan::Hls(Box::new(hls_plan()?)),
+            origins: Vec::new(),
+            partial: false,
+            quality: Some(720),
+        },
+        &target,
+    );
+    manager.poll();
+    let first = manager.jobs().first().ok_or("missing first")?.id;
+    assert!(!manager.has_slot());
+    let second = manager.start_dash(
+        dash_plan()?,
+        target.directory.clone(),
+        None,
+        &target.storage,
+        target.wake.clone(),
+        auth(""),
+    )?;
+    let third = manager.start_dash(
+        dash_plan()?,
+        target.directory,
+        None,
+        &target.storage,
+        target.wake,
+        auth("a=b"),
+    )?;
+    assert_eq!(
+        manager.job(second).map(|job| job.status),
+        Some(Status::Queued)
+    );
+    assert_eq!(manager.job(third).map(|job| job.status), Some(Status::Auth));
+    manager.pause(second, true);
+    assert_eq!(
+        manager.job(second).map(|job| job.status),
+        Some(Status::Paused)
+    );
+    manager.cancel(first);
+    assert!(!manager.has_slot());
+    manager.cancel(second);
+    assert!(matches!(
+        manager.job(second).and_then(Job::dash_outcome),
+        Some(DashDownloadOutcome::Cancelled)
+    ));
+    manager.retry(second);
+    assert_eq!(
+        manager.job(second).map(|job| job.status),
+        Some(Status::Queued)
+    );
+    manager.cancel(second);
+    let mut invalid = auth("again");
+    invalid.displayed_origin = "https://wrong.test".to_owned();
+    assert_eq!(
+        manager.authenticate(third, invalid),
+        Err(ManualCredentialsError::OriginMismatch)
+    );
+    manager.shutdown();
+    assert_eq!(manager.active_count(), 0);
+    Ok(())
+}
+
+#[test]
+fn partial_recording_flushes_on_exit_and_rejects_uncached_sources() -> TestResult {
+    let directory = tempfile::tempdir()?;
+    let target = target(&directory);
+    let mut manager = MediaManager::default();
+    for cached in [true, false] {
+        let id = RecordId::next();
+        let mut job = manager.new_job(&target);
+        job.record(observe::Recording {
+            id,
+            name: "clip.ts".into(),
+            live: true,
+            segments: 1,
+            bytes: 564,
+            hls: true,
+            quality: None,
+        });
+        let job_id = manager.add(job);
+        let plan = if cached {
+            Plan::Hls(Box::new(hls_plan()?))
+        } else {
+            Plan::Dash(Box::new(dash_plan()?))
+        };
+        manager.finalize(
+            id,
+            Ready {
+                plan,
+                origins: vec![],
+                partial: true,
+                quality: None,
+            },
+            &target,
+        );
+        if !cached {
+            assert_eq!(
+                manager.job(job_id).map(|job| job.status),
+                Some(Status::Incomplete)
+            );
+        }
+    }
+    manager.shutdown();
+    let first = manager.jobs().first().ok_or("missing first")?;
+    assert_eq!(first.status, Status::Partial, "{:?}", first.hls_outcome());
+    assert_eq!(first.duration_secs, Some(30));
+    assert_eq!(first.bytes, 564);
+    assert_eq!(first.reused, 1);
+    assert_eq!(
+        std::fs::read(first.path.as_ref().ok_or("missing published file")?)?,
+        vec![0x47; 564]
+    );
+    assert!(!first.can_retry());
+    Ok(())
+}
+
+#[test]
+fn history_discards_old_plans_without_removing_output_files() -> TestResult {
+    let directory = tempfile::tempdir()?;
+    let target = target(&directory);
+    let mut manager = MediaManager::default();
+    std::fs::write(directory.path().join("clip.ts"), b"keep")?;
+    for _ in 0..=HISTORY_LIMIT {
+        let mut job = manager.new_job(&target);
+        job.queue(Plan::Hls(Box::new(hls_plan()?)), target.clone(), None);
+        job.cancel();
+        manager.add(job);
+    }
+    manager.poll();
+    assert_eq!(manager.jobs().len(), HISTORY_LIMIT);
+    assert_eq!(
+        manager.jobs().iter().filter(|job| job.can_retry()).count(),
+        RETRY_LIMIT
+    );
+    assert_eq!(std::fs::read(directory.path().join("clip.ts"))?, b"keep");
+    Ok(())
+}

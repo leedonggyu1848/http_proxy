@@ -1,0 +1,489 @@
+//! Shared GUI download queue for explicit HLS/DASH saves and opt-in playback
+//! detection. The CLI never constructs a manager or starts an observer.
+
+mod job;
+mod observe;
+mod worker;
+
+use std::net::SocketAddr;
+use std::path::PathBuf;
+
+use http_inspector_dash::{DashDownloadOutcome, DashDownloadPlan, DashStartError};
+use http_inspector_hls::{
+    HlsDownloadOutcome, ManualCredentialsError, ManualStartError, MediaDownloadPlan,
+};
+
+use self::job::Target;
+pub use self::job::{Job, JobId, Status};
+use self::observe::{Event, Plan, Ready};
+use self::worker::{Control, Worker};
+use crate::Wake;
+use crate::exchange::{Exchange, RecordId};
+use crate::hls::ManualAuth;
+use crate::session::Session;
+use crate::settings::{DownloadMode, MediaSettings};
+use crate::storage::Storage;
+
+const HISTORY_LIMIT: usize = 100;
+// Retry plans pin cached exchanges and signed URLs, so keep far fewer of them
+// than the lightweight rows. Never persist a plan or delete a published file.
+const RETRY_LIMIT: usize = 8;
+const AUTOMATIC_QUEUE_LIMIT: usize = 32;
+
+#[derive(Default)]
+pub struct MediaManager {
+    settings: MediaSettings,
+    jobs: Vec<Job>,
+    next_id: u64,
+    notice: Option<JobId>,
+    pending: Vec<Exchange>,
+    workers: Vec<Worker>,
+    proxy: Option<SocketAddr>,
+}
+
+impl MediaManager {
+    #[must_use]
+    pub fn new(settings: MediaSettings) -> Self {
+        let mut manager = Self::default();
+        manager.configure(settings);
+        manager
+    }
+
+    #[must_use]
+    pub const fn settings(&self) -> &MediaSettings {
+        &self.settings
+    }
+
+    /// Invalid policies fail closed. A change to the capture policy finalizes
+    /// existing recordings in their original destination before switching.
+    pub fn configure(&mut self, settings: MediaSettings) {
+        let settings = if settings.validate().is_ok() {
+            settings
+        } else {
+            MediaSettings::default()
+        };
+        self.settings.notify = settings.notify;
+        self.settings.concurrency = settings.concurrency;
+        if !settings.notify {
+            self.notice = None;
+        }
+        if self.settings != settings {
+            self.finish_capture();
+            self.settings = settings;
+        }
+    }
+
+    /// Call after each `Session::poll`, including frames with zero new arrivals.
+    pub fn capture(&mut self, session: &Session, arrived: usize, storage: &Storage, wake: Wake) {
+        if self.settings.mode == DownloadMode::Off {
+            return;
+        }
+        let proxy = session.capture().proxy_addr();
+        let stopped = self.proxy.is_some() && proxy.is_none();
+        if self.proxy.is_some() && proxy.is_some() && proxy != self.proxy {
+            self.finish_capture();
+        }
+        let ready = worker::settled(&mut self.pending, session, arrived);
+        if !ready.is_empty() {
+            if self.workers.last().is_none_or(|worker| worker.finishing) {
+                let target = Target {
+                    directory: self.settings.directory.clone(),
+                    storage: storage.clone(),
+                    proxy_addr: proxy.or(self.proxy),
+                    wake,
+                };
+                match Worker::new(self.settings.clone(), target) {
+                    Ok(worker) => self.workers.push(worker),
+                    Err(error) => tracing::warn!(%error, "failed to start playback detection"),
+                }
+            }
+            if let Some(worker) = self.workers.last_mut().filter(|worker| !worker.finishing) {
+                worker.observe(ready);
+            }
+        }
+        if stopped {
+            self.finish_capture();
+        }
+        self.proxy = proxy;
+    }
+
+    fn finish_capture(&mut self) {
+        if let Some(worker) = self.workers.last_mut().filter(|worker| !worker.finishing) {
+            worker.observe(worker::completed(&mut self.pending));
+            worker.finish();
+        }
+        self.pending.clear();
+        self.proxy = None;
+    }
+
+    /// Explicit deletion invalidates all outstanding observation results.
+    /// Display-list eviction alone must leave a live recording intact.
+    pub fn reset(&mut self) {
+        self.pending.clear();
+        self.workers.clear();
+        for job in &mut self.jobs {
+            if job.status == Status::Recording || (job.automatic && !job.running()) {
+                job.cancel();
+            }
+            if job.can_retry() {
+                job.forget_request();
+            }
+        }
+    }
+
+    /// On application exit, flush recordings and wait for temporary download
+    /// workspaces to be cleaned up. No new network download is started.
+    pub fn shutdown(&mut self) {
+        self.finish_capture();
+        self.poll_workers(true);
+        for job in &mut self.jobs {
+            if job.recording.is_none() {
+                job.cancel();
+            } else {
+                job.pause(false);
+            }
+        }
+        for job in &mut self.jobs {
+            job.wait();
+        }
+        for job in self
+            .jobs
+            .iter_mut()
+            .filter(|job| job.status == Status::Queued)
+        {
+            if job.start(None).is_ok() {
+                job.wait();
+            }
+        }
+    }
+
+    #[must_use]
+    pub fn jobs(&self) -> &[Job] {
+        &self.jobs
+    }
+
+    #[must_use]
+    pub fn job(&self, id: JobId) -> Option<&Job> {
+        self.jobs.iter().find(|job| job.id == id)
+    }
+
+    fn job_mut(&mut self, id: JobId) -> Option<&mut Job> {
+        self.jobs.iter_mut().find(|job| job.id == id)
+    }
+
+    fn new_job(&mut self, target: &Target) -> Job {
+        self.next_id += 1;
+        Job::new(JobId(self.next_id), target.directory.clone())
+    }
+
+    #[must_use]
+    pub fn active_count(&self) -> usize {
+        self.jobs.iter().filter(|job| job.status.active()).count()
+    }
+
+    pub const fn take_notice(&mut self) -> Option<JobId> {
+        self.notice.take()
+    }
+
+    pub fn set_quality(&mut self, id: JobId, quality: Option<u32>) {
+        if let Some(job) = self.job_mut(id) {
+            job.quality = quality;
+        }
+    }
+
+    #[must_use]
+    pub fn has_slot(&self) -> bool {
+        self.slots() > 0
+    }
+
+    fn slots(&self) -> usize {
+        self.settings
+            .concurrency
+            .saturating_sub(self.jobs.iter().filter(|job| job.running()).count())
+    }
+
+    pub fn pause(&mut self, id: JobId, paused: bool) {
+        if let Some(job) = self.job_mut(id) {
+            job.pause(paused);
+        }
+    }
+
+    pub fn cancel(&mut self, id: JobId) {
+        self.control(id, Control::Cancel);
+        if let Some(job) = self.job_mut(id) {
+            job.cancel();
+        }
+    }
+
+    pub fn stop(&mut self, id: JobId) {
+        self.control(id, Control::Stop);
+    }
+
+    fn control(&mut self, id: JobId, command: fn(RecordId) -> Control) {
+        if let Some(job) = self.job(id)
+            && job.status == Status::Recording
+            && let Some(recording) = job.recording
+            && let Some(worker) = self.workers.last_mut().filter(|worker| !worker.finishing)
+        {
+            worker.control(command(recording));
+        }
+    }
+
+    pub fn retry(&mut self, id: JobId) {
+        if let Some(job) = self.job_mut(id).filter(|job| job.can_retry()) {
+            job.retry();
+        }
+    }
+
+    /// A busy manager leaves the job awaiting credentials. It cannot retain
+    /// the user's input for later automatic submission.
+    pub fn authenticate(
+        &mut self,
+        id: JobId,
+        auth: ManualAuth,
+    ) -> Result<(), ManualCredentialsError> {
+        let free = self.has_slot();
+        let job = self
+            .job_mut(id)
+            .filter(|job| job.status == Status::Auth && job.can_retry())
+            .ok_or(ManualCredentialsError::NotEligible)?;
+        let credentials = job.credentials(&auth)?;
+        drop(auth);
+        if free {
+            job.start(credentials)?;
+        }
+        Ok(())
+    }
+
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "mirrors hls::start_download_with_manual with a manager receiver"
+    )]
+    pub fn start_hls(
+        &mut self,
+        plan: MediaDownloadPlan,
+        directory: PathBuf,
+        proxy_addr: Option<SocketAddr>,
+        storage: &Storage,
+        wake: Wake,
+        auth: ManualAuth,
+    ) -> Result<JobId, ManualStartError> {
+        let target = Target {
+            directory,
+            storage: storage.clone(),
+            proxy_addr,
+            wake,
+        };
+        let job = self
+            .manual(Plan::Hls(Box::new(plan)), target, auth)
+            .map_err(ManualStartError::Credentials)?;
+        if let Some(HlsDownloadOutcome::Failed(error)) = job.hls_outcome() {
+            return Err(ManualStartError::Download(error.clone()));
+        }
+        Ok(self.add(job))
+    }
+
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "mirrors dash::start_download_with_manual with a manager receiver"
+    )]
+    pub fn start_dash(
+        &mut self,
+        plan: DashDownloadPlan,
+        directory: PathBuf,
+        proxy_addr: Option<SocketAddr>,
+        storage: &Storage,
+        wake: Wake,
+        auth: ManualAuth,
+    ) -> Result<JobId, DashStartError> {
+        let target = Target {
+            directory,
+            storage: storage.clone(),
+            proxy_addr,
+            wake,
+        };
+        let job = self
+            .manual(Plan::Dash(Box::new(plan)), target, auth)
+            .map_err(DashStartError::Credentials)?;
+        if let Some(DashDownloadOutcome::Failed(error)) = job.dash_outcome() {
+            return Err(DashStartError::Download(error.clone()));
+        }
+        Ok(self.add(job))
+    }
+
+    fn manual(
+        &mut self,
+        plan: Plan,
+        target: Target,
+        auth: ManualAuth,
+    ) -> Result<Job, ManualCredentialsError> {
+        let mut job = self.new_job(&target);
+        job.queue(plan, target, None);
+        let credentials = job.credentials(&auth)?;
+        drop(auth);
+        if self.has_slot() {
+            job.start(credentials)?;
+        } else if credentials.is_some() {
+            job.status = Status::Auth;
+        }
+        Ok(job)
+    }
+
+    fn add(&mut self, job: Job) -> JobId {
+        let id = job.id;
+        if !job.status.active() && self.settings.notify {
+            self.notice = Some(id);
+        }
+        self.jobs.push(job);
+        id
+    }
+
+    /// Advance workers, release finished handles and fill free slots. Paused
+    /// and cancelling transfers keep their slot until their engine exits.
+    pub fn poll(&mut self) {
+        self.poll_workers(false);
+        for job in &mut self.jobs {
+            if job.poll() && self.settings.notify {
+                self.notice = Some(job.id);
+            }
+        }
+        let mut slots = self.slots();
+        for job in self
+            .jobs
+            .iter_mut()
+            .filter(|job| job.status == Status::Queued)
+        {
+            if slots == 0 {
+                break;
+            }
+            if job.start(None).is_err() {
+                job.status = Status::Auth;
+            }
+            if job.running() {
+                slots -= 1;
+            } else if self.settings.notify {
+                self.notice = Some(job.id);
+            }
+        }
+        self.prune();
+    }
+
+    fn poll_workers(&mut self, wait: bool) {
+        let mut workers = std::mem::take(&mut self.workers);
+        for worker in &mut workers {
+            for event in worker.poll(wait) {
+                match event {
+                    Event::Recording(info) => {
+                        if let Some(job) = self.recording(info.id) {
+                            if job.status == Status::Recording {
+                                job.record(info);
+                            }
+                        } else {
+                            let mut job = self.new_job(&worker.target);
+                            job.record(info);
+                            self.add(job);
+                        }
+                    }
+                    Event::Ready {
+                        recording: Some(id),
+                        job,
+                    } => self.finalize(id, job, &worker.target),
+                    Event::Ready {
+                        recording: None,
+                        job,
+                    } if !worker.finishing => self.automatic(job, &worker.target),
+                    Event::Ready { .. } => (),
+                    Event::Incomplete(id) => self.incomplete(id),
+                }
+            }
+        }
+        workers.retain(|worker| !worker.done);
+        self.workers = workers;
+    }
+
+    fn recording(&mut self, id: RecordId) -> Option<&mut Job> {
+        self.jobs.iter_mut().find(|job| job.recording == Some(id))
+    }
+
+    fn incomplete(&mut self, id: RecordId) {
+        let notify = self.settings.notify;
+        if let Some(job) = self
+            .recording(id)
+            .filter(|job| job.status == Status::Recording)
+        {
+            job.status = Status::Incomplete;
+            if notify {
+                self.notice = Some(job.id);
+            }
+        }
+    }
+
+    fn finalize(&mut self, id: RecordId, mut ready: Ready, target: &Target) {
+        if !cached(&ready.plan) {
+            self.incomplete(id);
+            return;
+        }
+        // A recording must never issue new requests, even if a later detector
+        // accidentally supplies a nonempty list of allowed download origins.
+        ready.origins.clear();
+        if let Some(job) = self
+            .recording(id)
+            .filter(|job| job.status == Status::Recording)
+        {
+            job.ready(ready, target.clone());
+        }
+    }
+
+    fn automatic(&mut self, ready: Ready, target: &Target) {
+        let mut job = self.new_job(target);
+        job.ready(ready, target.clone());
+        if self
+            .jobs
+            .iter()
+            .filter(|job| job.automatic && job.status.active())
+            .count()
+            >= AUTOMATIC_QUEUE_LIMIT
+        {
+            job.forget_request();
+            job.status = Status::Incomplete;
+        }
+        self.add(job);
+    }
+
+    fn prune(&mut self) {
+        let mut retry = 0;
+        for job in self.jobs.iter_mut().rev().filter(|job| job.can_retry()) {
+            retry += 1;
+            if retry > RETRY_LIMIT {
+                job.forget_request();
+            }
+        }
+        let mut remove = (self.jobs.len() - self.active_count()).saturating_sub(HISTORY_LIMIT);
+        self.jobs.retain(|job| {
+            if remove > 0 && !job.status.active() {
+                remove -= 1;
+                false
+            } else {
+                true
+            }
+        });
+    }
+}
+
+fn cached(plan: &Plan) -> bool {
+    match plan {
+        Plan::Hls(plan) => plan
+            .segments
+            .iter()
+            .all(http_inspector_hls::SegmentPlan::is_cached),
+        Plan::Dash(plan) => plan.tracks().all(|track| {
+            track
+                .segments
+                .iter()
+                .all(http_inspector_dash::DashSegmentPlan::is_cached)
+        }),
+    }
+}
+
+#[cfg(test)]
+mod tests;

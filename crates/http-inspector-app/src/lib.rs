@@ -109,6 +109,7 @@ pub mod exchange {
 }
 pub mod hls;
 pub mod host;
+pub mod media;
 pub mod replay;
 pub mod search;
 pub mod session;
