@@ -74,7 +74,8 @@ fn run_ffmpeg_fixture(args: &[&str], dir: &Path) -> TestResult<()> {
         .current_dir(dir)
         .args(["-nostdin", "-hide_banner", "-v", "error", "-y"])
         .args(args)
-        .output()?;
+        .output()
+        .map_err(|error| format!("failed to run ffmpeg: {error}"))?;
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);
         return Err(format!("ffmpeg fixture failed ({}): {stderr}", output.status).into());
@@ -310,7 +311,8 @@ fn verify_mp4_streams(path: &Path) -> TestResult<Vec<(String, String)>> {
             "csv=p=0",
         ])
         .arg(path)
-        .output()?;
+        .output()
+        .map_err(|error| format!("failed to run ffprobe: {error}"))?;
     if !probe.status.success() {
         let stderr = String::from_utf8_lossy(&probe.stderr);
         return Err(format!("ffprobe failed ({}): {stderr}", probe.status).into());
@@ -327,7 +329,8 @@ fn verify_mp4_streams(path: &Path) -> TestResult<Vec<(String, String)>> {
         .args(["-nostdin", "-hide_banner", "-v", "error", "-i"])
         .arg(path)
         .args(["-f", "null", "-"])
-        .output()?;
+        .output()
+        .map_err(|error| format!("failed to run ffmpeg: {error}"))?;
     if !decode.status.success() {
         let stderr = String::from_utf8_lossy(&decode.stderr);
         return Err(format!("ffmpeg decode failed ({}): {stderr}", decode.status).into());
