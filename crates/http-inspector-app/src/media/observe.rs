@@ -382,11 +382,9 @@ impl Candidate {
                 self.current = Some(index);
             }
             Role::Audio(index) => {
-                // Audio can arrive after recording starts. Once a track was
-                // actually played, later language preloads must not replace it.
-                if self.recording.is_none() || self.audio.is_none() {
-                    self.audio = Some(index);
-                }
+                // A manifest default is provisional. Pin the first observed
+                // audio track even if it arrives before the video threshold.
+                self.audio.get_or_insert(index);
             }
             Role::Init => {}
         }

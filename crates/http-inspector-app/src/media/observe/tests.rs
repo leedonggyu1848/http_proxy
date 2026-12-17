@@ -700,7 +700,12 @@ fn an_interrupted_live_recording_does_not_restart_from_recent_segments() -> Test
 }
 
 #[test]
-fn dash_keeps_the_first_played_audio_track_after_video_starts() -> TestResult {
+fn dash_keeps_the_first_observed_audio_before_and_after_video_starts() -> TestResult {
+    check_audio_selection(true)?;
+    check_audio_selection(false)
+}
+
+fn check_audio_selection(audio_first: bool) -> TestResult {
     let mut p = Playback::new(DownloadMode::Playback);
     let initial = mpd("dynamic", 1, true);
     let start = initial
@@ -717,9 +722,13 @@ fn dash_keeps_the_first_played_audio_track_after_video_starts() -> TestResult {
     p.silent("film.mpd", &manifest)?;
     p.silent("video.mp4", "init")?;
     p.silent("video1.m4s", "v1")?;
-    let id = recording(&p.get("video2.m4s", "v2")?)?;
-    // The selected language arrives after the video. A preload of a different
-    // audio track must not displace the already synchronized twenty seconds.
+    let mut id = if audio_first {
+        None
+    } else {
+        Some(recording(&p.get("video2.m4s", "v2")?)?)
+    };
+    // Preloading a different track must not displace synchronized audio,
+    // regardless of when the second video segment arrives.
     for path in [
         "dub.mp4",
         "dub1.m4s",
@@ -729,9 +738,16 @@ fn dash_keeps_the_first_played_audio_track_after_video_starts() -> TestResult {
         "audio.mp4",
         "audio5.m4s",
     ] {
-        assert_eq!(recording(&p.get(path, "audio")?)?, id);
+        if let Some(expected) = id {
+            assert_eq!(recording(&p.get(path, "audio")?)?, expected);
+        } else {
+            p.silent(path, "audio")?;
+        }
     }
-    let job = ready(vec![p.detector.stop(id)])?;
+    if audio_first {
+        id = Some(recording(&p.get("video2.m4s", "v2")?)?);
+    }
+    let job = ready(vec![p.detector.stop(id.ok_or("no recording")?)])?;
     let Plan::Dash(plan) = job.plan else {
         return Err("expected DASH".into());
     };
