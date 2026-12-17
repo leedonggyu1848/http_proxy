@@ -82,12 +82,7 @@ impl Draft {
         save: &SaveControls,
     ) -> Option<Action> {
         let text = lang.downloads();
-        let error = match self.read() {
-            Err(MediaSettingsError::Directory) => Some(text.bad_directory),
-            Err(MediaSettingsError::Domains) => Some(text.bad_domains),
-            Err(MediaSettingsError::Limits) => Some(text.bad_limits),
-            Ok(()) => None,
-        };
+        let error = self.read().err();
         let mut action = chrome::pane_header(ui, "download-settings", |ui| {
             ui.strong(text.preferences);
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -114,12 +109,12 @@ impl Draft {
                     .inner_margin(Layout::PANE_ROW_MARGIN)
                     .show(ui, |ui| {
                         ui.spacing_mut().item_spacing.y = Space::SM;
-                        if let Some(message) =
-                            error.or_else(|| self.failed.then_some(text.save_failed))
-                        {
-                            ui.colored_label(Palette::of(ui).error, message);
+                        if error == Some(MediaSettingsError::Limits) {
+                            ui.colored_label(Palette::of(ui).error, text.bad_limits);
+                        } else if self.failed && error.is_none() {
+                            ui.colored_label(Palette::of(ui).error, text.save_failed);
                         }
-                        if self.fields(ui, lang, save) {
+                        if self.fields(ui, lang, save, error) {
                             action = Some(Action::Browse);
                         }
                     });
@@ -127,7 +122,13 @@ impl Draft {
         action
     }
 
-    fn fields(&mut self, ui: &mut egui::Ui, lang: Language, save: &SaveControls) -> bool {
+    fn fields(
+        &mut self,
+        ui: &mut egui::Ui,
+        lang: Language,
+        save: &SaveControls,
+        error: Option<MediaSettingsError>,
+    ) -> bool {
         let text = lang.downloads();
         let values = &mut self.values;
         row(ui, text.automatic, |ui| {
@@ -161,17 +162,40 @@ impl Draft {
         row(ui, text.folder, |ui| {
             let reserved =
                 controls::button_width(ui, lang.save().browse) + ui.spacing().item_spacing.x;
-            let field = Field::new(ui.available_width() - reserved).monospace();
+            let field = Field::new(ui.available_width() - reserved)
+                .monospace()
+                .error(
+                    (error == Some(MediaSettingsError::Directory)).then_some(text.bad_directory),
+                );
             let _ = field::single_line(ui, &mut self.directory, field, |_| {})
                 .accessible_name(text.folder);
             browse = save.browse_button(ui, lang).clicked();
         });
-        for (label, value, hint) in [
-            (text.allow, &mut self.allow, "example.org, example.net"),
-            (text.exclude, &mut self.exclude, "ads.example.org"),
+        let invalid_domains = error == Some(MediaSettingsError::Domains);
+        let invalid_allow = invalid_domains && {
+            let mut policy = values.clone();
+            policy.exclude_domains.clear();
+            policy.validate().is_err()
+        };
+        for (label, value, hint, invalid) in [
+            (
+                text.allow,
+                &mut self.allow,
+                "example.org, example.net",
+                invalid_allow,
+            ),
+            (
+                text.exclude,
+                &mut self.exclude,
+                "ads.example.org",
+                invalid_domains && !invalid_allow,
+            ),
         ] {
             row(ui, label, |ui| {
-                let field = Field::new(ui.available_width()).monospace().hint(hint);
+                let field = Field::new(ui.available_width())
+                    .monospace()
+                    .hint(hint)
+                    .error(invalid.then_some(text.bad_domains));
                 let _ = field::single_line(ui, value, field, |_| {}).accessible_name(label);
             });
         }

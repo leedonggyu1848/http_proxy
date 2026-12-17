@@ -32,7 +32,12 @@ fn verify_layout(app: &mut InspectorApp, size: [f32; 2]) -> Vec<DrawnText> {
 fn downloads_preserve_navigation_and_settings_fit_both_languages() -> Result<(), String> {
     for lang in [Language::English, Language::Korean] {
         let text = lang.downloads();
-        for size in [Layout::MIN_WINDOW, [1216.0, 600.0], Layout::WINDOW] {
+        for size in [
+            Layout::MIN_WINDOW,
+            [800.0, 600.0],
+            [1216.0, 600.0],
+            Layout::WINDOW,
+        ] {
             let mut app = test_app(egui::Context::default());
             app.layout.language = LanguageSettings::fixed(lang);
             app.switch_view(MainView::Map);
@@ -48,6 +53,7 @@ fn downloads_preserve_navigation_and_settings_fit_both_languages() -> Result<(),
                 text.playback,
                 text.record_live,
                 text.folder,
+                lang.save().browse,
                 text.allow,
             ] {
                 assert!(drawn.iter().any(|item| item.text == label), "{label}");
@@ -174,6 +180,7 @@ fn hidden_download_finishes_and_busy_credentials_require_new_input() -> TestResu
     for label in ["All 3", "Active 1", "Finished 1", "Failed 1", "0:30", "2/2"] {
         assert!(items.iter().any(|item| item.text == label), "{label}");
     }
+    check_populated_layout(&mut app)?;
     choose(&mut app, size, "Needs credentials")?;
     let items = verify_layout(&mut app, size);
     for label in [
@@ -258,6 +265,115 @@ fn narrow_filter_keeps_match_options_and_help_in_reach() -> TestResult {
         let items = render_settled(&mut app, size);
         assert!(items.iter().any(|item| item.text == "URL ▼"));
         assert!(!egui::Popup::is_any_open(&app.context));
+    }
+    Ok(())
+}
+
+#[test]
+fn playback_menu_and_keyboard_selection_control_a_live_recording() -> TestResult {
+    use http::{Method, StatusCode};
+    use http_inspector_app::exchange::{
+        BodyLifecycle, ExchangeBuilder, ResponseFixture, SessionId,
+    };
+    use http_inspector_app::media::Status;
+    use std::time::{Duration, Instant};
+
+    let size = Layout::MIN_WINDOW;
+    let mut app = test_app(egui::Context::default());
+    let temp = tempfile::tempdir()?;
+    let settings = Settings::at(temp.path());
+    let mut policy = settings.media_downloads();
+    policy.directory = temp.path().to_owned();
+    settings.save_media_downloads(&policy)?;
+    app.dialogs = Dialogs::with_settings(settings.clone());
+    choose(&mut app, size, "Downloads")?;
+    choose(&mut app, size, "Auto-save · Off ▼")?;
+    choose(&mut app, size, "Playback only")?;
+    assert_eq!(settings.media_downloads().mode, DownloadMode::Playback);
+
+    let session = SessionId::next();
+    for (name, body) in [
+        (
+            "live.m3u8?sig=private",
+            "#EXTM3U\n#EXT-X-MEDIA-SEQUENCE:15\n#EXTINF:3,\na.ts\n#EXTINF:3,\nb.ts",
+        ),
+        ("a.ts", "a"),
+        ("b.ts", "b"),
+    ] {
+        let record = ExchangeBuilder::http(Method::GET, format!("http://cdn.test/{name}"))?
+            .session(session)
+            .respond(
+                ResponseFixture::new(StatusCode::OK)
+                    .body(body.as_bytes().to_vec(), BodyLifecycle::Complete),
+            )?;
+        let _events = app.session.service.push_record(record);
+    }
+    app.dialogs.downloads.manager.capture(
+        &app.session.service,
+        3,
+        app.session.body_saving.storage(),
+        crate::dialogs::background_task::wake(&app.context),
+    );
+    let timeout = Instant::now() + Duration::from_secs(5);
+    while app.dialogs.downloads.manager.active_count() == 0 {
+        assert!(Instant::now() < timeout);
+        app.update(&app.context.clone());
+    }
+
+    let mut time = app.context.input(|i| i.time);
+    press_key(&mut app, size, &mut time, egui::Key::ArrowDown);
+    let drawn = verify_layout(&mut app, size);
+    for label in ["Recording", "Stop and save", "Discard"] {
+        assert!(drawn.iter().any(|item| item.text == label), "{label}");
+    }
+    assert!(!drawn.iter().any(|item| item.text.contains("private")));
+    choose(&mut app, size, "Discard")?;
+    assert_eq!(
+        app.dialogs
+            .downloads
+            .manager
+            .jobs()
+            .first()
+            .map(|j| j.status),
+        Some(Status::Cancelled)
+    );
+    Ok(())
+}
+
+fn check_populated_layout(app: &mut InspectorApp) -> Result<(), String> {
+    for size in [[800.0, 600.0], Layout::WINDOW] {
+        let items = verify_layout(app, size);
+        for label in [
+            "HLS · clip.ts",
+            "Needs credentials",
+            "Paused",
+            "0:30",
+            "2/2",
+        ] {
+            let rect = items
+                .iter()
+                .find(|item| item.text == label)
+                .ok_or_else(|| format!("missing {label}"))?
+                .rect;
+            let font = if matches!(label, "Needs credentials" | "Paused") {
+                crate::style::fonts::control()
+            } else {
+                crate::style::fonts::data()
+            };
+            let width = app.context.fonts_mut(|f| {
+                f.layout_no_wrap(label.to_owned(), font, egui::Color32::PLACEHOLDER)
+                    .mesh_bounds
+                    .width()
+            });
+            assert!(rect.width() + 1.0 >= width, "clipped {label} at {size:?}");
+        }
+        if size[0] >= Layout::STACKED_LAYOUT_MAX_WIDTH {
+            assert!(
+                items
+                    .iter()
+                    .any(|item| item.text.contains('%') && item.text.contains("0/2"))
+            );
+        }
     }
     Ok(())
 }

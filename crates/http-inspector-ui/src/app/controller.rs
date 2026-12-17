@@ -205,7 +205,7 @@ impl InspectorApp {
             AppAction::Downloads(action) => {
                 self.dialogs
                     .downloads
-                    .apply(action, context, frame, &mut self.dialogs.save)
+                    .apply(action, context, frame, &mut self.dialogs.save);
             }
             AppAction::ClearSession => self.clear_session(),
             AppAction::ClearMapFilter => self.requests.clear_map_filter(),

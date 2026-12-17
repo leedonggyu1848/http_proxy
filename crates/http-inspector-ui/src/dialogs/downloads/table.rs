@@ -40,8 +40,7 @@ impl Filter {
                 (Self::Failed, lang.shared().failed),
             ] {
                 let count = jobs.iter().filter(|job| filter.matches(job.status)).count();
-                let label = format!("{label} {count}");
-                if controls::text_tab(ui, *self == filter, &label).clicked() {
+                if controls::counted_tab(ui, *self == filter, label, count).clicked() {
                     *self = filter;
                 }
             }

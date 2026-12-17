@@ -92,8 +92,8 @@ define_catalog! {
         open_file: "Open MP4",
         open_folder: "Open folder",
         open_failed: "Could not open the file or folder.",
-        bad_directory: "Enter an absolute folder path.",
-        bad_domains: "Enter domain names separated by commas.",
+        bad_directory: "Absolute path required",
+        bad_domains: "Invalid domain",
         bad_limits: "Check the download limits.",
         save_failed: "Could not save download settings.",
     }
@@ -140,8 +140,8 @@ define_catalog! {
         open_file: "MP4 열기",
         open_folder: "폴더 열기",
         open_failed: "파일이나 폴더를 열지 못했습니다.",
-        bad_directory: "폴더의 절대 경로를 입력하세요.",
-        bad_domains: "도메인 이름을 쉼표로 구분해 입력하세요.",
+        bad_directory: "절대 경로 필요",
+        bad_domains: "잘못된 도메인",
         bad_limits: "다운로드 제한 값을 확인하세요.",
         save_failed: "다운로드 설정을 저장하지 못했습니다.",
     }

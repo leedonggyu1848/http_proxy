@@ -162,19 +162,15 @@ impl InspectorApp {
     fn downloads_button(&self, ui: &mut egui::Ui, actions: &mut Vec<AppAction>) {
         let downloads = &self.dialogs.downloads;
         let count = downloads.manager.active_count();
-        let mut label = self.language().downloads().title.to_owned();
-        if count != 0 && !downloads.visible() {
-            label.push(' ');
-            label.push_str(&count.to_string());
-        }
-        if controls::ghost_toggle(
-            ui,
-            downloads.visible(),
-            &label,
-            Layout::TOOLBAR_BUTTON_HEIGHT,
-        )
-        .clicked()
-        {
+        let label = self.language().downloads().title;
+        let height = Layout::TOOLBAR_BUTTON_HEIGHT;
+        let button = if count != 0 && !downloads.visible() {
+            let text = controls::counted_label(label, count);
+            controls::ghost_toggle_text(ui, false, &format!("{label} {count}"), text, height)
+        } else {
+            controls::ghost_toggle(ui, downloads.visible(), label, height)
+        };
+        if button.clicked() {
             actions.push(AppAction::Downloads(DownloadsAction::Toggle));
         }
     }
