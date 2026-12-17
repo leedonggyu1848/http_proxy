@@ -9,6 +9,11 @@ mod download;
 )]
 mod fetch;
 mod headers;
+#[expect(
+    clippy::redundant_pub_crate,
+    reason = "crate-wide items of a private module; `pub` would trip `unreachable_pub`"
+)]
+mod manual;
 mod plan;
 mod playlist;
 mod url;
@@ -16,8 +21,10 @@ mod url;
 pub use download::{
     HlsDownloadConfig, HlsDownloadError, HlsDownloadHandle, HlsDownloadOutcome, HlsDownloadPhase,
     HlsDownloadProgress, HlsDownloadSummary, SegmentStatus, start_hls_download,
+    start_hls_download_with_manual,
 };
 pub use headers::{SafeRequestHeaders, is_chrome_request, is_chrome_user_agent};
+pub use manual::{ManualCredentials, ManualCredentialsError, ManualStartError};
 pub use plan::{
     CachedSegment, HlsBlockedReason, HlsInspectError, HlsSessionPlan, HlsVariantEntry,
     MediaDownloadPlan, ReferenceRequest, SegmentPlan, SegmentSource, VariantMediaState,

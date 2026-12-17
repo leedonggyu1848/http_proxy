@@ -8,10 +8,11 @@ use std::thread;
 
 use tokio::sync::watch;
 
+use super::super::manual::{ManualCredentials, ManualCredentialsError, ManualStartError};
 use super::super::plan::HlsBlockedReason;
 use super::merge::merge_segments_in_order;
 use super::progress::SharedProgress;
-use super::segments::download_missing_segments;
+use super::segments::{JobInputs, download_missing_segments};
 use super::types::{
     HlsDownloadConfig, HlsDownloadError, HlsDownloadOutcome, HlsDownloadPhase, HlsDownloadProgress,
 };
@@ -71,6 +72,34 @@ pub fn start_hls_download(
     config: HlsDownloadConfig,
     notify: impl Fn() + Send + Sync + 'static,
 ) -> Result<HlsDownloadHandle, HlsDownloadError> {
+    start_job(config, None, notify)
+}
+
+/// Starts a download that may send manual `credentials`.
+///
+/// They go only to the HTTPS origin of `config.plan`'s playlist. Credentials approved for a different origin are
+/// rejected before anything starts. The worker owns them until it ends.
+pub fn start_hls_download_with_manual(
+    config: HlsDownloadConfig,
+    credentials: Option<ManualCredentials>,
+    notify: impl Fn() + Send + Sync + 'static,
+) -> Result<HlsDownloadHandle, ManualStartError> {
+    if credentials
+        .as_ref()
+        .is_some_and(|manual| !manual.approves_plan(&config.plan))
+    {
+        return Err(ManualStartError::Credentials(
+            ManualCredentialsError::OriginMismatch,
+        ));
+    }
+    start_job(config, credentials, notify).map_err(ManualStartError::Download)
+}
+
+fn start_job(
+    config: HlsDownloadConfig,
+    credentials: Option<ManualCredentials>,
+    notify: impl Fn() + Send + Sync + 'static,
+) -> Result<HlsDownloadHandle, HlsDownloadError> {
     if let Some(reason) = config.plan.blocked.clone() {
         return Err(HlsDownloadError::NotReady(reason));
     }
@@ -90,6 +119,7 @@ pub fn start_hls_download(
         .spawn(move || {
             let outcome = run_download_job(
                 &config,
+                credentials.as_ref(),
                 &worker_shared,
                 &worker_cancel_tx,
                 cancel_rx,
@@ -112,6 +142,7 @@ pub fn start_hls_download(
 
 fn run_download_job(
     config: &HlsDownloadConfig,
+    manual: Option<&ManualCredentials>,
     shared: &Arc<SharedProgress>,
     cancel_tx: &watch::Sender<bool>,
     cancel_rx: watch::Receiver<bool>,
@@ -133,9 +164,14 @@ fn run_download_job(
         }
     };
 
-    if let Some(early_outcome) =
-        download_missing_segments(config, &work_dir, shared, cancel_tx, cancel_rx, notify)
-    {
+    if let Some(early_outcome) = download_missing_segments(
+        &JobInputs { config, manual },
+        &work_dir,
+        shared,
+        cancel_tx,
+        cancel_rx,
+        notify,
+    ) {
         return early_outcome;
     }
 
