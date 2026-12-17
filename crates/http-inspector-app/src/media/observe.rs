@@ -232,6 +232,20 @@ impl Detector {
         }
     }
 
+    pub(super) fn finish_all(&mut self) -> Vec<Event> {
+        let mut events = Vec::new();
+        for index in (0..self.candidates.len()).rev() {
+            if self
+                .candidates
+                .get(index)
+                .is_some_and(|c| c.recording.is_some())
+            {
+                self.finish(index, &mut events);
+            }
+        }
+        events
+    }
+
     pub(super) fn tick(&mut self) -> Vec<Event> {
         let mut events = Vec::new();
         self.recent.retain(|(_, _, at)| at.elapsed() < IDLE);
