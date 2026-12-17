@@ -56,6 +56,40 @@ fn mime_controls_selection_and_fixes_misleading_extensions() -> TestResult {
 }
 
 #[test]
+fn custom_extensions_cannot_override_a_specific_response_format() -> TestResult {
+    let mut selected = settings(&[]);
+    selected.extra_extensions = vec!["epub".into(), ".log".into(), "jpg".into(), "wasm".into()];
+    for mime in [
+        "text/html",
+        "image/png",
+        "application/json",
+        "application/problem+json",
+    ] {
+        let record = captured("book.epub", response(mime))?;
+        assert!(
+            FilePlan::from_record(&record, &selected).is_none(),
+            "{mime}"
+        );
+    }
+    for (path, mime) in [
+        ("book.epub", "application/epub+zip"),
+        ("book.epub", "application/octet-stream"),
+        ("trace.log", "text/plain"),
+        ("photo.jpg", "image/jpeg"),
+        ("engine.wasm", "application/wasm"),
+    ] {
+        let record = captured(path, response(mime))?;
+        let file = FilePlan::from_record(&record, &selected).ok_or(mime)?;
+        assert_eq!(file.name, path);
+    }
+    let record = captured("book.epub", response("text/html"))?;
+    selected.formats.insert(F::Html);
+    let file = FilePlan::from_record(&record, &selected).ok_or("selected HTML")?;
+    assert_eq!(file.name, "book.html");
+    Ok(())
+}
+
+#[test]
 fn custom_suffixes_and_disposition_use_a_single_safe_component() -> TestResult {
     let mut selected = settings(&[F::Jpeg]);
     selected.extra_extensions = vec![".WaSm".into()];

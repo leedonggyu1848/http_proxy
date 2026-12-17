@@ -89,9 +89,15 @@ fn select<'a>(
             .unwrap_or(suffix);
         return Some((ext, kind.label().to_owned()));
     }
-    // Custom suffixes may have vendor-specific or generic MIME types.
     let ext = candidate?;
-    if by_extension(ext).is_some() && by_extension(ext) != format {
+    // An explicit extension can select a built-in format independently. For
+    // custom types, accept unknown vendor MIME types and plain text logs,
+    // but never relabel a recognized response such as an HTML login page.
+    let compatible = by_extension(ext).map_or_else(
+        || matches!(suffix, "" | "txt") || suffix == ext,
+        |kind| format == Some(kind),
+    );
+    if !compatible {
         return None;
     }
     settings
