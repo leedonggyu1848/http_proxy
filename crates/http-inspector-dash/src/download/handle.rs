@@ -54,7 +54,7 @@ impl DashDownloadHandle {
         }
     }
 
-    /// Blocks until the job finishes.
+    /// Blocks until the job finishes, after its last notification.
     #[must_use]
     pub fn wait(self) -> DashDownloadOutcome {
         self.done.recv().unwrap_or_else(|_| worker_stopped())
@@ -145,8 +145,10 @@ fn start_job(
                 &notify,
             );
             worker_shared.set_phase(DashDownloadPhase::Finished);
-            let _ = done_tx.send(outcome);
+            // Notify before sending the outcome so that a caller returning
+            // from `wait` has already seen every notification.
             notify();
+            let _ = done_tx.send(outcome);
         })
         .map_err(|error| {
             DashDownloadError::Io(format!("failed to start download thread: {error}"))

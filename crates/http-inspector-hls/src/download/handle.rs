@@ -49,7 +49,8 @@ impl HlsDownloadHandle {
         }
     }
 
-    /// Blocks until the download finishes and returns its final outcome.
+    /// Blocks until the download finishes, after its last notification, and
+    /// returns its final outcome.
     #[must_use]
     pub fn wait(self) -> HlsDownloadOutcome {
         self.done.recv().unwrap_or_else(|_| {
@@ -126,8 +127,10 @@ fn start_job(
                 &notify,
             );
             worker_shared.set_phase(HlsDownloadPhase::Finished);
-            let _ = done_tx.send(outcome);
+            // Notify before sending the outcome so that a caller returning
+            // from `wait` has already seen every notification.
             notify();
+            let _ = done_tx.send(outcome);
         })
         .map_err(|error| {
             HlsDownloadError::Io(format!("failed to start download thread: {error}"))
