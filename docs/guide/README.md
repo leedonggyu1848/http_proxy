@@ -16,6 +16,7 @@
 | [창, 로그와 본문 저장](logs.md) | 창 PNG, 전체 로그, 개별·일괄 본문 저장, 206 응답 합치기, 저장 한도 |
 | [HAR로 내보내기](har.md) | **Export HAR…**, 기본 제외 항목, 잘린 본문·`CONNECT` 터널·실패 기록 표현, Chrome DevTools 호환 |
 | [HLS 다운로드](hls.md) | 화질 선택, 캡처하지 못한 조각 받기, 직접 입력한 Cookie·Authorization의 범위와 폐기 |
+| [DASH 다운로드](dash.md) | 정적 VOD 표현 선택(비디오·오디오), 지원 범위와 차단 사유, MPD 출처 기준 수동 Cookie·Authorization |
 | [URL 맵과 관계 그래프](url-map.md) | 호스트·경로 트리, 동적 ID 접기, 엔드포인트별 요청·응답 구조, 서드파티·호출 관계 그래프, 내보내기, 값 비보관 |
 
 기여에 필요한 환경 설정과 코드 구조는 [개발자 가이드](../developer-guide/README.md)에서 확인한다.

@@ -12,6 +12,7 @@ HTTP Inspector는 로컬 HTTP 프록시를 거치는 요청과 응답을 기록�
 - **URL 맵.** **Map**에서 호스트와 경로별로 요청을 묶는다. 메서드별 요청·응답 구조와 도메인 간 호출 관계를 확인하고 텍스트, JSON, Mermaid 또는 Graphviz DOT로 저장한다. [URL 맵과 관계 그래프](docs/guide/url-map.md)
 - **저장.** 앱 창은 PNG로, 세션 전체 로그는 텍스트로, 목록 기록은 HAR 1.2로 저장한다. 본문은 개별 또는 일괄 저장할 수 있고, 같은 파일의 `206 Partial Content` 응답은 위치 순서로 합칠 수 있다. [로그와 본문 저장](docs/guide/logs.md) · [HAR 내보내기](docs/guide/har.md)
 - **HLS 다운로드.** 캡처한 재생목록에서 화질을 선택하고 **MP4 다운로드**를 누르면 TS 조각을 순서대로 합쳐 MP4로 저장한다. TS 변환에는 앱의 실행 경로(`PATH`)에 FFmpeg가 필요하다. [HLS 다운로드](docs/guide/hls.md) · [CLI 사용법](docs/cli.md#http-proxy-records-hls)
+- **DASH 다운로드.** 캡처한 정적 VOD MPEG-DASH 매니페스트(`.mpd`)에서 비디오와 오디오 표현을 선택하고 **MP4 다운로드**를 누르면 fMP4·MPEG-TS 조각을 받아 로컬 MP4로 합친다. 변환에는 앱의 실행 경로(`PATH`)에 FFmpeg가 필요하며, HTTPS 매니페스트에서는 일회성 `Cookie`·`Authorization`을 직접 입력할 수 있다. [DASH 다운로드](docs/guide/dash.md)
 
 ## 설치
 
