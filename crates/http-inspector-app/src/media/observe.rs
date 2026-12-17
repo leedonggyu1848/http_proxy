@@ -160,7 +160,8 @@ impl Detector {
             };
             if files && let Some(file) = self.files.plan(record, &url, settings) {
                 if streams {
-                    self.overlap.offer(record, &url, file, &mut events);
+                    self.overlap
+                        .offer(record, &url, file, &self.candidates, &mut events);
                 } else {
                     events.push(Event::File(Box::new(file)));
                 }

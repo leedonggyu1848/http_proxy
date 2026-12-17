@@ -27,6 +27,8 @@ struct Waiting {
 #[derive(Default)]
 pub(super) struct Overlap {
     waiting: VecDeque<Waiting>,
+    // During one batch, scan past a prefix of protected members only once.
+    protected_prefix: usize,
     // Playback can outlast the job, including after cancellation or a
     // partial save. Retain member keys without pinning bodies or signed URLs.
     claimed: HashSet<Resource>,
@@ -39,6 +41,7 @@ impl Overlap {
         record: &Exchange,
         url: &HlsUrl,
         file: FilePlan,
+        candidates: &[Candidate],
         events: &mut Vec<Event>,
     ) {
         // TS and M4S explicitly request individual fragments alongside the MP4.
@@ -53,10 +56,38 @@ impl Overlap {
         if file.resource.is_some_and(|key| self.claimed.contains(&key)) {
             return;
         }
-        if self.waiting.len() >= MAX_RECORDS
-            && let Some(oldest) = self.waiting.pop_front()
-        {
-            events.push(Event::File(Box::new(oldest.file)));
+        // A page of unrelated assets must not force the first segment out as
+        // a JPEG just before the next segment confirms playback.
+        if self.waiting.len() >= MAX_RECORDS {
+            let member = |session, url: &HlsUrl| {
+                candidates
+                    .iter()
+                    .any(|c| c.session == session && c.resources.contains_key(url))
+            };
+            let ordinary = self
+                .waiting
+                .iter()
+                .enumerate()
+                .skip(self.protected_prefix)
+                .find_map(|(index, item)| {
+                    (!member(item.session, &item.url)
+                        && !item
+                            .file
+                            .resource
+                            .is_some_and(|key| self.claimed.contains(&key)))
+                    .then_some(index)
+                });
+            self.protected_prefix = ordinary.unwrap_or(self.waiting.len());
+            if let Some(ordinary) = ordinary.and_then(|index| self.waiting.remove(index)) {
+                events.push(Event::File(Box::new(ordinary.file)));
+            } else {
+                // All slots already belong to playlists. Keep any additional
+                // members stream-only and pass standalone files straight on.
+                if !member(record.session(), url) {
+                    events.push(Event::File(Box::new(file)));
+                }
+                return;
+            }
         }
         let reorder_until = Instant::now() + REORDER;
         self.waiting.push_back(Waiting {
@@ -102,6 +133,7 @@ impl Overlap {
         events: &mut Vec<Event>,
         done: bool,
     ) {
+        self.protected_prefix = 0;
         for _ in 0..self.waiting.len() {
             let Some(mut item) = self.waiting.pop_front() else {
                 break;

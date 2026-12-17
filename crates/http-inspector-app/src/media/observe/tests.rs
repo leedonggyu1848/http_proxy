@@ -933,3 +933,72 @@ fn shared_segments_and_jpeg_mime_take_precedence_over_misleading_ts_suffix() -> 
     );
     Ok(())
 }
+
+#[test]
+fn a_full_reorder_queue_does_not_release_the_first_video_fragment() -> TestResult {
+    use crate::session::MAX_RECORDS;
+    use crate::settings::DownloadFormat as F;
+    let mut p = Playback::new(DownloadMode::Playback);
+    p.settings.formats.insert(F::Jpeg);
+    p.silent("movie.m3u8", &VOD.replace(".ts", ".jpg"))?;
+    p.silent("a.jpg", "segment")?;
+    let mut batch = Vec::new();
+    for i in 1..=MAX_RECORDS {
+        let path = if i == MAX_RECORDS {
+            "b.jpg".to_owned()
+        } else {
+            format!("poster-{i}.jpg")
+        };
+        batch.push(
+            ExchangeBuilder::http(Method::GET, format!("http://cdn.test/{path}"))?
+                .session(p.session)
+                .respond(
+                    ResponseFixture::new(StatusCode::OK).body("bytes", BodyLifecycle::Complete),
+                )?,
+        );
+    }
+    let mut events = p
+        .detector
+        .observe(&batch, &p.settings, &Storage::unavailable());
+    events.extend(p.detector.finish_all(&p.settings));
+    let mut files = 0;
+    for event in events {
+        if let Event::File(file) = event {
+            assert!(
+                file.name.starts_with("poster-"),
+                "stray file: {}",
+                file.name
+            );
+            files += 1;
+        }
+    }
+    assert_eq!(files, MAX_RECORDS - 1);
+    Ok(())
+}
+
+#[test]
+fn a_queue_of_only_playlist_members_still_saves_an_unrelated_image() -> TestResult {
+    use crate::session::MAX_RECORDS;
+    use crate::settings::DownloadFormat as F;
+    let mut p = Playback::new(DownloadMode::Playback);
+    p.settings.formats.insert(F::Jpeg);
+    p.silent("movie.m3u8", &VOD.replace(".ts", ".jpg"))?;
+    let first = ExchangeBuilder::http(Method::GET, "http://cdn.test/a.jpg")?
+        .session(p.session)
+        .respond(ResponseFixture::new(StatusCode::OK).body("bytes", BodyLifecycle::Complete))?;
+    let events = p.detector.observe(
+        std::iter::repeat_n(&first, MAX_RECORDS),
+        &p.settings,
+        &Storage::unavailable(),
+    );
+    assert!(events.is_empty());
+    assert!(
+        matches!(p.get("poster.jpg", "photo")?.as_slice(), [Event::File(f)] if f.name=="poster.jpg")
+    );
+    recording(&p.get("b.jpg", "b")?)?;
+    assert!(matches!(
+        p.detector.finish_all(&p.settings).as_slice(),
+        [Event::Ready { .. }]
+    ));
+    Ok(())
+}
