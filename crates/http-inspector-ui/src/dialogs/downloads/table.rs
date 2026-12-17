@@ -104,10 +104,15 @@ pub(super) fn show(
             let percent = progress_hint(job);
             response.widget_info(|| {
                 let status = super::status(job, lang);
-                let label = percent.as_ref().map_or_else(
-                    || format!("{} {status}", job.name),
-                    |value| format!("{} {status} {value}", job.name),
-                );
+                let label = match (&job.file_format, &percent) {
+                    (Some(format), _) => format!(
+                        "{format} {} {status} {}",
+                        job.name,
+                        ByteSize::new(job.bytes)
+                    ),
+                    (None, Some(value)) => format!("{} {status} {value}", job.name),
+                    (None, None) => format!("{} {status}", job.name),
+                };
                 egui::WidgetInfo::selected(egui::Role::ListBoxOption, true, chosen, label)
             });
             table_rows::paint_row_background(ui, row, &response, chosen);
@@ -131,7 +136,10 @@ pub(super) fn show(
 }
 
 fn progress_hint(job: &Job) -> Option<String> {
-    if job.total == 0 || !matches!(job.status, Status::Running | Status::Paused) {
+    if job.file_format.is_some()
+        || job.total == 0
+        || !matches!(job.status, Status::Running | Status::Paused)
+    {
         return None;
     }
     let percent = job.completed.saturating_mul(100) / job.total;
@@ -216,14 +224,31 @@ impl Columns {
                 palette.text
             },
         };
-        let protocol = if job.hls { "HLS" } else { "DASH" };
-        let name = if job.live {
-            format!("{protocol} · {} · {}", lang.downloads().live, job.name)
+        let format = match (&job.file_format, job.hls) {
+            (Some(format), _) => format.as_str(),
+            (None, true) => "HLS",
+            (None, false) => "DASH",
+        };
+        let name = if job.live && job.file_format.is_none() {
+            format!("{format} · {} · {}", lang.downloads().live, job.name)
         } else {
-            format!("{protocol} · {}", job.name)
+            format!("{format} · {}", job.name)
         };
         let elided = table_rows::paint_left(ui, rect, self.name, &name, &data);
         table_rows::paint_left(ui, rect, self.status, super::status(job, lang), &status);
+        table_rows::paint_right(
+            ui,
+            rect,
+            self.size,
+            &ByteSize::new(job.bytes).to_string(),
+            &data,
+        );
+        if job.file_format.is_some() {
+            for column in [self.quality, self.duration, self.segments, self.reused] {
+                table_rows::paint_right(ui, rect, column, lang.shared().not_observed, &data);
+            }
+            return elided;
+        }
         let progress = if job.total == 0 {
             job.completed.to_string()
         } else {
@@ -243,7 +268,6 @@ impl Columns {
             ),
             (self.segments, progress),
             (self.reused, job.reused.to_string()),
-            (self.size, ByteSize::new(job.bytes).to_string()),
         ] {
             table_rows::paint_right(ui, rect, column, &value, &data);
         }

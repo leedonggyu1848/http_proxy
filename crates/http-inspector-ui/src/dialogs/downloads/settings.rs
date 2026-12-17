@@ -2,7 +2,7 @@
 
 use eframe::egui;
 use http_inspector_app::settings::{
-    DownloadMode, MediaQuality, MediaSettings, MediaSettingsError, Settings,
+    DownloadFormat, DownloadMode, MediaQuality, MediaSettings, MediaSettingsError, Settings,
 };
 
 use crate::dialogs::save::{BrowseSource, SaveControls};
@@ -18,6 +18,8 @@ use super::Action;
 
 pub(super) struct Draft {
     values: MediaSettings,
+    enabled: bool,
+    extensions: String,
     directory: String,
     allow: String,
     exclude: String,
@@ -27,8 +29,19 @@ pub(super) struct Draft {
 
 impl Draft {
     pub(super) fn new(settings: &MediaSettings) -> Self {
+        let mut values = settings.clone();
+        if settings.mode == DownloadMode::Off {
+            // The legacy quick menu defaults to both streams. An untouched
+            // draft must let users opt in to individual formats instead.
+            if !settings.has_files() && settings.formats.len() == DownloadFormat::STREAMS.len() {
+                values.formats.clear();
+            }
+            values.mode = DownloadMode::Full;
+        }
         Self {
-            values: settings.clone(),
+            values,
+            enabled: settings.enabled(),
+            extensions: settings.extra_extensions.join(", "),
             directory: settings.directory.to_string_lossy().into_owned(),
             allow: settings.allow_domains.join(", "),
             exclude: settings.exclude_domains.join(", "),
@@ -37,21 +50,37 @@ impl Draft {
         }
     }
 
-    pub(super) const fn set_mode(&mut self, mode: DownloadMode) {
-        self.values.mode = mode;
+    pub(super) fn set_mode(&mut self, mode: DownloadMode) {
+        self.enabled = mode != DownloadMode::Off;
+        if self.enabled {
+            self.values.mode = mode;
+            if !self.has_selection() {
+                self.values.formats.extend(DownloadFormat::STREAMS);
+            }
+        }
+    }
+
+    fn has_selection(&self) -> bool {
+        !self.values.formats.is_empty() || !self.extensions.trim().is_empty()
     }
 
     fn read(&mut self) -> Result<(), MediaSettingsError> {
+        self.enabled &= self.has_selection();
+        self.values.extra_extensions = comma_list(&self.extensions);
         self.values.directory = self.directory.trim().into();
-        self.values.allow_domains = domains(&self.allow);
-        self.values.exclude_domains = domains(&self.exclude);
+        self.values.allow_domains = comma_list(&self.allow);
+        self.values.exclude_domains = comma_list(&self.exclude);
         self.values.validate()
     }
 
     pub(super) fn save(&mut self, settings: &Settings) -> Option<MediaSettings> {
         self.read().ok()?;
-        self.failed = settings.save_media_downloads(&self.values).is_err();
-        (!self.failed).then(|| self.values.clone())
+        let mut policy = self.values.clone();
+        if !self.enabled {
+            policy.mode = DownloadMode::Off;
+        }
+        self.failed = settings.save_media_downloads(&policy).is_err();
+        (!self.failed).then_some(policy)
     }
 
     pub(super) fn browse(
@@ -85,6 +114,10 @@ impl Draft {
         let error = self.read().err();
         let mut action = chrome::pane_header(ui, "download-settings", |ui| {
             ui.strong(text.preferences);
+            ui.add_enabled(
+                self.has_selection(),
+                egui::Checkbox::new(&mut self.enabled, text.automatic),
+            );
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if ui.add(controls::menu_item(lang.shared().cancel)).clicked() {
                     return Some(Action::DiscardSettings);
@@ -108,7 +141,7 @@ impl Draft {
                 egui::Frame::new()
                     .inner_margin(Layout::PANE_ROW_MARGIN)
                     .show(ui, |ui| {
-                        ui.spacing_mut().item_spacing.y = Space::SM;
+                        ui.spacing_mut().item_spacing.y = Space::XS;
                         if error == Some(MediaSettingsError::Limits) {
                             ui.colored_label(Palette::of(ui).error, text.bad_limits);
                         } else if self.failed && error.is_none() {
@@ -122,6 +155,45 @@ impl Draft {
         action
     }
 
+    fn formats(&mut self, ui: &mut egui::Ui, lang: Language) {
+        let text = lang.downloads();
+        for (label, formats) in [
+            (text.streams, DownloadFormat::STREAMS.as_slice()),
+            (text.images, DownloadFormat::IMAGES.as_slice()),
+            (text.documents, DownloadFormat::DOCUMENTS.as_slice()),
+            (text.media_files, DownloadFormat::MEDIA.as_slice()),
+            (text.other_files, DownloadFormat::FILES.as_slice()),
+        ] {
+            row(ui, label, |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    for &format in formats {
+                        let mut checked = self.values.formats.contains(&format);
+                        if ui.checkbox(&mut checked, format.label()).changed() {
+                            if checked {
+                                self.values.formats.insert(format);
+                                self.enabled = true;
+                            } else {
+                                self.values.formats.remove(&format);
+                            }
+                        }
+                    }
+                });
+            });
+        }
+        row(ui, text.extensions, |ui| {
+            let invalid = !MediaSettings::valid_extensions(&self.values.extra_extensions);
+            let field = Field::new(ui.available_width())
+                .monospace()
+                .hint("epub, log")
+                .error(invalid.then_some(text.bad_extensions));
+            let response = field::single_line(ui, &mut self.extensions, field, |_| {})
+                .accessible_name(text.extensions);
+            if response.changed() && !self.extensions.trim().is_empty() {
+                self.enabled = true;
+            }
+        });
+    }
+
     fn fields(
         &mut self,
         ui: &mut egui::Ui,
@@ -130,47 +202,9 @@ impl Draft {
         error: Option<MediaSettingsError>,
     ) -> bool {
         let text = lang.downloads();
+        self.formats(ui, lang);
         let values = &mut self.values;
-        row(ui, text.automatic, |ui| {
-            for (mode, label) in modes(lang) {
-                ui.radio_value(&mut values.mode, mode, label);
-            }
-        });
-        row(ui, lang.hls().col_quality, |ui| {
-            ui.add_enabled_ui(values.mode == DownloadMode::Full, |ui| {
-                for (quality, label) in [
-                    (MediaQuality::Current, text.current),
-                    (MediaQuality::Highest, text.highest),
-                    (MediaQuality::UpTo1080, text.up_to_1080),
-                    (MediaQuality::UpTo720, text.up_to_720),
-                ] {
-                    ui.radio_value(&mut values.quality, quality, label);
-                }
-            });
-        });
         let size = egui::vec2(ui.spacing().interact_size.x, Layout::INPUT_HEIGHT);
-        row(ui, text.minimum, |ui| {
-            ui.add(
-                egui::DragValue::new(&mut values.min_duration_secs)
-                    .min_size(size)
-                    .range(0..=86_400),
-            );
-            ui.label(text.segments);
-            ui.add(
-                egui::DragValue::new(&mut values.min_segments)
-                    .min_size(size)
-                    .range(1..=20),
-            );
-        });
-        row(ui, text.concurrent, |ui| {
-            ui.add(
-                egui::DragValue::new(&mut values.concurrency)
-                    .min_size(size)
-                    .range(1..=8),
-            );
-            ui.checkbox(&mut values.record_live, text.record_live);
-            ui.checkbox(&mut values.notify, text.notify);
-        });
         let mut browse = false;
         row(ui, text.folder, |ui| {
             let reserved =
@@ -206,11 +240,51 @@ impl Draft {
                 let _ = field::single_line(ui, value, field, |_| {}).accessible_name(label);
             });
         }
+        row(ui, text.concurrent, |ui| {
+            ui.add(
+                egui::DragValue::new(&mut values.concurrency)
+                    .min_size(size)
+                    .range(1..=8),
+            );
+            ui.checkbox(&mut values.notify, text.notify);
+        });
+        ui.add_enabled_ui(values.has_streams(), |ui| {
+            row(ui, text.stream_mode, |ui| {
+                ui.radio_value(&mut values.mode, DownloadMode::Full, text.full);
+                ui.radio_value(&mut values.mode, DownloadMode::Playback, text.playback);
+                ui.checkbox(&mut values.record_live, text.record_live);
+            });
+            row(ui, lang.hls().col_quality, |ui| {
+                ui.add_enabled_ui(values.mode == DownloadMode::Full, |ui| {
+                    for (quality, label) in [
+                        (MediaQuality::Current, text.current),
+                        (MediaQuality::Highest, text.highest),
+                        (MediaQuality::UpTo1080, text.up_to_1080),
+                        (MediaQuality::UpTo720, text.up_to_720),
+                    ] {
+                        ui.radio_value(&mut values.quality, quality, label);
+                    }
+                });
+            });
+            row(ui, text.minimum, |ui| {
+                ui.add(
+                    egui::DragValue::new(&mut values.min_duration_secs)
+                        .min_size(size)
+                        .range(0..=86_400),
+                );
+                ui.label(text.segments);
+                ui.add(
+                    egui::DragValue::new(&mut values.min_segments)
+                        .min_size(size)
+                        .range(1..=20),
+                );
+            });
+        });
         browse
     }
 }
 
-fn domains(raw: &str) -> Vec<String> {
+fn comma_list(raw: &str) -> Vec<String> {
     if raw.trim().is_empty() {
         Vec::new()
     } else {
@@ -219,15 +293,6 @@ fn domains(raw: &str) -> Vec<String> {
             .map(|value| value.trim().to_owned())
             .collect()
     }
-}
-
-pub(super) const fn modes(lang: Language) -> [(DownloadMode, &'static str); 3] {
-    let text = lang.downloads();
-    [
-        (DownloadMode::Off, text.off),
-        (DownloadMode::Full, text.full),
-        (DownloadMode::Playback, text.playback),
-    ]
 }
 
 fn row(ui: &mut egui::Ui, label: &str, add: impl FnOnce(&mut egui::Ui)) {
@@ -276,6 +341,7 @@ mod tests {
         let lang = Language::English;
         let mut draft = Draft::new(&MediaSettings::default());
         draft.directory = "relative".into();
+        draft.extensions = "epub,,log".into();
         draft.allow = "bad domain".into();
         draft.exclude = "https://bad".into();
         let save = SaveControls::new();
@@ -291,8 +357,8 @@ mod tests {
             .ok_or("missing widget tree")?;
         let mut controls = 0;
         for (_, node) in tree.nodes {
-            if node.role() == egui::Role::SpinButton {
-                let rect = node.bounds().ok_or("missing numeric field bounds")?;
+            if matches!(node.role(), egui::Role::SpinButton | egui::Role::TextInput) {
+                let rect = node.bounds().ok_or("missing field bounds")?;
                 assert!(
                     (rect.height() - f64::from(Layout::INPUT_HEIGHT)).abs() < f64::EPSILON,
                     "{rect:?}"
@@ -300,7 +366,7 @@ mod tests {
                 controls += 1;
             }
         }
-        assert_eq!(controls, 3);
+        assert_eq!(controls, 7);
         let occurrences = |label: &str| {
             output
                 .shapes
@@ -312,6 +378,7 @@ mod tests {
         };
         assert_eq!(occurrences(lang.downloads().bad_directory), 1);
         assert_eq!(occurrences(lang.downloads().bad_domains), 2);
+        assert_eq!(occurrences(lang.downloads().bad_extensions), 1);
         Ok(())
     }
 }

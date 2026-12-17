@@ -6,7 +6,7 @@ mod table;
 use eframe::egui;
 use http_inspector_app::dash::DashDownloadOutcome;
 use http_inspector_app::hls::HlsDownloadOutcome;
-use http_inspector_app::media::{Job, JobId, MediaManager, Status};
+use http_inspector_app::media::{FileError, Job, JobId, MediaManager, Status};
 use http_inspector_app::settings::{DownloadMode, Settings};
 
 use super::background_task::{BackgroundTask, TaskPoll};
@@ -209,6 +209,7 @@ impl Downloads {
             }
             Action::Open(id, folder) => {
                 if let Some(job) = self.manager.job(id)
+                    && (folder || job.file_format.is_none())
                     && let Some(path) = &job.path
                 {
                     let path = if folder { &job.directory } else { path }.clone();
@@ -305,11 +306,21 @@ impl Downloads {
             if ui.add(controls::menu_item(text.preferences)).clicked() {
                 return Some(Action::Settings);
             }
-            let mode = self.manager.settings().mode;
+            let settings = self.manager.settings();
+            let (full, playback) = match (settings.has_files(), settings.has_streams()) {
+                (true, false) => (text.files_only, None),
+                (true, true) => (text.files_and_full, Some(text.files_and_playback)),
+                (false, _) => (text.full, Some(text.playback)),
+            };
+            let mode = match settings.mode {
+                _ if !settings.enabled() => DownloadMode::Off,
+                _ if playback.is_none() => DownloadMode::Full,
+                mode => mode,
+            };
             let label = match mode {
                 DownloadMode::Off => text.off,
-                DownloadMode::Full => text.full,
-                DownloadMode::Playback => text.playback,
+                DownloadMode::Full => full,
+                DownloadMode::Playback => playback.unwrap_or(full),
             };
             let menu = controls::ghost_menu(
                 ui,
@@ -317,8 +328,14 @@ impl Downloads {
                 Layout::PANE_BUTTON_HEIGHT,
                 |ui| {
                     let mut next = mode;
-                    for (value, label) in settings::modes(lang) {
-                        if ui.radio_value(&mut next, value, label).clicked() {
+                    for (value, label) in [
+                        (DownloadMode::Off, Some(text.off)),
+                        (DownloadMode::Full, Some(full)),
+                        (DownloadMode::Playback, playback),
+                    ] {
+                        if let Some(label) = label
+                            && ui.radio_value(&mut next, value, label).clicked()
+                        {
                             ui.close();
                         }
                     }
@@ -398,7 +415,9 @@ fn action_row(ui: &mut egui::Ui, job: &Job, can_open: bool, lang: Language) -> O
                 Status::Paused => button(text.resume, Action::Pause(id, false), true),
                 Status::Recording => button(text.stop, Action::Stop(id), true),
                 Status::Completed | Status::Partial => {
-                    button(text.open_file, Action::Open(id, false), can_open);
+                    if job.file_format.is_none() {
+                        button(text.open_file, Action::Open(id, false), can_open);
+                    }
                     button(text.open_folder, Action::Open(id, true), can_open);
                 }
                 _ if job.can_retry() => button(text.retry, Action::Retry(id), true),
@@ -417,6 +436,18 @@ fn action_row(ui: &mut egui::Ui, job: &Job, can_open: bool, lang: Language) -> O
 }
 
 fn failure(job: &Job, lang: Language) -> Option<String> {
+    if let Some(error) = job.file_error {
+        let text = lang.downloads();
+        return Some(
+            match error {
+                FileError::Missing => text.missing_body,
+                FileError::Decode => text.decode_failed,
+                FileError::Space => text.no_space,
+                FileError::Write => text.write_failed,
+            }
+            .to_owned(),
+        );
+    }
     if let Some(HlsDownloadOutcome::Failed(error)) = job.hls_outcome() {
         return Some(domain::hls_download_error(lang, error));
     }

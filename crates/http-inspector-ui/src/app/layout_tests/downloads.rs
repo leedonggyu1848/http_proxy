@@ -4,7 +4,7 @@ use super::support::{
 use crate::app::{Dialogs, InspectorApp, Layout, MainView};
 use crate::i18n::{Language, LanguageSettings};
 use eframe::egui;
-use http_inspector_app::settings::{DownloadMode, Settings};
+use http_inspector_app::settings::{DownloadFormat, DownloadMode, Settings};
 
 fn choose(app: &mut InspectorApp, size: [f32; 2], label: &str) -> Result<(), String> {
     let items = render_settled(app, size);
@@ -28,6 +28,32 @@ fn verify_layout(app: &mut InspectorApp, size: [f32; 2]) -> Vec<DrawnText> {
     drawn
 }
 
+fn all_formats() -> impl Iterator<Item = DownloadFormat> {
+    DownloadFormat::STREAMS
+        .into_iter()
+        .chain(DownloadFormat::IMAGES)
+        .chain(DownloadFormat::DOCUMENTS)
+        .chain(DownloadFormat::MEDIA)
+        .chain(DownloadFormat::FILES)
+}
+
+fn scroll_settings_to_end(app: &mut InspectorApp, size: [f32; 2]) {
+    let _ = super::support::render_frame(
+        app,
+        size,
+        vec![
+            egui::Event::PointerMoved(egui::pos2(size[0] / 2.0, size[1] / 2.0)),
+            egui::Event::MouseWheel {
+                unit: egui::MouseWheelUnit::Page,
+                delta: egui::vec2(0.0, -5.0),
+                modifiers: egui::Modifiers::NONE,
+                phase: egui::TouchPhase::Move,
+                source: egui::MouseWheelSource::Unknown,
+            },
+        ],
+    );
+}
+
 #[test]
 fn downloads_preserve_navigation_and_settings_fit_both_languages() -> Result<(), String> {
     for lang in [Language::English, Language::Korean] {
@@ -48,17 +74,42 @@ fn downloads_preserve_navigation_and_settings_fit_both_languages() -> Result<(),
             assert!(drawn.iter().any(|item| item.text == text.empty));
             choose(&mut app, size, text.preferences)?;
             let drawn = verify_layout(&mut app, size);
+            for format in all_formats() {
+                let label = format.label();
+                assert!(
+                    drawn.iter().any(|item| item.text == label),
+                    "{label} at {size:?}"
+                );
+            }
             for label in [
+                text.automatic,
+                text.extensions,
+                text.folder,
+                lang.save().browse,
+            ] {
+                assert!(
+                    drawn.iter().any(|item| item.text == label),
+                    "{label} at {size:?}"
+                );
+            }
+            choose(&mut app, size, "HLS")?;
+            if !drawn.iter().any(|item| item.text == text.minimum) {
+                scroll_settings_to_end(&mut app, size);
+            }
+            let drawn = verify_layout(&mut app, size);
+            for label in [
+                text.allow,
                 text.full,
                 text.playback,
                 text.record_live,
-                text.folder,
-                lang.save().browse,
-                text.allow,
+                text.minimum,
             ] {
-                assert!(drawn.iter().any(|item| item.text == label), "{label}");
+                assert!(
+                    drawn.iter().any(|item| item.text == label),
+                    "{label} at {size:?}"
+                );
             }
-            choose(&mut app, size, text.full)?;
+            choose(&mut app, size, text.playback)?;
             choose(&mut app, size, lang.shared().cancel)?;
             assert_eq!(
                 app.dialogs.downloads.manager.settings().mode,
@@ -86,6 +137,7 @@ fn preferences_apply_only_after_a_successful_save() -> Result<(), Box<dyn std::e
         app.dialogs = Dialogs::with_settings(settings);
         choose(&mut app, size, text.title)?;
         choose(&mut app, size, text.preferences)?;
+        choose(&mut app, size, "DASH")?;
         choose(&mut app, size, text.playback)?;
         choose(&mut app, size, "Save")?;
         let items = verify_layout(&mut app, size);
@@ -403,6 +455,13 @@ fn inline_errors_preserve_typing_and_focus_across_download_fields() -> TestResul
     let mut previous = None;
     for (label, invalid, error, valid, suffix) in [
         (
+            "epub, log",
+            "bad*ext",
+            text.bad_extensions,
+            ".epub",
+            ", log",
+        ),
+        (
             "example.org, example.net",
             "bad domain",
             text.bad_domains,
@@ -446,8 +505,205 @@ fn inline_errors_preserve_typing_and_focus_across_download_fields() -> TestResul
     }
     choose(&mut app, size, "Save")?;
     let saved = settings.media_downloads();
+    assert_eq!(saved.extra_extensions, [".epub", "log"]);
+    assert!(saved.enabled());
+    assert!(!saved.has_streams());
     assert_eq!(saved.allow_domains, ["good.example"]);
     assert_eq!(saved.exclude_domains, ["blocked.example"]);
     assert_eq!(saved.directory, std::path::Path::new("/tmp/media"));
+    Ok(())
+}
+
+#[test]
+fn format_checkboxes_save_only_the_selected_types_across_reopens() -> TestResult {
+    use DownloadFormat::{Dash, Hls, Html, Jpeg};
+
+    let mut app = test_app(egui::Context::default());
+    let temp = tempfile::tempdir()?;
+    let settings = Settings::at(temp.path());
+    let size = Layout::WINDOW;
+    let text = app.language().downloads();
+    let formats = [Jpeg, Html, Hls, Dash];
+    // Start with just JPEG and HTML, then visit all sixteen combinations.
+    let mut previous = std::collections::BTreeSet::new();
+    for mask in (3..16).chain(0..3) {
+        app.dialogs = Dialogs::with_settings(settings.clone());
+        choose(&mut app, size, text.title)?;
+        choose(&mut app, size, text.preferences)?;
+        let mut selected = std::collections::BTreeSet::new();
+        for (bit, format) in formats.iter().copied().enumerate() {
+            let checked = mask & (1 << bit) != 0;
+            if checked {
+                selected.insert(format);
+            }
+            if checked != previous.contains(&format) {
+                choose(&mut app, size, format.label())?;
+            }
+        }
+        choose(&mut app, size, "Save")?;
+        let saved = settings.media_downloads();
+        assert_eq!(saved.formats, selected);
+        previous = selected;
+        assert_eq!(saved.enabled(), mask != 0);
+        assert_eq!(app.dialogs.downloads.manager.settings(), &saved);
+        if mask == 0 {
+            assert_eq!(saved.mode, DownloadMode::Off);
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn quick_off_stops_files_and_preserves_selection() -> TestResult {
+    let size = Layout::MIN_WINDOW;
+    let mut app = test_app(egui::Context::default());
+    let temp = tempfile::tempdir()?;
+    let settings = Settings::at(temp.path());
+    app.dialogs = Dialogs::with_settings(settings.clone());
+    for label in ["Downloads", "Download settings", "JPEG", "HTML", "Save"] {
+        choose(&mut app, size, label)?;
+    }
+    let initial = settings.media_downloads();
+    assert!(initial.enabled() && initial.has_files() && !initial.has_streams());
+    verify_layout(&mut app, size);
+    choose(&mut app, size, "Auto-save · Files only ▼")?;
+    choose(&mut app, size, "Off")?;
+    let paused = settings.media_downloads();
+    assert_eq!(paused.mode, DownloadMode::Off);
+    assert_eq!(paused.formats, initial.formats);
+    assert!(!app.dialogs.downloads.manager.settings().enabled());
+    choose(&mut app, size, "Auto-save · Off ▼")?;
+    choose(&mut app, size, "Files only")?;
+    assert_eq!(settings.media_downloads(), initial);
+    Ok(())
+}
+
+#[test]
+fn every_format_can_be_selected_with_stream_playback() -> TestResult {
+    let size = Layout::WINDOW;
+    let mut app = test_app(egui::Context::default());
+    let temp = tempfile::tempdir()?;
+    let settings = Settings::at(temp.path());
+    app.dialogs = Dialogs::with_settings(settings.clone());
+    let text = app.language().downloads();
+    choose(&mut app, size, text.title)?;
+    choose(&mut app, size, text.preferences)?;
+    for format in all_formats() {
+        choose(&mut app, size, format.label())?;
+    }
+    choose(&mut app, size, text.playback)?;
+    choose(&mut app, size, "Save")?;
+    let saved = settings.media_downloads();
+    assert_eq!(saved.formats, all_formats().collect());
+    assert_eq!(saved.mode, DownloadMode::Playback);
+    let items = verify_layout(&mut app, Layout::MIN_WINDOW);
+    assert!(
+        items
+            .iter()
+            .any(|item| item.text == "Auto-save · Files + playback ▼")
+    );
+    choose(&mut app, size, text.preferences)?;
+    choose(&mut app, size, text.automatic)?;
+    choose(&mut app, size, "Save")?;
+    assert_eq!(settings.media_downloads().mode, DownloadMode::Off);
+    assert_eq!(settings.media_downloads().formats, saved.formats);
+    Ok(())
+}
+
+fn capture_files(app: &mut InspectorApp) -> TestResult {
+    use http::{HeaderValue, Method, StatusCode, header};
+    use http_inspector_app::exchange::{BodyLifecycle, ExchangeBuilder, ResponseFixture};
+    use std::time::{Duration, Instant};
+
+    for (path, mime) in [
+        ("index.html", "text/html"),
+        ("photo.jpg", "image/jpeg"),
+        ("excluded.png", "image/png"),
+        ("invalid.html", "text/html"),
+    ] {
+        let mut fixture = ResponseFixture::new(StatusCode::OK)
+            .header(header::CONTENT_TYPE, HeaderValue::from_static(mime));
+        if path == "invalid.html" {
+            fixture = fixture.header(header::CONTENT_ENCODING, HeaderValue::from_static("gzip"));
+        }
+        let record =
+            ExchangeBuilder::http(Method::GET, format!("http://cdn.test/{path}?token=private"))?
+                .respond(fixture.body(b"example".to_vec(), BodyLifecycle::Complete))?;
+        let _events = app.session.service.push_record(record);
+    }
+    app.dialogs.downloads.manager.capture(
+        &app.session.service,
+        4,
+        app.session.body_saving.storage(),
+        crate::dialogs::background_task::wake(&app.context),
+    );
+    let timeout = Instant::now() + Duration::from_secs(5);
+    while app.dialogs.downloads.manager.jobs().len() < 3
+        || app.dialogs.downloads.manager.active_count() > 0
+    {
+        assert!(Instant::now() < timeout);
+        app.update(&app.context.clone());
+    }
+    assert_eq!(app.dialogs.downloads.manager.jobs().len(), 3);
+    Ok(())
+}
+
+#[test]
+fn captured_files_show_format_size_folder_and_decode_failure() -> TestResult {
+    use http_inspector_app::exchange::ByteSize;
+
+    let mut app = test_app(egui::Context::default());
+    let temp = tempfile::tempdir()?;
+    let settings = Settings::at(temp.path());
+    let mut policy = settings.media_downloads();
+    policy.directory = temp.path().to_owned();
+    settings.save_media_downloads(&policy)?;
+    app.dialogs = Dialogs::with_settings(settings);
+    let size = Layout::WINDOW;
+    for label in ["Downloads", "Download settings", "JPEG", "HTML", "Save"] {
+        choose(&mut app, size, label)?;
+    }
+    capture_files(&mut app)?;
+    choose(&mut app, size, "Finished 2")?;
+    let text = app.language().downloads();
+    let items = verify_layout(&mut app, size);
+    let html = items
+        .iter()
+        .find(|item| item.text.starts_with("HTML · "))
+        .ok_or("missing HTML")?;
+    assert!(items.iter().any(|item| item.text.starts_with("JPEG · ")));
+    assert!(
+        items
+            .iter()
+            .any(|item| item.text == ByteSize::new(7).to_string())
+    );
+    // The general layout helper drops one-pixel strokes such as em dashes.
+    let time = app.context.input(|i| i.time);
+    let output = super::support::run_app_frame(&mut app, size, time + 0.05, Vec::new());
+    let dash = app.language().shared().not_observed;
+    let placeholders = output
+        .shapes
+        .iter()
+        .filter(|shape| {
+            matches!(&shape.shape, egui::Shape::Text(t) if t.galley.text() == dash
+            && t.visual_bounding_rect().intersect(shape.clip_rect).is_positive())
+        })
+        .count();
+    assert!(placeholders >= 8, "{placeholders} placeholders");
+    assert!(!items.iter().any(|item| item.text.contains("private")));
+    choose(&mut app, size, &html.text)?;
+    let items = verify_layout(&mut app, size);
+    assert!(items.iter().any(|item| item.text == text.open_folder));
+    assert!(!items.iter().any(|item| item.text == text.open_file));
+    choose(&mut app, size, "Failed 1")?;
+    let failed = verify_layout(&mut app, size);
+    let invalid = failed
+        .iter()
+        .find(|item| item.text.starts_with("HTML · "))
+        .ok_or("missing invalid response")?;
+    choose(&mut app, size, &invalid.text)?;
+    let items = verify_layout(&mut app, size);
+    assert!(items.iter().any(|item| item.text == text.decode_failed));
+    assert!(items.iter().any(|item| item.text == text.retry));
     Ok(())
 }
