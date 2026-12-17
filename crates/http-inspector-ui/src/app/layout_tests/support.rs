@@ -222,6 +222,21 @@ pub(super) fn render_frame(
     (collect_text_shapes(&output.shapes), repaint_delay)
 }
 
+pub(super) fn hover_text(
+    app: &mut InspectorApp,
+    size: [f32; 2],
+    pos: egui::Pos2,
+) -> Vec<DrawnText> {
+    let mut time = app.context.input(|input| input.time);
+    time += 0.05;
+    let _ = run_app_frame(app, size, time, vec![egui::Event::PointerMoved(pos)]);
+    time += 1.0;
+    let _ = run_app_frame(app, size, time, Vec::new());
+    time += 0.05;
+    let output = run_app_frame(app, size, time, Vec::new());
+    collect_text_shapes(&output.shapes)
+}
+
 pub(super) fn render_settled(app: &mut InspectorApp, size: [f32; 2]) -> Vec<DrawnText> {
     let mut drawn = Vec::new();
     for _ in 0..4 {

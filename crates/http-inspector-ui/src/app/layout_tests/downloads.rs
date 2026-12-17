@@ -367,13 +367,14 @@ fn check_populated_layout(app: &mut InspectorApp) -> Result<(), String> {
             });
             assert!(rect.width() + 1.0 >= width, "clipped {label} at {size:?}");
         }
-        if size[0] >= Layout::STACKED_LAYOUT_MAX_WIDTH {
-            assert!(
-                items
-                    .iter()
-                    .any(|item| item.text.contains('%') && item.text.contains("0/2"))
-            );
-        }
+        assert!(!items.iter().any(|item| item.text.contains('%')));
+        let progress = items
+            .iter()
+            .find(|item| item.text == "0/2")
+            .ok_or("missing paused segment count")?;
+        let hover = super::support::hover_text(app, size, progress.rect.center());
+        assert!(hover.iter().any(|item| item.text == "0%"));
+        let _ = super::support::render_frame(app, size, vec![egui::Event::PointerGone]);
     }
     Ok(())
 }

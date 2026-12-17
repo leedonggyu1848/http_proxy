@@ -101,25 +101,41 @@ pub(super) fn show(
             let row = chrome::allocate(ui, Layout::TABLE_ROW_HEIGHT);
             let response = ui.interact(row, row_id(job.id), egui::Sense::click());
             let chosen = Some(job.id) == picked.or(selected);
+            let percent = progress_hint(job);
             response.widget_info(|| {
-                egui::WidgetInfo::selected(
-                    egui::Role::ListBoxOption,
-                    true,
-                    chosen,
-                    format!("{} {}", job.name, super::status(job, lang)),
-                )
+                let status = super::status(job, lang);
+                let label = percent.as_ref().map_or_else(
+                    || format!("{} {status}", job.name),
+                    |value| format!("{} {status} {value}", job.name),
+                );
+                egui::WidgetInfo::selected(egui::Role::ListBoxOption, true, chosen, label)
             });
             table_rows::paint_row_background(ui, row, &response, chosen);
             if response.clicked() {
                 response.request_focus();
                 picked = Some(job.id);
             }
-            if columns.job(ui, row, job, lang) {
-                response.on_hover_text(&job.name);
+            let elided = columns.job(ui, row, job, lang);
+            if let Some(pos) = response.hover_pos() {
+                if let Some(hint) = percent
+                    && table_rows::cell_clip(row, columns.segments).contains(pos)
+                {
+                    response.on_hover_text(hint);
+                } else if elided && table_rows::cell_clip(row, columns.name).contains(pos) {
+                    response.on_hover_text(&job.name);
+                }
             }
         }
     });
     picked
+}
+
+fn progress_hint(job: &Job) -> Option<String> {
+    if job.total == 0 || !matches!(job.status, Status::Running | Status::Paused) {
+        return None;
+    }
+    let percent = job.completed.saturating_mul(100) / job.total;
+    Some(format!("{percent}%"))
 }
 
 struct Columns {
@@ -210,11 +226,6 @@ impl Columns {
         table_rows::paint_left(ui, rect, self.status, super::status(job, lang), &status);
         let progress = if job.total == 0 {
             job.completed.to_string()
-        } else if self.segments.width() >= Layout::HLS_PROGRESS_WIDTH
-            && matches!(job.status, Status::Running | Status::Paused)
-        {
-            let percent = job.completed.saturating_mul(100) / job.total;
-            format!("{percent}%   {}/{}", job.completed, job.total)
         } else {
             format!("{}/{}", job.completed, job.total)
         };
