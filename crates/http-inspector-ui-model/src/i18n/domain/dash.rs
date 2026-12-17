@@ -5,8 +5,8 @@
 //! value cannot reach the screen even if one slipped into a detail.
 
 use http_inspector_app::dash::{
-    DashDownloadError, DashInspectError, DashLimit, DashParseError, DashSegmentRole,
-    DashSelectionError, DashTrackKind, DashUnsupported,
+    DashDownloadError, DashInspectError, DashParseError, DashSegmentRole, DashSelectionError,
+    DashTrackKind, DashUnsupported,
 };
 
 use crate::i18n::Language;
@@ -103,18 +103,11 @@ const fn dash_parse_error(lang: Language, error: &DashParseError) -> &'static st
             "The manifest uses blocked XML features",
             "매니페스트가 차단된 XML 기능을 사용합니다",
         ),
-        DashParseError::LimitExceeded(limit) => match limit {
-            DashLimit::Duration => pick(
-                lang,
-                "The manifest duration is out of range",
-                "매니페스트 길이가 범위를 벗어났습니다",
-            ),
-            _ => pick(
-                lang,
-                "The manifest exceeds a safety limit",
-                "매니페스트가 안전 한도를 넘었습니다",
-            ),
-        },
+        DashParseError::LimitExceeded(_) => pick(
+            lang,
+            "The manifest exceeds a safety limit",
+            "매니페스트가 안전 한도를 넘었습니다",
+        ),
         DashParseError::Malformed(_) | DashParseError::Url => pick(
             lang,
             "The manifest is malformed",
@@ -166,10 +159,12 @@ fn place(lang: Language, track: DashTrackKind, segment: DashSegmentRole) -> Stri
         (Language::English, DashSegmentRole::Media(index)) => {
             format!("{name} segment #{}", index + 1)
         }
+        (Language::English, DashSegmentRole::Whole) => format!("{name} media file"),
         (Language::Korean, DashSegmentRole::Init) => format!("{name} 초기화 세그먼트"),
         (Language::Korean, DashSegmentRole::Media(index)) => {
             format!("{name} 세그먼트 #{}", index + 1)
         }
+        (Language::Korean, DashSegmentRole::Whole) => format!("{name} 미디어 파일"),
     }
 }
 

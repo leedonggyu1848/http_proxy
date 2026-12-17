@@ -764,3 +764,49 @@ fn valid_start_moves_values_out_hides_inputs_and_locks_selection() -> TestResult
     assert!(!dialog.is_downloading());
     Ok(())
 }
+
+#[test]
+fn renders_ffmpeg_demo_and_single_file_segment_base_fixtures() -> TestResult {
+    let ctx = egui::Context::default();
+    let ffmpeg_demo = r#"<?xml version="1.0" encoding="utf-8"?>
+<MPD xmlns="urn:mpeg:dash:schema:mpd:2011" type="static" mediaPresentationDuration="PT3.0S">
+  <Period id="0" start="PT0.0S">
+    <AdaptationSet id="0" contentType="video">
+      <Representation id="0" mimeType="video/mp4" codecs="avc1.64000c" bandwidth="45960" width="320" height="180">
+        <SegmentTemplate timescale="10240" initialization="init-stream$RepresentationID$.m4s" media="chunk-stream$RepresentationID$-$Number%05d$.m4s" startNumber="1">
+          <SegmentTimeline><S t="0" d="10240" r="2" /></SegmentTimeline>
+        </SegmentTemplate>
+      </Representation>
+    </AdaptationSet>
+    <AdaptationSet id="1" contentType="audio">
+      <Representation id="1" mimeType="audio/mp4" codecs="mp4a.40.2" bandwidth="69000">
+        <SegmentTemplate timescale="48000" initialization="init-stream$RepresentationID$.m4s" media="chunk-stream$RepresentationID$-$Number%05d$.m4s" startNumber="1">
+          <SegmentTimeline><S t="0" d="38912" /><S d="48128" r="1" /><S d="8832" /></SegmentTimeline>
+        </SegmentTemplate>
+      </Representation>
+    </AdaptationSet>
+  </Period>
+</MPD>"#;
+    let (_, _, mut demo) = dialog_for("https", RENDER_HOST, ffmpeg_demo, false)?;
+    let text = frame_text(&ctx, &mut demo, at(0.0, Vec::new()), Language::English);
+    assert!(text.contains("320x180"), "{text}");
+    assert!(text.contains("0:03"), "{text}");
+    assert!(text.contains("chunk-stream0-00001.m4s"), "{text}");
+
+    let single_file = r#"<?xml version="1.0" encoding="utf-8"?>
+<MPD xmlns="urn:mpeg:dash:schema:mpd:2011" type="static" mediaPresentationDuration="PT3.0S">
+  <Period id="0" start="PT0.0S">
+    <AdaptationSet id="0" contentType="video">
+      <Representation id="v0" mimeType="video/mp4" codecs="avc1.64001f" bandwidth="800000" width="640" height="360">
+        <BaseURL>video.mp4</BaseURL>
+        <SegmentBase />
+      </Representation>
+    </AdaptationSet>
+  </Period>
+</MPD>"#;
+    let (_, _, mut whole) = dialog_for("https", RENDER_HOST, single_file, false)?;
+    let whole_text = frame_text(&ctx, &mut whole, at(1.0, Vec::new()), Language::Korean);
+    assert!(whole_text.contains("640x360"), "{whole_text}");
+    assert!(whole_text.contains("video.mp4"), "{whole_text}");
+    Ok(())
+}

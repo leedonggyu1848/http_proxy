@@ -843,8 +843,7 @@ fn dash_download_errors_never_echo_error_details() {
 #[test]
 fn dash_inspect_and_segment_copy_is_localized_and_single_sentence() {
     use http_inspector_app::dash::{
-        DashInspectError, DashLimit, DashParseError, DashSegmentRole, DashTrackKind,
-        DashUnsupported,
+        DashInspectError, DashParseError, DashSegmentRole, DashTrackKind, DashUnsupported,
     };
 
     for lang in LANGUAGES {
@@ -871,20 +870,21 @@ fn dash_inspect_and_segment_copy_is_localized_and_single_sentence() {
             DashInspectError::DecodeFailed,
             DashInspectError::Parse(DashParseError::TooLarge),
             DashInspectError::Parse(DashParseError::NotXml),
-            DashInspectError::Parse(DashParseError::LimitExceeded(DashLimit::Duration)),
             DashInspectError::Parse(DashParseError::Malformed("bandwidth")),
+            DashInspectError::Parse(DashParseError::Url),
         ] {
             let text = domain::dash_inspect_error(lang, &inspect_err);
             assert!(is_single_sentence(text), "{lang:?}: {text:?}");
         }
-        for status in [Some(403), None] {
-            let tip = domain::dash_segment_failure(
-                lang,
-                DashTrackKind::Video,
-                DashSegmentRole::Media(0),
-                status,
-            );
-            assert!(is_single_sentence(&tip), "{lang:?}: {tip:?}");
+        for role in [
+            DashSegmentRole::Init,
+            DashSegmentRole::Media(0),
+            DashSegmentRole::Whole,
+        ] {
+            for status in [Some(403), None] {
+                let tip = domain::dash_segment_failure(lang, DashTrackKind::Video, role, status);
+                assert!(is_single_sentence(&tip), "{lang:?}: {tip:?}");
+            }
         }
     }
 }

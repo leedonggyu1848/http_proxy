@@ -2,9 +2,7 @@
 
 use eframe::egui::{self, RichText};
 use egui_extras::{Column, TableBuilder};
-use http_inspector_app::dash::{
-    DashDownloadPlan, DashSegmentPlan, DashSegmentRole, DashTrackKind, DashTrackPlan, SegmentStatus,
-};
+use http_inspector_app::dash::{DashDownloadPlan, DashSegmentRole, DashTrackKind, SegmentStatus};
 
 use super::super::hls_dialog::widgets::{header_col, paint_row_cell};
 use crate::i18n::{self, Language, domain};
@@ -20,6 +18,30 @@ pub(super) enum SegmentTrack {
     Audio,
 }
 
+/// Per-frame state passed to [`render_segments_section`].
+pub(super) struct SegmentView<'a> {
+    pub(super) duration_ms: Option<u64>,
+    pub(super) active_track: SegmentTrack,
+    pub(super) live_statuses: Option<&'a [SegmentStatus]>,
+    pub(super) is_downloading: bool,
+}
+
+#[derive(Clone, Copy)]
+struct PlannedCounts {
+    total: usize,
+    cached: usize,
+    missing: usize,
+}
+
+struct SegmentRow<'a> {
+    track_kind: DashTrackKind,
+    role: DashSegmentRole,
+    name: &'a str,
+    hover: String,
+    duration_ms: Option<u64>,
+    cached: bool,
+}
+
 /// Formats a URL without query parameters or userinfo for screen and hover display.
 #[must_use]
 pub(super) fn safe_url_display(raw: &str, authority: &str, path: &str) -> String {
@@ -31,23 +53,21 @@ pub(super) fn safe_url_display(raw: &str, authority: &str, path: &str) -> String
     format!("{scheme}://{authority}{path}")
 }
 
-pub(super) fn segments_summary_text(
-    track: &DashTrackPlan,
-    duration_ms: Option<u64>,
-    live_statuses: Option<&[SegmentStatus]>,
-    is_downloading: bool,
+fn segments_summary_text(
+    counts: PlannedCounts,
+    view: &SegmentView<'_>,
     lang: Language,
 ) -> Option<String> {
-    if is_downloading {
+    if view.is_downloading {
         return None;
     }
-    let Some(statuses) = live_statuses else {
+    let Some(statuses) = view.live_statuses else {
         return Some(i18n::dialogs::dash::planned_segments_summary(
             lang,
-            track.segments.len(),
-            track.cached_count,
-            track.missing_count,
-            duration_ms,
+            counts.total,
+            counts.cached,
+            counts.missing,
+            view.duration_ms,
         ));
     };
 
@@ -79,18 +99,10 @@ pub(super) fn segments_summary_text(
     ))
 }
 
-/// Per-frame state passed to [`render_segments_section`].
-pub(super) struct SegmentView<'a> {
-    pub(super) duration_ms: Option<u64>,
-    pub(super) active_track: SegmentTrack,
-    pub(super) live_statuses: Option<&'a [SegmentStatus]>,
-    pub(super) is_downloading: bool,
-}
-
 fn render_segments_header(
     ui: &mut egui::Ui,
     has_audio: bool,
-    track: &DashTrackPlan,
+    counts: PlannedCounts,
     view: &SegmentView<'_>,
     lang: Language,
 ) -> Option<SegmentTrack> {
@@ -118,13 +130,7 @@ fn render_segments_header(
                 }
             });
         }
-        if let Some(summary) = segments_summary_text(
-            track,
-            view.duration_ms,
-            view.live_statuses,
-            view.is_downloading,
-            lang,
-        ) {
+        if let Some(summary) = segments_summary_text(counts, view, lang) {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.label(
                     RichText::new(summary)
@@ -150,7 +156,12 @@ pub(super) fn render_segments_section(
         (SegmentTrack::Audio, Some(audio)) => audio,
         _ => &plan.primary,
     };
-    let switched = render_segments_header(ui, plan.audio.is_some(), track, view, lang);
+    let counts = PlannedCounts {
+        total: track.segments.len(),
+        cached: track.cached_count,
+        missing: track.missing_count,
+    };
+    let switched = render_segments_header(ui, plan.audio.is_some(), counts, view, lang);
 
     let cols = Layout::HLS_SEGMENT_COLUMNS;
     let visible_rows = u8::try_from(track.segments.len().clamp(1, 6)).unwrap_or(6);
@@ -184,7 +195,22 @@ pub(super) fn render_segments_section(
                         return;
                     };
                     let live = view.live_statuses.and_then(|slice| slice.get(idx));
-                    render_segment_row(&mut row, track.kind, segment, live, &palette, lang);
+                    let data = SegmentRow {
+                        track_kind: track.kind,
+                        role: segment.role,
+                        name: segment
+                            .url
+                            .last_path_segment()
+                            .unwrap_or_else(|| segment.url.path()),
+                        hover: safe_url_display(
+                            segment.url.as_str(),
+                            segment.url.authority(),
+                            segment.url.path(),
+                        ),
+                        duration_ms: segment.duration_ms,
+                        cached: segment.is_cached(),
+                    };
+                    render_segment_row(&mut row, &data, live, &palette, lang);
                 });
             });
     });
@@ -194,8 +220,7 @@ pub(super) fn render_segments_section(
 
 fn render_segment_row(
     row: &mut egui_extras::TableRow<'_, '_>,
-    track_kind: DashTrackKind,
-    segment: &DashSegmentPlan,
+    segment: &SegmentRow<'_>,
     live_status: Option<&SegmentStatus>,
     palette: &Palette,
     lang: Language,
@@ -208,6 +233,7 @@ fn render_segment_row(
             let label = match segment.role {
                 DashSegmentRole::Init => dash.init_segment.to_owned(),
                 DashSegmentRole::Media(index) => (index + 1).to_string(),
+                DashSegmentRole::Whole => "1".to_owned(),
             };
             ui.label(
                 RichText::new(label)
@@ -220,17 +246,15 @@ fn render_segment_row(
     row.col(|ui| {
         paint_row_cell(ui, false, false);
         ui.add_space(Space::S);
-        let name = segment
-            .url
-            .last_path_segment()
-            .unwrap_or_else(|| segment.url.path());
-        let hover = safe_url_display(
-            segment.url.as_str(),
-            segment.url.authority(),
-            segment.url.path(),
-        );
-        ui.add(egui::Label::new(RichText::new(name).monospace().size(TypeScale::DATA)).truncate())
-            .on_hover_text(hover);
+        ui.add(
+            egui::Label::new(
+                RichText::new(segment.name)
+                    .monospace()
+                    .size(TypeScale::DATA),
+            )
+            .truncate(),
+        )
+        .on_hover_text(&segment.hover);
     });
     row.col(|ui| {
         paint_row_cell(ui, false, false);
@@ -258,8 +282,7 @@ fn render_segment_row(
     row.col(|ui| {
         paint_row_cell(ui, false, true);
         ui.add_space(Space::S);
-        let (label, color, tooltip) =
-            segment_status_cell(track_kind, segment, live_status, palette, lang);
+        let (label, color, tooltip) = segment_status_cell(segment, live_status, palette, lang);
         let resp = ui.add(
             egui::Label::new(
                 RichText::new(label)
@@ -276,8 +299,7 @@ fn render_segment_row(
 }
 
 fn segment_status_cell(
-    track_kind: DashTrackKind,
-    segment: &DashSegmentPlan,
+    segment: &SegmentRow<'_>,
     live: Option<&SegmentStatus>,
     palette: &Palette,
     lang: Language,
@@ -300,14 +322,14 @@ fn segment_status_cell(
                 color,
                 Some(domain::dash_segment_failure(
                     lang,
-                    track_kind,
+                    segment.track_kind,
                     segment.role,
                     *status,
                 )),
             )
         }
         None => {
-            if segment.is_cached() {
+            if segment.cached {
                 (hls.seg_cached.to_owned(), palette.text, None)
             } else {
                 (hls.seg_missing.to_owned(), palette.secondary, None)
