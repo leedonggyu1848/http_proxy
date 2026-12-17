@@ -26,11 +26,19 @@ mod segments;
 mod variants;
 mod widgets;
 
-use super::manual_auth::ManualInput;
+use super::manual_auth::{ManualInput, ManualScope};
 use progress::{render_outcome_line, render_progress_row};
 use segments::render_segments_section;
 use variants::render_variants_table;
 use widgets::primary_button;
+
+const fn manual_scope(lang: Language) -> ManualScope {
+    ManualScope {
+        id: "hls",
+        invalid: lang.hls().manual_invalid,
+        unavailable: lang.hls().manual_unavailable,
+    }
+}
 
 #[derive(Debug, Eq, PartialEq)]
 pub(crate) enum HlsAction {
@@ -410,12 +418,12 @@ impl HlsDialog {
         }
         self.selected_entry()
             .and_then(HlsVariantEntry::media)
-            .and_then(ManualInput::eligible_origin)
+            .and_then(hls::manual_origin)
     }
 
     fn render_manual(&mut self, ui: &mut egui::Ui, lang: Language) {
         if self.manual.is_shown() {
-            self.manual.show(ui, lang);
+            self.manual.show(ui, manual_scope(lang));
             return;
         }
         let plain_http = !self.is_downloading()
@@ -437,7 +445,7 @@ impl HlsDialog {
                 .wrap(),
             );
         } else if self.manual.is_unavailable() {
-            ManualInput::show_unavailable(ui, lang);
+            ManualInput::show_unavailable(ui, manual_scope(lang));
         }
     }
 
