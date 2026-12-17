@@ -61,9 +61,17 @@ impl RequestSearch {
             &mut settings.text,
             field,
             |ui| {
-                let height = Layout::PANE_BUTTON_HEIGHT;
-                filter_help(ui, height, lang);
-                options(ui, &mut settings.scope, &mut settings.options, lang);
+                let compact = width < Layout::MIN_WINDOW[0] - Layout::MIN_DETAIL_WIDTH;
+                if !compact {
+                    filter_help(ui, Layout::PANE_BUTTON_HEIGHT, lang);
+                }
+                options(
+                    ui,
+                    &mut settings.scope,
+                    &mut settings.options,
+                    lang,
+                    compact,
+                );
             },
             layouter,
             |ui, edit| {
@@ -183,29 +191,42 @@ fn options(
     scope: &mut SearchScope,
     match_options: &mut MatchOptions,
     lang: Language,
+    compact: bool,
 ) {
     let tooltips = &lang.detail().tooltips;
     controls::ghost_scope(ui, |ui| {
         let height = Layout::PANE_BUTTON_HEIGHT;
-        toggle(
-            ui,
-            &mut match_options.regex,
-            ".*",
-            tooltips.use_regex,
-            height,
-        );
-        toggle(
-            ui,
-            &mut match_options.case_sensitive,
-            "Aa",
-            tooltips.match_case,
-            height,
-        );
+        let mut switches = |ui: &mut egui::Ui| {
+            toggle(
+                ui,
+                &mut match_options.regex,
+                ".*",
+                tooltips.use_regex,
+                height,
+            );
+            toggle(
+                ui,
+                &mut match_options.case_sensitive,
+                "Aa",
+                tooltips.match_case,
+                height,
+            );
+        };
+        if !compact {
+            switches(ui);
+        }
         egui::containers::menu::MenuButton::from_button(controls::ghost(
             text::menu_label(domain::search_scope(lang, *scope)),
             height,
         ))
         .ui(ui, |ui| {
+            if compact {
+                ui.horizontal(|ui| {
+                    switches(ui);
+                    filter_help(ui, height, lang);
+                });
+                ui.separator();
+            }
             for option in SearchScope::ALL {
                 if ui
                     .selectable_value(scope, option, domain::search_scope(lang, option))

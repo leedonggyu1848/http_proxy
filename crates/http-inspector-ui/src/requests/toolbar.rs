@@ -3,6 +3,7 @@
 use crate::app::state::{
     DashSessionError, HlsSessionError, MainView, RangeMergeError, SessionError,
 };
+use crate::dialogs::downloads::Action as DownloadsAction;
 use crate::dialogs::save::localize_directory_error;
 use crate::i18n::{Language, domain, toolbar};
 use crate::map::MapAction;
@@ -122,6 +123,7 @@ impl InspectorApp {
                     .map(AppAction::SaveMenu),
             );
             if one_row {
+                self.downloads_button(ui, actions);
                 let switch_width = view_switch_width(ui, lang);
                 let room = 2.0f32.mul_add(-Space::LG, ui.available_width() - switch_width);
                 self.filter_input(
@@ -151,8 +153,29 @@ impl InspectorApp {
             row.spacing_mut().item_spacing.x = Space::SM;
             self.navigation_controls(&mut row, show_back, dialog_open, actions);
             self.view_switch(&mut row, actions);
+            self.downloads_button(&mut row, actions);
             let width = row.available_width();
             self.filter_input(&mut row, width, dialog_open, actions);
+        }
+    }
+
+    fn downloads_button(&self, ui: &mut egui::Ui, actions: &mut Vec<AppAction>) {
+        let downloads = &self.dialogs.downloads;
+        let count = downloads.manager.active_count();
+        let mut label = self.language().downloads().title.to_owned();
+        if count != 0 && !downloads.visible() {
+            label.push(' ');
+            label.push_str(&count.to_string());
+        }
+        if controls::ghost_toggle(
+            ui,
+            downloads.visible(),
+            &label,
+            Layout::TOOLBAR_BUTTON_HEIGHT,
+        )
+        .clicked()
+        {
+            actions.push(AppAction::Downloads(DownloadsAction::Toggle));
         }
     }
 
@@ -205,12 +228,12 @@ impl InspectorApp {
         let [requests_tip, map_tip] = VIEWS.map(|view| view_tooltip(ui.ctx(), view, lang));
         let options = [
             (
-                MainView::Requests,
+                Some(MainView::Requests),
                 view_label(MainView::Requests, lang),
                 requests_tip.as_str(),
             ),
             (
-                MainView::Map,
+                Some(MainView::Map),
                 view_label(MainView::Map, lang),
                 map_tip.as_str(),
             ),
@@ -219,9 +242,10 @@ impl InspectorApp {
             controls::segmented(
                 ui,
                 lang.toolbar().view_switch,
-                self.layout.main_view,
+                (!self.dialogs.downloads.visible()).then_some(self.layout.main_view),
                 &options,
             )
+            .flatten()
             .map(AppAction::SwitchView),
         );
     }
@@ -235,6 +259,9 @@ impl InspectorApp {
         actions: &mut Vec<AppAction>,
     ) {
         let lang = self.language();
+        if self.dialogs.downloads.visible() {
+            return;
+        }
         // Each view keeps its own cursor when the toolbar moves between rows.
         let id = egui::Id::unique(match self.layout.main_view {
             MainView::Requests => "request-filter",
@@ -431,6 +458,14 @@ impl InspectorApp {
                     chosen.extend(self.detail.curl.settings(ui, lang));
                     ui.separator();
                     chosen.extend(self.credentials_setting(ui));
+                    ui.separator();
+                    if ui
+                        .add(controls::menu_item(lang.downloads().preferences))
+                        .clicked()
+                    {
+                        chosen.push(AppAction::Downloads(DownloadsAction::Settings));
+                        ui.close();
+                    }
                 });
                 chosen
             },
@@ -555,6 +590,13 @@ impl InspectorApp {
         if let Some(error) = self.terminal.error(lang) {
             line(ui, &mut |ui| {
                 indicator::dot_label(ui, Tone::Danger, &error);
+            });
+        }
+        if self.dialogs.downloads.has_notice() {
+            line(ui, &mut |ui| {
+                if self.dialogs.downloads.notice(ui, lang) {
+                    actions.push(AppAction::Downloads(DownloadsAction::Dismiss));
+                }
             });
         }
         if self.dialogs.save.has_notice() {

@@ -20,6 +20,7 @@ use crate::dialogs::{
     copy_curl::CurlCopy,
     dash_dialog::DashDialog,
     delete_domains::DeleteDomainsDialog,
+    downloads::Downloads,
     har_dialog::HarDialog,
     hls_dialog::HlsDialog,
     replay_panel::{ReplayAction, ReplayPanel, ReplayView},
@@ -342,6 +343,7 @@ pub(crate) struct Dialogs {
     pub(crate) har: HarDialog,
     pub(crate) hls: HlsDialog,
     pub(crate) dash: DashDialog,
+    pub(crate) downloads: Downloads,
     pub(crate) delete_domains: DeleteDomainsDialog,
 }
 
@@ -354,6 +356,7 @@ impl Dialogs {
         Self {
             ca_panel: CaPanel::default(),
             browsers: BrowserPanel::default(),
+            downloads: Downloads::new(settings.clone()),
             save: SaveControls::with_settings(settings),
             har: HarDialog::default(),
             hls: HlsDialog::default(),

@@ -107,6 +107,7 @@ impl eframe::App for InspectorApp {
     }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        self.dialogs.downloads.manager.shutdown();
         self.detail.widgets.stop_audio();
         self.terminal.close();
     }
@@ -158,7 +159,7 @@ impl InspectorApp {
         if !dialog_open
             && !popup_open
             && let Some(target) = consume_view_shortcut(ui.ctx(), terminal_focused)
-            && target != self.layout.main_view
+            && (target != self.layout.main_view || self.dialogs.downloads.visible())
         {
             actions.push(AppAction::SwitchView(target));
         }
@@ -183,15 +184,26 @@ impl InspectorApp {
                     used,
                     Layout::STATUS_BAR_HEIGHT + terminal_height,
                 );
-                let shown = match self.layout.main_view {
-                    MainView::Requests => {
-                        Some(self.request_area(ui, height, shortcuts_allowed, &mut actions))
-                    }
-                    MainView::Map => {
-                        if let Some(action) = self.map_area(ui, height, shortcuts_allowed) {
-                            pending_map_action = Some(action);
+                let shown = if self.dialogs.downloads.visible() {
+                    let lang = self.language();
+                    actions.extend(
+                        self.dialogs
+                            .downloads
+                            .show(ui, height, shortcuts_allowed, lang)
+                            .map(AppAction::Downloads),
+                    );
+                    None
+                } else {
+                    match self.layout.main_view {
+                        MainView::Requests => {
+                            Some(self.request_area(ui, height, shortcuts_allowed, &mut actions))
                         }
-                        None
+                        MainView::Map => {
+                            if let Some(action) = self.map_area(ui, height, shortcuts_allowed) {
+                                pending_map_action = Some(action);
+                            }
+                            None
+                        }
                     }
                 };
                 if terminal_height > 0.0 {
