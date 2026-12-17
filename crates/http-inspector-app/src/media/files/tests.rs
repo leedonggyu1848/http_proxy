@@ -237,3 +237,47 @@ fn over_limit_preview_and_insufficient_space_are_errors() -> TestResult {
     );
     Ok(())
 }
+
+#[test]
+fn each_file_checkbox_recognizes_its_mime_without_a_path_suffix() -> TestResult {
+    let mut selected = settings(&[]);
+    for (format, mime, ext) in [
+        (F::Jpeg, "image/jpeg", "jpg"),
+        (F::Png, "image/png", "png"),
+        (F::Gif, "image/gif", "gif"),
+        (F::WebP, "image/webp", "webp"),
+        (F::Avif, "image/avif", "avif"),
+        (F::Svg, "image/svg+xml", "svg"),
+        (F::Bmp, "image/bmp", "bmp"),
+        (F::Ico, "image/vnd.microsoft.icon", "ico"),
+        (F::Html, "text/html", "html"),
+        (F::Css, "text/css", "css"),
+        (F::JavaScript, "application/javascript", "js"),
+        (F::Json, "application/json", "json"),
+        (F::Xml, "application/xml", "xml"),
+        (F::Text, "text/plain", "txt"),
+        (F::Csv, "text/csv", "csv"),
+        (F::Pdf, "application/pdf", "pdf"),
+        (F::Zip, "application/zip", "zip"),
+        (F::Woff, "font/woff", "woff"),
+        (F::Woff2, "font/woff2", "woff2"),
+        (F::Mp4, "video/mp4", "mp4"),
+        (F::WebM, "video/webm", "webm"),
+        (F::Mp3, "audio/mpeg", "mp3"),
+        (F::Aac, "audio/aac", "aac"),
+        (F::Ts, "video/mp2t", "ts"),
+        (F::M4s, "video/iso.segment", "m4s"),
+    ] {
+        let record = captured("asset?file=wrong.png", response(mime))?;
+        assert!(
+            FilePlan::from_record(&record, &selected).is_none(),
+            "{mime}"
+        );
+        assert!(selected.formats.insert(format));
+        let file = FilePlan::from_record(&record, &selected).ok_or(mime)?;
+        assert_eq!(file.format, format.label());
+        assert_eq!(file.name, format!("asset.{ext}"));
+    }
+    assert_eq!(selected.formats.len(), 25);
+    Ok(())
+}
