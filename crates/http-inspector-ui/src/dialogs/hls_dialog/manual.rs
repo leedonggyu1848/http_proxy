@@ -83,11 +83,6 @@ impl ManualInput {
     }
 
     #[cfg(test)]
-    pub(super) const fn is_unavailable(&self) -> bool {
-        self.unavailable
-    }
-
-    #[cfg(test)]
     pub(super) fn cookie_value(&self) -> &str {
         &self.cookie
     }
@@ -105,6 +100,18 @@ impl ManualInput {
     /// Origin of the plan whose inputs are shown, when it accepts credentials.
     pub(super) fn eligible_origin(media: &MediaDownloadPlan) -> Option<String> {
         manual_origin(media)
+    }
+
+    pub(super) const fn is_unavailable(&self) -> bool {
+        self.unavailable
+    }
+
+    /// The fixed reason a rejected start leaves behind when no inputs are shown.
+    pub(super) fn show_unavailable(ui: &mut egui::Ui, lang: Language) {
+        let palette = Palette::of(ui);
+        ui.add(egui::Label::new(
+            egui::RichText::new(lang.hls().manual_unavailable).color(palette.error),
+        ));
     }
 
     /// Renders the origin and both masked inputs.
@@ -142,6 +149,7 @@ impl ManualInput {
         }
         if authorization_changed {
             self.authorization_invalid = false;
+            self.unavailable = false;
         }
         if self.unavailable {
             ui.add(egui::Label::new(

@@ -201,7 +201,13 @@ impl HlsDialog {
                     progress,
                 });
             }
-            Err(ManualStartError::Credentials(error)) => self.manual.reject(error),
+            Err(ManualStartError::Credentials(error)) => {
+                // Bind the emptied inputs to the plan on screen now, so the next
+                // render's origin sync keeps the rejection.
+                let current = self.manual_origin();
+                self.manual.follow(current);
+                self.manual.reject(error);
+            }
             Err(ManualStartError::Download(error)) => {
                 self.last_result = Some(FinishedDownload {
                     variant_index: self.selected_variant,
@@ -431,6 +437,8 @@ impl HlsDialog {
                 )
                 .wrap(),
             );
+        } else if self.manual.is_unavailable() {
+            ManualInput::show_unavailable(ui, lang);
         }
     }
 

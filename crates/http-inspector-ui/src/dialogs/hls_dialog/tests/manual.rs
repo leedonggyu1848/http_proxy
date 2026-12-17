@@ -119,6 +119,40 @@ fn frame_output(
     (actions, out.platform_output.commands)
 }
 
+fn shape_text(shape: &egui::epaint::Shape, out: &mut String) {
+    match shape {
+        egui::epaint::Shape::Text(text) => {
+            out.push_str(text.galley.text());
+            out.push('\n');
+        }
+        egui::epaint::Shape::Vec(shapes) => {
+            for shape in shapes {
+                shape_text(shape, out);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Runs one frame and returns every text the dialog painted in it.
+fn frame_text(
+    ctx: &egui::Context,
+    dialog: &mut HlsDialog,
+    input: egui::RawInput,
+    lang: Language,
+) -> String {
+    let save = SaveControls::new();
+    let mut out = ctx.run_ui(input, |ui| {
+        let _ = dialog.show(ui.ctx(), true, &save, lang);
+    });
+    out.textures_delta.clear();
+    let mut text = String::new();
+    for clipped in &out.shapes {
+        shape_text(&clipped.shape, &mut text);
+    }
+    text
+}
+
 fn at(time: f64, events: Vec<egui::Event>) -> egui::RawInput {
     egui::RawInput {
         time: Some(time),
@@ -462,5 +496,112 @@ fn copy_and_cut_never_reach_the_clipboard_or_selection() -> TestResult {
         ));
     }
     assert!(is_empty(&dialog), "cut still removes the selection");
+    Ok(())
+}
+
+const UNAVAILABLE_EN: &str = "Not available for this playlist";
+const UNAVAILABLE_KO: &str = "이 재생목록에는 쓸 수 없음";
+const HTTPS_ONLY_EN: &str = "Cookie and Authorization need an HTTPS playlist";
+
+/// An HTTPS plan whose segments are all cached: no fetch, so no credential origin.
+fn cache_only_dialog(loopback: &Loopback) -> Result<HlsDialog, Box<dyn std::error::Error>> {
+    let (mut records, master) = playlist_exchanges("https", &loopback.authority)?;
+    let session = master.session();
+    records.push(fixture_exchange(
+        session,
+        &format!("https://{}/live/720p/seg1.ts", loopback.authority),
+        CHROME_UA,
+        "video/mp2t",
+        &[0x47; 188],
+    )?);
+    make_dialog_with_plan(&records, &master)
+}
+
+#[test]
+fn rejection_on_an_eligible_plan_survives_the_next_frames_until_a_field_changes() -> TestResult {
+    let ctx = egui::Context::default();
+    let loopback = Loopback::bind()?;
+    let out = tempfile::tempdir()?;
+    for field in ["Cookie", "Authorization"] {
+        let mut dialog = loopback.dialog()?;
+        frame(&ctx, &mut dialog, at(0.0, Vec::new()));
+        dialog.manual.follow(Some("https://stale.test".to_owned()));
+        fill(&mut dialog);
+        start(&mut dialog, &ctx, &out);
+        assert!(!dialog.is_downloading());
+        assert!(is_empty(&dialog));
+
+        for (time, lang, message) in [
+            (1.0, Language::English, UNAVAILABLE_EN),
+            (1.1, Language::Korean, UNAVAILABLE_KO),
+        ] {
+            let text = frame_text(&ctx, &mut dialog, at(time, Vec::new()), lang);
+            assert!(dialog.manual.is_shown(), "inputs stay for the current plan");
+            assert_eq!(text.matches(message).count(), 1, "{lang:?}: {text}");
+        }
+
+        // Changing either field clears the message on the following frame.
+        let id = crate::dialogs::hls_dialog::manual::input_id(field);
+        ctx.memory_mut(|memory| memory.request_focus(id));
+        frame(&ctx, &mut dialog, at(2.0, Vec::new()));
+        frame(
+            &ctx,
+            &mut dialog,
+            at(2.1, vec![egui::Event::Text("x".to_owned())]),
+        );
+        let text = frame_text(&ctx, &mut dialog, at(2.2, Vec::new()), Language::English);
+        assert!(!text.contains(UNAVAILABLE_EN), "{field}: {text}");
+        assert!(!dialog.manual.is_unavailable());
+    }
+    Ok(())
+}
+
+#[test]
+fn rejection_on_an_ineligible_plan_shows_the_fixed_reason_once() -> TestResult {
+    let ctx = egui::Context::default();
+    let loopback = Loopback::bind()?;
+    let out = tempfile::tempdir()?;
+    let mut dialog = cache_only_dialog(&loopback)?;
+    frame(&ctx, &mut dialog, at(0.0, Vec::new()));
+    assert!(!dialog.manual.is_shown(), "cache-only plan has no inputs");
+    dialog.manual.follow(Some("https://stale.test".to_owned()));
+    fill(&mut dialog);
+    start(&mut dialog, &ctx, &out);
+    assert!(!dialog.is_downloading());
+    assert!(is_empty(&dialog));
+
+    for (time, lang, message) in [
+        (1.0, Language::English, UNAVAILABLE_EN),
+        (1.1, Language::Korean, UNAVAILABLE_KO),
+        (1.2, Language::English, UNAVAILABLE_EN),
+    ] {
+        let text = frame_text(&ctx, &mut dialog, at(time, Vec::new()), lang);
+        assert!(!dialog.manual.is_shown());
+        assert_eq!(text.matches(message).count(), 1, "{lang:?}: {text}");
+        assert!(!text.contains(HTTPS_ONLY_EN));
+    }
+
+    // A lifecycle transition clears it.
+    dialog.select_variant(1);
+    let text = frame_text(&ctx, &mut dialog, at(2.0, Vec::new()), Language::English);
+    assert!(!text.contains(UNAVAILABLE_EN), "{text}");
+    Ok(())
+}
+
+#[test]
+fn http_notice_is_not_duplicated_by_a_rejection() -> TestResult {
+    let ctx = egui::Context::default();
+    let loopback = Loopback::bind()?;
+    let out = tempfile::tempdir()?;
+    let (records, master) = playlist_exchanges("http", &loopback.authority)?;
+    let mut dialog = make_dialog_with_plan(&records, &master)?;
+    frame(&ctx, &mut dialog, at(0.0, Vec::new()));
+    dialog.manual.follow(Some("https://stale.test".to_owned()));
+    fill(&mut dialog);
+    start(&mut dialog, &ctx, &out);
+    assert!(!dialog.is_downloading());
+    let text = frame_text(&ctx, &mut dialog, at(1.0, Vec::new()), Language::English);
+    assert_eq!(text.matches(HTTPS_ONLY_EN).count(), 1, "{text}");
+    assert!(!text.contains(UNAVAILABLE_EN), "{text}");
     Ok(())
 }
