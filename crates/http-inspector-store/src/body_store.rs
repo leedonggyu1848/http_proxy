@@ -40,6 +40,7 @@ use http_inspector_exchange::{BodySide, MediaType, ReadBodyOutcome, RecordId};
 
 pub use bulk::{BodyLayout, BulkProgress, BulkSave, BulkSummary};
 pub use export::SaveFormat;
+pub use file_name::{preferred_extension, suggested_file_name};
 pub use index::{StoreGap, StoredBody};
 pub use ranges::{ContentRange, RangePlan};
 pub use recorder::BodyRecorder;
