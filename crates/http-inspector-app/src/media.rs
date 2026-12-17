@@ -15,7 +15,7 @@ use http_inspector_hls::{
 };
 
 use self::job::Target;
-pub use self::job::{Job, JobId, Status};
+pub use self::job::{FileError, Job, JobId, Status};
 use self::observe::{Event, Plan, Ready};
 use self::worker::{Control, Worker};
 use crate::Wake;

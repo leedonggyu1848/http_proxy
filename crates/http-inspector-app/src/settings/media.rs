@@ -1,6 +1,10 @@
 //! Opt-in, per-user media preferences. A broken policy must never silently
 //! turn a restricted automatic download into an unrestricted one.
 
+mod formats;
+pub use formats::DownloadFormat;
+use formats::default_formats;
+use std::collections::BTreeSet;
 use std::fs;
 use std::io;
 use std::path::PathBuf;
@@ -35,6 +39,10 @@ pub enum MediaQuality {
 #[serde(deny_unknown_fields)]
 pub struct MediaSettings {
     pub mode: DownloadMode,
+    #[serde(default = "default_formats")]
+    pub formats: BTreeSet<DownloadFormat>,
+    #[serde(default)]
+    pub extra_extensions: Vec<String>,
     pub quality: MediaQuality,
     pub directory: PathBuf,
     pub min_duration_secs: u32,
@@ -50,6 +58,8 @@ impl Default for MediaSettings {
     fn default() -> Self {
         Self {
             mode: DownloadMode::Off,
+            formats: default_formats(),
+            extra_extensions: Vec::new(),
             quality: MediaQuality::Current,
             directory: paths::home_directory(|key| std::env::var_os(key))
                 .map_or_default(|home| home.join("Downloads").join("HTTP Inspector")),
@@ -70,6 +80,8 @@ pub enum MediaSettingsError {
     Directory,
     #[error("enter host names without schemes, paths, ports, or wildcards")]
     Domains,
+    #[error("enter file extensions separated by commas")]
+    Extensions,
     #[error("media download limit out of range")]
     Limits,
 }
@@ -89,6 +101,9 @@ impl MediaSettings {
             || self.min_duration_secs > 86_400
         {
             return Err(MediaSettingsError::Limits);
+        }
+        if !Self::valid_extensions(&self.extra_extensions) {
+            return Err(MediaSettingsError::Extensions);
         }
         if !Self::valid_domains(&self.allow_domains) || !Self::valid_domains(&self.exclude_domains)
         {

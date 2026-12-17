@@ -79,12 +79,23 @@ enum Completion {
     Dash(DashDownloadOutcome),
 }
 
+/// Errors shown for an individual response, without untrusted URLs or headers.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum FileError {
+    Missing,
+    Decode,
+    Space,
+    Write,
+}
+
 /// A read-only view for the panel and the originating dialog.
 pub struct Job {
     pub id: JobId,
     pub status: Status,
     pub name: String,
     pub hls: bool,
+    pub file_format: Option<String>,
+    pub file_error: Option<FileError>,
     pub automatic: bool,
     pub live: bool,
     pub quality: Option<u32>,
@@ -111,6 +122,8 @@ impl Job {
             status: Status::Queued,
             name: String::new(),
             hls: false,
+            file_format: None,
+            file_error: None,
             automatic: false,
             live: false,
             quality: None,

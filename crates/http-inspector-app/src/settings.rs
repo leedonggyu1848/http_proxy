@@ -6,7 +6,7 @@
 
 mod media;
 
-pub use media::{DownloadMode, MediaQuality, MediaSettings, MediaSettingsError};
+pub use media::{DownloadFormat, DownloadMode, MediaQuality, MediaSettings, MediaSettingsError};
 
 use std::ffi::OsString;
 use std::io;
