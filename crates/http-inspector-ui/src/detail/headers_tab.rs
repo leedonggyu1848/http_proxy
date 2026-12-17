@@ -4,6 +4,7 @@
 use eframe::egui;
 use http_inspector_app::analysis::filter::FilterKey;
 use http_inspector_app::content::format::form;
+use http_inspector_app::exchange::credentials::{CredentialSide, CredentialVault};
 use http_inspector_app::exchange::http_semantics::{REDACTED_VALUE, urlencoded};
 use http_inspector_app::exchange::{Exchange, HeaderPreview, Outcome, TunnelPreview};
 
@@ -19,13 +20,19 @@ use crate::workbench::{text, tree};
 /// Shows the groups of `record`. `search` marks matches in header names and
 /// values when the active search covers headers. Each header row offers
 /// filter terms in its context menu; returns the one the user picked.
+/// `credentials`, when given, replaces redacted credential values with the
+/// originals it kept for `record`.
 pub(super) fn show(
     ui: &mut egui::Ui,
     record: &Exchange,
     search: Option<&Query>,
     field_menu_enabled: bool,
+    credentials: Option<&CredentialVault>,
     lang: Language,
 ) -> Option<AppAction> {
+    let revealed = |side, headers: &HeaderPreview| {
+        credentials.and_then(|vault| vault.reveal(record.id(), side, headers))
+    };
     let rows = Rows {
         key_width: tree::key_width(ui.available_width()),
         search,
@@ -50,19 +57,25 @@ pub(super) fn show(
             );
         }
     }
+    let request_headers = revealed(CredentialSide::Request, request.headers());
     rows.headers(
         ui,
         ("inspector-request", FilterKey::RequestHeader),
         lang.shared().request,
-        request.headers(),
+        request_headers
+            .as_ref()
+            .unwrap_or_else(|| request.headers()),
     );
     match record.outcome() {
         Outcome::Response(response) => {
+            let response_headers = revealed(CredentialSide::Response, response.headers());
             rows.headers(
                 ui,
                 ("inspector-response", FilterKey::ResponseHeader),
                 lang.shared().response,
-                response.headers(),
+                response_headers
+                    .as_ref()
+                    .unwrap_or_else(|| response.headers()),
             );
             if let Some(upgrade) = response.upgrade() {
                 tunnel_group(ui, &rows, upgrade, false);
@@ -229,7 +242,7 @@ mod tests {
         let ctx = egui::Context::default();
         ctx.enable_accesskit();
         let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
-            let _ = show(ui, &record, None, true, Language::English);
+            let _ = show(ui, &record, None, true, None, Language::English);
         });
         output.textures_delta.clear();
         let tree = output
@@ -247,6 +260,61 @@ mod tests {
         Ok(())
     }
 
+    fn tree_labels(
+        record: &Exchange,
+        credentials: Option<&CredentialVault>,
+    ) -> Result<Vec<String>, Box<dyn std::error::Error>> {
+        let ctx = egui::Context::default();
+        ctx.enable_accesskit();
+        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            let _ = show(ui, record, None, true, credentials, Language::English);
+        });
+        output.textures_delta.clear();
+        let tree = output
+            .platform_output
+            .accesskit_update
+            .ok_or("missing accessibility tree")?;
+        Ok(tree
+            .nodes
+            .iter()
+            .filter(|(_, node)| node.role() == egui::Role::TreeItem)
+            .filter_map(|(_, node)| node.label().map(str::to_owned))
+            .collect())
+    }
+
+    #[test]
+    fn shown_credentials_replace_redacted_values() -> Result<(), Box<dyn std::error::Error>> {
+        let cookie = HeaderValue::from_static("id=7");
+        let set_cookie = HeaderValue::from_static("session=abc");
+        let record = ExchangeBuilder::http(Method::GET, "http://example.test/a")?
+            .header(http::header::COOKIE, cookie.clone())
+            .respond(
+                ResponseFixture::new(StatusCode::OK)
+                    .header(http::header::SET_COOKIE, set_cookie.clone()),
+            )?;
+        let vault = CredentialVault::new();
+        vault.set_enabled(true);
+        let mut request = http::HeaderMap::new();
+        let _ = request.insert(http::header::COOKIE, cookie);
+        vault.record(record.id(), CredentialSide::Request, &request);
+        let mut response = http::HeaderMap::new();
+        let _ = response.insert(http::header::SET_COOKIE, set_cookie);
+        vault.record(record.id(), CredentialSide::Response, &response);
+
+        let hidden = tree_labels(&record, None)?;
+        assert!(hidden.iter().any(|label| label == "cookie: [REDACTED]"));
+        assert!(hidden.iter().any(|label| label == "set-cookie: [REDACTED]"));
+
+        let shown = tree_labels(&record, Some(&vault))?;
+        assert!(shown.iter().any(|label| label == "cookie: id=7"));
+        assert!(shown.iter().any(|label| label == "set-cookie: session=abc"));
+
+        vault.set_enabled(false);
+        let cleared = tree_labels(&record, Some(&vault))?;
+        assert!(cleared.iter().any(|label| label == "cookie: [REDACTED]"));
+        Ok(())
+    }
+
     #[test]
     fn upgraded_response_shows_tunnel_summary_group() -> Result<(), Box<dyn std::error::Error>> {
         use http_inspector_app::exchange::websocket_exchange_fixture;
@@ -255,7 +323,7 @@ mod tests {
         let ctx = egui::Context::default();
         ctx.enable_accesskit();
         let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
-            let _ = show(ui, &record, None, true, Language::English);
+            let _ = show(ui, &record, None, true, None, Language::English);
         });
         output.textures_delta.clear();
         let tree = output

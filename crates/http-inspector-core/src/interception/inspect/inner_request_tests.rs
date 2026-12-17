@@ -242,6 +242,7 @@ fn test_engine() -> (Engine, mpsc::Receiver<http_inspector_exchange::Exchange>) 
             notifier: Arc::new(OnceLock::new()),
             log: None,
             body_store: None,
+            credentials: http_inspector_exchange::credentials::CredentialVault::new(),
         },
         session: SessionId::next(),
         cache_disabled: AtomicBool::new(false),

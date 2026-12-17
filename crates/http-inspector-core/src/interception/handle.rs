@@ -84,6 +84,7 @@ impl ProxyHandle {
             max_idle_per_host,
             idle_timeout,
             body_store,
+            credentials,
         } = config;
         let (inspector, ca_info) = match https_inspection.as_ref() {
             Some(settings) => {
@@ -111,6 +112,7 @@ impl ProxyHandle {
             notifier: Arc::clone(&notifier),
             log,
             body_store,
+            credentials: credentials.unwrap_or_default(),
         };
         let stopped = Arc::new(AtomicBool::new(false));
         let upstream_pool = Arc::new(UpstreamPool::new(max_idle_per_host, idle_timeout));

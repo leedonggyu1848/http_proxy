@@ -39,6 +39,7 @@ pub(crate) enum AppAction {
     SetPort(String),
     SetHttpsInspection(bool),
     SetCacheDisabled(bool),
+    SetCredentialsShown(bool),
     DismissCaNotice,
     SaveMenu(SaveMenuAction),
     SetTheme(egui::ThemePreference),
@@ -155,6 +156,9 @@ impl InspectorApp {
             }
             AppAction::SetCacheDisabled(disabled) => {
                 self.session.capture_mut().set_cache_disabled(disabled);
+            }
+            AppAction::SetCredentialsShown(shown) => {
+                self.session.capture_mut().set_credentials_shown(shown);
             }
             AppAction::DismissCaNotice => self.dialogs.ca_panel.dismiss_notice(),
             AppAction::SaveMenu(action) => self.apply_save_menu(context, frame, action),

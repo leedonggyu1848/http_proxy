@@ -5,6 +5,7 @@ use http::Request;
 #[cfg(test)]
 use http::{HeaderMap, Method};
 use http_inspector_exchange::BodySide;
+use http_inspector_exchange::credentials::{CredentialSide, CredentialVault};
 use http_inspector_exchange::{
     CaptureSource, CapturedResponse, ClientConnection, Exchange, ExchangeWriter, FailureStage,
     Outcome, RecordId, TunnelSnapshot, TunnelWriter,
@@ -25,6 +26,7 @@ pub(super) struct EventSink {
     pub(super) notifier: Arc<OnceLock<EventNotifier>>,
     pub(super) log: Option<FullLog>,
     pub(super) body_store: Option<BodyStore>,
+    pub(super) credentials: CredentialVault,
 }
 
 impl EventSink {
@@ -51,6 +53,7 @@ pub(super) struct CaptureContext {
     pub(super) writer: ExchangeWriter,
     pub(super) log: Option<FullLog>,
     body_store: Option<BodyStore>,
+    credentials: CredentialVault,
     stopped: Arc<AtomicBool>,
 }
 
@@ -77,6 +80,10 @@ impl CaptureContext {
                 connection.map(ClientConnection::id),
             );
         }
+        engine
+            .events
+            .credentials
+            .record(record, CredentialSide::Request, headers);
         let writer = ExchangeWriter::start(
             record,
             engine.session,
@@ -97,6 +104,7 @@ impl CaptureContext {
             writer,
             log,
             body_store: engine.events.body_store.clone(),
+            credentials: engine.events.credentials.clone(),
             stopped: Arc::clone(&engine.stopped),
         }
     }
@@ -113,6 +121,7 @@ impl CaptureContext {
             writer,
             log,
             body_store: None,
+            credentials: CredentialVault::new(),
             stopped,
         }
     }
@@ -138,6 +147,16 @@ impl CaptureContext {
                 .as_ref()
                 .map(|store| BodyRecorder::new(store.clone(), self.id(), side)),
         }
+    }
+
+    /// Keeps the original credential values of the response head while the
+    /// credential vault is enabled.
+    pub(super) fn record_response_credentials(&self, headers: &http::HeaderMap) {
+        self.credentials.record(
+            self.writer.exchange().id(),
+            CredentialSide::Response,
+            headers,
+        );
     }
 
     /// Records a failure and returns the bounded message shown to the client.

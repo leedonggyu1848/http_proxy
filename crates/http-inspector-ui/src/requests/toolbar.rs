@@ -407,7 +407,7 @@ impl InspectorApp {
         }
     }
 
-    /// Language, theme, body storage, and cURL redaction.
+    /// Language, theme, body storage, cURL redaction, and credential display.
     fn settings_menu(&self, ui: &mut egui::Ui, actions: &mut Vec<AppAction>) {
         let lang = self.language();
         let menu = controls::ghost_settings_menu(
@@ -429,11 +429,24 @@ impl InspectorApp {
                     );
                     ui.separator();
                     chosen.extend(self.detail.curl.settings(ui, lang));
+                    ui.separator();
+                    chosen.extend(self.credentials_setting(ui));
                 });
                 chosen
             },
         );
         actions.extend(menu.inner.into_iter().flatten());
+    }
+
+    /// Shows original `Authorization` and cookie values while checked;
+    /// unchecking deletes the values kept so far.
+    fn credentials_setting(&self, ui: &mut egui::Ui) -> Option<AppAction> {
+        let text = self.language().toolbar();
+        let mut shown = self.session.capture().credentials_shown();
+        ui.checkbox(&mut shown, text.show_credentials)
+            .on_hover_text(text.tooltips.show_credentials_hint)
+            .changed()
+            .then_some(AppAction::SetCredentialsShown(shown))
     }
 
     /// The one Primary button (S9): Start while the proxy is stopped, Stop

@@ -19,6 +19,7 @@ use crate::style::tokens::{Layout, Space, StrokeWidth};
 use crate::workbench::{chrome, controls};
 use eframe::egui;
 use http_inspector_app::content::format::ViewMode;
+use http_inspector_app::exchange::credentials::CredentialVault;
 use http_inspector_app::exchange::{CaptureSource, Exchange, RecordId};
 use http_inspector_app::replay::ReplayError;
 
@@ -111,6 +112,8 @@ pub(crate) struct DetailView<'a> {
     pub(crate) body_mode: ViewMode,
     /// Header rows offer filter terms in their context menu.
     pub(crate) field_menu_enabled: bool,
+    /// Original credential values, present while they are shown.
+    pub(crate) credentials: Option<&'a CredentialVault>,
     pub(crate) process_filter_active: bool,
     pub(crate) body_saving: &'a BodySaving,
     pub(crate) save: &'a SaveControls,
@@ -192,6 +195,7 @@ impl DetailView<'_> {
                             record,
                             search.filter(|query| query.scope.covers_headers()),
                             self.field_menu_enabled,
+                            self.credentials,
                             lang,
                         );
                         (None, filter)

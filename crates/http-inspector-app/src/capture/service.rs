@@ -3,6 +3,7 @@ use super::{StartError, StopError};
 use http_inspector_core::interception::{EngineState, ProxyConfig, ProxyHandle};
 use http_inspector_core::replay::{ReplayDraft, ReplayError, ReplayTask};
 use http_inspector_exchange::Exchange;
+use http_inspector_exchange::credentials::CredentialVault;
 use http_inspector_store::{BodyStore, FullLog};
 use http_inspector_trust::HttpsInspection;
 use std::io;
@@ -19,6 +20,8 @@ pub enum CaptureStartError {
 pub struct CaptureService {
     proxy: Option<ProxyHandle>,
     pub(super) cache_disabled: bool,
+    /// Shared with every engine this service starts, so restarts keep it.
+    pub(super) credentials: CredentialVault,
     full_log: Option<FullLog>,
     log_init_error: Option<io::Error>,
 }
@@ -39,15 +42,17 @@ impl CaptureService {
         Self {
             proxy: None,
             cache_disabled: false,
+            credentials: CredentialVault::new(),
             full_log,
             log_init_error,
         }
     }
 
-    pub(super) const fn detached() -> Self {
+    pub(super) fn detached() -> Self {
         Self {
             proxy: None,
             cache_disabled: false,
+            credentials: CredentialVault::new(),
             full_log: None,
             log_init_error: None,
         }
@@ -84,7 +89,9 @@ impl CaptureService {
         body_store: Option<&BodyStore>,
         notify: Option<impl Fn() + Send + Sync + 'static>,
     ) -> Result<SocketAddr, CaptureStartError> {
-        let mut config = ProxyConfig::loopback(port).with_cache_disabled(self.cache_disabled);
+        let mut config = ProxyConfig::loopback(port)
+            .with_cache_disabled(self.cache_disabled)
+            .with_credential_vault(self.credentials.clone());
         if https_inspection {
             let directory = ca_directory.ok_or(CaptureStartError::MissingCaDirectory)?;
             config = config

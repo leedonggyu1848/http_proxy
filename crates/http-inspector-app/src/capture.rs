@@ -11,6 +11,7 @@ use crate::settings::{self, Settings};
 use crate::storage::Storage;
 use http_inspector_core::replay::{ReplayDraft, ReplayError, ReplayTask};
 use http_inspector_exchange::Exchange;
+use http_inspector_exchange::credentials::CredentialVault;
 
 pub use http_inspector_core::interception::{StartError, StopError};
 pub use http_inspector_settings::port::{PortError, PortOrigin, PortSaveError, ProxyPort};
@@ -165,6 +166,24 @@ impl Capture {
 
     pub fn set_cache_disabled(&mut self, disabled: bool) {
         self.service.set_cache_disabled(disabled);
+    }
+
+    /// Whether original `Authorization` and cookie values are collected and shown.
+    #[must_use]
+    pub fn credentials_shown(&self) -> bool {
+        self.service.credentials.is_enabled()
+    }
+
+    /// Starts or stops collecting original credential values. Stopping drops
+    /// every value collected so far.
+    pub fn set_credentials_shown(&mut self, shown: bool) {
+        self.service.credentials.set_enabled(shown);
+    }
+
+    /// Original credential values collected while they are shown.
+    #[must_use]
+    pub const fn credentials(&self) -> &CredentialVault {
+        &self.service.credentials
     }
 
     pub fn clear_notice(&mut self) {

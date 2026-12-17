@@ -107,6 +107,7 @@ impl Session {
     /// Drops every record and the analysis over them; the proxy keeps running.
     pub fn clear(&mut self) {
         self.records.clear(self.capture.engine_dropped());
+        self.capture.credentials().clear();
         self.analysis.session_cleared();
     }
 
