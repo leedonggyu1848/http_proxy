@@ -423,6 +423,7 @@ impl InspectorApp {
                         .start_download(directory, &store, proxy_addr, context);
                 }
                 Err(error) => {
+                    self.dialogs.hls.discard_manual();
                     self.report_error(SessionError::HlsDownload(HlsSessionError::Directory(error)));
                 }
             },

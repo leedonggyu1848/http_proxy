@@ -16,12 +16,16 @@ fn fixture_exchange(
     content_type: &str,
     body: &[u8],
 ) -> Result<Exchange, Box<dyn std::error::Error>> {
-    let builder = ExchangeBuilder::http(Method::GET, url)?
-        .session(session)
-        .header(
-            HeaderName::from_static("user-agent"),
-            HeaderValue::from_str(ua)?,
-        );
+    let builder = if url.starts_with("https://") {
+        ExchangeBuilder::inspected_https(Method::GET, url)?
+    } else {
+        ExchangeBuilder::http(Method::GET, url)?
+    }
+    .session(session)
+    .header(
+        HeaderName::from_static("user-agent"),
+        HeaderValue::from_str(ua)?,
+    );
     let resp = ResponseFixture::new(StatusCode::OK)
         .header(
             HeaderName::from_static("content-type"),
@@ -45,10 +49,11 @@ fn make_dialog_with_plan(
         selected_variant: default_variant,
         download: None,
         last_result: None,
+        manual: ManualInput::default(),
     })
 }
 
-fn run_frame(ctx: &egui::Context, dialog: &HlsDialog) {
+fn run_frame(ctx: &egui::Context, dialog: &mut HlsDialog) {
     let save = SaveControls::new();
     for lang in [Language::English, Language::Korean] {
         let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
@@ -86,13 +91,13 @@ fn renders_blocked_ready_failed_and_cancelled_states_without_panicking()
 
     let ctx = egui::Context::default();
 
-    let blocked = make_dialog_with_plan(&[master.clone(), media.clone()], &master)?;
+    let mut blocked = make_dialog_with_plan(&[master.clone(), media.clone()], &master)?;
     assert!(
         !blocked
             .selected_entry()
             .is_some_and(HlsVariantEntry::can_download)
     );
-    run_frame(&ctx, &blocked);
+    run_frame(&ctx, &mut blocked);
 
     let mut ready = make_dialog_with_plan(&[master.clone(), media, seg0], &master)?;
     assert!(
@@ -100,7 +105,7 @@ fn renders_blocked_ready_failed_and_cancelled_states_without_panicking()
             .selected_entry()
             .is_some_and(HlsVariantEntry::can_download)
     );
-    run_frame(&ctx, &ready);
+    run_frame(&ctx, &mut ready);
 
     ready.last_result = Some(FinishedDownload {
         variant_index: 0,
@@ -120,14 +125,14 @@ fn renders_blocked_ready_failed_and_cancelled_states_without_panicking()
             },
         ],
     });
-    run_frame(&ctx, &ready);
+    run_frame(&ctx, &mut ready);
 
     ready.last_result = Some(FinishedDownload {
         variant_index: 0,
         outcome: HlsDownloadOutcome::Cancelled,
         segment_statuses: vec![SegmentStatus::Cached, SegmentStatus::Cancelled],
     });
-    run_frame(&ctx, &ready);
+    run_frame(&ctx, &mut ready);
 
     ready.last_result = Some(FinishedDownload {
         variant_index: 0,
@@ -140,7 +145,7 @@ fn renders_blocked_ready_failed_and_cancelled_states_without_panicking()
         }),
         segment_statuses: vec![SegmentStatus::Cached, SegmentStatus::Done],
     });
-    run_frame(&ctx, &ready);
+    run_frame(&ctx, &mut ready);
     Ok(())
 }
 
@@ -154,7 +159,7 @@ fn escape_reports_close_action() -> Result<(), Box<dyn std::error::Error>> {
         "application/vnd.apple.mpegurl",
         b"#EXTM3U\n#EXTINF:4.0,\nseg0.ts\n#EXT-X-ENDLIST\n",
     )?;
-    let dialog = make_dialog_with_plan(std::slice::from_ref(&media), &media)?;
+    let mut dialog = make_dialog_with_plan(std::slice::from_ref(&media), &media)?;
     let ctx = egui::Context::default();
     let input = egui::RawInput {
         events: vec![egui::Event::Key {
@@ -252,7 +257,7 @@ fn refresh_clears_previous_download_result() -> Result<(), Box<dyn std::error::E
         .selected_entry()
         .and_then(HlsVariantEntry::media)
         .ok_or("missing refreshed media plan")?;
-    run_frame(&ctx, &dialog);
+    run_frame(&ctx, &mut dialog);
     Ok(())
 }
 
@@ -379,3 +384,5 @@ fn segments_summary_localizes_in_korean() -> Result<(), Box<dyn std::error::Erro
     );
     Ok(())
 }
+
+mod manual;

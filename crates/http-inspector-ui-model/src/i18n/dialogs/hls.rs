@@ -37,6 +37,9 @@ define_catalog! {
         phase_converting,
         phase_finishing,
         download_cancelled,
+        manual_invalid,
+        manual_unavailable,
+        manual_https_only,
     }
     en = {
         worker_disconnected: "HLS inspection worker stopped unexpectedly",
@@ -70,6 +73,9 @@ define_catalog! {
         phase_converting: "Converting to MP4",
         phase_finishing: "Finishing",
         download_cancelled: "Download cancelled. No file was saved.",
+        manual_invalid: "Invalid value",
+        manual_unavailable: "Not available for this playlist",
+        manual_https_only: "Cookie and Authorization need an HTTPS playlist",
     }
     ko = {
         worker_disconnected: "HLS 검사 작업자가 예기치 않게 중지되었습니다",
@@ -103,6 +109,9 @@ define_catalog! {
         phase_converting: "MP4 변환 중",
         phase_finishing: "마무리 중",
         download_cancelled: "다운로드가 취소되어 파일이 저장되지 않았습니다.",
+        manual_invalid: "올바르지 않은 값",
+        manual_unavailable: "이 재생목록에는 쓸 수 없음",
+        manual_https_only: "Cookie와 Authorization은 HTTPS 재생목록에서만 입력할 수 있습니다",
     }
 }
 
