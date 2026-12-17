@@ -12,6 +12,7 @@ use super::{MapAction, MapSubView, RequestTable, request_shortcuts_allowed};
 )]
 mod detail;
 mod detail_header;
+mod downloads;
 mod empty_state;
 mod filter;
 mod graph_context_menu;

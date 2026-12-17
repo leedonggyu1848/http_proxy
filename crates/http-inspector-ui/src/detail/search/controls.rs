@@ -32,6 +32,11 @@ impl RequestSearch {
         let mut settings = self.settings().clone();
         let diagnostics = self.parsed().diagnostics.as_slice();
         let regex = settings.options.regex;
+        let error = if self.regex_error().is_some() {
+            Some(detail.invalid_filter)
+        } else {
+            (!diagnostics.is_empty()).then_some(detail.invalid_condition)
+        };
         let field = Field::new(width)
             .hint(if regex {
                 detail.filter_regex
@@ -40,11 +45,7 @@ impl RequestSearch {
             })
             .search(lang.detail().tooltips.clear_filter)
             .monospace()
-            .error(if self.regex_error().is_some() {
-                Some(detail.invalid_filter)
-            } else {
-                (!diagnostics.is_empty()).then_some(detail.invalid_condition)
-            });
+            .error(error);
         let mut layouter = |ui: &egui::Ui, buffer: &dyn egui::TextBuffer, _| {
             let text = buffer.as_str();
             let errors = if text == self.settings().text {
@@ -61,9 +62,18 @@ impl RequestSearch {
             &mut settings.text,
             field,
             |ui| {
-                let height = Layout::PANE_BUTTON_HEIGHT;
-                filter_help(ui, height, lang);
-                options(ui, &mut settings.scope, &mut settings.options, lang);
+                let reserved = error.map_or(0.0, |label| controls::button_width(ui, label));
+                let compact = width - reserved < Layout::MIN_DETAIL_WIDTH;
+                if !compact {
+                    filter_help(ui, Layout::PANE_BUTTON_HEIGHT, lang);
+                }
+                options(
+                    ui,
+                    &mut settings.scope,
+                    &mut settings.options,
+                    lang,
+                    compact,
+                );
             },
             layouter,
             |ui, edit| {
@@ -183,24 +193,30 @@ fn options(
     scope: &mut SearchScope,
     match_options: &mut MatchOptions,
     lang: Language,
+    compact: bool,
 ) {
     let tooltips = &lang.detail().tooltips;
     controls::ghost_scope(ui, |ui| {
         let height = Layout::PANE_BUTTON_HEIGHT;
-        toggle(
-            ui,
-            &mut match_options.regex,
-            ".*",
-            tooltips.use_regex,
-            height,
-        );
-        toggle(
-            ui,
-            &mut match_options.case_sensitive,
-            "Aa",
-            tooltips.match_case,
-            height,
-        );
+        let mut switches = |ui: &mut egui::Ui| {
+            toggle(
+                ui,
+                &mut match_options.regex,
+                ".*",
+                tooltips.use_regex,
+                height,
+            );
+            toggle(
+                ui,
+                &mut match_options.case_sensitive,
+                "Aa",
+                tooltips.match_case,
+                height,
+            );
+        };
+        if !compact {
+            switches(ui);
+        }
         egui::containers::menu::MenuButton::from_button(controls::ghost(
             text::menu_label(domain::search_scope(lang, *scope)),
             height,
@@ -213,6 +229,13 @@ fn options(
                 {
                     ui.close();
                 }
+            }
+            if compact {
+                ui.separator();
+                ui.horizontal(|ui| {
+                    switches(ui);
+                    filter_help(ui, height, lang);
+                });
             }
         })
         .0

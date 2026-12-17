@@ -67,6 +67,7 @@ pub(crate) enum AppAction {
     OpenReplay(RecordId),
     OpenHls(RecordId),
     Hls(HlsAction),
+    Downloads(crate::dialogs::downloads::Action),
     OpenDash(RecordId),
     Dash(DashAction),
     CopyCurl(RecordId),
@@ -89,22 +90,28 @@ pub(crate) enum AppAction {
 
 impl InspectorApp {
     pub(super) fn update(&mut self, context: &egui::Context) {
-        self.update_capture();
+        self.update_capture(context);
         if self.layout.main_view == MainView::Requests {
             self.requests
                 .update_filters(self.session.records(), context);
         }
         self.detail.curl.expire_notice();
-        if let Some(result) = self.dialogs.save.poll()
-            && result.source == BrowseSource::HarPath
-        {
-            self.dialogs
-                .har
-                .browse_finished(result.directory.as_deref());
+        if let Some(result) = self.dialogs.save.poll() {
+            let path = result.directory.as_deref();
+            match result.source {
+                BrowseSource::SaveDirectory => (),
+                BrowseSource::HarPath => self.dialogs.har.browse_finished(path),
+                BrowseSource::MediaDirectory => self.dialogs.downloads.picked(path),
+            }
         }
         self.dialogs.save.expire_notice();
-        self.dialogs.hls.poll(context);
-        self.dialogs.dash.poll(context);
+        self.dialogs.downloads.poll();
+        self.dialogs
+            .hls
+            .poll(context, &self.dialogs.downloads.manager);
+        self.dialogs
+            .dash
+            .poll(context, &self.dialogs.downloads.manager);
         self.session.body_saving.poll(context);
         self.session.body_saving.expire_notice();
         self.poll_range_plan(context);
@@ -195,6 +202,11 @@ impl InspectorApp {
             AppAction::CancelBulkSave => self.session.body_saving.cancel_bulk(),
             AppAction::SwitchView(view) => self.switch_view(view),
             AppAction::Back => self.go_back(),
+            AppAction::Downloads(action) => {
+                self.dialogs
+                    .downloads
+                    .apply(action, context, frame, &mut self.dialogs.save);
+            }
             AppAction::ClearSession => self.clear_session(),
             AppAction::ClearMapFilter => self.requests.clear_map_filter(),
             AppAction::ProcessFilter(filter) => self.requests.process_filter = filter,
@@ -335,12 +347,19 @@ impl InspectorApp {
         self.session.service.stop_proxy();
     }
 
-    fn update_capture(&mut self) {
+    fn update_capture(&mut self, context: &egui::Context) {
         let events = self.session.service.poll();
+        self.dialogs.downloads.manager.capture(
+            &self.session.service,
+            events.arrived,
+            self.session.body_saving.storage(),
+            crate::dialogs::background_task::wake(context),
+        );
         self.requests.records_evicted(&events.evicted);
     }
 
     pub(crate) fn clear_session(&mut self) {
+        self.dialogs.downloads.reset();
         self.dialogs.hls.close();
         self.dialogs.dash.close();
         self.dialogs.delete_domains.close();
@@ -378,6 +397,7 @@ impl InspectorApp {
 
     fn apply_removed_records(&mut self, removed_ids: &[RecordId]) {
         let removed: HashSet<RecordId> = removed_ids.iter().copied().collect();
+        self.dialogs.downloads.manager.records_removed(&removed);
         let selected_removed = self
             .requests
             .records_removed(&removed, self.session.records());
@@ -436,16 +456,23 @@ impl InspectorApp {
                 Ok(directory) => {
                     let store = self.session.body_saving.storage().clone();
                     let proxy_addr = self.session.capture().proxy_addr();
-                    self.dialogs
-                        .hls
-                        .start_download(directory, &store, proxy_addr, context);
+                    self.dialogs.hls.start_download(
+                        directory,
+                        &store,
+                        proxy_addr,
+                        context,
+                        &mut self.dialogs.downloads.manager,
+                    );
                 }
                 Err(error) => {
                     self.dialogs.hls.discard_manual();
                     self.report_error(SessionError::HlsDownload(HlsSessionError::Directory(error)));
                 }
             },
-            HlsAction::CancelDownload => self.dialogs.hls.cancel_download(),
+            HlsAction::CancelDownload => self
+                .dialogs
+                .hls
+                .cancel_download(&mut self.dialogs.downloads.manager),
             HlsAction::Close => self.dialogs.hls.close(),
             HlsAction::SaveMenu(action) => self.apply_save_menu(context, frame, action),
         }
@@ -486,9 +513,13 @@ impl InspectorApp {
                 Ok(directory) => {
                     let store = self.session.body_saving.storage().clone();
                     let proxy_addr = self.session.capture().proxy_addr();
-                    self.dialogs
-                        .dash
-                        .start_download(directory, &store, proxy_addr, context);
+                    self.dialogs.dash.start_download(
+                        directory,
+                        &store,
+                        proxy_addr,
+                        context,
+                        &mut self.dialogs.downloads.manager,
+                    );
                 }
                 Err(error) => {
                     self.dialogs.dash.discard_manual();
@@ -497,7 +528,10 @@ impl InspectorApp {
                     )));
                 }
             },
-            DashAction::CancelDownload => self.dialogs.dash.cancel_download(),
+            DashAction::CancelDownload => self
+                .dialogs
+                .dash
+                .cancel_download(&mut self.dialogs.downloads.manager),
             DashAction::Close => self.dialogs.dash.close(),
             DashAction::SaveMenu(action) => self.apply_save_menu(context, frame, action),
         }

@@ -78,6 +78,8 @@
 - 폴더에는 `manifest.json`이 함께 생긴다. 각 항목에 요청 번호, 방향, 메서드, URL, 상태 코드, `Content-Type`, 형식, 상대 파일 경로, 크기, SHA-256, 완료 여부와 불완전 이유를 적는다. 저장하지 못한 본문(예: 저장소가 열리기 전에 캡처한 요청)은 `error`로 남는다. 취소한 경우에도 그때까지의 항목과 `"cancelled": true`를 기록한다. 본문 파일 이름이 `manifest.json`이면 `manifest (1).json`으로 저장한다.
 - 폴더는 `0700`, 파일은 `0600`으로 만든다.
 
+새 응답을 형식별로 계속 저장하려면 [파일과 영상 자동 저장](playback.md)을 참고한다.
+
 ### 파일 이름
 
 응답 본문은 `Content-Disposition`의 `filename*`, `filename`, URL 경로의 마지막 부분, `response-<id>` 순서로 이름을 정한다. 요청 본문은 `Content-Disposition`이 없으면 `request-<id>`를 쓴다. 확장자가 없거나 `Content-Type`과 맞지 않으면 MIME 표로 보정한다(예: `video/mp2t`는 `.ts`, `application/pdf`는 `.pdf`). `text/plain`, `application/json`처럼 일반적인 형식은 확장자가 없을 때만 붙인다.

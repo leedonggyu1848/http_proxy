@@ -19,6 +19,8 @@ use super::headers::SafeRequestHeaders;
 use super::manual::ManualCredentials;
 use super::url::HlsUrl;
 
+pub use super::policy::DownloadPolicy;
+
 /// Shared connection settings for fetching media resources. Cloning shares one
 /// lazily built TLS connector.
 #[derive(Clone)]
@@ -33,6 +35,13 @@ impl fmt::Debug for MediaFetcher {
 }
 
 impl MediaFetcher {
+    /// Applies the job policy to the initial request and every redirect.
+    #[must_use]
+    pub fn with_policy(mut self, policy: DownloadPolicy) -> Self {
+        self.inner.policy = policy;
+        self
+    }
+
     /// `additional_root` is an extra trusted upstream root certificate file;
     /// `proxy_addr` is the local proxy address that requests must not target.
     #[must_use]

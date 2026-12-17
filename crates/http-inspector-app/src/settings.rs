@@ -4,6 +4,10 @@
 //! preference files inside it. The UI keeps the value and never touches the
 //! backend settings paths itself.
 
+mod media;
+
+pub use media::{DownloadFormat, DownloadMode, MediaQuality, MediaSettings, MediaSettingsError};
+
 use std::ffi::OsString;
 use std::io;
 use std::path::{Path, PathBuf};

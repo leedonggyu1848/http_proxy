@@ -132,3 +132,78 @@ pub fn process_status(identity: ProcessIdentity) -> ProcessStatus {
 pub const fn process_status(identity: ProcessIdentity) -> ProcessStatus {
     http_inspector_core::process::process_status(identity)
 }
+
+/// Opens a published MP4 or its directory with the desktop's default handler.
+///
+/// The caller runs this on a background thread. Pass the local output path
+/// returned by the download worker, never the manifest URL.
+pub fn open_download(path: &Path, folder: bool) -> io::Result<()> {
+    use std::process::{Command, Stdio};
+
+    validate_download_path(path, folder)?;
+    let opener = if cfg!(target_os = "macos") {
+        "/usr/bin/open"
+    } else {
+        "xdg-open"
+    };
+    let status = Command::new(opener)
+        .arg(path)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err(io::Error::other("could not open the download"))
+    }
+}
+
+fn validate_download_path(path: &Path, folder: bool) -> io::Result<()> {
+    let valid = path.is_absolute()
+        && if folder {
+            path.is_dir()
+        } else {
+            path.extension()
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("mp4"))
+                && path.symlink_metadata()?.is_file()
+        };
+    if valid {
+        Ok(())
+    } else {
+        Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "invalid download path",
+        ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_local_output_files_and_folders_can_be_opened() -> io::Result<()> {
+        let folder = tempfile::tempdir()?;
+        let movie = folder.path().join("test video.mp4");
+        std::fs::write(&movie, [])?;
+        validate_download_path(folder.path(), true)?;
+        validate_download_path(&movie, false)?;
+        assert!(validate_download_path(&movie, true).is_err());
+        assert!(validate_download_path(folder.path(), false).is_err());
+        for invalid in [
+            "https://example.org/file.mp4",
+            "video.mp4",
+            "/tmp/app.desktop",
+        ] {
+            assert!(validate_download_path(Path::new(invalid), false).is_err());
+        }
+        #[cfg(unix)]
+        {
+            let link = folder.path().join("replaced.mp4");
+            std::os::unix::fs::symlink(movie, &link)?;
+            assert!(validate_download_path(&link, false).is_err());
+        }
+        Ok(())
+    }
+}

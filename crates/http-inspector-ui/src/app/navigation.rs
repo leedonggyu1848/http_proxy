@@ -62,6 +62,7 @@ impl InspectorApp {
     }
 
     pub(super) fn switch_view(&mut self, target: MainView) {
+        self.dialogs.downloads.close();
         if target != self.layout.main_view {
             self.remember_position();
             self.layout.main_view = target;
@@ -83,7 +84,8 @@ impl InspectorApp {
     }
 
     pub(crate) fn show_toolbar_back(&self, width: f32) -> bool {
-        !self.layout.history.0.is_empty() && !self.back_to_list(width)
+        self.dialogs.downloads.visible()
+            || (!self.layout.history.0.is_empty() && !self.back_to_list(width))
     }
 
     pub(super) fn back_to_list(&self, width: f32) -> bool {
@@ -95,6 +97,10 @@ impl InspectorApp {
     }
 
     pub(super) fn go_back(&mut self) {
+        if self.dialogs.downloads.visible() {
+            self.dialogs.downloads.back();
+            return;
+        }
         match self.layout.history.0.pop_back() {
             Some(Position::Map(position)) => {
                 self.map.panel.restore(position);
@@ -132,12 +138,6 @@ impl InspectorApp {
             return;
         }
         let popup = egui::Popup::is_any_open(ctx);
-        if !popup
-            && !body_dialog
-            && (self.dialogs.hls.is_downloading() || self.dialogs.dash.is_downloading())
-        {
-            return;
-        }
         ctx.input_mut(|input| input.events.retain(|event| !is_back_event(event)));
         if popup {
             egui::Popup::close_all(ctx);
@@ -174,7 +174,9 @@ impl InspectorApp {
     }
 
     pub(super) fn back_shortcut(&self, ui: &egui::Ui) -> Option<AppAction> {
-        let action = if self.back_to_list(ui.available_width()) {
+        let action = if self.dialogs.downloads.visible() {
+            AppAction::Back
+        } else if self.back_to_list(ui.available_width()) {
             AppAction::BackToRequests
         } else if !self.layout.history.0.is_empty() {
             AppAction::Back

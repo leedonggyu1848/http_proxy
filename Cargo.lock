@@ -1942,6 +1942,7 @@ dependencies = [
  "http-inspector-settings",
  "http-inspector-store",
  "http-inspector-trust",
+ "serde",
  "serde_json",
  "tempfile",
  "thiserror 2.0.21",
@@ -2057,6 +2058,7 @@ name = "http-inspector-hls"
 version = "0.2.1"
 dependencies = [
  "bytes",
+ "fs2",
  "http",
  "http-body-util",
  "http-inspector-encoding",

@@ -57,7 +57,7 @@ fn run_frame(ctx: &egui::Context, dialog: &mut HlsDialog) {
     let save = SaveControls::new();
     for lang in [Language::English, Language::Korean] {
         let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
-            let _ = dialog.show(ui.ctx(), true, &save, lang);
+            let _ = dialog.show(ui.ctx(), true, &save, lang, &MediaManager::default());
         });
         out.textures_delta.clear();
     }
@@ -109,14 +109,14 @@ fn renders_blocked_ready_failed_and_cancelled_states_without_panicking()
 
     ready.last_result = Some(FinishedDownload {
         variant_index: 0,
-        outcome: HlsDownloadOutcome::Failed(HlsDownloadError::HttpStatus {
+        outcome: Some(HlsDownloadOutcome::Failed(HlsDownloadError::HttpStatus {
             segment_index: 1,
             segment_number: 2,
             segment_name: "seg1.ts".to_owned(),
             segment_url: "http://cdn.test/live/720p/seg1.ts".to_owned(),
             status: 403,
             reason: "Forbidden".to_owned(),
-        }),
+        })),
         segment_statuses: vec![
             SegmentStatus::Cached,
             SegmentStatus::Failed {
@@ -129,20 +129,20 @@ fn renders_blocked_ready_failed_and_cancelled_states_without_panicking()
 
     ready.last_result = Some(FinishedDownload {
         variant_index: 0,
-        outcome: HlsDownloadOutcome::Cancelled,
+        outcome: Some(HlsDownloadOutcome::Cancelled),
         segment_statuses: vec![SegmentStatus::Cached, SegmentStatus::Cancelled],
     });
     run_frame(&ctx, &mut ready);
 
     ready.last_result = Some(FinishedDownload {
         variant_index: 0,
-        outcome: HlsDownloadOutcome::Completed(HlsDownloadSummary {
+        outcome: Some(HlsDownloadOutcome::Completed(HlsDownloadSummary {
             path: PathBuf::from("/tmp/master-720p.mp4"),
             total_bytes: 12_345,
             total_segments: 2,
             reused_segments: 1,
             downloaded_segments: 1,
-        }),
+        })),
         segment_statuses: vec![SegmentStatus::Cached, SegmentStatus::Done],
     });
     run_frame(&ctx, &mut ready);
@@ -174,7 +174,13 @@ fn escape_reports_close_action() -> Result<(), Box<dyn std::error::Error>> {
     let mut action = Vec::new();
     let save = SaveControls::new();
     let mut out = ctx.run_ui(input, |ui| {
-        action = dialog.show(ui.ctx(), true, &save, Language::English);
+        action = dialog.show(
+            ui.ctx(),
+            true,
+            &save,
+            Language::English,
+            &MediaManager::default(),
+        );
     });
     out.textures_delta.clear();
     assert_eq!(action, [HlsAction::Close]);
@@ -209,14 +215,14 @@ fn refresh_clears_previous_download_result() -> Result<(), Box<dyn std::error::E
     let mut dialog = make_dialog_with_plan(&[media.clone(), seg0.clone()], &media)?;
     dialog.last_result = Some(FinishedDownload {
         variant_index: 0,
-        outcome: HlsDownloadOutcome::Failed(HlsDownloadError::HttpStatus {
+        outcome: Some(HlsDownloadOutcome::Failed(HlsDownloadError::HttpStatus {
             segment_index: 1,
             segment_number: 2,
             segment_name: "seg1.ts".to_owned(),
             segment_url: "http://cdn.test/live/seg1.ts".to_owned(),
             status: 403,
             reason: "Forbidden".to_owned(),
-        }),
+        })),
         segment_statuses: vec![
             SegmentStatus::Cached,
             SegmentStatus::Failed {
@@ -225,7 +231,7 @@ fn refresh_clears_previous_download_result() -> Result<(), Box<dyn std::error::E
             },
         ],
     });
-    assert!(dialog.segment_statuses_for_selected().is_some());
+    assert!(dialog.segment_statuses_for_selected(None).is_some());
 
     // Simulate pressing Refresh on the same playlist after capturing seg1.ts.
     let ctx = egui::Context::default();
@@ -239,7 +245,7 @@ fn refresh_clears_previous_download_result() -> Result<(), Box<dyn std::error::E
         dialog.last_result.is_none(),
         "Refresh must immediately clear stale download results"
     );
-    assert!(dialog.segment_statuses_for_selected().is_none());
+    assert!(dialog.segment_statuses_for_selected(None).is_none());
 
     let deadline = std::time::Instant::now() + Duration::from_secs(5);
     while dialog.inspecting.is_some() {
@@ -247,12 +253,12 @@ fn refresh_clears_previous_download_result() -> Result<(), Box<dyn std::error::E
             std::time::Instant::now() < deadline,
             "HLS refresh inspection timed out"
         );
-        dialog.poll(&ctx);
+        dialog.poll(&ctx, &MediaManager::default());
         std::thread::yield_now();
     }
 
     assert!(dialog.last_result.is_none());
-    assert!(dialog.segment_statuses_for_selected().is_none());
+    assert!(dialog.segment_statuses_for_selected(None).is_none());
     dialog
         .selected_entry()
         .and_then(HlsVariantEntry::media)

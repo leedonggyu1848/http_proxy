@@ -2,8 +2,7 @@
 //! narrow panes, full labels in wide panes, accessibility names, and tooltips.
 
 use super::support::{
-    DrawnText, collect_text_shapes, render_frame, render_settled, run_app_frame, test_app,
-    text_center_y,
+    DrawnText, hover_text, render_frame, render_settled, run_app_frame, test_app, text_center_y,
 };
 use crate::app::{InspectorApp, Layout};
 use crate::i18n::{Language, LanguageSettings, domain};
@@ -344,17 +343,6 @@ fn find_center(drawn: &[DrawnText], label: &str) -> Result<Pos2, String> {
         .find(|item| item.text == label)
         .map(|item| item.rect.center())
         .ok_or_else(|| format!("missing {label:?}"))
-}
-
-fn hover_text(app: &mut InspectorApp, size: [f32; 2], pos: Pos2) -> Vec<DrawnText> {
-    let mut time = app.context.input(|input| input.time);
-    time += 0.05;
-    let _ = run_app_frame(app, size, time, vec![Event::PointerMoved(pos)]);
-    time += 1.0;
-    let _ = run_app_frame(app, size, time, Vec::new());
-    time += 0.05;
-    let output = run_app_frame(app, size, time, Vec::new());
-    collect_text_shapes(&output.shapes)
 }
 
 fn collect_accesskit_button_labels(

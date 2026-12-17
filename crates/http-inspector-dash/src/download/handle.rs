@@ -17,6 +17,7 @@ use super::types::{
     DashDownloadConfig, DashDownloadError, DashDownloadOutcome, DashDownloadPhase,
     DashDownloadProgress, DashDownloadSummary, DashStartError,
 };
+use http_inspector_hls::media::DownloadTotals;
 
 /// Handle to a running DASH download. Dropping it cancels the job.
 pub struct DashDownloadHandle {
@@ -38,9 +39,22 @@ impl DashDownloadHandle {
         self.shared.snapshot()
     }
 
+    /// Reads the counters without cloning the per-segment statuses.
+    #[must_use]
+    pub fn totals(&self) -> DownloadTotals {
+        self.shared.totals()
+    }
+
+    /// Pauses or resumes between segments. In-flight requests and an already
+    /// running ffmpeg process can finish.
+    pub fn set_paused(&self, paused: bool) {
+        self.shared.pause.set_paused(paused);
+    }
+
     /// Stops fetches, assembly, and `ffmpeg`; temporary files are removed.
     pub fn cancel(&self) {
         self.shared.cancelled.store(true, Ordering::Release);
+        self.set_paused(false);
         let _ = self.cancel_tx.send(true);
     }
 
@@ -173,6 +187,9 @@ pub(super) fn run_job(
     if let Err(error) = std::fs::create_dir_all(&config.output_directory) {
         return io_failed("could not create output directory", error);
     }
+    if let Err(error) = config.policy.check_space(&config.output_directory, 0) {
+        return io_failed("insufficient disk space", error);
+    }
     // Private (0700) job directory beside the output, removed on every exit path.
     let work_dir = match tempfile::Builder::new()
         .prefix(".dash-download-")
@@ -198,7 +215,7 @@ pub(super) fn run_job(
     if let Some(outcome) = fetched {
         return outcome;
     }
-    if shared.is_cancelled() {
+    if !shared.pause.before_assembly(&shared.cancelled) {
         shared.mark_remaining_cancelled();
         return DashDownloadOutcome::Cancelled;
     }
@@ -210,7 +227,7 @@ pub(super) fn run_job(
         Ok(None) => return DashDownloadOutcome::Cancelled,
         Err(error) => return DashDownloadOutcome::Failed(error),
     };
-    if shared.is_cancelled() {
+    if !shared.pause.before_assembly(&shared.cancelled) {
         return DashDownloadOutcome::Cancelled;
     }
     let [primary, audio @ ..] = assembled.as_slice() else {
@@ -248,19 +265,15 @@ fn assemble_all_tracks(
     let mut total = 0_u64;
     let mut assembled = Vec::new();
     for (index, track) in config.plan.tracks().enumerate() {
-        let Some(done) = assemble_track(
-            index,
-            track,
-            work_dir,
-            config.body_store.as_ref(),
-            shared,
-            &mut total,
-        )?
-        else {
+        let Some(done) = assemble_track(index, track, work_dir, config, shared, &mut total)? else {
             return Ok(None);
         };
         assembled.push(done);
     }
+    config
+        .policy
+        .check_space(work_dir, total)
+        .map_err(|error| DashDownloadError::Io(error.to_string()))?;
     Ok(Some(assembled))
 }
 

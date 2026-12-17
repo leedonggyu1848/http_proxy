@@ -15,6 +15,7 @@
 | [요청을 cURL 명령으로 복사하기](copy-as-curl.md) | **Copy as cURL** 명령 형식, 셸 인용, 가려진 헤더와 잘린 본문 처리 |
 | [창, 로그와 본문 저장](logs.md) | 창 PNG, 전체 로그, 개별·일괄 본문 저장, 206 응답 합치기, 저장 한도 |
 | [HAR로 내보내기](har.md) | **Export HAR…**, 기본 제외 항목, 잘린 본문·`CONNECT` 터널·실패 기록 표현, Chrome DevTools 호환 |
+| [파일과 영상 자동 저장](playback.md) | JPEG·HTML 등 여러 형식 선택, 추가 확장자, HLS·DASH 전체 다운로드와 재생분 저장, 라이브 녹화 |
 | [HLS 다운로드](hls.md) | 화질 선택, 캡처하지 못한 조각 받기, 직접 입력한 Cookie·Authorization의 범위와 폐기 |
 | [DASH 다운로드](dash.md) | 정적 VOD 표현 선택(비디오·오디오), 지원 범위와 차단 사유, MPD 출처 기준 수동 Cookie·Authorization |
 | [URL 맵과 관계 그래프](url-map.md) | 호스트·경로 트리, 동적 ID 접기, 엔드포인트별 요청·응답 구조, 서드파티·호출 관계 그래프, 내보내기, 값 비보관 |

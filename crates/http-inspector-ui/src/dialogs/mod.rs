@@ -6,6 +6,7 @@ pub(super) mod ca_panel;
 pub(super) mod copy_curl;
 pub(super) mod dash_dialog;
 pub(super) mod delete_domains;
+pub(super) mod downloads;
 pub(super) mod har_dialog;
 pub(super) mod hls_dialog;
 pub(super) mod manual_auth;

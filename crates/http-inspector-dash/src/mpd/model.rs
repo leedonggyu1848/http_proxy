@@ -37,7 +37,8 @@ pub enum DashContainer {
 #[derive(Clone, Eq, PartialEq)]
 pub struct DashSegment {
     /// Position among the representation's media segments, starting at 0. The
-    /// initialization segment uses 0 as well; it is kept separately.
+    /// initialization segment uses 0 as well; it is kept separately. An open
+    /// template preserves the offset from the first declared media position.
     pub index: usize,
     pub url: HlsUrl,
     pub duration_ms: Option<u64>,
@@ -75,7 +76,8 @@ pub struct DashRepresentation {
     /// in-file `SegmentBase`) rather than separate init/media segments.
     pub single_file: bool,
     pub init: Option<DashSegment>,
-    /// Ordered media segments; never empty.
+    pub(super) live_template: Option<super::live::LiveTemplate>,
+    /// Ordered media segments. Open live templates start empty and can contain gaps.
     pub segments: Vec<DashSegment>,
 }
 
