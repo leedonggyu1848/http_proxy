@@ -60,9 +60,12 @@ impl Draft {
     pub(super) fn set_mode(&mut self, mode: DownloadMode) {
         self.enabled = mode != DownloadMode::Off;
         if self.enabled {
-            self.values.mode = mode;
             if !self.has_selection() {
                 self.values.formats.extend(DownloadFormat::STREAMS);
+            }
+            // The files-only shortcut enables saving without choosing a stream mode.
+            if self.values.has_streams() {
+                self.values.mode = mode;
             }
         }
     }
@@ -212,7 +215,6 @@ impl Draft {
         let text = lang.downloads();
         self.formats(ui, lang);
         let values = &mut self.values;
-        let size = egui::vec2(ui.spacing().interact_size.x, Layout::INPUT_HEIGHT);
         let mut browse = false;
         row(ui, text.folder, |ui| {
             let reserved =
@@ -249,10 +251,10 @@ impl Draft {
             });
         }
         row(ui, text.concurrent, |ui| {
-            ui.add(
-                egui::DragValue::new(&mut values.concurrency)
-                    .min_size(size)
-                    .range(1..=8),
+            number(
+                ui,
+                text.concurrent,
+                egui::DragValue::new(&mut values.concurrency).range(1..=8),
             );
             ui.checkbox(&mut values.notify, text.notify);
         });
@@ -275,16 +277,16 @@ impl Draft {
                 });
             });
             row(ui, text.minimum, |ui| {
-                ui.add(
-                    egui::DragValue::new(&mut values.min_duration_secs)
-                        .min_size(size)
-                        .range(0..=86_400),
+                number(
+                    ui,
+                    text.minimum,
+                    egui::DragValue::new(&mut values.min_duration_secs).range(0..=86_400),
                 );
                 ui.label(text.segments);
-                ui.add(
-                    egui::DragValue::new(&mut values.min_segments)
-                        .min_size(size)
-                        .range(1..=20),
+                number(
+                    ui,
+                    text.segments,
+                    egui::DragValue::new(&mut values.min_segments).range(1..=20),
                 );
             });
         });
@@ -301,6 +303,11 @@ fn comma_list(raw: &str) -> Vec<String> {
             .map(|value| value.trim().to_owned())
             .collect()
     }
+}
+
+fn number(ui: &mut egui::Ui, label: &str, value: egui::DragValue<'_>) {
+    let size = egui::vec2(ui.spacing().interact_size.x, Layout::INPUT_HEIGHT);
+    let _ = ui.add(value.min_size(size)).accessible_name(label);
 }
 
 fn row(ui: &mut egui::Ui, label: &str, add: impl FnOnce(&mut egui::Ui)) {
@@ -363,6 +370,15 @@ mod tests {
             .platform_output
             .accesskit_update
             .ok_or("missing widget tree")?;
+        let text = lang.downloads();
+        for label in [text.concurrent, text.minimum, text.segments] {
+            assert!(
+                tree.nodes.iter().any(|(_, node)| {
+                    node.role() == egui::Role::SpinButton && node.label() == Some(label)
+                }),
+                "missing numeric input {label}"
+            );
+        }
         let mut controls = 0;
         for (_, node) in tree.nodes {
             if matches!(node.role(), egui::Role::SpinButton | egui::Role::TextInput) {

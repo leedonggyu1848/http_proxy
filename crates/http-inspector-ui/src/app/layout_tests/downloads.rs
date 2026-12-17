@@ -580,6 +580,47 @@ fn quick_off_stops_files_and_preserves_selection() -> TestResult {
 }
 
 #[test]
+fn resuming_files_only_preserves_playback_when_streams_return() -> TestResult {
+    let size = Layout::WINDOW;
+    let mut app = test_app(egui::Context::default());
+    let temp = tempfile::tempdir()?;
+    let settings = Settings::at(temp.path());
+    app.dialogs = Dialogs::with_settings(settings.clone());
+    for label in [
+        "Downloads",
+        "Download settings",
+        "HLS",
+        "JPEG",
+        "Playback only",
+        "Save",
+    ] {
+        choose(&mut app, size, label)?;
+    }
+    let initial = settings.media_downloads();
+    assert_eq!(initial.mode, DownloadMode::Playback);
+    for label in [
+        "Download settings",
+        "HLS",
+        "Save",
+        "Auto-save · Files only ▼",
+        "Off",
+        "Auto-save · Off ▼",
+        "Files only",
+    ] {
+        choose(&mut app, size, label)?;
+    }
+    let files = settings.media_downloads();
+    assert!(files.enabled());
+    assert_eq!(files.formats, [DownloadFormat::Jpeg].into());
+    for label in ["Download settings", "HLS", "Save"] {
+        choose(&mut app, size, label)?;
+    }
+    assert_eq!(settings.media_downloads(), initial);
+    assert_eq!(app.dialogs.downloads.manager.settings(), &initial);
+    Ok(())
+}
+
+#[test]
 fn every_format_can_be_selected_with_stream_playback() -> TestResult {
     let size = Layout::WINDOW;
     let mut app = test_app(egui::Context::default());
