@@ -314,3 +314,74 @@ async fn proxy_stop_flushes_a_rolling_hls_recording_with_its_init_section() -> T
     assert_eq!(server.hits.values().sum::<usize>(), 5);
     Ok(())
 }
+
+fn video_digest(path: &std::path::Path) -> TestResult<Vec<u8>> {
+    let hash = std::process::Command::new("ffmpeg")
+        .args(["-nostdin", "-v", "error", "-i"])
+        .arg(path)
+        .args(["-map", "0:v:0", "-threads", "1", "-f", "hash", "-"])
+        .output()?;
+    if !hash.status.success() || hash.stdout.is_empty() {
+        return Err(format!(
+            "could not hash frames: {}",
+            String::from_utf8_lossy(&hash.stderr)
+        )
+        .into());
+    }
+    Ok(hash.stdout)
+}
+
+#[tokio::test]
+async fn unbounded_dash_live_preserves_frame_order_without_fetching_missing_history() -> TestResult
+{
+    let mpd = r#"<MPD type="dynamic">
+      <Period>
+        <AdaptationSet mimeType="video/mp2t">
+          <Representation id="muxed" bandwidth="500000" codecs="avc1.64000c,mp4a.40.2">
+            <SegmentTemplate duration="1" startNumber="1" media="muxed-$Number%05d$.ts"/>
+          </Representation>
+        </AdaptationSet>
+      </Period>
+    </MPD>"#;
+    let mut routes = std::collections::HashMap::from([(
+        "/ts/live.mpd".to_owned(),
+        HttpRoute::ok("application/dash+xml", mpd.as_bytes().to_vec()),
+    )]);
+    let mut reference = Vec::new();
+    for (index, bytes) in media_fixtures()?.muxed_ts.iter().take(2).enumerate() {
+        reference.extend_from_slice(bytes);
+        routes.insert(
+            format!("/ts/muxed-{:05}.ts", 9001 + index),
+            HttpRoute::ok("video/mp2t", bytes.clone()),
+        );
+    }
+    let (upstream, server) = spawn_http_server(routes).await?;
+    let root = tempfile::tempdir()?;
+    let mut player = Player::start(upstream, root.path(), DownloadMode::Full);
+    for path in ["ts/live.mpd", "ts/muxed-09002.ts", "ts/muxed-09001.ts"] {
+        player.play(path).await?;
+    }
+    player
+        .wait(|job| job.status == Status::Recording && job.completed >= 2)
+        .await?;
+    let job = player.manager.jobs().first().ok_or("no live job")?;
+    assert!(job.live);
+    player.manager.stop(job.id);
+    player.wait(|job| !job.status.active()).await?;
+    player.session.stop_proxy();
+    check_saved(&player.manager, false, false)?;
+    let original = root.path().join("original.ts");
+    std::fs::write(&original, reference)?;
+    let saved = player
+        .manager
+        .jobs()
+        .first()
+        .and_then(|job| job.path.as_ref())
+        .ok_or("missing recording")?;
+    assert_eq!(video_digest(saved)?, video_digest(&original)?);
+    let server = server
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    assert_eq!(server.hits.values().sum::<usize>(), 3);
+    Ok(())
+}
