@@ -160,8 +160,9 @@ impl Detector {
             };
             self.candidates.remove(index);
         }
+        let mut remaining = self.metadata_remaining().saturating_sub(candidate.metadata);
         for (target, earlier, _) in &self.recent {
-            candidate.accept(earlier, target, storage);
+            candidate.accept(earlier, target, storage, &mut remaining);
         }
         let index = self.candidates.len();
         self.candidates.push(candidate);
@@ -238,6 +239,55 @@ impl Candidate {
             bytes: 0,
             partial: false,
         }
+    }
+
+    // Open DASH templates materialize one exact URL at a time. A number is
+    // an ordering key only: never allocate the preceding range or invent URLs.
+    pub(super) fn register_observed(
+        &mut self,
+        url: &HlsUrl,
+        remaining: &mut usize,
+    ) -> Option<Role> {
+        let Manifest::Dash(session) = &mut self.manifest else {
+            return None;
+        };
+        if !self.live {
+            return None;
+        }
+        let reps = &mut session.manifest.representations;
+        let mut matched = None;
+        for (index, rep) in reps.iter().enumerate() {
+            let Ok(segment) = rep.observed_segment(url) else {
+                self.partial = true;
+                return None;
+            };
+            if let Some(segment) = segment
+                && matched.replace((index, segment)).is_some()
+            {
+                return None; // ambiguous representation
+            }
+        }
+        let (index, segment) = matched?;
+        let rep = reps.get_mut(index)?;
+        let cost = resource_cost(url);
+        if cost > *remaining {
+            self.partial = true;
+            return None;
+        }
+        let position = rep
+            .segments
+            .binary_search_by_key(&segment.index, |s| s.index)
+            .err()?;
+        rep.segments.insert(position, segment);
+        *remaining -= cost;
+        self.metadata += cost;
+        let role = if rep.kind.is_primary() {
+            Role::Primary(index)
+        } else {
+            Role::Audio(index)
+        };
+        self.resources.insert(url.clone(), role);
+        Some(role)
     }
 
     fn interrupt(mut self, events: &mut Vec<Event>) {
@@ -382,6 +432,10 @@ impl Candidate {
     }
 }
 
+fn resource_cost(url: &HlsUrl) -> usize {
+    url.as_str().len().max(MAX_METADATA / MAX_RESOURCES)
+}
+
 impl Manifest {
     pub(super) fn urls<'a>(&'a self, url: &'a HlsUrl) -> impl Iterator<Item = &'a HlsUrl> {
         let variants = match self {
@@ -393,18 +447,19 @@ impl Manifest {
 
     // Charge for each segment even when a manifest repeats the same URL.
     fn cost(&self) -> usize {
-        let cost = |url: &HlsUrl| url.as_str().len().max(MAX_METADATA / MAX_RESOURCES);
         match self {
             Self::Hls(variants) => variants
                 .iter()
                 .map(|v| {
-                    cost(&v.url)
+                    resource_cost(&v.url)
                         + v.playlist.as_ref().map_or(0, |p| {
                             p.init_map
                                 .as_deref()
                                 .into_iter()
                                 .chain(&p.segments)
-                                .map(|s| cost(&s.url) + s.title.as_ref().map_or(0, String::len))
+                                .map(|s| {
+                                    resource_cost(&s.url) + s.title.as_ref().map_or(0, String::len)
+                                })
                                 .sum::<usize>()
                         })
                 })
@@ -413,8 +468,15 @@ impl Manifest {
                 .manifest
                 .representations
                 .iter()
-                .flat_map(|r| r.init.iter().chain(&r.segments))
-                .map(|s| cost(&s.url))
+                .map(|r| {
+                    // Reserve one maximum-length URL for each compiled template.
+                    usize::from(r.is_open_template()) * MAX_URL_BYTES
+                        + r.init
+                            .iter()
+                            .chain(&r.segments)
+                            .map(|s| resource_cost(&s.url))
+                            .sum::<usize>()
+                })
                 .sum(),
         }
     }
@@ -459,6 +521,7 @@ fn same_track(left: &DashRepresentation, right: &DashRepresentation) -> bool {
     left.id == right.id
         && left.adaptation_set_id == right.adaptation_set_id
         && left.kind == right.kind
+        && left.same_live_template(right)
         && left.height == right.height
         && left.language == right.language
         && left.container == right.container
@@ -488,6 +551,10 @@ fn extend_dash(
             .is_some_and(|init| cached.contains_key(&init.url))
         {
             rep.init = previous.init.take();
+        }
+        if rep.is_open_template() {
+            rep.segments = std::mem::take(&mut previous.segments);
+            continue;
         }
         gap |= !merge_window(&mut previous.segments, &mut rep.segments, cached, |s| {
             &s.url

@@ -505,3 +505,86 @@ fn domain_deletion_forgets_pending_evidence_and_preserves_other_recordings() -> 
     );
     Ok(())
 }
+
+const LIVE_TEMPLATE: &str = r#"<MPD type="dynamic">
+ <Period>
+  <SegmentTemplate duration="2000" timescale="1000" startNumber="50"
+      initialization="$RepresentationID$/init.mp4"
+      media="$RepresentationID$/$Number%08d$.m4s?sig=private"/>
+  <AdaptationSet contentType="video" mimeType="video/mp4">
+   <Representation id="v" bandwidth="1234"/>
+  </AdaptationSet>
+  <AdaptationSet contentType="audio" mimeType="audio/mp4">
+   <Representation id="a" bandwidth="64"/>
+  </AdaptationSet>
+ </Period>
+</MPD>"#;
+
+#[test]
+fn open_template_saves_only_observed_numbers_in_presentation_order() -> TestResult {
+    for aligned in [true, false] {
+        let mut p = Playback::new(DownloadMode::Full);
+        p.silent("v/01234568.m4s?sig=private", "b")?;
+        p.silent("live.mpd", LIVE_TEMPLATE)?;
+        p.silent("v/init.mp4", "i")?;
+        p.silent("a/init.mp4", "i")?;
+        p.silent("v/01234567.m4s?sig=other", "bad")?;
+        p.silent("v/01234568.m4s?sig=private", "repeat")?;
+        p.silent("a/01234568.m4s?sig=private", "a2")?;
+        let audio = if aligned {
+            "a/01234567.m4s?sig=private"
+        } else {
+            "a/01234569.m4s?sig=private"
+        };
+        p.silent(audio, "a1")?;
+        let id = recording(&p.get("v/01234567.m4s?sig=private", "a")?)?;
+        assert_eq!(recording(&p.get("live.mpd", LIVE_TEMPLATE)?)?, id);
+        assert_eq!(recording(&p.get("v/01234566.m4s?sig=private", "z")?)?, id);
+        assert_eq!(recording(&p.get("a/01234566.m4s?sig=private", "a0")?)?, id);
+        let job = ready(vec![p.detector.stop(id)])?;
+        assert!(job.origins.is_empty() && job.partial);
+        let Plan::Dash(plan) = job.plan else {
+            return Err("expected DASH".into());
+        };
+        assert_eq!(plan.audio.is_some(), aligned);
+        assert_eq!(plan.missing_count, 0);
+        assert!(
+            plan.tracks()
+                .flat_map(|t| &t.segments)
+                .all(dash::DashSegmentPlan::is_cached)
+        );
+        assert!(!format!("{plan:?}").contains("private"));
+        let paths: Vec<_> = plan.primary.segments.iter().map(|s| s.url.path()).collect();
+        assert_eq!(
+            paths,
+            [
+                "/v/init.mp4",
+                "/v/01234566.m4s",
+                "/v/01234567.m4s",
+                "/v/01234568.m4s"
+            ]
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn open_template_requires_init_and_rejects_ambiguous_or_protected_traffic() -> TestResult {
+    let mut p = Playback::new(DownloadMode::Playback);
+    p.silent("live.mpd", LIVE_TEMPLATE)?;
+    p.silent("v/00000051.m4s?sig=private", "a")?;
+    let id = recording(&p.get("v/00000052.m4s?sig=private", "b")?)?;
+    assert!(matches!(p.detector.stop(id), Event::Incomplete(_)));
+    for template in [
+        LIVE_TEMPLATE.replace("<Period>", "<Period><ContentProtection/>"),
+        LIVE_TEMPLATE.replace(r#"media="$RepresentationID$/"#, r#"media="v/"#),
+    ] {
+        let mut p = Playback::new(DownloadMode::Playback);
+        p.silent("live.mpd", &template)?;
+        p.silent("v/init.mp4", "i")?;
+        p.silent("v/00000051.m4s?sig=private", "a")?;
+        p.silent("v/00000052.m4s?sig=private", "b")?;
+        assert!(p.detector.finish_all().is_empty());
+    }
+    Ok(())
+}

@@ -137,15 +137,20 @@ impl Detector {
         storage: &Storage,
         events: &mut Vec<Event>,
     ) {
+        let mut remaining = self.metadata_remaining();
         for index in (0..self.candidates.len()).rev() {
             if self
                 .candidates
                 .get_mut(index)
-                .is_some_and(|c| c.accept(record, url, storage))
+                .is_some_and(|c| c.accept(record, url, storage, &mut remaining))
             {
                 self.advance(index, settings, events);
             }
         }
+    }
+
+    fn metadata_remaining(&self) -> usize {
+        MAX_METADATA.saturating_sub(self.candidates.iter().map(|c| c.metadata).sum())
     }
 
     fn advance(&mut self, index: usize, settings: &MediaSettings, events: &mut Vec<Event>) {
@@ -282,15 +287,26 @@ impl Detector {
 }
 
 impl Candidate {
-    fn accept(&mut self, record: &Exchange, url: &HlsUrl, storage: &Storage) -> bool {
+    fn accept(
+        &mut self,
+        record: &Exchange,
+        url: &HlsUrl,
+        storage: &Storage,
+        remaining: &mut usize,
+    ) -> bool {
         if record.session() != self.session || self.cached.contains_key(url) {
             return false;
         }
-        let Some(role) = self.resources.get(url) else {
+        let Some(role) = self
+            .resources
+            .get(url)
+            .copied()
+            .or_else(|| self.register_observed(url, remaining))
+        else {
             return false;
         };
         let cache = cached_body(record, storage);
-        match *role {
+        match role {
             Role::Primary(index) => {
                 self.seen.insert(identity(url));
                 self.current = Some(index);

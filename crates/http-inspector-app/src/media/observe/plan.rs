@@ -199,7 +199,7 @@ impl Candidate {
                 let expected = plan.missing_count;
                 if capture
                     && let Some(audio) = &plan.audio
-                    && !aligned(&plan.primary, audio, &self.cached)
+                    && !aligned(&plan.primary, audio, &self.cached, &session.manifest)
                 {
                     plan.audio = None;
                 }
@@ -312,8 +312,30 @@ fn aligned(
     primary: &DashTrackPlan,
     audio: &DashTrackPlan,
     cached: &HashMap<HlsUrl, CachedSegment>,
+    manifest: &dash::DashManifest,
 ) -> bool {
     let complete = |t: &DashTrackPlan| t.segments.iter().all(|s| cached.contains_key(&s.url));
+    let Some(video_rep) = manifest.representations.get(primary.representation) else {
+        return false;
+    };
+    let Some(audio_rep) = manifest.representations.get(audio.representation) else {
+        return false;
+    };
+    if video_rep.is_open_template() || audio_rep.is_open_template() {
+        // Sparse templates contain no placeholders for missed segments, so
+        // completeness alone does not tell us which time ranges were played.
+        return complete(primary)
+            && complete(audio)
+            && video_rep
+                .observed_spans_ms()
+                .zip(audio_rep.observed_spans_ms())
+                .is_some_and(|(video, sound)| {
+                    video.len() == sound.len()
+                        && video.into_iter().zip(sound).all(|((v1, v2), (a1, a2))| {
+                            v1.abs_diff(a1) <= 100 && v2.abs_diff(a2) <= 100
+                        })
+                });
+    }
     if complete(primary) && complete(audio) {
         return true;
     }
