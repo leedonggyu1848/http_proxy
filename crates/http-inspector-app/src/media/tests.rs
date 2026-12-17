@@ -424,3 +424,47 @@ fn file_jobs_can_pause_cancel_and_retry_a_post_response() -> TestResult {
     );
     Ok(())
 }
+
+#[test]
+fn selecting_images_during_a_recording_keeps_stream_and_response_boundaries() -> TestResult {
+    use crate::settings::DownloadFormat;
+    let directory = tempfile::tempdir()?;
+    let target = target(&directory);
+    let mut manager = MediaManager::new(MediaSettings {
+        mode: DownloadMode::Playback,
+        min_segments: 1,
+        directory: target.directory.clone(),
+        ..MediaSettings::default()
+    });
+    let mut session = Session::detached(8);
+    session.push_record(captured(
+        "concert.m3u8",
+        b"#EXTM3U\n#EXTINF:15,\na.ts\n#EXTINF:15,\nb.ts",
+    )?);
+    session.push_record(captured("a.ts", &[0x47; 564])?);
+    session.push_record(captured("before.jpg", b"before")?);
+    manager.capture(&session, 3, &target.storage, target.wake.clone());
+    let mut policy = manager.settings().clone();
+    policy.formats.insert(DownloadFormat::Jpeg);
+    manager.configure(policy);
+    session.push_record(captured("after.jpg", b"after")?);
+    session.push_record(captured("b.ts", &[0x47; 564])?);
+    manager.capture(&session, 2, &target.storage, target.wake);
+    manager.finish_capture();
+    manager.poll_workers(true);
+    assert_eq!(manager.jobs().len(), 2);
+    let stream = manager
+        .jobs()
+        .iter()
+        .find(|job| job.recording.is_some())
+        .ok_or("lost recording")?;
+    assert_eq!(stream.status, Status::Queued);
+    assert_eq!(stream.total, 2);
+    let file = manager
+        .jobs()
+        .iter()
+        .find(|job| job.file_format.is_some())
+        .ok_or("missing JPEG")?;
+    assert_eq!(file.name, "after.jpg");
+    Ok(())
+}

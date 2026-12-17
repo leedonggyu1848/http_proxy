@@ -123,9 +123,9 @@ enum Role {
 }
 
 impl Detector {
-    pub(super) fn observe(
+    pub(super) fn observe<'a>(
         &mut self,
-        records: &[Exchange],
+        records: impl IntoIterator<Item = &'a Exchange>,
         settings: &MediaSettings,
         storage: &Storage,
     ) -> Vec<Event> {

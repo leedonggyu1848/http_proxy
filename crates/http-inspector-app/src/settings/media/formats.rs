@@ -132,6 +132,22 @@ impl MediaSettings {
                 .any(|format| !DownloadFormat::STREAMS.contains(format))
     }
 
+    /// File choices do not change the selected stream or its destination.
+    /// Compare the rest of the policy too, so new fields default to a reset.
+    pub(crate) fn same_stream_policy(&self, other: &Self) -> bool {
+        if !self.has_streams()
+            || DownloadFormat::STREAMS
+                .iter()
+                .any(|kind| self.formats.contains(kind) != other.formats.contains(kind))
+        {
+            return false;
+        }
+        let mut updated = self.clone();
+        updated.formats.clone_from(&other.formats);
+        updated.extra_extensions.clone_from(&other.extra_extensions);
+        updated == *other
+    }
+
     #[must_use]
     pub fn valid_extensions(extensions: &[String]) -> bool {
         extensions.len() <= 64

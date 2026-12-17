@@ -73,7 +73,13 @@ impl MediaManager {
             self.notice = None;
         }
         if self.settings != settings {
-            self.finish_capture();
+            if self.settings.same_stream_policy(&settings) {
+                if let Some(worker) = self.workers.last_mut().filter(|worker| !worker.finishing) {
+                    worker.update_file_choices(settings.clone());
+                }
+            } else {
+                self.finish_capture();
+            }
             self.settings = settings;
         }
     }

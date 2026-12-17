@@ -2,6 +2,7 @@
 //! At most one batch is in flight and one is collecting on the UI side.
 
 use std::collections::HashSet;
+use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, SyncSender};
 use std::time::{Duration, Instant};
 
@@ -15,7 +16,9 @@ const TICK: Duration = Duration::from_secs(5);
 
 #[derive(Default)]
 struct Batch {
-    records: Vec<Exchange>,
+    // Keep the selection made when a response finished. An image already in
+    // the queue must not be saved because a box was checked a frame later.
+    records: Vec<(Exchange, Arc<MediaSettings>)>,
     controls: Vec<Control>,
     removed: HashSet<RecordId>,
     finish: bool,
@@ -37,6 +40,7 @@ pub(super) struct Worker {
     pub target: Target,
     pub finishing: bool,
     pub done: bool,
+    settings: Arc<MediaSettings>,
     pending: Batch,
     busy: bool,
     send: SyncSender<Batch>,
@@ -50,11 +54,12 @@ impl Worker {
         let worker_target = target.clone();
         std::thread::Builder::new()
             .name("playback-detector".to_owned())
-            .spawn(move || run(&input, &output, &settings, &worker_target))?;
+            .spawn(move || run(&input, &output, &worker_target))?;
         Ok(Self {
             target,
             finishing: false,
             done: false,
+            settings: Arc::new(settings),
             pending: Batch::default(),
             busy: false,
             send,
@@ -62,13 +67,23 @@ impl Worker {
         })
     }
 
+    pub(super) fn update_file_choices(&mut self, settings: MediaSettings) {
+        self.settings = Arc::new(settings);
+    }
+
     pub(super) fn observe(&mut self, records: Vec<Exchange>) {
-        self.pending.records.extend(records);
+        self.pending.records.extend(
+            records
+                .into_iter()
+                .map(|record| (record, self.settings.clone())),
+        );
         bound(&mut self.pending.records);
     }
 
     pub(super) fn records_removed(&mut self, removed: &HashSet<RecordId>) {
-        self.pending.records.retain(|r| !removed.contains(&r.id()));
+        self.pending
+            .records
+            .retain(|(r, _)| !removed.contains(&r.id()));
         self.pending.removed.extend(removed);
         self.dispatch();
     }
@@ -130,12 +145,7 @@ impl Worker {
     }
 }
 
-fn run(
-    input: &Receiver<Batch>,
-    output: &SyncSender<Reply>,
-    settings: &MediaSettings,
-    target: &Target,
-) {
+fn run(input: &Receiver<Batch>, output: &SyncSender<Reply>, target: &Target) {
     let mut detector = Detector::default();
     let mut tick = Instant::now();
     loop {
@@ -151,7 +161,15 @@ fn run(
             if !batch.removed.is_empty() {
                 detector.records_removed(&batch.removed);
             }
-            events.extend(detector.observe(&batch.records, settings, &target.storage));
+            for group in batch.records.chunk_by(|a, b| Arc::ptr_eq(&a.1, &b.1)) {
+                if let Some((_, settings)) = group.first() {
+                    events.extend(detector.observe(
+                        group.iter().map(|(record, _)| record),
+                        settings,
+                        &target.storage,
+                    ));
+                }
+            }
             for control in batch.controls {
                 match control {
                     Control::Stop(id) => events.push(detector.stop(id)),
@@ -225,7 +243,7 @@ pub(super) fn completed(pending: &mut Vec<Exchange>) -> Vec<Exchange> {
     ready
 }
 
-fn bound(records: &mut Vec<Exchange>) {
+fn bound<T>(records: &mut Vec<T>) {
     let overflow = records.len().saturating_sub(MAX_RECORDS);
     if overflow > 0 {
         records.drain(..overflow);
