@@ -52,14 +52,16 @@ impl Worker {
         let (send, input) = mpsc::sync_channel(1);
         let (output, receive) = mpsc::sync_channel(2);
         let worker_target = target.clone();
+        let settings = Arc::new(settings);
+        let stream_policy = settings.clone();
         std::thread::Builder::new()
             .name("playback-detector".to_owned())
-            .spawn(move || run(&input, &output, &worker_target))?;
+            .spawn(move || run(&input, &output, &worker_target, &stream_policy))?;
         Ok(Self {
             target,
             finishing: false,
             done: false,
-            settings: Arc::new(settings),
+            settings,
             pending: Batch::default(),
             busy: false,
             send,
@@ -145,11 +147,20 @@ impl Worker {
     }
 }
 
-fn run(input: &Receiver<Batch>, output: &SyncSender<Reply>, target: &Target) {
+fn run(
+    input: &Receiver<Batch>,
+    output: &SyncSender<Reply>,
+    target: &Target,
+    stream_policy: &MediaSettings,
+) {
     let mut detector = Detector::default();
     let mut tick = Instant::now();
     loop {
-        let batch = match input.recv_timeout(TICK.saturating_sub(tick.elapsed())) {
+        let mut wait = TICK.saturating_sub(tick.elapsed());
+        if let Some(deadline) = detector.wake_after() {
+            wait = wait.min(deadline);
+        }
+        let batch = match input.recv_timeout(wait) {
             Ok(batch) => Some(batch),
             Err(mpsc::RecvTimeoutError::Timeout) => None,
             Err(mpsc::RecvTimeoutError::Disconnected) => break,
@@ -177,8 +188,8 @@ fn run(input: &Receiver<Batch>, output: &SyncSender<Reply>, target: &Target) {
                 }
             }
         }
-        if tick.elapsed() >= TICK {
-            events.extend(detector.tick());
+        if !ack || tick.elapsed() >= TICK {
+            events.extend(detector.tick(stream_policy));
             tick = Instant::now();
         }
         if done {

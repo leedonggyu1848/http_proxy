@@ -186,7 +186,7 @@ impl Detector {
             // A later playlist refresh can still reference the saved window.
             self.remember_candidate(&candidate);
             candidate.partial = true;
-            events.push(candidate.save(selection));
+            events.push(candidate.save(selection, &mut self.overlap));
         }
     }
 
@@ -249,7 +249,7 @@ impl Candidate {
             updated: Instant::now(),
             timeline: Timeline::Vod,
             recording: None,
-            plan_pending: false,
+            plan_pending: None,
             resources: HashMap::new(),
             metadata: 0,
             current: None,

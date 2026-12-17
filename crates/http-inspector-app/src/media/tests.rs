@@ -595,3 +595,53 @@ fn late_authentication_challenges_keep_their_retry_plan() -> TestResult {
     );
     Ok(())
 }
+
+#[test]
+fn repeated_gets_publish_once_per_session_url_and_body() -> TestResult {
+    use crate::settings::DownloadFormat;
+    let directory = tempfile::tempdir()?;
+    let mut manager = MediaManager::new(MediaSettings {
+        directory: directory.path().to_owned(),
+        mode: DownloadMode::Playback,
+        formats: [DownloadFormat::Html].into(),
+        concurrency: 8,
+        ..MediaSettings::default()
+    });
+    let mut session = Session::detached(40);
+    let id = SessionId::next();
+    let record = |session, path: &str, body: &str| -> TestResult<Exchange> {
+        Ok(
+            ExchangeBuilder::http(Method::GET, format!("http://example.test/{path}"))?
+                .session(session)
+                .respond(
+                    ResponseFixture::new(StatusCode::OK)
+                        .body(body.as_bytes().to_vec(), BodyLifecycle::Complete),
+                )?,
+        )
+    };
+    for _ in 0..24 {
+        session.push_record(record(id, "page.html?n=1", "first")?);
+    }
+    session.push_record(record(id, "page.html?n=1", "other")?);
+    session.push_record(record(id, "page.html?n=2", "first")?);
+    session.push_record(record(SessionId::next(), "page.html?n=1", "first")?);
+    manager.capture(&session, 27, &Storage::unavailable(), Arc::new(|| ()));
+    manager.finish_capture();
+    manager.poll_workers(true);
+    manager.poll();
+    assert_eq!(manager.jobs().iter().filter(|j| j.running()).count(), 8);
+    manager.shutdown();
+    let mut bodies = std::fs::read_dir(directory.path())?
+        .map(|entry| std::fs::read_to_string(entry?.path()))
+        .collect::<Result<Vec<_>, _>>()?;
+    bodies.sort();
+    assert_eq!(bodies, ["first", "first", "first", "other"]);
+    assert_eq!(manager.jobs().len(), 4);
+    assert!(
+        manager
+            .jobs()
+            .iter()
+            .all(|job| job.status == Status::Completed)
+    );
+    Ok(())
+}

@@ -8,11 +8,12 @@ use http_inspector_dash::{self as dash, DashDownloadPlan};
 use http_inspector_exchange::{BodySide, Exchange, Outcome, RecordId, SessionId};
 use http_inspector_hls::{self as hls, CachedSegment, HlsUrl, MediaDownloadPlan, Origin};
 
-use super::files::FilePlan;
+use super::files::{FileHistory, FilePlan};
 use crate::settings::{DownloadMode, MediaSettings};
 use crate::storage::Storage;
 
 mod manifests;
+mod overlap;
 mod plan;
 
 #[cfg(test)]
@@ -22,6 +23,10 @@ use manifests::Manifest;
 use plan::Selection;
 
 const IDLE: Duration = Duration::from_secs(90);
+// Initial player buffering often spans multiple polls. Stop waiting as soon
+// as the selected tracks are complete, on a quiet interval, or at the cap.
+const BUFFER_QUIET: Duration = Duration::from_secs(1);
+const BUFFER_LIMIT: Duration = Duration::from_secs(3);
 const MAX_CANDIDATES: usize = 16;
 const MAX_RECENT: usize = 64;
 const MAX_FINISHED: usize = 256;
@@ -65,6 +70,8 @@ pub(super) enum Event {
 
 #[derive(Default)]
 pub(super) struct Detector {
+    files: FileHistory,
+    overlap: overlap::Overlap,
     candidates: Vec<Candidate>,
     recent: VecDeque<(HlsUrl, Exchange, Instant)>,
     finished: VecDeque<(SessionId, String)>,
@@ -96,7 +103,7 @@ struct Candidate {
     updated: Instant,
     timeline: Timeline,
     recording: Option<Selection>,
-    plan_pending: bool,
+    plan_pending: Option<Instant>,
     resources: HashMap<HlsUrl, Role>,
     metadata: usize,
     // The signature of a repeated request can rotate without advancing playback.
@@ -136,29 +143,64 @@ impl Detector {
         let files = settings.has_files();
         let streams = settings.has_streams();
         for record in records {
-            if files && let Some(file) = FilePlan::from_record(record, settings) {
-                events.push(Event::File(Box::new(file)));
+            if record.request().target_truncated()
+                || (!files && record.request().target().len() > MAX_URL_BYTES)
+            {
+                continue;
+            }
+            let Ok(url) = HlsUrl::parse_absolute(record.request().target()) else {
+                continue;
+            };
+            if files && let Some(file) = self.files.plan(record, &url, settings) {
+                if streams {
+                    self.overlap.offer(record, &url, file, &mut events);
+                } else {
+                    events.push(Event::File(Box::new(file)));
+                }
             }
             if streams {
-                self.observe_one(record, settings, storage, &mut events);
+                self.observe_one(record, url, settings, storage, &mut events);
             }
         }
-        // Several segments can finish in one UI poll. Decide which resources
-        // to fetch only after accounting for all those completed responses.
+        self.collect(settings, &mut events);
+        events
+    }
+
+    pub(super) fn wake_after(&self) -> Option<Duration> {
+        self.candidates
+            .iter()
+            .filter_map(Candidate::buffer_wait)
+            .chain(self.overlap.wake_after())
+            .min()
+    }
+
+    fn collect(&mut self, settings: &MediaSettings, events: &mut Vec<Event>) {
         for index in (0..self.candidates.len()).rev() {
             let Some(candidate) = self.candidates.get_mut(index) else {
                 continue;
             };
-            if std::mem::take(&mut candidate.plan_pending)
-                && candidate.timeline == Timeline::Vod
-                && candidate.seen.len() >= settings.min_segments
-                && let Some(selection) = candidate.select(settings, false)
-                && let Some(job) = candidate.job(selection, false)
+            let Some(wait) = candidate.buffer_wait() else {
+                continue;
+            };
+            if candidate.timeline != Timeline::Vod || candidate.seen.len() < settings.min_segments {
+                candidate.plan_pending = None;
+                continue;
+            }
+            let Some(selection) = candidate.select(settings, false) else {
+                candidate.plan_pending = None;
+                continue;
+            };
+            if !wait.is_zero() && !candidate.complete(selection) {
+                continue;
+            }
+            candidate.plan_pending = None;
+            if let Some(job) = candidate.job(selection, false)
                 && job
                     .origins
                     .iter()
                     .all(|origin| settings.allows_host(origin.host()))
             {
+                self.overlap.claim(candidate.session, &job.plan);
                 events.push(Event::Ready {
                     recording: None,
                     job,
@@ -166,12 +208,13 @@ impl Detector {
                 self.remove(index);
             }
         }
-        events
+        self.overlap.resolve(&self.candidates, events, false);
     }
 
     fn observe_one(
         &mut self,
         record: &Exchange,
+        url: HlsUrl,
         settings: &MediaSettings,
         storage: &Storage,
         events: &mut Vec<Event>,
@@ -183,9 +226,6 @@ impl Detector {
         {
             return;
         }
-        let Ok(url) = HlsUrl::parse_absolute(record.request().target()) else {
-            return;
-        };
         if hls::is_hls_playlist_record(record) || dash::is_dash_manifest_record(record) {
             self.manifest(record, url, settings, storage, events);
         } else if settings.allows_host(url.host()) {
@@ -246,7 +286,7 @@ impl Detector {
             return;
         }
         if candidate.timeline == Timeline::Vod && settings.mode == DownloadMode::Full {
-            candidate.plan_pending = true;
+            candidate.plan_pending.get_or_insert_with(Instant::now);
             return;
         }
         let Some(selection) = candidate.select(settings, true) else {
@@ -294,7 +334,7 @@ impl Detector {
     fn finish(&mut self, index: usize, events: &mut Vec<Event>) {
         let candidate = self.remove(index);
         if let Some(selection) = candidate.recording {
-            events.push(candidate.save(selection));
+            events.push(candidate.save(selection, &mut self.overlap));
         }
     }
 
@@ -303,9 +343,9 @@ impl Detector {
             return Event::Incomplete(id);
         };
         let candidate = self.remove(index);
-        candidate
-            .recording
-            .map_or(Event::Incomplete(id), |s| candidate.save(s))
+        candidate.recording.map_or(Event::Incomplete(id), |s| {
+            candidate.save(s, &mut self.overlap)
+        })
     }
 
     pub(super) fn cancel(&mut self, id: RecordId) {
@@ -315,6 +355,7 @@ impl Detector {
     }
 
     pub(super) fn records_removed(&mut self, removed: &HashSet<RecordId>) {
+        self.overlap.removed(removed);
         self.recent
             .retain(|(_, record, _)| !removed.contains(&record.id()));
         self.candidates.retain(|candidate| {
@@ -338,10 +379,11 @@ impl Detector {
                 self.finish(index, &mut events);
             }
         }
+        self.overlap.resolve(&self.candidates, &mut events, true);
         events
     }
 
-    pub(super) fn tick(&mut self) -> Vec<Event> {
+    pub(super) fn tick(&mut self, settings: &MediaSettings) -> Vec<Event> {
         let mut events = Vec::new();
         self.recent.retain(|(_, _, at)| at.elapsed() < IDLE);
         for index in (0..self.candidates.len()).rev() {
@@ -355,11 +397,21 @@ impl Detector {
                 }
             }
         }
+        self.collect(settings, &mut events);
         events
     }
 }
 
 impl Candidate {
+    fn buffer_wait(&self) -> Option<Duration> {
+        let started = self.plan_pending?;
+        Some(
+            BUFFER_LIMIT
+                .saturating_sub(started.elapsed())
+                .min(BUFFER_QUIET.saturating_sub(self.updated.elapsed())),
+        )
+    }
+
     fn accept(
         &mut self,
         record: &Exchange,
@@ -402,12 +454,15 @@ impl Candidate {
         Some(Retention::Continue)
     }
 
-    fn save(&self, selection: Selection) -> Event {
-        self.job(selection, true)
-            .map_or(Event::Incomplete(self.id), |job| Event::Ready {
-                recording: Some(self.id),
-                job,
-            })
+    fn save(&self, selection: Selection, overlap: &mut overlap::Overlap) -> Event {
+        let Some(job) = self.job(selection, true) else {
+            return Event::Incomplete(self.id);
+        };
+        overlap.claim(self.session, &job.plan);
+        Event::Ready {
+            recording: Some(self.id),
+            job,
+        }
     }
 }
 

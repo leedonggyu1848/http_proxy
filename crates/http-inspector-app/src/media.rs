@@ -184,6 +184,7 @@ impl MediaManager {
                 job.wait();
             }
         }
+        self.jobs.retain(|job| !job.duplicate());
     }
 
     #[must_use]
@@ -371,11 +372,16 @@ impl MediaManager {
     /// and cancelling transfers keep their slot until their engine exits.
     pub fn poll(&mut self) {
         self.poll_workers(false);
-        for job in &mut self.jobs {
-            if job.poll() && self.settings.notify {
+        self.jobs.retain_mut(|job| {
+            let finished = job.poll();
+            if job.duplicate() {
+                return false;
+            }
+            if finished && self.settings.notify {
                 self.notice = Some(job.id);
             }
-        }
+            true
+        });
         let mut slots = self.slots();
         for job in self
             .jobs

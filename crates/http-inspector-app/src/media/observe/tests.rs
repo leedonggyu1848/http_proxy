@@ -40,6 +40,20 @@ impl Playback {
             .observe(&[record], &self.settings, &Storage::unavailable()))
     }
 
+    // Simulate the end of the initial buffering burst without sleeping.
+    fn after_buffering(
+        &mut self,
+        path: &str,
+        body: &str,
+    ) -> Result<Vec<Event>, Box<dyn std::error::Error>> {
+        let mut events = self.get(path, body)?;
+        for candidate in &mut self.detector.candidates {
+            candidate.updated -= BUFFER_QUIET;
+        }
+        events.extend(self.detector.tick(&self.settings));
+        Ok(events)
+    }
+
     fn silent(&mut self, path: &str, body: &str) -> TestResult {
         assert!(
             self.get(path, body)?.is_empty(),
@@ -87,7 +101,7 @@ fn only_distinct_same_session_playback_triggers_once() -> TestResult {
             .observe(&[replay], &p.settings, &Storage::unavailable())
             .is_empty()
     );
-    let job = ready(p.get("b.ts", "b")?)?;
+    let job = ready(p.after_buffering("b.ts", "b")?)?;
     assert_eq!(job.origins.len(), 1);
     let Plan::Hls(plan) = job.plan else {
         return Err("expected HLS".into());
@@ -158,7 +172,7 @@ fn master_uses_played_variant_or_highest_captured_within_cap() -> TestResult {
         p.silent("high.m3u8", &VOD.replace(".ts", "1.ts"))?;
         p.silent("low.m3u8", VOD)?;
         p.silent("a1.ts", "a")?;
-        let job = ready(p.get("b.ts", "b")?)?;
+        let job = ready(p.after_buffering("b.ts", "b")?)?;
         assert_eq!(job.quality, Some(expected));
         p.silent("high.m3u8", &VOD.replace(".ts", "1.ts"))?;
         p.silent("b1.ts", "b")?;
@@ -205,7 +219,7 @@ fn inactivity_saves_seek_gaps_in_manifest_order_and_never_fetches() -> TestResul
     for candidate in &mut p.detector.candidates {
         candidate.updated -= IDLE;
     }
-    let job = ready(p.detector.tick())?;
+    let job = ready(p.detector.tick(&p.settings))?;
     assert!(job.origins.is_empty() && job.partial);
     let Plan::Hls(plan) = job.plan else {
         return Err("expected HLS".into());
@@ -375,7 +389,7 @@ fn dash_primary_evidence_controls_auto_fetch_and_caps() -> TestResult {
         p.settings.quality = quality;
         p.silent("vod.mpd", &manifest)?;
         p.silent("high1.m4s", "x")?;
-        let job = ready(p.get("video2.m4s", "x")?)?;
+        let job = ready(p.after_buffering("video2.m4s", "x")?)?;
         assert_eq!(job.quality, Some(height));
         assert_eq!(job.origins.len(), 1);
     }
@@ -482,7 +496,7 @@ fn highest_skips_unobserved_origins_instead_of_fetching_them() -> TestResult {
     p.silent("high.m3u8", &high)?;
     p.silent("low.m3u8", VOD)?;
     p.silent("a.ts", "a")?;
-    let job = ready(p.get("b.ts", "b")?)?;
+    let job = ready(p.after_buffering("b.ts", "b")?)?;
     assert_eq!(job.quality, Some(720));
     assert!(job.origins.iter().all(|o| o.host() == "cdn.test"));
     Ok(())
@@ -671,8 +685,8 @@ fn hls_and_dash_are_independent_even_in_one_session() -> TestResult {
         p.silent("a.ts", "a")?;
         p.silent("video.mp4", "init")?;
         p.silent("video1.m4s", "a")?;
-        let hls = p.get("b.ts", "b")?;
-        let dash = p.get("video2.m4s", "b")?;
+        let hls = p.after_buffering("b.ts", "b")?;
+        let dash = p.after_buffering("video2.m4s", "b")?;
         if format == DownloadFormat::Hls {
             assert!(matches!(ready(hls)?.plan, Plan::Hls(_)));
             assert!(dash.is_empty());
@@ -755,5 +769,111 @@ fn check_audio_selection(audio_first: bool) -> TestResult {
     assert_eq!(audio.representation_id, "dub");
     assert_eq!(audio.cached_count, 5);
     assert_eq!(plan.missing_count, 0);
+    Ok(())
+}
+
+#[test]
+fn stream_segments_with_image_names_do_not_create_extra_files() -> TestResult {
+    use crate::settings::DownloadFormat as F;
+    for mode in [DownloadMode::Playback, DownloadMode::Full] {
+        for (manifest, body, pieces) in [
+            (
+                "clip.m3u8",
+                VOD.replace(".ts", ".jpg"),
+                vec!["a.jpg", "b.jpg", "c.jpg"],
+            ),
+            (
+                "film.mpd",
+                mpd("static", 1, false).replace(".m4s", ".jpg"),
+                vec!["video.mp4", "video1.jpg", "video2.jpg", "video3.jpg"],
+            ),
+        ] {
+            let mut p = Playback::new(mode);
+            p.settings.formats.extend([F::Jpeg, F::Mp4]);
+            let mut events = p.get(pieces.first().ok_or("first")?, "first")?;
+            events.extend(p.get(manifest, &body)?);
+            for piece in pieces.iter().skip(1) {
+                events.extend(p.get(piece, "segment")?);
+            }
+            events.extend(p.get(pieces.last().ok_or("last")?, "segment")?);
+            events.extend(p.get("poster.jpg", "photo")?);
+            events.extend(p.detector.finish_all());
+            let files = events
+                .iter()
+                .filter_map(|e| match e {
+                    Event::File(f) => Some(f.name.as_str()),
+                    _ => None,
+                })
+                .collect::<Vec<_>>();
+            assert_eq!(files, ["poster.jpg"], "{manifest} {mode:?}");
+            assert!(super::super::cached(&ready(events)?.plan));
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn full_download_claims_only_the_selected_tracks_exact_session_and_urls() -> TestResult {
+    use crate::settings::DownloadFormat as F;
+    let mut p = Playback::new(DownloadMode::Full);
+    p.settings.formats.insert(F::Jpeg);
+    let low = VOD.replace(".ts", ".jpg?sig=one");
+    p.silent("master.m3u8", MASTER)?;
+    p.silent("low.m3u8", &low)?;
+    p.silent("high.m3u8", &low.replace("one", "two"))?;
+    p.silent("a.jpg?sig=one", "a")?;
+    p.silent("b.jpg?sig=one", "b")?;
+    // Even if buffering never goes quiet, the download must eventually start.
+    let candidate = p
+        .detector
+        .candidates
+        .first_mut()
+        .ok_or("missing candidate")?;
+    *candidate.plan_pending.as_mut().ok_or("missing deadline")? -= BUFFER_LIMIT;
+    assert_eq!(p.detector.wake_after(), Some(Duration::ZERO));
+    let job = ready(p.detector.tick(&p.settings))?;
+    let Plan::Hls(plan) = job.plan else {
+        return Err("expected HLS".into());
+    };
+    assert_eq!((plan.cached_count, plan.missing_count), (2, 1));
+    assert!(p.detector.candidates.is_empty());
+    p.silent("c.jpg?sig=one", "late")?;
+    p.silent("c.jpg?sig=two", "distinct URL")?;
+    p.session = SessionId::next();
+    p.silent("c.jpg?sig=one", "other session")?;
+    let events = p.detector.finish_all();
+    assert!(matches!(events.as_slice(), [Event::File(a), Event::File(b)]
+        if a.name == "c.jpg" && b.name == "c.jpg"));
+    Ok(())
+}
+
+#[test]
+fn explicit_fragments_survive_stream_priority_and_unconfirmed_files_are_released() -> TestResult {
+    use crate::settings::DownloadFormat as F;
+    let mut p = Playback::new(DownloadMode::Playback);
+    p.settings.formats.extend([F::M4s, F::Ts, F::Mp4, F::Jpeg]);
+    p.silent("movie.m3u8", INIT)?;
+    p.silent("init.mp4", "init")?;
+    assert!(matches!(p.get("a.m4s", "a")?.as_slice(), [Event::File(f)] if f.name=="a.m4s"));
+    let events = p.get("b.m4s", "b")?;
+    assert!(matches!(events.first(), Some(Event::File(f)) if f.name=="b.m4s"));
+    assert!(super::super::cached(&ready(events)?.plan));
+    p.silent("short.m3u8", &VOD.replace(".ts", ".jpg"))?;
+    p.silent("a.jpg", "unconfirmed")?;
+    assert!(matches!(p.detector.finish_all().as_slice(), [Event::File(f)] if f.name=="a.jpg"));
+    Ok(())
+}
+
+#[test]
+fn removed_responses_are_not_saved_after_waiting_for_a_playlist() -> TestResult {
+    use crate::settings::DownloadFormat as F;
+    let mut p = Playback::new(DownloadMode::Playback);
+    p.settings.formats.insert(F::Jpeg);
+    p.silent("poster.jpg", "image")?;
+    assert!(p.detector.wake_after().is_some());
+    let (_, record, _) = p.detector.recent.back().ok_or("missing response")?;
+    p.detector.records_removed(&[record.id()].into());
+    assert!(p.detector.wake_after().is_none());
+    assert!(p.detector.finish_all().is_empty());
     Ok(())
 }

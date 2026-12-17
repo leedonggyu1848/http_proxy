@@ -17,6 +17,11 @@ fn settings(formats: &[F]) -> MediaSettings {
     }
 }
 
+fn file_plan(record: &Exchange, settings: &MediaSettings) -> Option<FilePlan> {
+    let url = HlsUrl::parse_absolute(record.request().target()).ok()?;
+    FileHistory::default().plan(record, &url, settings)
+}
+
 fn captured(path: &str, response: ResponseFixture) -> TestResult<Exchange> {
     Ok(
         ExchangeBuilder::inspected_https(Method::GET, format!("https://cdn.test/{path}"))?
@@ -42,15 +47,11 @@ fn mime_controls_selection_and_fixes_misleading_extensions() -> TestResult {
         ("data", "application/problem+json", "data.json"),
         ("raw.JPG?t=x", "application/octet-stream", "raw.jpg"),
     ] {
-        let plan = FilePlan::from_record(&captured(path, response(mime))?, &selected)
-            .ok_or("missing file")?;
+        let plan = file_plan(&captured(path, response(mime))?, &selected).ok_or("missing file")?;
         assert_eq!(plan.name, name);
     }
     for mime in ["image/png", "text/html", "image/gif", "application/pdf"] {
-        assert!(
-            FilePlan::from_record(&captured("raw.jpg", response(mime))?, &settings(&[F::Jpeg]))
-                .is_none()
-        );
+        assert!(file_plan(&captured("raw.jpg", response(mime))?, &settings(&[F::Jpeg])).is_none());
     }
     Ok(())
 }
@@ -66,10 +67,7 @@ fn custom_extensions_cannot_override_a_specific_response_format() -> TestResult 
         "application/problem+json",
     ] {
         let record = captured("book.epub", response(mime))?;
-        assert!(
-            FilePlan::from_record(&record, &selected).is_none(),
-            "{mime}"
-        );
+        assert!(file_plan(&record, &selected).is_none(), "{mime}");
     }
     for (path, mime) in [
         ("book.epub", "application/epub+zip"),
@@ -79,12 +77,12 @@ fn custom_extensions_cannot_override_a_specific_response_format() -> TestResult 
         ("engine.wasm", "application/wasm"),
     ] {
         let record = captured(path, response(mime))?;
-        let file = FilePlan::from_record(&record, &selected).ok_or(mime)?;
+        let file = file_plan(&record, &selected).ok_or(mime)?;
         assert_eq!(file.name, path);
     }
     let record = captured("book.epub", response("text/html"))?;
     selected.formats.insert(F::Html);
-    let file = FilePlan::from_record(&record, &selected).ok_or("selected HTML")?;
+    let file = file_plan(&record, &selected).ok_or("selected HTML")?;
     assert_eq!(file.name, "book.html");
     Ok(())
 }
@@ -93,24 +91,24 @@ fn custom_extensions_cannot_override_a_specific_response_format() -> TestResult 
 fn plain_text_preserves_an_explicit_custom_extension() -> TestResult {
     let record = captured("session.log", response("text/plain; charset=utf-8"))?;
     let mut selected = settings(&[F::Text]);
-    let file = FilePlan::from_record(&record, &selected).ok_or("TXT only")?;
+    let file = file_plan(&record, &selected).ok_or("TXT only")?;
     assert_eq!(
         (file.name.as_str(), file.format.as_str()),
         ("session.txt", "TXT")
     );
 
     selected.extra_extensions = vec![".LoG".into(), "jpg".into()];
-    let file = FilePlan::from_record(&record, &selected).ok_or("TXT and LOG")?;
+    let file = file_plan(&record, &selected).ok_or("TXT and LOG")?;
     assert_eq!(
         (file.name.as_str(), file.format.as_str()),
         ("session.log", "LOG")
     );
 
     let page = captured("session.log", response("text/html"))?;
-    assert!(FilePlan::from_record(&page, &selected).is_none());
+    assert!(file_plan(&page, &selected).is_none());
     selected.formats.insert(F::Jpeg);
     let photo = captured("photo.jpg", response("image/jpeg"))?;
-    let file = FilePlan::from_record(&photo, &selected).ok_or("JPEG and JPG")?;
+    let file = file_plan(&photo, &selected).ok_or("JPEG and JPG")?;
     assert_eq!(
         (file.name.as_str(), file.format.as_str()),
         ("photo.jpg", "JPEG")
@@ -123,7 +121,7 @@ fn custom_suffixes_and_disposition_use_a_single_safe_component() -> TestResult {
     let mut selected = settings(&[F::Jpeg]);
     selected.extra_extensions = vec![".WaSm".into()];
     let record = captured("engine.WASM?token=x", response("application/wasm"))?;
-    let plan = FilePlan::from_record(&record, &selected).ok_or("custom type")?;
+    let plan = file_plan(&record, &selected).ok_or("custom type")?;
     assert_eq!(
         (plan.name.as_str(), plan.format.as_str()),
         ("engine.wasm", "WASM")
@@ -143,7 +141,7 @@ fn custom_suffixes_and_disposition_use_a_single_safe_component() -> TestResult {
             )
             .body("x", BodyLifecycle::Complete);
         let record = captured("download?token=secret", fixture)?;
-        let plan = FilePlan::from_record(&record, &selected).ok_or("attachment")?;
+        let plan = file_plan(&record, &selected).ok_or("attachment")?;
         assert_eq!(plan.name, name);
     }
     Ok(())
@@ -160,7 +158,7 @@ fn manifests_and_fragments_are_not_ordinary_xml_or_mp4() -> TestResult {
         ("stream", "application/vnd.apple.mpegurl"),
     ] {
         let record = captured(path, response(mime))?;
-        assert!(FilePlan::from_record(&record, &ordinary).is_none());
+        assert!(file_plan(&record, &ordinary).is_none());
     }
     for (path, mime, label) in [
         ("frag.M4S", "video/mp4", "M4S"),
@@ -169,13 +167,8 @@ fn manifests_and_fragments_are_not_ordinary_xml_or_mp4() -> TestResult {
         ("frag.ts", "application/octet-stream", "TS"),
     ] {
         let record = captured(path, response(mime))?;
-        assert!(FilePlan::from_record(&record, &ordinary).is_none());
-        assert_eq!(
-            FilePlan::from_record(&record, &segments)
-                .ok_or("raw")?
-                .format,
-            label
-        );
+        assert!(file_plan(&record, &ordinary).is_none());
+        assert_eq!(file_plan(&record, &segments).ok_or("raw")?.format, label);
     }
     Ok(())
 }
@@ -189,22 +182,22 @@ fn only_complete_successful_responses_from_allowed_hosts() -> TestResult {
         ResponseFixture::new(StatusCode::OK).body("x", BodyLifecycle::Interrupted),
         ResponseFixture::new(StatusCode::OK),
     ] {
-        assert!(FilePlan::from_record(&captured("file.jpg", fixture)?, &selected).is_none());
+        assert!(file_plan(&captured("file.jpg", fixture)?, &selected).is_none());
     }
     let builder = ExchangeBuilder::inspected_https(Method::POST, "https://cdn.test/result.jpg")?;
     let replay = builder
         .clone()
         .replay_of(RecordId::new(1))
         .respond(response("image/jpeg"))?;
-    assert!(FilePlan::from_record(&replay, &selected).is_none());
+    assert!(file_plan(&replay, &selected).is_none());
     let record = builder
         .respond(ResponseFixture::new(StatusCode::CREATED).body("x", BodyLifecycle::Complete))?;
-    assert!(FilePlan::from_record(&record, &selected).is_some());
+    assert!(file_plan(&record, &selected).is_some());
     selected.exclude_domains.push("cdn.test".into());
-    assert!(FilePlan::from_record(&record, &selected).is_none());
+    assert!(file_plan(&record, &selected).is_none());
     selected.exclude_domains.clear();
     selected.mode = DownloadMode::Off;
-    assert!(FilePlan::from_record(&record, &selected).is_none());
+    assert!(file_plan(&record, &selected).is_none());
     Ok(())
 }
 
@@ -219,7 +212,7 @@ fn gzip_plan(bytes: &[u8]) -> TestResult<FilePlan> {
             .header(header::CONTENT_ENCODING, HeaderValue::from_static("gzip"))
             .body(bytes.to_vec(), BodyLifecycle::Complete),
     )?;
-    FilePlan::from_record(&record, &settings(&[F::Text])).ok_or_else(|| "gzip".into())
+    file_plan(&record, &settings(&[F::Text])).ok_or_else(|| "gzip".into())
 }
 
 #[test]
@@ -232,7 +225,7 @@ fn preview_and_store_publish_decoded_bytes_without_overwriting() -> TestResult {
     let start = |plan, store| {
         FileHandle::start(plan, directory.clone(), store, Arc::new(|| ())).map_err(|_| "start")
     };
-    let preview = start(plan.clone(), Storage::unavailable())?;
+    let preview = start(gzip_plan(GZIP)?, Storage::unavailable())?;
     plan.body = body_preview_fixture(GZIP, Some(1), BodyLifecycle::Complete);
     let mut recorder = BodyRecorder::new(
         storage.store().ok_or("store")?.clone(),
@@ -332,15 +325,38 @@ fn each_file_checkbox_recognizes_its_mime_without_a_path_suffix() -> TestResult 
         (F::M4s, "video/iso.segment", "m4s"),
     ] {
         let record = captured("asset?file=wrong.png", response(mime))?;
-        assert!(
-            FilePlan::from_record(&record, &selected).is_none(),
-            "{mime}"
-        );
+        assert!(file_plan(&record, &selected).is_none(), "{mime}");
         assert!(selected.formats.insert(format));
-        let file = FilePlan::from_record(&record, &selected).ok_or(mime)?;
+        let file = file_plan(&record, &selected).ok_or(mime)?;
         assert_eq!(file.format, format.label());
         assert_eq!(file.name, format!("asset.{ext}"));
     }
     assert_eq!(selected.formats.len(), 25);
+    Ok(())
+}
+
+#[test]
+fn deduplication_tracks_decoded_bytes_and_only_existing_successful_saves() -> TestResult {
+    let directory = tempfile::tempdir()?;
+    let mut plan = gzip_plan(GZIP)?;
+    let storage = Storage::unavailable();
+    let save = |file: &FilePlan| file.save(directory.path(), &storage, &State::default());
+    let mut invalid = plan.clone();
+    invalid.body = body_preview_fixture(b"broken", Some(6), BodyLifecycle::Complete);
+    assert_eq!(save(&invalid), Err(FileError::Decode));
+    let first = save(&plan).map_err(|_| "first save")?.ok_or("first file")?;
+    plan.encodings.clear();
+    plan.body = body_preview_fixture(b"hello", Some(5), BodyLifecycle::Complete);
+    assert_eq!(save(&plan), Ok(None));
+    fs::remove_file(&first)?;
+    assert_eq!(save(&plan), Ok(Some(first.clone())));
+    fs::write(&first, b"an external edit")?;
+    assert_eq!(
+        save(&plan),
+        Ok(Some(directory.path().join("hello (1).txt")))
+    );
+    assert_eq!(fs::read(&first)?, b"an external edit");
+    plan.name = "other.txt".into();
+    assert_eq!(save(&plan), Ok(Some(directory.path().join("other.txt"))));
     Ok(())
 }
