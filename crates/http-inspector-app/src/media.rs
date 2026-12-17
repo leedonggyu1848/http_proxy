@@ -40,7 +40,7 @@ pub struct MediaManager {
     settings: MediaSettings,
     jobs: Vec<Job>,
     next_id: u64,
-    finished_count: u64,
+    last_pruned: u64,
     notice: Option<JobId>,
     pending: Vec<Exchange>,
     workers: Vec<Worker>,
@@ -353,7 +353,7 @@ impl MediaManager {
         if self.has_slot() {
             job.start(credentials)?;
         } else if credentials.is_some() {
-            job.status = Status::Auth;
+            job.finish_as(Status::Auth);
         }
         Ok(job)
     }
@@ -386,7 +386,7 @@ impl MediaManager {
                 break;
             }
             if job.start(None).is_err() {
-                job.status = Status::Auth;
+                job.finish_as(Status::Auth);
             }
             if job.running() {
                 slots -= 1;
@@ -414,7 +414,7 @@ impl MediaManager {
                         job.queue_file(file, worker.target.clone());
                         if remaining == 0 {
                             job.forget_request();
-                            job.status = Status::Incomplete;
+                            job.finish_as(Status::Incomplete);
                         } else {
                             remaining -= 1;
                         }
@@ -433,7 +433,7 @@ impl MediaManager {
                                 if !worker.finishing {
                                     worker.control(Control::Cancel(id));
                                 }
-                                job.status = Status::Incomplete;
+                                job.finish_as(Status::Incomplete);
                             }
                             self.add(job);
                         }
@@ -465,7 +465,7 @@ impl MediaManager {
             .recording(id)
             .filter(|job| job.status == Status::Recording)
         {
-            job.status = Status::Incomplete;
+            job.finish_as(Status::Incomplete);
             if notify {
                 self.notice = Some(job.id);
             }
@@ -505,7 +505,7 @@ impl MediaManager {
         job.ready(ready, target.clone());
         if self.at_capacity() {
             job.forget_request();
-            job.status = Status::Incomplete;
+            job.finish_as(Status::Incomplete);
         }
         self.add(job);
     }
@@ -513,16 +513,16 @@ impl MediaManager {
     fn prune(&mut self) {
         // Do not reorder the table or queue. A long-running video can finish
         // after hundreds of files created later, and is then the newest result.
-        let before = self.finished_count;
-        for job in &mut self.jobs {
-            if !job.status.active() && job.finished_order.is_none() {
-                self.finished_count += 1;
-                job.finished_order = Some(self.finished_count);
-            }
-        }
-        if before == self.finished_count {
+        let newest = self
+            .jobs
+            .iter()
+            .filter_map(|job| job.finished_order)
+            .max()
+            .unwrap_or_default();
+        if newest <= self.last_pruned {
             return;
         }
+        self.last_pruned = newest;
         let mut results: Vec<_> = self
             .jobs
             .iter_mut()

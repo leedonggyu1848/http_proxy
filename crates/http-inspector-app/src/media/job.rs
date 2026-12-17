@@ -3,6 +3,7 @@
 
 use std::net::SocketAddr;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use http_inspector_dash::{
@@ -243,6 +244,15 @@ impl Job {
         }
     }
 
+    /// Stamp the transition itself. Several jobs can finish or be cancelled
+    /// between two UI polls, in a different order from their creation.
+    pub(super) fn finish_as(&mut self, status: Status) {
+        static NEXT_RESULT: AtomicU64 = AtomicU64::new(1);
+        debug_assert!(!status.active());
+        self.status = status;
+        self.finished_order = Some(NEXT_RESULT.fetch_add(1, Ordering::Relaxed));
+    }
+
     pub(super) fn retry(&mut self) {
         self.finished_order = None;
         self.status = Status::Queued;
@@ -287,7 +297,7 @@ impl Job {
             Some(Handle::Dash(handle)) => handle.cancel(),
             None => {
                 if self.status.active() || self.status == Status::Auth {
-                    self.status = Status::Cancelled;
+                    self.finish_as(Status::Cancelled);
                     self.outcome = Some(if self.file_format.is_some() {
                         Completion::File(FileOutcome::Cancelled)
                     } else if self.hls {
@@ -329,7 +339,7 @@ impl Job {
         auth: Option<ManualCredentials>,
     ) -> Result<(), ManualCredentialsError> {
         let Some(request) = self.request.as_ref() else {
-            self.status = Status::Incomplete;
+            self.finish_as(Status::Incomplete);
             return Ok(());
         };
         let target = &request.target;
@@ -456,7 +466,6 @@ impl Job {
     }
 
     fn finish(&mut self, mut outcome: Completion) {
-        self.finished_order = None;
         if let Completion::Hls(HlsDownloadOutcome::Failed(HlsDownloadError::HttpStatus {
             segment_url,
             ..
@@ -465,7 +474,7 @@ impl Job {
             // The dialog only needs the segment number and HTTP status.
             *segment_url = String::new();
         }
-        self.status = match &outcome {
+        let status = match &outcome {
             Completion::File(FileOutcome::Completed(path, bytes)) => {
                 self.published(path, *bytes, 0)
             }
@@ -492,6 +501,7 @@ impl Job {
             })) if self.origin.is_some() => Status::Auth,
             _ => Status::Failed,
         };
+        self.finish_as(status);
         self.outcome = Some(outcome);
     }
 

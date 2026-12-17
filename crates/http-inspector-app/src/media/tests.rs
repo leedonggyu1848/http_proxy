@@ -550,7 +550,7 @@ fn late_results_survive_many_more_recently_started_file_jobs() -> TestResult {
     for _ in 0..HISTORY_LIMIT {
         let mut job = manager.new_job(&target);
         job.file_format = Some("JPEG".into());
-        job.status = Status::Completed;
+        job.finish_as(Status::Completed);
         manager.add(job);
     }
     manager.poll();
@@ -581,8 +581,12 @@ fn late_authentication_challenges_keep_their_retry_plan() -> TestResult {
         job.cancel();
         manager.add(job);
     }
-    manager.poll();
-    manager.job_mut(id).ok_or("lost video")?.status = Status::Auth;
+    // No intervening frame. These eight cancellations are still older than
+    // the authentication challenge for the long-running video.
+    manager
+        .job_mut(id)
+        .ok_or("lost video")?
+        .finish_as(Status::Auth);
     manager.poll();
     assert!(manager.job(id).is_some_and(Job::can_retry));
     assert_eq!(
