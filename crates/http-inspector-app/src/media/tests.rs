@@ -161,6 +161,7 @@ fn mixed_queue_respects_slots_pause_cancel_and_retry() -> TestResult {
     let target = target(&directory);
     let mut manager = MediaManager::new(MediaSettings {
         concurrency: 1,
+        mode: DownloadMode::Full,
         directory: target.directory.clone(),
         ..MediaSettings::default()
     });
@@ -299,5 +300,45 @@ fn history_discards_old_plans_without_removing_output_files() -> TestResult {
         RETRY_LIMIT
     );
     assert_eq!(std::fs::read(directory.path().join("clip.ts"))?, b"keep");
+    Ok(())
+}
+
+#[test]
+fn disabling_playback_flushes_the_inflight_batch_without_accepting_network_jobs() -> TestResult {
+    let directory = tempfile::tempdir()?;
+    let target = target(&directory);
+    let mut manager = MediaManager::new(MediaSettings {
+        mode: DownloadMode::Playback,
+        min_segments: 1,
+        directory: target.directory.clone(),
+        ..MediaSettings::default()
+    });
+    let dash = dash_plan()?;
+    manager.automatic(
+        Ready {
+            origins: vec![dash.manifest_url.origin()],
+            plan: Plan::Dash(Box::new(dash)),
+            partial: false,
+            quality: None,
+        },
+        &target,
+    );
+    assert!(manager.jobs().is_empty());
+
+    let mut session = Session::detached(8);
+    session.push_record(captured(
+        "clip.m3u8",
+        b"#EXTM3U\n#EXTINF:15,\na.ts\n#EXTINF:15,\nb.ts\n#EXT-X-ENDLIST",
+    )?);
+    session.push_record(captured("a.ts", &[0x47; 564])?);
+    manager.capture(&session, 2, &target.storage, target.wake);
+    manager.poll_workers(false);
+    manager.configure(MediaSettings::default());
+    manager.poll_workers(true);
+    let job = manager.jobs().first().ok_or("missing recording")?;
+    assert!(job.recording.is_some());
+    assert_eq!(job.status, Status::Queued);
+    assert_eq!(job.total, 1);
+    assert!(manager.workers.is_empty());
     Ok(())
 }

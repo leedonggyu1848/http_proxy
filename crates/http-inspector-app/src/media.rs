@@ -380,7 +380,14 @@ impl MediaManager {
                             }
                         } else {
                             let mut job = self.new_job(&worker.target);
+                            let id = info.id;
                             job.record(info);
+                            if self.at_capacity() {
+                                if !worker.finishing {
+                                    worker.control(Control::Cancel(id));
+                                }
+                                job.status = Status::Incomplete;
+                            }
                             self.add(job);
                         }
                     }
@@ -434,16 +441,22 @@ impl MediaManager {
         }
     }
 
-    fn automatic(&mut self, ready: Ready, target: &Target) {
-        let mut job = self.new_job(target);
-        job.ready(ready, target.clone());
-        if self
-            .jobs
+    fn at_capacity(&self) -> bool {
+        self.jobs
             .iter()
             .filter(|job| job.automatic && job.status.active())
             .count()
             >= AUTOMATIC_QUEUE_LIMIT
-        {
+    }
+
+    fn automatic(&mut self, ready: Ready, target: &Target) {
+        // Only Full mode may admit plans without a tracked recording.
+        if self.settings.mode != DownloadMode::Full {
+            return;
+        }
+        let mut job = self.new_job(target);
+        job.ready(ready, target.clone());
+        if self.at_capacity() {
             job.forget_request();
             job.status = Status::Incomplete;
         }

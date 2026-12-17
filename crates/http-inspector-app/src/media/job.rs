@@ -482,3 +482,32 @@ impl Job {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_approved_origins_offer_authentication_and_history_drops_query_strings() {
+        let mut job = Job::new(JobId(1), PathBuf::new());
+        for (status, origin, expected) in [
+            (401, None, Status::Failed),
+            (403, Some("https://example.test"), Status::Auth),
+            (404, Some("https://example.test"), Status::Failed),
+        ] {
+            job.origin = origin.map(str::to_owned);
+            job.finish(Completion::Hls(HlsDownloadOutcome::Failed(
+                HlsDownloadError::HttpStatus {
+                    segment_index: 0,
+                    segment_number: 1,
+                    segment_name: "a.ts".into(),
+                    segment_url: "https://example.test/a.ts?sig=secret".into(),
+                    status,
+                    reason: String::new(),
+                },
+            )));
+            assert_eq!(job.status, expected);
+            assert!(!format!("{:?}", job.hls_outcome()).contains("secret"));
+        }
+    }
+}

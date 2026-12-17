@@ -68,6 +68,7 @@ impl Worker {
     pub(super) fn control(&mut self, command: Control) {
         if !self.pending.controls.contains(&command) {
             self.pending.controls.push(command);
+            self.dispatch();
         }
     }
 
