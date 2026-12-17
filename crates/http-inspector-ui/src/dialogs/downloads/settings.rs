@@ -33,10 +33,17 @@ impl Draft {
         if settings.mode == DownloadMode::Off {
             // The legacy quick menu defaults to both streams. An untouched
             // draft must let users opt in to individual formats instead.
-            if !settings.has_files() && settings.formats.len() == DownloadFormat::STREAMS.len() {
+            if settings.paused_mode.is_none()
+                && !settings.has_files()
+                && settings.formats.len() == DownloadFormat::STREAMS.len()
+            {
                 values.formats.clear();
             }
-            values.mode = DownloadMode::Full;
+            values.mode = if settings.paused_mode == Some(DownloadMode::Playback) {
+                DownloadMode::Playback
+            } else {
+                DownloadMode::Full
+            };
         }
         Self {
             values,
@@ -76,6 +83,7 @@ impl Draft {
     pub(super) fn save(&mut self, settings: &Settings) -> Option<MediaSettings> {
         self.read().ok()?;
         let mut policy = self.values.clone();
+        policy.paused_mode = (!self.enabled && self.has_selection()).then_some(policy.mode);
         if !self.enabled {
             policy.mode = DownloadMode::Off;
         }

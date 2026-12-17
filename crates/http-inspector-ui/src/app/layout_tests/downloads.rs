@@ -548,6 +548,7 @@ fn format_checkboxes_save_only_the_selected_types_across_reopens() -> TestResult
         assert_eq!(app.dialogs.downloads.manager.settings(), &saved);
         if mask == 0 {
             assert_eq!(saved.mode, DownloadMode::Off);
+            assert_eq!(saved.paused_mode, None);
         }
     }
     Ok(())
@@ -607,6 +608,40 @@ fn every_format_can_be_selected_with_stream_playback() -> TestResult {
     choose(&mut app, size, "Save")?;
     assert_eq!(settings.media_downloads().mode, DownloadMode::Off);
     assert_eq!(settings.media_downloads().formats, saved.formats);
+    choose(&mut app, size, text.preferences)?;
+    choose(&mut app, size, text.automatic)?;
+    choose(&mut app, size, "Save")?;
+    assert_eq!(settings.media_downloads(), saved);
+    Ok(())
+}
+
+#[test]
+fn re_enabling_auto_save_restores_playback_for_both_streams() -> TestResult {
+    let size = Layout::WINDOW;
+    let mut app = test_app(egui::Context::default());
+    let temp = tempfile::tempdir()?;
+    let settings = Settings::at(temp.path());
+    app.dialogs = Dialogs::with_settings(settings.clone());
+    for label in ["Downloads", "Auto-save · Off ▼", "Playback only"] {
+        choose(&mut app, size, label)?;
+    }
+    let initial = settings.media_downloads();
+    assert_eq!(initial.mode, DownloadMode::Playback);
+    assert_eq!(initial.formats, DownloadFormat::STREAMS.into());
+    for expected in [DownloadMode::Off, DownloadMode::Playback] {
+        app.dialogs = Dialogs::with_settings(settings.clone());
+        for label in ["Downloads", "Download settings", "Auto-save", "Save"] {
+            choose(&mut app, size, label)?;
+        }
+        let saved = settings.media_downloads();
+        assert_eq!(saved.mode, expected);
+        assert_eq!(saved.formats, initial.formats);
+        assert_eq!(
+            saved.paused_mode,
+            (expected == DownloadMode::Off).then_some(DownloadMode::Playback)
+        );
+    }
+    assert_eq!(app.dialogs.downloads.manager.settings(), &initial);
     Ok(())
 }
 
