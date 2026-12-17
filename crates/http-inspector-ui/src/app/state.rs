@@ -18,6 +18,7 @@ use crate::dialogs::{
     browser_panel::BrowserPanel,
     ca_panel::CaPanel,
     copy_curl::CurlCopy,
+    dash_dialog::DashDialog,
     delete_domains::DeleteDomainsDialog,
     har_dialog::HarDialog,
     hls_dialog::HlsDialog,
@@ -47,10 +48,15 @@ pub(crate) enum HlsSessionError {
     Directory(std::io::Error),
 }
 
+pub(crate) enum DashSessionError {
+    Directory(std::io::Error),
+}
+
 pub(crate) enum SessionError {
     Replay(ReplayError),
     RangeMerge(RangeMergeError),
     HlsDownload(HlsSessionError),
+    DashDownload(DashSessionError),
 }
 
 pub(crate) struct SessionState {
@@ -335,6 +341,7 @@ pub(crate) struct Dialogs {
     pub(crate) save: SaveControls,
     pub(crate) har: HarDialog,
     pub(crate) hls: HlsDialog,
+    pub(crate) dash: DashDialog,
     pub(crate) delete_domains: DeleteDomainsDialog,
 }
 
@@ -350,6 +357,7 @@ impl Dialogs {
             save: SaveControls::with_settings(settings),
             har: HarDialog::default(),
             hls: HlsDialog::default(),
+            dash: DashDialog::default(),
             delete_domains: DeleteDomainsDialog::default(),
         }
     }

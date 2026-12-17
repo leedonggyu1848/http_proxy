@@ -132,7 +132,10 @@ impl InspectorApp {
             return;
         }
         let popup = egui::Popup::is_any_open(ctx);
-        if !popup && !body_dialog && self.dialogs.hls.is_downloading() {
+        if !popup
+            && !body_dialog
+            && (self.dialogs.hls.is_downloading() || self.dialogs.dash.is_downloading())
+        {
             return;
         }
         ctx.input_mut(|input| input.events.retain(|event| !is_back_event(event)));
@@ -141,6 +144,7 @@ impl InspectorApp {
         } else if body_dialog
             || self.dialogs.har.is_open()
             || self.dialogs.hls.is_open()
+            || self.dialogs.dash.is_open()
             || self.dialogs.delete_domains.is_open()
         {
             ctx.input_mut(|input| {

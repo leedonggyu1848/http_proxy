@@ -146,6 +146,15 @@ pub fn hls_download_failed(lang: Language, detail: &str) -> String {
     }
 }
 
+/// Session error banner for a failed DASH download.
+#[must_use]
+pub fn dash_download_failed(lang: Language, detail: &str) -> String {
+    match lang {
+        Language::English => format!("DASH download failed: {detail}"),
+        Language::Korean => format!("DASH 다운로드 실패: {detail}"),
+    }
+}
+
 /// Request count in the status bar, or how many of them the filters show.
 #[must_use]
 pub fn request_count(lang: Language, shown: usize, total: usize) -> String {

@@ -1,4 +1,4 @@
-//! Optional, one-attempt `Cookie` and `Authorization` inputs for the HLS dialog.
+//! Optional, one-attempt `Cookie` and `Authorization` inputs shared by the media dialogs.
 //!
 //! The values live only in [`ManualInput`]. It has no `Debug`, no `Clone`, and is
 //! never part of an action; the dialog hands the strings to the app layer by
@@ -6,17 +6,23 @@
 //! or plan stale drops them, and the widgets never keep egui undo history.
 
 use eframe::egui;
-use http_inspector_app::hls::{
-    ManualAuth, ManualCredentialsError, MediaDownloadPlan, manual_origin,
-};
+use http_inspector_app::hls::{ManualAuth, ManualCredentialsError};
 
-use crate::i18n::Language;
 use crate::style::theme::Palette;
 use crate::style::tokens::{Space, TypeScale};
 use crate::workbench::field::{self, Field};
 
 const COOKIE: &str = "Cookie";
 const AUTHORIZATION: &str = "Authorization";
+
+/// Per-dialog identity and wording: the egui id scope keeps each dialog's inputs
+/// exclusive, and the two messages come from that dialog's catalog.
+#[derive(Clone, Copy)]
+pub(super) struct ManualScope {
+    pub(super) id: &'static str,
+    pub(super) invalid: &'static str,
+    pub(super) unavailable: &'static str,
+}
 
 #[derive(Default)]
 pub(super) struct ManualInput {
@@ -97,29 +103,23 @@ impl ManualInput {
         (self.cookie_invalid, self.authorization_invalid)
     }
 
-    /// Origin of the plan whose inputs are shown, when it accepts credentials.
-    pub(super) fn eligible_origin(media: &MediaDownloadPlan) -> Option<String> {
-        manual_origin(media)
-    }
-
     pub(super) const fn is_unavailable(&self) -> bool {
         self.unavailable
     }
 
     /// The fixed reason a rejected start leaves behind when no inputs are shown.
-    pub(super) fn show_unavailable(ui: &mut egui::Ui, lang: Language) {
+    pub(super) fn show_unavailable(ui: &mut egui::Ui, scope: ManualScope) {
         let palette = Palette::of(ui);
         ui.add(egui::Label::new(
-            egui::RichText::new(lang.hls().manual_unavailable).color(palette.error),
+            egui::RichText::new(scope.unavailable).color(palette.error),
         ));
     }
 
     /// Renders the origin and both masked inputs.
-    pub(super) fn show(&mut self, ui: &mut egui::Ui, lang: Language) {
+    pub(super) fn show(&mut self, ui: &mut egui::Ui, scope: ManualScope) {
         let Some(origin) = self.origin.clone() else {
             return;
         };
-        let text = lang.hls();
         let palette = Palette::of(ui);
         ui.add(
             egui::Label::new(
@@ -130,14 +130,15 @@ impl ManualInput {
             )
             .wrap(),
         );
-        let cookie_error = self.cookie_invalid.then_some(text.manual_invalid);
-        let authorization_error = self.authorization_invalid.then_some(text.manual_invalid);
+        let cookie_error = self.cookie_invalid.then_some(scope.invalid);
+        let authorization_error = self.authorization_invalid.then_some(scope.invalid);
         let mut cookie_changed = false;
         let mut authorization_changed = false;
         ui.columns_const(|[left, right]| {
-            cookie_changed = secret_field(left, &mut self.cookie, COOKIE, cookie_error);
+            cookie_changed = secret_field(left, scope.id, &mut self.cookie, COOKIE, cookie_error);
             authorization_changed = secret_field(
                 right,
+                scope.id,
                 &mut self.authorization,
                 AUTHORIZATION,
                 authorization_error,
@@ -153,28 +154,34 @@ impl ManualInput {
         }
         if self.unavailable {
             ui.add(egui::Label::new(
-                egui::RichText::new(text.manual_unavailable).color(palette.error),
+                egui::RichText::new(scope.unavailable).color(palette.error),
             ));
         }
     }
 }
 
-pub(super) fn input_id(label: &str) -> egui::Id {
-    egui::Id::unique(("hls-manual-input", label))
+pub(super) fn input_id(scope: &str, label: &str) -> egui::Id {
+    egui::Id::unique(("manual-input", scope, label))
 }
 
-/// Id of the `Cookie` input.
+/// Id of the `Cookie` input in `scope`.
 #[cfg(test)]
-pub(super) fn cookie_id() -> egui::Id {
-    input_id(COOKIE)
+pub(super) fn cookie_id(scope: &str) -> egui::Id {
+    input_id(scope, COOKIE)
 }
 
 /// A masked single-line input whose egui undo history is wiped every frame, so
 /// Ctrl+Z cannot bring back text that was cleared or dropped.
-fn secret_field(ui: &mut egui::Ui, text: &mut String, label: &str, error: Option<&str>) -> bool {
+fn secret_field(
+    ui: &mut egui::Ui,
+    scope: &str,
+    text: &mut String,
+    label: &str,
+    error: Option<&str>,
+) -> bool {
     ui.spacing_mut().item_spacing.y = Space::XS;
     ui.label(label);
-    let id = input_id(label);
+    let id = input_id(scope, label);
     let width = ui.available_width();
     let response = field::single_line_with(
         ui,

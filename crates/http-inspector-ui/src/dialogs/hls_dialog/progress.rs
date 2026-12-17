@@ -6,9 +6,9 @@ use http_inspector_app::hls::{
     HlsDownloadError, HlsDownloadOutcome, HlsDownloadPhase, HlsDownloadProgress,
 };
 
+use super::widgets::progress_row;
 use crate::i18n::{self, Language, domain};
 use crate::style::theme::Palette;
-use crate::style::tokens::{Layout, Radius, StrokeWidth, ThemeTokens, TypeScale};
 
 pub(super) fn render_progress_row(
     ui: &mut egui::Ui,
@@ -33,35 +33,13 @@ pub(super) fn render_progress_row(
         HlsDownloadPhase::Converting => hls.phase_converting,
         HlsDownloadPhase::Finished => hls.phase_finishing,
     };
-    let tokens = ThemeTokens::for_theme(ui.ctx().theme());
-    ui.horizontal_wrapped(|ui| {
-        ui.spinner();
-        let radius = egui::CornerRadius::same(Radius::MICRO);
-        let resp = ui
-            .scope(|ui| {
-                ui.visuals_mut().extreme_bg_color = tokens.surfaces.chrome;
-                ui.add(
-                    egui::ProgressBar::new(fraction)
-                        .desired_width(Layout::HLS_PROGRESS_WIDTH)
-                        .fill(tokens.accent.primary)
-                        .corner_radius(radius),
-                )
-            })
-            .inner;
-        ui.painter().rect_stroke(
-            resp.rect,
-            radius,
-            egui::Stroke::new(StrokeWidth::STRUCTURAL, tokens.borders.control),
-            egui::StrokeKind::Inside,
-        );
-        let detail = format!(
-            "{phase_label} {}/{} · {}",
-            progress.completed_segments,
-            progress.total_segments,
-            ByteSize::new(progress.downloaded_bytes),
-        );
-        ui.label(RichText::new(detail).monospace().size(TypeScale::STATUS));
-    });
+    let detail = format!(
+        "{phase_label} {}/{} · {}",
+        progress.completed_segments,
+        progress.total_segments,
+        ByteSize::new(progress.downloaded_bytes),
+    );
+    progress_row(ui, fraction, detail);
 }
 
 pub(super) fn render_outcome_line(ui: &mut egui::Ui, outcome: &HlsDownloadOutcome, lang: Language) {

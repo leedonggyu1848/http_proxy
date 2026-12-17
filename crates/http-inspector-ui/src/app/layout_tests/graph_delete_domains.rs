@@ -564,6 +564,23 @@ fn open_hls_on(app: &mut InspectorApp, id: RecordId) -> TestResult {
     Ok(())
 }
 
+fn open_dash_on(app: &mut InspectorApp, id: RecordId) -> TestResult {
+    let context = app.context.clone();
+    let record = app
+        .session
+        .service
+        .record(id)
+        .cloned()
+        .ok_or("missing record for dash")?;
+    app.dialogs.dash.open(
+        record,
+        app.session.records().iter().cloned().collect(),
+        app.session.body_saving.storage().clone(),
+        &context,
+    );
+    Ok(())
+}
+
 #[test]
 fn deletion_cleans_dangling_selection_caches_and_modals_while_preserving_unrelated() -> TestResult {
     let (mut app, ids) = seeded_session_app(Language::English)?;
@@ -655,6 +672,33 @@ fn deletion_closes_hls_modal_only_when_it_owns_a_deleted_record() -> TestResult 
     );
     app.confirm_delete_domains(true);
     assert_eq!(app.dialogs.hls.source_record_id(), Some(ids.app_dash));
+    assert!(!retained_ids(&app).contains(&ids.cdn_sdk));
+    Ok(())
+}
+
+#[test]
+fn deletion_closes_dash_modal_only_when_it_owns_a_deleted_record() -> TestResult {
+    let (mut app, ids) = seeded_session_app(Language::English)?;
+    let context = app.context.clone();
+
+    open_dash_on(&mut app, ids.api_items)?;
+    assert_eq!(app.dialogs.dash.source_record_id(), Some(ids.api_items));
+    app.handle_map_action(
+        &context,
+        crate::map::MapAction::RequestDeleteDomains(BTreeSet::from(
+            ["api.example.test".to_owned()],
+        )),
+    );
+    app.confirm_delete_domains(true);
+    assert!(!app.dialogs.dash.is_open());
+
+    open_dash_on(&mut app, ids.app_dash)?;
+    app.handle_map_action(
+        &context,
+        crate::map::MapAction::RequestDeleteDomains(BTreeSet::from(["cdn.tracker.net".to_owned()])),
+    );
+    app.confirm_delete_domains(true);
+    assert_eq!(app.dialogs.dash.source_record_id(), Some(ids.app_dash));
     assert!(!retained_ids(&app).contains(&ids.cdn_sdk));
     Ok(())
 }

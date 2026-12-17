@@ -5,6 +5,7 @@ pub mod browser;
 pub mod bulk_save;
 pub mod ca;
 pub mod copy_curl;
+pub mod dash;
 pub mod har;
 pub mod hls;
 pub mod range_merge;

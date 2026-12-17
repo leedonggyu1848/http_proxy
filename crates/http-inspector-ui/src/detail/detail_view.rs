@@ -379,28 +379,30 @@ fn header_actions(
         if !http_inspector_app::hls::is_hls_playlist_record(record) {
             return;
         }
-        let full_label = lang.detail().hls_media;
-        let visible_label = if compact {
-            lang.detail().hls_media_compact
-        } else {
-            full_label
-        };
-        let response = ui.add(controls::ghost(visible_label, Layout::PANE_BUTTON_HEIGHT));
-        if compact {
-            ui.ctx().accesskit_node_builder(response.id, |node| {
-                node.set_label(full_label);
-            });
-        }
-        let response = if compact {
-            response.on_hover_text(full_label)
-        } else {
-            response
-        };
-        if response.clicked() {
+        if media_action_button(
+            ui,
+            lang.detail().hls_media,
+            lang.detail().hls_media_compact,
+            compact,
+        ) {
             actions.push(AppAction::OpenHls(record.id()));
         }
     };
+    let dash = |ui: &mut egui::Ui, actions: &mut Vec<AppAction>| {
+        if !http_inspector_app::dash::is_dash_manifest_record(record) {
+            return;
+        }
+        if media_action_button(
+            ui,
+            lang.detail().dash_media,
+            lang.detail().dash_media_compact,
+            compact,
+        ) {
+            actions.push(AppAction::OpenDash(record.id()));
+        }
+    };
     if ui.layout().prefer_right_to_left() {
+        dash(ui, actions);
         hls(ui, actions);
         copy(ui, actions);
         resend(ui, actions);
@@ -408,7 +410,29 @@ fn header_actions(
         resend(ui, actions);
         copy(ui, actions);
         hls(ui, actions);
+        dash(ui, actions);
     }
+}
+
+fn media_action_button(
+    ui: &mut egui::Ui,
+    full_label: &str,
+    compact_label: &str,
+    compact: bool,
+) -> bool {
+    let visible_label = if compact { compact_label } else { full_label };
+    let response = ui.add(controls::ghost(visible_label, Layout::PANE_BUTTON_HEIGHT));
+    if compact {
+        ui.ctx().accesskit_node_builder(response.id, |node| {
+            node.set_label(full_label);
+        });
+    }
+    let response = if compact {
+        response.on_hover_text(full_label)
+    } else {
+        response
+    };
+    response.clicked()
 }
 
 /// Width the header actions need, so the header and summary row can tell
@@ -435,6 +459,14 @@ fn header_actions_width(ui: &egui::Ui, record: &Exchange, lang: Language, compac
             lang.detail().hls_media
         };
         width += controls::button_width(ui, hls_label) + ui.spacing().item_spacing.x;
+    }
+    if http_inspector_app::dash::is_dash_manifest_record(record) {
+        let dash_label = if compact {
+            lang.detail().dash_media_compact
+        } else {
+            lang.detail().dash_media
+        };
+        width += controls::button_width(ui, dash_label) + ui.spacing().item_spacing.x;
     }
     width
 }

@@ -137,6 +137,7 @@ fn all_static_entries(lang: Language) -> Vec<(&'static str, &'static str, &'stat
     push("dialogs::replay", lang.replay().entries());
     push("dialogs::replay.tooltips", lang.replay().tooltips.entries());
     push("dialogs::hls", lang.hls().entries());
+    push("dialogs::dash", lang.dash().entries());
     push("websocket", lang.websocket().entries());
 
     all
@@ -777,6 +778,112 @@ fn delete_domains_copy_is_localized_and_single_sentence() {
             assert!(prompt.contains(&eligible.to_string()), "{lang:?}: {prompt}");
             if live > 0 {
                 assert!(prompt.contains(&live.to_string()), "{lang:?}: {prompt}");
+            }
+        }
+    }
+}
+
+#[test]
+fn dash_download_errors_never_echo_error_details() {
+    use http_inspector_app::dash::{
+        DashDownloadError, DashResource, DashSegmentRole, DashTrackKind,
+    };
+
+    assert_eq!(dialogs::dash::duration_label(3_000), "0:03");
+    assert_eq!(dialogs::dash::duration_label(65_001), "1:06");
+    assert_eq!(dialogs::dash::duration_label(3_661_000), "1:01:01");
+
+    let secret = "https://cdn.test/seg.m4s?sig=synthetic-secret-token";
+    let video_init = DashResource {
+        track: DashTrackKind::Video,
+        role: DashSegmentRole::Init,
+    };
+    let audio_seg = DashResource {
+        track: DashTrackKind::Audio,
+        role: DashSegmentRole::Media(2),
+    };
+    let errors = [
+        DashDownloadError::EmptyTrack(DashTrackKind::Video),
+        DashDownloadError::MissingInit(DashTrackKind::Audio),
+        DashDownloadError::HttpStatus {
+            resource: video_init,
+            status: 403,
+        },
+        DashDownloadError::Transfer {
+            resource: audio_seg,
+            detail: secret.to_owned(),
+        },
+        DashDownloadError::CacheRead {
+            resource: audio_seg,
+            detail: secret.to_owned(),
+        },
+        DashDownloadError::InvalidMedia {
+            resource: video_init,
+        },
+        DashDownloadError::TooLarge,
+        DashDownloadError::FfmpegMissing,
+        DashDownloadError::Conversion(secret.to_owned()),
+        DashDownloadError::TlsSetup(secret.to_owned()),
+        DashDownloadError::Io(secret.to_owned()),
+    ];
+
+    for lang in LANGUAGES {
+        for err in &errors {
+            let text = domain::dash_download_error(lang, err);
+            assert!(!text.trim().is_empty(), "{lang:?}: {err:?}");
+            assert!(
+                !text.contains("synthetic-secret-token"),
+                "{lang:?}: leaked detail in {text:?}"
+            );
+            assert!(is_single_sentence(&text), "{lang:?}: {text:?}");
+        }
+    }
+}
+
+#[test]
+fn dash_inspect_and_segment_copy_is_localized_and_single_sentence() {
+    use http_inspector_app::dash::{
+        DashInspectError, DashParseError, DashSegmentRole, DashTrackKind, DashUnsupported,
+    };
+
+    for lang in LANGUAGES {
+        for reason in [
+            DashUnsupported::Dynamic,
+            DashUnsupported::MultiplePeriods,
+            DashUnsupported::Protected,
+            DashUnsupported::Xlink,
+            DashUnsupported::ByteRange,
+            DashUnsupported::WebM,
+            DashUnsupported::UnknownContainer,
+            DashUnsupported::NoVideo,
+            DashUnsupported::UnsupportedTemplate,
+            DashUnsupported::MissingAddressing,
+            DashUnsupported::EssentialProperty,
+        ] {
+            let text = domain::dash_unsupported(lang, &reason);
+            assert!(is_single_sentence(text), "{lang:?}: {text:?}");
+        }
+        for inspect_err in [
+            DashInspectError::InvalidUrl,
+            DashInspectError::IncompleteManifest,
+            DashInspectError::ManifestTooLarge,
+            DashInspectError::DecodeFailed,
+            DashInspectError::Parse(DashParseError::TooLarge),
+            DashInspectError::Parse(DashParseError::NotXml),
+            DashInspectError::Parse(DashParseError::Malformed("bandwidth")),
+            DashInspectError::Parse(DashParseError::Url),
+        ] {
+            let text = domain::dash_inspect_error(lang, &inspect_err);
+            assert!(is_single_sentence(text), "{lang:?}: {text:?}");
+        }
+        for role in [
+            DashSegmentRole::Init,
+            DashSegmentRole::Media(0),
+            DashSegmentRole::Whole,
+        ] {
+            for status in [Some(403), None] {
+                let tip = domain::dash_segment_failure(lang, DashTrackKind::Video, role, status);
+                assert!(is_single_sentence(&tip), "{lang:?}: {tip:?}");
             }
         }
     }
