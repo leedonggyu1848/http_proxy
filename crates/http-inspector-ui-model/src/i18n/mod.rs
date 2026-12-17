@@ -261,6 +261,12 @@ impl Language {
         dialogs::replay::ReplayText::for_language(self)
     }
 
+    /// Labels for the media download queue and automatic capture preferences.
+    #[must_use]
+    pub const fn downloads(self) -> &'static dialogs::downloads::DownloadsText {
+        dialogs::downloads::DownloadsText::for_language(self)
+    }
+
     /// Returns the DASH media dialog UI text catalog for this language.
     #[must_use]
     pub const fn dash(self) -> &'static dialogs::dash::DashText {
