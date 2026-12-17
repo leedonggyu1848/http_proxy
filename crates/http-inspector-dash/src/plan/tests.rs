@@ -581,3 +581,54 @@ fn plan_debug_hides_urls() -> TestResult {
     }
     Ok(())
 }
+
+#[test]
+fn playback_distinguishes_live_windows_from_manual_and_static_plans() -> TestResult {
+    let session = SessionId::next();
+    let (vod, live) = inspect_playback_session(&manifest_record(session)?, None)?;
+    assert!(!live);
+    assert_eq!(vod.manifest.duration_ms, Some(4000));
+    let dynamic = MANIFEST
+        .replace(
+            r#"type="static" mediaPresentationDuration="PT4S""#,
+            r#"type="dynamic""#,
+        )
+        .replace(r#"duration="2" "#, "")
+        .replace(
+            r#"media="$RepresentationID$/$Number$.m4s"/>"#,
+            r#"media="$RepresentationID$/$Time$.m4s">
+          <SegmentTimeline><S t="40" d="2" r="1"/></SegmentTimeline>
+        </SegmentTemplate>"#,
+        );
+    let window = ok_get(session, MANIFEST_URL, dynamic.as_bytes())?;
+    assert!(matches!(
+        inspect_dash_session(&window, None),
+        Err(DashInspectError::Parse(DashParseError::Unsupported(
+            crate::DashUnsupported::Dynamic
+        )))
+    ));
+    let (plan, live) = inspect_playback_session(&window, None)?;
+    assert!(live);
+    assert_eq!(plan.manifest.duration_ms, None);
+    let [low, _, audio] = plan.manifest.representations.as_slice() else {
+        return Err("missing live representations".into());
+    };
+    assert_eq!(low.segments.len(), 2);
+    assert_eq!(
+        low.segments.last().map(|segment| &segment.url),
+        Some(&HlsUrl::parse_absolute(
+            "https://cdn.example.test/vod/low/42.m4s"
+        )?)
+    );
+    assert_eq!(audio.segments.len(), 1);
+    for invalid in [
+        dynamic.replace(r#"r="1""#, r#"r="-1""#),
+        dynamic.replace(r#"r="1""#, r#"r="20000""#),
+        dynamic.replace("<Period>", "<Period><ContentProtection/>"),
+        dynamic.replace("</Period>", "</Period><Period/>"),
+    ] {
+        let record = ok_get(session, MANIFEST_URL, invalid.as_bytes())?;
+        assert!(inspect_playback_session(&record, None).is_err());
+    }
+    Ok(())
+}

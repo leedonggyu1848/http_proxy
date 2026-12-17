@@ -1,4 +1,7 @@
-//! Static MPEG-DASH (MPD) parsing and archive-aware download planning.
+//! MPEG-DASH (MPD) parsing and archive-aware download planning.
+//!
+//! [`inspect_playback_session`] additionally accepts bounded snapshots of
+//! dynamic manifests for capture-only recording.
 //!
 //! The parser never performs I/O: it reads a bounded, non-resolving XML tree,
 //! rejects DTDs, processing instructions, custom entities, `XInclude` and
@@ -41,5 +44,5 @@ pub use mpd::{
 pub use plan::{
     DashDownloadPlan, DashInspectError, DashSegmentPlan, DashSegmentRole, DashSegmentSource,
     DashSessionPlan, DashTrackPlan, build_download_plan, inspect_dash_session,
-    is_dash_manifest_record,
+    inspect_playback_session, is_dash_manifest_record,
 };

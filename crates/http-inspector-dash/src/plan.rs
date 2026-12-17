@@ -17,7 +17,7 @@ use thiserror::Error;
 
 use super::mpd::{
     DashContainer, DashManifest, DashParseError, DashRepresentation, DashSelection,
-    DashSelectionError, DashTrackKind, MAX_MPD_BYTES, parse_mpd,
+    DashSelectionError, DashTrackKind, MAX_MPD_BYTES, ManifestUse, parse_manifest,
 };
 
 const DASH_MIME_TYPE: &str = "application/dash+xml";
@@ -75,18 +75,39 @@ pub fn inspect_dash_session(
     record: &Exchange,
     body_store: Option<&BodyStore>,
 ) -> Result<DashSessionPlan, DashInspectError> {
+    inspect_session(record, body_store, ManifestUse::Manual).map(|(plan, _)| plan)
+}
+
+/// Inspects a captured playback snapshot. A true second value identifies a live
+/// window whose segments should only be saved from observed responses. The
+/// parser never predicts future segments or fetches an updated manifest.
+pub fn inspect_playback_session(
+    record: &Exchange,
+    body_store: Option<&BodyStore>,
+) -> Result<(DashSessionPlan, bool), DashInspectError> {
+    inspect_session(record, body_store, ManifestUse::Playback)
+}
+
+fn inspect_session(
+    record: &Exchange,
+    body_store: Option<&BodyStore>,
+    usage: ManifestUse,
+) -> Result<(DashSessionPlan, bool), DashInspectError> {
     let source_url = HlsUrl::parse_absolute(record.request().target())
         .map_err(|_| DashInspectError::InvalidUrl)?;
     let body = read_manifest(record, body_store)?;
-    let manifest = parse_mpd(&source_url, &body)?;
+    let (manifest, live) = parse_manifest(&source_url, &body, usage)?;
     let default_selection = manifest.default_selection();
-    Ok(DashSessionPlan {
-        source_record_id: record.id(),
-        session: record.session(),
-        source_url,
-        manifest,
-        default_selection,
-    })
+    Ok((
+        DashSessionPlan {
+            source_record_id: record.id(),
+            session: record.session(),
+            source_url,
+            manifest,
+            default_selection,
+        },
+        live,
+    ))
 }
 
 fn read_manifest(
