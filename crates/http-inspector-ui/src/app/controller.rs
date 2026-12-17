@@ -96,12 +96,13 @@ impl InspectorApp {
                 .update_filters(self.session.records(), context);
         }
         self.detail.curl.expire_notice();
-        if let Some(result) = self.dialogs.save.poll()
-            && result.source == BrowseSource::HarPath
-        {
-            self.dialogs
-                .har
-                .browse_finished(result.directory.as_deref());
+        if let Some(result) = self.dialogs.save.poll() {
+            let path = result.directory.as_deref();
+            match result.source {
+                BrowseSource::SaveDirectory => (),
+                BrowseSource::HarPath => self.dialogs.har.browse_finished(path),
+                BrowseSource::MediaDirectory => self.dialogs.downloads.picked(path),
+            }
         }
         self.dialogs.save.expire_notice();
         self.dialogs.downloads.poll();
@@ -201,7 +202,11 @@ impl InspectorApp {
             AppAction::CancelBulkSave => self.session.body_saving.cancel_bulk(),
             AppAction::SwitchView(view) => self.switch_view(view),
             AppAction::Back => self.go_back(),
-            AppAction::Downloads(action) => self.dialogs.downloads.apply(action, context),
+            AppAction::Downloads(action) => {
+                self.dialogs
+                    .downloads
+                    .apply(action, context, frame, &mut self.dialogs.save)
+            }
             AppAction::ClearSession => self.clear_session(),
             AppAction::ClearMapFilter => self.requests.clear_map_filter(),
             AppAction::ProcessFilter(filter) => self.requests.process_filter = filter,

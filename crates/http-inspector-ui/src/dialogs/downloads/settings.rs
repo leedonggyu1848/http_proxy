@@ -5,6 +5,7 @@ use http_inspector_app::settings::{
     DownloadMode, MediaQuality, MediaSettings, MediaSettingsError, Settings,
 };
 
+use crate::dialogs::save::{BrowseSource, SaveControls};
 use crate::i18n::Language;
 use crate::style::theme::Palette;
 use crate::style::tokens::{Layout, Space};
@@ -21,6 +22,7 @@ pub(super) struct Draft {
     allow: String,
     exclude: String,
     failed: bool,
+    picking: bool,
 }
 
 impl Draft {
@@ -31,6 +33,7 @@ impl Draft {
             allow: settings.allow_domains.join(", "),
             exclude: settings.exclude_domains.join(", "),
             failed: false,
+            picking: false,
         }
     }
 
@@ -51,7 +54,33 @@ impl Draft {
         (!self.failed).then(|| self.values.clone())
     }
 
-    pub(super) fn show(&mut self, ui: &mut egui::Ui, lang: Language) -> Option<Action> {
+    pub(super) fn browse(
+        &mut self,
+        save: &mut SaveControls,
+        ctx: &egui::Context,
+        frame: &eframe::Frame,
+    ) {
+        let initial = std::path::Path::new(&self.directory)
+            .ancestors()
+            .filter(|dir| dir.is_absolute())
+            .find_map(|dir| http_inspector_app::storage::existing_directory(dir).ok());
+        self.picking = save.start_browse_at(ctx, frame, BrowseSource::MediaDirectory, initial);
+    }
+
+    pub(super) fn picked(&mut self, path: Option<&std::path::Path>) {
+        if std::mem::take(&mut self.picking)
+            && let Some(path) = path
+        {
+            self.directory = path.display().to_string();
+        }
+    }
+
+    pub(super) fn show(
+        &mut self,
+        ui: &mut egui::Ui,
+        lang: Language,
+        save: &SaveControls,
+    ) -> Option<Action> {
         let text = lang.downloads();
         let error = match self.read() {
             Err(MediaSettingsError::Directory) => Some(text.bad_directory),
@@ -59,14 +88,17 @@ impl Draft {
             Err(MediaSettingsError::Limits) => Some(text.bad_limits),
             Ok(()) => None,
         };
-        let action = chrome::pane_header(ui, "download-settings", |ui| {
+        let mut action = chrome::pane_header(ui, "download-settings", |ui| {
             ui.strong(text.preferences);
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if ui.add(controls::menu_item(lang.shared().cancel)).clicked() {
                     return Some(Action::DiscardSettings);
                 }
                 if ui
-                    .add_enabled(error.is_none(), controls::menu_item(lang.shared().save))
+                    .add_enabled(
+                        error.is_none() && !self.picking,
+                        controls::menu_item(lang.shared().save),
+                    )
                     .clicked()
                 {
                     return Some(Action::SaveSettings);
@@ -87,13 +119,15 @@ impl Draft {
                         {
                             ui.colored_label(Palette::of(ui).error, message);
                         }
-                        self.fields(ui, lang);
+                        if self.fields(ui, lang, save) {
+                            action = Some(Action::Browse);
+                        }
                     });
             });
         action
     }
 
-    fn fields(&mut self, ui: &mut egui::Ui, lang: Language) {
+    fn fields(&mut self, ui: &mut egui::Ui, lang: Language, save: &SaveControls) -> bool {
         let text = lang.downloads();
         let values = &mut self.values;
         row(ui, text.automatic, |ui| {
@@ -123,8 +157,16 @@ impl Draft {
             ui.checkbox(&mut values.record_live, text.record_live);
             ui.checkbox(&mut values.notify, text.notify);
         });
+        let mut browse = false;
+        row(ui, text.folder, |ui| {
+            let reserved =
+                controls::button_width(ui, lang.save().browse) + ui.spacing().item_spacing.x;
+            let field = Field::new(ui.available_width() - reserved).monospace();
+            let _ = field::single_line(ui, &mut self.directory, field, |_| {})
+                .accessible_name(text.folder);
+            browse = save.browse_button(ui, lang).clicked();
+        });
         for (label, value, hint) in [
-            (text.folder, &mut self.directory, ""),
             (text.allow, &mut self.allow, "example.org, example.net"),
             (text.exclude, &mut self.exclude, "ads.example.org"),
         ] {
@@ -133,6 +175,7 @@ impl Draft {
                 let _ = field::single_line(ui, value, field, |_| {}).accessible_name(label);
             });
         }
+        browse
     }
 }
 
@@ -166,4 +209,32 @@ fn row(ui: &mut egui::Ui, label: &str, add: impl FnOnce(&mut egui::Ui)) {
         );
         add(ui);
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn picked_folder_is_draft_only_and_ignores_a_late_result()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let home = tempfile::tempdir()?;
+        let output = tempfile::tempdir()?;
+        let settings = Settings::at(home.path());
+        settings.save_save_directory(home.path())?;
+        let mut draft = Draft::new(&settings.media_downloads());
+        draft.picking = true;
+        draft.picked(Some(output.path()));
+        draft.picked(Some(home.path()));
+        assert_ne!(settings.media_downloads().directory, output.path());
+        draft.allow = "allowed.example, ".to_owned();
+        assert!(draft.save(&settings).is_none());
+        assert_eq!(draft.read(), Err(MediaSettingsError::Domains));
+        draft.allow = "allowed.example, example.net".to_owned();
+        let saved = draft.save(&settings).ok_or("missing settings")?;
+        assert_eq!(saved.directory, output.path());
+        assert_eq!(settings.media_downloads(), saved);
+        assert_eq!(settings.save_directory().as_deref(), Some(home.path()));
+        Ok(())
+    }
 }

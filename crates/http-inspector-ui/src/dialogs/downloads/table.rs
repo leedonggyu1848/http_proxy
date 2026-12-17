@@ -146,7 +146,11 @@ impl Columns {
         };
         let size = take(Layout::MAP_METRIC_WIDTH);
         let reused = take(Layout::MAP_COUNT_WIDTH);
-        let segments = take(Layout::TIMING_VALUE_WIDTH);
+        let segments = if width >= Layout::STACKED_LAYOUT_MAX_WIDTH {
+            take(Layout::HLS_PROGRESS_WIDTH)
+        } else {
+            take(Layout::TIMING_VALUE_WIDTH)
+        };
         let duration = take(Layout::MAP_COUNT_WIDTH);
         let quality = take(Layout::MAP_COUNT_WIDTH);
         let status = take(Layout::BULK_PROGRESS_WIDTH);
@@ -207,6 +211,11 @@ impl Columns {
         table_rows::paint_left(ui, rect, self.status, super::status(job, lang), &status);
         let progress = if job.total == 0 {
             job.completed.to_string()
+        } else if self.segments.width() >= Layout::HLS_PROGRESS_WIDTH
+            && matches!(job.status, Status::Running | Status::Paused)
+        {
+            let percent = job.completed.saturating_mul(100) / job.total;
+            format!("{percent}%   {}/{}", job.completed, job.total)
         } else {
             format!("{}/{}", job.completed, job.total)
         };

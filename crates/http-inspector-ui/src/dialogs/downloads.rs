@@ -24,6 +24,7 @@ use table::Filter;
 pub(crate) enum Action {
     Toggle,
     Settings,
+    Browse,
     SaveSettings,
     DiscardSettings,
     Mode(DownloadMode),
@@ -145,7 +146,19 @@ impl Downloads {
         })
     }
 
-    pub(crate) fn apply(&mut self, action: Action, ctx: &egui::Context) {
+    pub(crate) fn picked(&mut self, path: Option<&std::path::Path>) {
+        if let Some(draft) = &mut self.draft {
+            draft.picked(path);
+        }
+    }
+
+    pub(crate) fn apply(
+        &mut self,
+        action: Action,
+        ctx: &egui::Context,
+        frame: &eframe::Frame,
+        save: &mut super::save::SaveControls,
+    ) {
         match action {
             Action::Toggle if self.visible => self.close(),
             Action::Toggle => {
@@ -160,10 +173,16 @@ impl Downloads {
                 self.draft = Some(Draft::new(self.manager.settings()));
             }
             Action::Mode(mode) => {
+                self.auth.clear();
                 let mut draft = Draft::new(self.manager.settings());
                 draft.set_mode(mode);
                 self.draft = Some(draft);
                 self.save();
+            }
+            Action::Browse => {
+                if let Some(draft) = &mut self.draft {
+                    draft.browse(save, ctx, frame);
+                }
             }
             Action::SaveSettings => self.save(),
             Action::DiscardSettings => self.draft = None,
@@ -220,6 +239,7 @@ impl Downloads {
         height: f32,
         shortcuts: bool,
         lang: Language,
+        save: &super::save::SaveControls,
     ) -> Option<Action> {
         let rect = chrome::allocate(parent, height);
         parent
@@ -230,7 +250,7 @@ impl Downloads {
         let ui = &mut child;
         ui.shrink_clip_rect(rect);
         if let Some(draft) = &mut self.draft {
-            return draft.show(ui, lang);
+            return draft.show(ui, lang, save);
         }
 
         let header = chrome::pane_header(ui, "jobs", |ui| {

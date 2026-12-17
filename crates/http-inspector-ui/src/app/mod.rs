@@ -189,7 +189,7 @@ impl InspectorApp {
                     actions.extend(
                         self.dialogs
                             .downloads
-                            .show(ui, height, shortcuts_allowed, lang)
+                            .show(ui, height, shortcuts_allowed, lang, &self.dialogs.save)
                             .map(AppAction::Downloads),
                     );
                     None
