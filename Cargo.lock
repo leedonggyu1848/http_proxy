@@ -2011,6 +2011,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "http-inspector-dash"
+version = "0.2.1"
+dependencies = [
+ "http",
+ "http-inspector-exchange",
+ "http-inspector-hls",
+ "http-inspector-store",
+ "quick-xml",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "http-inspector-encoding"
 version = "0.2.1"
 dependencies = [
