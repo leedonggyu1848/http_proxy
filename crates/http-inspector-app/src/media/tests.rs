@@ -98,7 +98,7 @@ fn arrival_pending_body_eviction_and_replay_are_handled_once() -> TestResult {
         ),
     );
     let arrived = session.push_record(writer.exchange().clone()).arrived;
-    assert!(worker::settled(&mut pending, &session, arrived).is_empty());
+    assert!(worker::settled(&mut pending, &session, arrived, false).is_empty());
     let body = BodyPreviewWriter::new(100);
     assert!(writer.settle(Outcome::Response(CapturedResponse::new(
         StatusCode::OK,
@@ -114,15 +114,15 @@ fn arrival_pending_body_eviction_and_replay_are_handled_once() -> TestResult {
             ResponseFixture::new(StatusCode::OK).body(b"body".to_vec(), BodyLifecycle::Complete),
         )?;
     let arrived = session.push_record(replay).arrived;
-    assert!(worker::settled(&mut pending, &session, arrived).is_empty());
+    assert!(worker::settled(&mut pending, &session, arrived, false).is_empty());
     body.complete();
-    let ready = worker::settled(&mut pending, &session, 0);
+    let ready = worker::settled(&mut pending, &session, 0, false);
     assert_eq!(ready.len(), 1);
     assert_eq!(
         ready.first().map(Exchange::id),
         Some(writer.exchange().id())
     );
-    assert!(worker::settled(&mut pending, &session, 0).is_empty());
+    assert!(worker::settled(&mut pending, &session, 0, false).is_empty());
     Ok(())
 }
 
@@ -340,5 +340,87 @@ fn disabling_playback_flushes_the_inflight_batch_without_accepting_network_jobs(
     assert_eq!(job.status, Status::Queued);
     assert_eq!(job.total, 1);
     assert!(manager.workers.is_empty());
+    Ok(())
+}
+
+#[test]
+fn shutdown_drains_a_page_of_images_with_identical_names_once_each() -> TestResult {
+    use crate::settings::DownloadFormat;
+    let directory = tempfile::tempdir()?;
+    let mut manager = MediaManager::new(MediaSettings {
+        directory: directory.path().join("new"),
+        mode: DownloadMode::Playback,
+        formats: [DownloadFormat::Jpeg].into(),
+        extra_extensions: vec!["jpg".into()],
+        concurrency: 1,
+        ..MediaSettings::default()
+    });
+    let mut session = Session::detached(64);
+    let images = 45_u8;
+    for id in 0..images {
+        session.push_record(captured(&format!("album.jpg?signature=hidden{id}"), &[id])?);
+    }
+    manager.capture(
+        &session,
+        usize::from(images),
+        &Storage::unavailable(),
+        Arc::new(|| ()),
+    );
+    manager.poll();
+    manager.shutdown();
+    assert_eq!(manager.jobs().len(), usize::from(images));
+    let mut bodies = HashSet::new();
+    for job in manager.jobs() {
+        assert_eq!(job.file_format.as_deref(), Some("JPEG"));
+        assert_eq!(job.status, Status::Completed);
+        assert!(!job.name.contains("hidden"));
+        assert_eq!(job.bytes, 1);
+        bodies.insert(std::fs::read(job.path.as_ref().ok_or("missing image")?)?);
+    }
+    assert_eq!(bodies, (0..images).map(|id| vec![id]).collect());
+    Ok(())
+}
+
+#[test]
+fn file_jobs_can_pause_cancel_and_retry_a_post_response() -> TestResult {
+    use crate::settings::DownloadFormat;
+    let directory = tempfile::tempdir()?;
+    let storage = Storage::unavailable();
+    let mut manager = MediaManager::new(MediaSettings {
+        directory: directory.path().to_owned(),
+        mode: DownloadMode::Full,
+        formats: [DownloadFormat::Html].into(),
+        ..MediaSettings::default()
+    });
+    let mut session = Session::detached(8);
+    let record = |method| ExchangeBuilder::http(method, "http://cdn.test/page.html");
+    let body =
+        || ResponseFixture::new(StatusCode::OK).body(b"<html/>".to_vec(), BodyLifecycle::Complete);
+    session.push_record(record(Method::POST)?.respond(body())?);
+    session.push_record(
+        record(Method::GET)?
+            .replay_of(RecordId::next())
+            .respond(body())?,
+    );
+    session.push_record(record(Method::HEAD)?.respond(ResponseFixture::new(StatusCode::OK))?);
+    manager.capture(&session, 3, &storage, Arc::new(|| ()));
+    manager.finish_capture();
+    manager.poll_workers(true);
+    assert_eq!(manager.jobs().len(), 1);
+    let id = manager.jobs().first().ok_or("missing post body")?.id;
+    manager.pause(id, true);
+    manager.poll();
+    assert_eq!(manager.job(id).map(|job| job.status), Some(Status::Paused));
+    manager.cancel(id);
+    assert!(manager.job(id).is_some_and(Job::can_retry));
+    assert_eq!(std::fs::read_dir(directory.path())?.count(), 0);
+    manager.retry(id);
+    manager.shutdown();
+    let job = manager.job(id).ok_or("missing job")?;
+    assert_eq!(job.status, Status::Completed);
+    assert_eq!(
+        std::fs::read(job.path.as_ref().ok_or("missing file")?)?,
+        b"<html/>"
+    );
     Ok(())
 }

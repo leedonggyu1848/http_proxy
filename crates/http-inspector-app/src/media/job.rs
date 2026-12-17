@@ -15,6 +15,7 @@ use http_inspector_hls::{
     start_hls_download, start_hls_download_with_manual,
 };
 
+use super::files::{FileHandle, FileOutcome, FilePlan};
 use super::observe::{Plan, Ready, Recording};
 use crate::Wake;
 use crate::exchange::RecordId;
@@ -57,14 +58,20 @@ pub(super) struct Target {
     pub wake: Wake,
 }
 
+enum Source {
+    Stream(Plan),
+    File(Box<FilePlan>),
+}
+
 struct Request {
-    plan: Plan,
+    source: Source,
     target: Target,
     // None for a manual download. Some([]) forbids all network access.
     origins: Option<Vec<Origin>>,
 }
 
 enum Handle {
+    File(FileHandle),
     Hls(HlsDownloadHandle),
     Dash(DashDownloadHandle),
 }
@@ -75,6 +82,7 @@ enum Progress {
 }
 
 enum Completion {
+    File(FileOutcome),
     Hls(HlsDownloadOutcome),
     Dash(DashDownloadOutcome),
 }
@@ -195,9 +203,20 @@ impl Job {
             }
         }
         self.request = Some(Request {
-            plan,
+            source: Source::Stream(plan),
             target,
             origins,
+        });
+    }
+
+    pub(super) fn queue_file(&mut self, file: Box<FilePlan>, target: Target) {
+        self.status = Status::Queued;
+        self.name.clone_from(&file.name);
+        self.file_format = Some(file.format.clone());
+        self.request = Some(Request {
+            source: Source::File(file),
+            target,
+            origins: None,
         });
     }
 
@@ -226,6 +245,7 @@ impl Job {
         self.status = Status::Queued;
         self.progress = None;
         self.outcome = None;
+        self.file_error = None;
         self.completed = 0;
         self.reused = 0;
         self.bytes = 0;
@@ -250,6 +270,7 @@ impl Job {
             Status::Queued
         };
         match &self.handle {
+            Some(Handle::File(handle)) => handle.set_paused(paused),
             Some(Handle::Hls(handle)) => handle.set_paused(paused),
             Some(Handle::Dash(handle)) => handle.set_paused(paused),
             None => (),
@@ -258,12 +279,15 @@ impl Job {
 
     pub(super) fn cancel(&mut self) {
         match &self.handle {
+            Some(Handle::File(handle)) => handle.cancel(),
             Some(Handle::Hls(handle)) => handle.cancel(),
             Some(Handle::Dash(handle)) => handle.cancel(),
             None => {
                 if self.status.active() || self.status == Status::Auth {
                     self.status = Status::Cancelled;
-                    self.outcome = Some(if self.hls {
+                    self.outcome = Some(if self.file_format.is_some() {
+                        Completion::File(FileOutcome::Cancelled)
+                    } else if self.hls {
                         Completion::Hls(HlsDownloadOutcome::Cancelled)
                     } else {
                         Completion::Dash(DashDownloadOutcome::Cancelled)
@@ -283,10 +307,11 @@ impl Job {
             .request
             .as_ref()
             .ok_or(ManualCredentialsError::NotEligible)?
-            .plan
+            .source
         {
-            Plan::Hls(media) => &media.playlist.url,
-            Plan::Dash(dash) => &dash.manifest_url,
+            Source::Stream(Plan::Hls(media)) => &media.playlist.url,
+            Source::Stream(Plan::Dash(dash)) => &dash.manifest_url,
+            Source::File(_) => return Err(ManualCredentialsError::NotEligible),
         };
         ManualCredentials::for_url_origin(
             self.origin.as_ref().map(|_| url),
@@ -308,8 +333,13 @@ impl Job {
         let directory = target.directory.clone();
         let store = target.storage.store().cloned();
         let wake = target.wake.clone();
-        let started = match &request.plan {
-            Plan::Hls(plan) => {
+        let started = match &request.source {
+            Source::File(plan) => {
+                FileHandle::start((**plan).clone(), directory, target.storage.clone(), wake)
+                    .map(Handle::File)
+                    .map_err(|error| Completion::File(FileOutcome::Failed(error)))
+            }
+            Source::Stream(Plan::Hls(plan)) => {
                 let mut config = HlsDownloadConfig::new((**plan).clone(), directory, store)
                     .with_proxy_addr(target.proxy_addr);
                 if let Some(origins) = &request.origins {
@@ -328,7 +358,7 @@ impl Job {
                     }
                 }
             }
-            Plan::Dash(plan) => {
+            Source::Stream(Plan::Dash(plan)) => {
                 let mut config = DashDownloadConfig::new((**plan).clone(), directory, store)
                     .with_proxy_addr(target.proxy_addr);
                 if let Some(origins) = &request.origins {
@@ -364,6 +394,10 @@ impl Job {
         if self.automatic {
             // Only the manual inspection dialogs render individual segments.
             let totals = match &self.handle {
+                Some(Handle::File(handle)) => {
+                    self.bytes = handle.bytes();
+                    return;
+                }
                 Some(Handle::Hls(handle)) => handle.totals(),
                 Some(Handle::Dash(handle)) => handle.totals(),
                 None => return,
@@ -388,12 +422,13 @@ impl Job {
                 self.bytes = progress.downloaded_bytes;
                 self.progress = Some(Progress::Dash(progress));
             }
-            None => (),
+            None | Some(Handle::File(_)) => (),
         }
     }
 
     pub(super) fn poll(&mut self) -> bool {
         let outcome = match &self.handle {
+            Some(Handle::File(handle)) => handle.try_finish().map(Completion::File),
             Some(Handle::Hls(handle)) => handle.try_finish().map(Completion::Hls),
             Some(Handle::Dash(handle)) => handle.try_finish().map(Completion::Dash),
             None => return false,
@@ -409,6 +444,7 @@ impl Job {
 
     pub(super) fn wait(&mut self) {
         let outcome = match self.handle.take() {
+            Some(Handle::File(handle)) => Completion::File(handle.wait()),
             Some(Handle::Hls(handle)) => Completion::Hls(handle.wait()),
             Some(Handle::Dash(handle)) => Completion::Dash(handle.wait()),
             None => return,
@@ -426,13 +462,21 @@ impl Job {
             *segment_url = String::new();
         }
         self.status = match &outcome {
+            Completion::File(FileOutcome::Completed(path, bytes)) => {
+                self.published(path, *bytes, 0)
+            }
+            Completion::File(FileOutcome::Failed(error)) => {
+                self.file_error = Some(*error);
+                Status::Failed
+            }
             Completion::Hls(HlsDownloadOutcome::Completed(result)) => {
                 self.published(&result.path, result.total_bytes, result.reused_segments)
             }
             Completion::Dash(DashDownloadOutcome::Completed(result)) => {
                 self.published(&result.path, result.total_bytes, result.reused_segments)
             }
-            Completion::Hls(HlsDownloadOutcome::Cancelled)
+            Completion::File(FileOutcome::Cancelled)
+            | Completion::Hls(HlsDownloadOutcome::Cancelled)
             | Completion::Dash(DashDownloadOutcome::Cancelled) => Status::Cancelled,
             Completion::Hls(HlsDownloadOutcome::Failed(HlsDownloadError::HttpStatus {
                 status: 401 | 403,

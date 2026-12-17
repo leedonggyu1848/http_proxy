@@ -179,11 +179,12 @@ fn run(
 }
 
 // An exchange can enter Session before either headers or body EOF. Track only
-// newly captured GETs, retaining a shared handle across display-list eviction.
+// new responses, retaining a shared handle across display-list eviction.
 pub(super) fn settled(
     pending: &mut Vec<Exchange>,
     session: &Session,
     arrived: usize,
+    files: bool,
 ) -> Vec<Exchange> {
     let records = session.records();
     pending.extend(
@@ -191,7 +192,13 @@ pub(super) fn settled(
             .iter()
             .skip(records.len().saturating_sub(arrived))
             .filter(|record| {
-                record.replay_of().is_none() && record.request().method() == http::Method::GET
+                record.replay_of().is_none()
+                    && (record.request().method() == http::Method::GET
+                        || (files
+                            && !matches!(
+                                *record.request().method(),
+                                http::Method::CONNECT | http::Method::HEAD
+                            )))
             })
             .cloned(),
     );

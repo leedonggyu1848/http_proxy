@@ -1,6 +1,7 @@
-//! Shared GUI download queue for explicit HLS/DASH saves and opt-in playback
-//! detection. The CLI never constructs a manager or starts an observer.
+//! Shared GUI download queue for captured files and HLS/DASH media.
+//! The CLI never constructs a manager or starts an observer.
 
+mod files;
 mod job;
 mod observe;
 mod worker;
@@ -21,7 +22,7 @@ use self::worker::{Control, Worker};
 use crate::Wake;
 use crate::exchange::{Exchange, RecordId};
 use crate::hls::ManualAuth;
-use crate::session::Session;
+use crate::session::{MAX_RECORDS, Session};
 use crate::settings::{DownloadMode, MediaSettings};
 use crate::storage::Storage;
 
@@ -30,6 +31,9 @@ const HISTORY_LIMIT: usize = 100;
 // than the lightweight rows. Never persist a plan or delete a published file.
 const RETRY_LIMIT: usize = 8;
 const AUTOMATIC_QUEUE_LIMIT: usize = 32;
+// Ordinary page assets are lightweight single responses. Reserve a separate
+// backlog so a page with many images cannot use all streaming job slots.
+const FILE_QUEUE_LIMIT: usize = MAX_RECORDS;
 
 #[derive(Default)]
 pub struct MediaManager {
@@ -76,7 +80,7 @@ impl MediaManager {
 
     /// Call after each `Session::poll`, including frames with zero new arrivals.
     pub fn capture(&mut self, session: &Session, arrived: usize, storage: &Storage, wake: Wake) {
-        if self.settings.mode == DownloadMode::Off {
+        if !self.settings.enabled() {
             return;
         }
         let proxy = session.capture().proxy_addr();
@@ -84,7 +88,12 @@ impl MediaManager {
         if self.proxy.is_some() && proxy.is_some() && proxy != self.proxy {
             self.finish_capture();
         }
-        let ready = worker::settled(&mut self.pending, session, arrived);
+        let ready = worker::settled(
+            &mut self.pending,
+            session,
+            arrived,
+            self.settings.has_files(),
+        );
         if !ready.is_empty() {
             if self.workers.last().is_none_or(|worker| worker.finishing) {
                 let target = Target {
@@ -148,7 +157,7 @@ impl MediaManager {
         self.finish_capture();
         self.poll_workers(true);
         for job in &mut self.jobs {
-            if job.recording.is_none() {
+            if job.recording.is_none() && job.file_format.is_none() {
                 job.cancel();
             } else {
                 job.pause(false);
@@ -381,9 +390,27 @@ impl MediaManager {
 
     fn poll_workers(&mut self, wait: bool) {
         let mut workers = std::mem::take(&mut self.workers);
+        let mut remaining = FILE_QUEUE_LIMIT.saturating_sub(
+            self.jobs
+                .iter()
+                .filter(|job| job.file_format.is_some() && job.status.active())
+                .count(),
+        );
         for worker in &mut workers {
             for event in worker.poll(wait) {
                 match event {
+                    Event::File(file) => {
+                        let mut job = self.new_job(&worker.target);
+                        job.automatic = true;
+                        job.queue_file(file, worker.target.clone());
+                        if remaining == 0 {
+                            job.forget_request();
+                            job.status = Status::Incomplete;
+                        } else {
+                            remaining -= 1;
+                        }
+                        self.add(job);
+                    }
                     Event::Recording(info) => {
                         if let Some(job) = self.recording(info.id) {
                             if job.status == Status::Recording {
@@ -455,7 +482,7 @@ impl MediaManager {
     fn at_capacity(&self) -> bool {
         self.jobs
             .iter()
-            .filter(|job| job.automatic && job.status.active())
+            .filter(|job| job.automatic && job.file_format.is_none() && job.status.active())
             .count()
             >= AUTOMATIC_QUEUE_LIMIT
     }

@@ -142,3 +142,89 @@ impl MediaSettings {
             })
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::settings::MediaSettingsError;
+
+    #[test]
+    fn missing_choices_keep_previous_scope_and_empty_choices_disable_saving()
+    -> serde_json::Result<()> {
+        let mut policy = MediaSettings {
+            mode: DownloadMode::Full,
+            ..MediaSettings::default()
+        };
+        let mut previous = serde_json::to_value(&policy)?;
+        if let Some(fields) = previous.as_object_mut() {
+            fields.remove("formats");
+            fields.remove("extra_extensions");
+        }
+        let legacy: MediaSettings = serde_json::from_value(previous)?;
+        assert!(legacy.enabled());
+        assert_eq!(legacy.formats, DownloadFormat::STREAMS.into());
+        assert!(!legacy.has_files());
+        policy.formats.clear();
+        let empty: MediaSettings = serde_json::from_slice(&serde_json::to_vec(&policy)?)?;
+        assert!(!empty.enabled());
+        assert!(!empty.has_streams());
+        assert!(!empty.has_files());
+        Ok(())
+    }
+
+    #[test]
+    fn every_checkbox_and_extra_extension_round_trips() -> serde_json::Result<()> {
+        let mut policy = MediaSettings {
+            mode: DownloadMode::Playback,
+            formats: DownloadFormat::IMAGES
+                .into_iter()
+                .chain(DownloadFormat::DOCUMENTS)
+                .chain(DownloadFormat::MEDIA)
+                .chain(DownloadFormat::FILES)
+                .chain(DownloadFormat::STREAMS)
+                .collect(),
+            extra_extensions: vec!["epub".into(), ".LOG".into()],
+            ..MediaSettings::default()
+        };
+        assert_eq!(policy.formats.len(), 27);
+        assert!(policy.has_streams() && policy.has_files());
+        assert_eq!(
+            serde_json::from_slice::<MediaSettings>(&serde_json::to_vec(&policy)?)?,
+            policy
+        );
+        policy.formats.clear();
+        assert!(!policy.has_streams());
+        assert!(policy.has_files() && policy.enabled());
+        policy.mode = DownloadMode::Off;
+        assert!(!policy.enabled());
+        Ok(())
+    }
+
+    #[test]
+    fn invalid_suffixes_fail_validation() {
+        let mut policy = MediaSettings {
+            directory: std::env::temp_dir(),
+            ..MediaSettings::default()
+        };
+        for invalid in [
+            "",
+            ".",
+            "../png",
+            "*.txt",
+            "tar.gz",
+            "jpg ",
+            "12345678901234567",
+        ] {
+            policy.extra_extensions = vec![invalid.into()];
+            assert_eq!(policy.validate(), Err(MediaSettingsError::Extensions));
+        }
+        assert!(!MediaSettings::valid_extensions(&vec![
+            String::from("bin");
+            65
+        ]));
+        assert!(MediaSettings::valid_extensions(&[
+            ".jpg".into(),
+            "7Z".into()
+        ]));
+    }
+}

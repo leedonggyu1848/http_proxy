@@ -13,7 +13,7 @@ use super::{
     Candidate, Detector, Event, MAX_CANDIDATES, MAX_METADATA, MAX_RESOURCES, MAX_URL_BYTES,
     Retention, Role, Timeline, identity,
 };
-use crate::settings::MediaSettings;
+use crate::settings::{DownloadFormat, MediaSettings};
 use crate::storage::Storage;
 
 pub(super) enum Manifest {
@@ -43,9 +43,15 @@ impl Update {
         storage: &Storage,
     ) -> Option<Self> {
         let allowed = settings.allows_host(url.host());
-        if dash::is_dash_manifest_record(record) && allowed {
+        if dash::is_dash_manifest_record(record) {
+            if !allowed || !settings.formats.contains(&DownloadFormat::Dash) {
+                return None;
+            }
             let (session, live) = dash::inspect_playback_session(record, storage.store()).ok()?;
             return (!live || settings.record_live).then_some(Self::Dash(session, live));
+        }
+        if !settings.formats.contains(&DownloadFormat::Hls) {
+            return None;
         }
         let ReadBodyOutcome::Complete(bytes) =
             storage.read(record, BodySide::Response, hls::MAX_PLAYLIST_BYTES)

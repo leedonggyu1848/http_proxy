@@ -659,3 +659,27 @@ fn full_download_reuses_the_entire_batch_and_checks_late_master_protection() -> 
     }
     Ok(())
 }
+
+#[test]
+fn hls_and_dash_are_independent_even_in_one_session() -> TestResult {
+    use crate::settings::DownloadFormat;
+    for format in DownloadFormat::STREAMS {
+        let mut p = Playback::new(DownloadMode::Full);
+        p.settings.formats = [format].into();
+        p.silent("title.m3u8", VOD)?;
+        p.silent("film.mpd", &mpd("static", 1, false))?;
+        p.silent("a.ts", "a")?;
+        p.silent("video.mp4", "init")?;
+        p.silent("video1.m4s", "a")?;
+        let hls = p.get("b.ts", "b")?;
+        let dash = p.get("video2.m4s", "b")?;
+        if format == DownloadFormat::Hls {
+            assert!(matches!(ready(hls)?.plan, Plan::Hls(_)));
+            assert!(dash.is_empty());
+        } else {
+            assert!(hls.is_empty());
+            assert!(matches!(ready(dash)?.plan, Plan::Dash(_)));
+        }
+    }
+    Ok(())
+}

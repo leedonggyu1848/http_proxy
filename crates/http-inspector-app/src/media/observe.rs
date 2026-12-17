@@ -8,6 +8,7 @@ use http_inspector_dash::{self as dash, DashDownloadPlan};
 use http_inspector_exchange::{BodySide, Exchange, Outcome, RecordId, SessionId};
 use http_inspector_hls::{self as hls, CachedSegment, HlsUrl, MediaDownloadPlan, Origin};
 
+use super::files::FilePlan;
 use crate::settings::{DownloadMode, MediaSettings};
 use crate::storage::Storage;
 
@@ -53,6 +54,7 @@ pub(super) struct Recording {
 }
 
 pub(super) enum Event {
+    File(Box<FilePlan>),
     Recording(Recording),
     Ready {
         recording: Option<RecordId>,
@@ -128,8 +130,18 @@ impl Detector {
         storage: &Storage,
     ) -> Vec<Event> {
         let mut events = Vec::new();
+        if !settings.enabled() {
+            return events;
+        }
+        let files = settings.has_files();
+        let streams = settings.has_streams();
         for record in records {
-            self.observe_one(record, settings, storage, &mut events);
+            if files && let Some(file) = FilePlan::from_record(record, settings) {
+                events.push(Event::File(Box::new(file)));
+            }
+            if streams {
+                self.observe_one(record, settings, storage, &mut events);
+            }
         }
         // Several segments can finish in one UI poll. Decide which resources
         // to fetch only after accounting for all those completed responses.
@@ -164,8 +176,7 @@ impl Detector {
         storage: &Storage,
         events: &mut Vec<Event>,
     ) {
-        if settings.mode == DownloadMode::Off
-            || record.replay_of().is_some()
+        if record.replay_of().is_some()
             || record.request().method() != Method::GET
             || record.request().target().len() > MAX_URL_BYTES
             || !matches!(record.outcome(), Outcome::Response(r) if r.status() == StatusCode::OK && r.body().observed_bytes() > 0)
