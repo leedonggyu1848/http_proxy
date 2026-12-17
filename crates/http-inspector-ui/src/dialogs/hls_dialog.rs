@@ -21,13 +21,12 @@ use crate::style::tokens::{Layout, Space, TypeScale};
 
 const POLL_INTERVAL: Duration = Duration::from_millis(100);
 
-mod manual;
 mod progress;
 mod segments;
 mod variants;
 mod widgets;
 
-use manual::ManualInput;
+use super::manual_auth::ManualInput;
 use progress::{render_outcome_line, render_progress_row};
 use segments::render_segments_section;
 use variants::render_variants_table;

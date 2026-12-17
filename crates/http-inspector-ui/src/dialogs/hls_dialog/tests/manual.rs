@@ -2,7 +2,7 @@
 //! Every value here is synthetic.
 
 use super::*;
-use crate::dialogs::hls_dialog::manual::cookie_id;
+use crate::dialogs::manual_auth::cookie_id;
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
@@ -541,7 +541,7 @@ fn rejection_on_an_eligible_plan_survives_the_next_frames_until_a_field_changes(
         }
 
         // Changing either field clears the message on the following frame.
-        let id = crate::dialogs::hls_dialog::manual::input_id(field);
+        let id = crate::dialogs::manual_auth::input_id(field);
         ctx.memory_mut(|memory| memory.request_focus(id));
         frame(&ctx, &mut dialog, at(2.0, Vec::new()));
         frame(

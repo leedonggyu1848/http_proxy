@@ -1,4 +1,4 @@
-//! Optional, one-attempt `Cookie` and `Authorization` inputs for the HLS dialog.
+//! Optional, one-attempt `Cookie` and `Authorization` inputs shared by the media dialogs.
 //!
 //! The values live only in [`ManualInput`]. It has no `Debug`, no `Clone`, and is
 //! never part of an action; the dialog hands the strings to the app layer by
