@@ -16,6 +16,7 @@ use super::segments::{JobInputs, download_missing_segments};
 use super::types::{
     HlsDownloadConfig, HlsDownloadError, HlsDownloadOutcome, HlsDownloadPhase, HlsDownloadProgress,
 };
+use crate::media::DownloadTotals;
 
 /// Handle to a running background HLS download job.
 pub struct HlsDownloadHandle {
@@ -29,6 +30,12 @@ impl HlsDownloadHandle {
     #[must_use]
     pub fn progress(&self) -> HlsDownloadProgress {
         self.shared.snapshot()
+    }
+
+    /// Reads the counters without cloning the per-segment statuses.
+    #[must_use]
+    pub fn totals(&self) -> DownloadTotals {
+        self.shared.totals()
     }
 
     /// Pauses or resumes between segments. In-flight requests and an already

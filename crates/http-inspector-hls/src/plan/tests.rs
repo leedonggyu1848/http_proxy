@@ -211,11 +211,14 @@ async fn pausing_holds_queued_fetches_and_keeps_completed_segments()
             socket.write_all(&[0x47; 188]).await?;
             if request == 0 {
                 timeout(deadline, async {
-                    while handle.progress().downloaded_segments != 1 {
+                    while handle.totals().completed != plan.cached_count + 1 {
                         tokio::task::yield_now().await;
                     }
                 })
                 .await?;
+                assert_eq!(handle.totals().reused, plan.cached_count);
+                assert_eq!(handle.totals().downloaded_bytes, 188);
+                assert_eq!(handle.progress().downloaded_segments, 1);
                 assert!(
                     timeout(Duration::from_millis(100), listener.accept())
                         .await

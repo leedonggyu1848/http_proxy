@@ -17,6 +17,7 @@ use super::types::{
     DashDownloadConfig, DashDownloadError, DashDownloadOutcome, DashDownloadPhase,
     DashDownloadProgress, DashDownloadSummary, DashStartError,
 };
+use http_inspector_hls::media::DownloadTotals;
 
 /// Handle to a running DASH download. Dropping it cancels the job.
 pub struct DashDownloadHandle {
@@ -36,6 +37,12 @@ impl DashDownloadHandle {
     #[must_use]
     pub fn progress(&self) -> DashDownloadProgress {
         self.shared.snapshot()
+    }
+
+    /// Reads the counters without cloning the per-segment statuses.
+    #[must_use]
+    pub fn totals(&self) -> DownloadTotals {
+        self.shared.totals()
     }
 
     /// Pauses or resumes between segments. In-flight requests and an already

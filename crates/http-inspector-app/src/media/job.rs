@@ -348,6 +348,18 @@ impl Job {
     }
 
     fn snapshot(&mut self) {
+        if self.automatic {
+            // Only the manual inspection dialogs render individual segments.
+            let totals = match &self.handle {
+                Some(Handle::Hls(handle)) => handle.totals(),
+                Some(Handle::Dash(handle)) => handle.totals(),
+                None => return,
+            };
+            self.completed = totals.completed;
+            self.reused = totals.reused;
+            self.bytes = totals.downloaded_bytes;
+            return;
+        }
         match &self.handle {
             Some(Handle::Hls(handle)) => {
                 let progress = handle.progress();
@@ -420,9 +432,6 @@ impl Job {
             _ => Status::Failed,
         };
         self.outcome = Some(outcome);
-        if self.automatic {
-            self.progress = None;
-        }
     }
 
     fn published(&mut self, path: &std::path::Path, bytes: u64, reused: usize) -> Status {

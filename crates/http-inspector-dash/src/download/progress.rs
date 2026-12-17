@@ -8,6 +8,7 @@ use http_inspector_hls::media::PauseGate;
 
 use super::types::{DashDownloadPhase, DashDownloadProgress, DashTrackProgress};
 use crate::plan::DashDownloadPlan;
+use http_inspector_hls::media::DownloadTotals;
 
 pub(super) struct SharedProgress {
     pub(super) pause: PauseGate,
@@ -87,6 +88,15 @@ impl SharedProgress {
             if matches!(status, SegmentStatus::Queued | SegmentStatus::Downloading) {
                 *status = SegmentStatus::Cancelled;
             }
+        }
+    }
+
+    pub(super) fn totals(&self) -> DownloadTotals {
+        let tracks = self.tracks.lock().unwrap_or_else(PoisonError::into_inner);
+        DownloadTotals {
+            completed: tracks.iter().map(|track| track.completed).sum(),
+            reused: tracks.iter().map(|track| track.reused).sum(),
+            downloaded_bytes: self.downloaded_bytes.load(Ordering::Acquire),
         }
     }
 

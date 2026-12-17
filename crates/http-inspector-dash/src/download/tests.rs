@@ -358,6 +358,9 @@ fn cancelling_paused_assembly_wakes_the_worker_and_removes_private_files() {
     .unwrap();
     assembling.recv_timeout(Duration::from_secs(5)).unwrap();
     assert_eq!(handle.progress().phase, DashDownloadPhase::Assembling);
+    assert_eq!(handle.totals().completed, 1);
+    assert_eq!(handle.totals().reused, 1);
+    assert_eq!(handle.totals().downloaded_bytes, 0);
     handle.set_paused(true);
     release.send(()).unwrap();
     handle.cancel();
