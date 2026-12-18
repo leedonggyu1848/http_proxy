@@ -4,8 +4,9 @@
 use std::collections::{HashSet, VecDeque};
 use std::time::{Duration, Instant};
 
+use http_inspector_dash::DashRepresentation;
 use http_inspector_exchange::{Exchange, RecordId, SessionId};
-use http_inspector_hls::HlsUrl;
+use http_inspector_hls::{HlsUrl, MediaPlaylist};
 
 use super::{
     Candidate, Event, FilePlan, IDLE, MAX_RESOURCES, MAX_URL_BYTES, Manifest, Role, Selection,
@@ -192,12 +193,12 @@ impl Candidate {
         };
         let hls = media
             .into_iter()
-            .flat_map(|p| p.init_map.as_deref().into_iter().chain(&p.segments))
+            .flat_map(MediaPlaylist::resources)
             .map(|s| &s.url);
         let dash = std::iter::once(selection.primary)
             .chain(selection.audio)
             .filter_map(move |i| reps.get(i))
-            .flat_map(|r| r.init.iter().chain(&r.segments))
+            .flat_map(DashRepresentation::resources)
             .map(|s| &s.url);
         hls.chain(dash)
     }

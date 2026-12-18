@@ -60,6 +60,21 @@ pub struct ManualAuth {
     pub authorization: String,
 }
 
+impl ManualAuth {
+    /// Consume the raw inputs before scheduling or retrying a job.
+    pub(crate) fn into_credentials(
+        self,
+        eligible: Option<&http_inspector_hls::HlsUrl>,
+    ) -> Result<Option<ManualCredentials>, ManualCredentialsError> {
+        ManualCredentials::for_url_origin(
+            eligible,
+            &self.displayed_origin,
+            &self.cookie,
+            &self.authorization,
+        )
+    }
+}
+
 impl std::fmt::Debug for ManualAuth {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("ManualAuth")

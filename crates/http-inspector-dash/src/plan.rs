@@ -253,6 +253,11 @@ impl DashDownloadPlan {
         std::iter::once(&self.primary).chain(self.audio.as_ref())
     }
 
+    /// Resources of all selected tracks, primary first.
+    pub fn segments(&self) -> impl Iterator<Item = &DashSegmentPlan> {
+        self.tracks().flat_map(|track| &track.segments)
+    }
+
     /// `https://authority` of the manifest when it is HTTPS and at least one
     /// resource still to fetch is on that same origin.
     ///
@@ -264,8 +269,7 @@ impl DashDownloadPlan {
             return None;
         }
         let origin = url.origin();
-        self.tracks()
-            .flat_map(|track| &track.segments)
+        self.segments()
             .any(|segment| !segment.is_cached() && segment.url.origin() == origin)
             .then(|| format!("https://{}", url.authority()))
     }
@@ -292,52 +296,30 @@ pub fn build_download_plan(
 
     let wanted: HashSet<&HlsUrl> = std::iter::once(primary)
         .chain(audio)
-        .flat_map(|(_, rep)| rep.init.iter().chain(&rep.segments))
+        .flat_map(|(_, rep)| rep.resources())
         .map(|segment| &segment.url)
         .collect();
-    let cached = collect_cached(session.session, records, &wanted, body_store);
+    let cached = CachedSegment::collect_latest(
+        records
+            .iter()
+            .filter(|record| record.session() == session.session),
+        &wanted,
+        body_store,
+    );
+    let suggested_file_name = suggested_file_name(&session.source_url, primary.1);
     let primary = track_plan(primary, &cached);
     let audio = audio.map(|audio| track_plan(audio, &cached));
     let cached_count = primary.cached_count + audio.as_ref().map_or(0, |a| a.cached_count);
     let missing_count = primary.missing_count + audio.as_ref().map_or(0, |a| a.missing_count);
-    let primary_rep = manifest
-        .representations
-        .get(selection.primary)
-        .ok_or(DashSelectionError::OutOfRange)?;
     Ok(DashDownloadPlan {
         source_record_id: session.source_record_id,
         manifest_url: session.source_url.clone(),
-        suggested_file_name: suggested_file_name(&session.source_url, primary_rep),
+        suggested_file_name,
         primary,
         audio,
         cached_count,
         missing_count,
     })
-}
-
-/// Newest complete `200 OK` GET capture per wanted URL in `session`.
-fn collect_cached(
-    session: SessionId,
-    records: &[Exchange],
-    wanted: &HashSet<&HlsUrl>,
-    body_store: Option<&BodyStore>,
-) -> HashMap<HlsUrl, CachedSegment> {
-    let mut cached = HashMap::new();
-    for record in records.iter().rev() {
-        if record.session() != session || record.request().method() != Method::GET {
-            continue;
-        }
-        let Ok(url) = HlsUrl::parse_absolute(record.request().target()) else {
-            continue;
-        };
-        if !wanted.contains(&url) || cached.contains_key(&url) {
-            continue;
-        }
-        if let Some(segment) = CachedSegment::from_complete_response(record, body_store) {
-            cached.insert(url, segment);
-        }
-    }
-    cached
 }
 
 fn track_plan(

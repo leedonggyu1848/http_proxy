@@ -7,13 +7,14 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use http_inspector_dash::{
-    DashDownloadConfig, DashDownloadError, DashDownloadHandle, DashDownloadOutcome,
-    DashDownloadProgress, DashStartError, start_dash_download, start_dash_download_with_manual,
+    DashDownloadError, DashDownloadHandle, DashDownloadOutcome, DashDownloadProgress,
+    DashStartError, start_dash_download_with_manual,
 };
+use http_inspector_hls::media::DownloadConfig;
 use http_inspector_hls::{
-    HlsDownloadConfig, HlsDownloadError, HlsDownloadHandle, HlsDownloadOutcome,
-    HlsDownloadProgress, ManualCredentials, ManualCredentialsError, ManualStartError, Origin,
-    start_hls_download, start_hls_download_with_manual,
+    HlsDownloadError, HlsDownloadHandle, HlsDownloadOutcome, HlsDownloadProgress,
+    ManualCredentials, ManualCredentialsError, ManualStartError, Origin,
+    start_hls_download_with_manual,
 };
 
 use super::files::{FileHandle, FileOutcome, FilePlan};
@@ -69,6 +70,22 @@ struct Request {
     target: Target,
     // None for a manual download. Some([]) forbids all network access.
     origins: Option<Vec<Origin>>,
+}
+
+impl Request {
+    fn stream_config<P: Clone>(&self, plan: &P) -> DownloadConfig<P> {
+        let target = &self.target;
+        let config = DownloadConfig::new(
+            plan.clone(),
+            target.directory.clone(),
+            target.storage.store().cloned(),
+        )
+        .with_proxy_addr(target.proxy_addr);
+        match &self.origins {
+            Some(origins) => config.with_automatic_origins(origins.clone()),
+            None => config,
+        }
+    }
 }
 
 enum Handle {
@@ -235,7 +252,7 @@ impl Job {
             }
             Plan::Dash(dash) => {
                 self.name.clone_from(&dash.suggested_file_name);
-                self.total = dash.tracks().map(|track| track.segments.len()).sum();
+                self.total = dash.segments().count();
                 let ms = dash
                     .primary
                     .segments
@@ -355,7 +372,7 @@ impl Job {
 
     pub(super) fn credentials(
         &self,
-        auth: &ManualAuth,
+        auth: ManualAuth,
     ) -> Result<Option<ManualCredentials>, ManualCredentialsError> {
         let url = match &self
             .request
@@ -367,12 +384,7 @@ impl Job {
             Source::Stream(Plan::Dash(dash)) => &dash.manifest_url,
             Source::File(_) => return Err(ManualCredentialsError::NotEligible),
         };
-        ManualCredentials::for_url_origin(
-            self.origin.as_ref().map(|_| url),
-            &auth.displayed_origin,
-            &auth.cookie,
-            &auth.authorization,
-        )
+        auth.into_credentials(self.origin.as_ref().map(|_| url))
     }
 
     pub(super) fn start(
@@ -384,26 +396,19 @@ impl Job {
             return Ok(());
         };
         let target = &request.target;
-        let directory = target.directory.clone();
-        let store = target.storage.store().cloned();
         let wake = target.wake.clone();
         let started = match &request.source {
-            Source::File(plan) => {
-                FileHandle::start((**plan).clone(), directory, target.storage.clone(), wake)
-                    .map(Handle::File)
-                    .map_err(|error| Completion::File(FileOutcome::Failed(error)))
-            }
+            Source::File(plan) => FileHandle::start(
+                (**plan).clone(),
+                target.directory.clone(),
+                target.storage.clone(),
+                wake,
+            )
+            .map(Handle::File)
+            .map_err(|error| Completion::File(FileOutcome::Failed(error))),
             Source::Stream(Plan::Hls(plan)) => {
-                let mut config = HlsDownloadConfig::new((**plan).clone(), directory, store)
-                    .with_proxy_addr(target.proxy_addr);
-                if let Some(origins) = &request.origins {
-                    config = config.with_automatic_origins(origins.clone());
-                }
-                let started = if auth.is_some() {
-                    start_hls_download_with_manual(config, auth, move || wake())
-                } else {
-                    start_hls_download(config, move || wake()).map_err(ManualStartError::Download)
-                };
+                let config = request.stream_config(plan.as_ref());
+                let started = start_hls_download_with_manual(config, auth, move || wake());
                 match started {
                     Ok(handle) => Ok(Handle::Hls(handle)),
                     Err(ManualStartError::Credentials(error)) => return Err(error),
@@ -413,16 +418,8 @@ impl Job {
                 }
             }
             Source::Stream(Plan::Dash(plan)) => {
-                let mut config = DashDownloadConfig::new((**plan).clone(), directory, store)
-                    .with_proxy_addr(target.proxy_addr);
-                if let Some(origins) = &request.origins {
-                    config = config.with_automatic_origins(origins.clone());
-                }
-                let started = if auth.is_some() {
-                    start_dash_download_with_manual(config, auth, move || wake())
-                } else {
-                    start_dash_download(config, move || wake()).map_err(DashStartError::Download)
-                };
+                let config = request.stream_config(plan.as_ref());
+                let started = start_dash_download_with_manual(config, auth, move || wake());
                 match started {
                     Ok(handle) => Ok(Handle::Dash(handle)),
                     Err(DashStartError::Credentials(error)) => return Err(error),

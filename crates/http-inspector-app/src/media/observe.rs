@@ -20,7 +20,7 @@ mod plan;
 mod tests;
 
 use manifests::Manifest;
-use plan::Selection;
+use plan::{FetchMode, Selection};
 
 const IDLE: Duration = Duration::from_secs(90);
 // Initial player buffering often spans multiple polls. Stop waiting as soon
@@ -198,7 +198,7 @@ impl Detector {
                 candidate.plan_pending = None;
                 continue;
             }
-            let full = candidate.select(settings, false);
+            let full = candidate.select(settings, FetchMode::FetchMissing);
             if let Some(selection) = full.filter(|&s| candidate.complete(s)) {
                 events.push(candidate.record(selection));
                 self.finish(index, events);
@@ -208,9 +208,9 @@ impl Detector {
                 continue;
             }
             candidate.plan_pending = None;
-            let playback = candidate.select(settings, true);
+            let playback = candidate.select(settings, FetchMode::CapturedOnly);
             let plan = full.and_then(|selection| {
-                let job = candidate.job(selection, false)?;
+                let job = candidate.job(selection, FetchMode::FetchMissing)?;
                 job.origins
                     .iter()
                     .all(|o| settings.allows_host(o.host()))
@@ -318,7 +318,7 @@ impl Detector {
             candidate.plan_pending.get_or_insert_with(Instant::now);
             return;
         }
-        let Some(selection) = candidate.select(settings, true) else {
+        let Some(selection) = candidate.select(settings, FetchMode::CapturedOnly) else {
             return;
         };
         events.push(candidate.record(selection));
@@ -400,7 +400,7 @@ impl Detector {
             // A proxy stop or policy change closes the buffering window.
             // Save the played rendition only, without starting a network job.
             if candidate.plan_pending.is_some()
-                && let Some(selection) = candidate.select(settings, true)
+                && let Some(selection) = candidate.select(settings, FetchMode::CapturedOnly)
             {
                 events.push(candidate.record(selection));
             }
@@ -501,7 +501,7 @@ impl Candidate {
     }
 
     fn save(&self, selection: Selection) -> Event {
-        let Some(job) = self.job(selection, true) else {
+        let Some(job) = self.job(selection, FetchMode::CapturedOnly) else {
             return Event::Incomplete(self.id);
         };
         Event::Ready {

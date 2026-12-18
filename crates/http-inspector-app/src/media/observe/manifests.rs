@@ -469,10 +469,7 @@ impl Manifest {
                 .map(|v| {
                     resource_cost(&v.url)
                         + v.playlist.as_ref().map_or(0, |p| {
-                            p.init_map
-                                .as_deref()
-                                .into_iter()
-                                .chain(&p.segments)
+                            p.resources()
                                 .map(|s| {
                                     resource_cost(&s.url) + s.title.as_ref().map_or(0, String::len)
                                 })
@@ -487,11 +484,7 @@ impl Manifest {
                 .map(|r| {
                     // Reserve one maximum-length URL for each compiled template.
                     usize::from(r.is_open_template()) * MAX_URL_BYTES
-                        + r.init
-                            .iter()
-                            .chain(&r.segments)
-                            .map(|s| resource_cost(&s.url))
-                            .sum::<usize>()
+                        + r.resources().map(|s| resource_cost(&s.url)).sum::<usize>()
                 })
                 .sum(),
         }

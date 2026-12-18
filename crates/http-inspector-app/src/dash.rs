@@ -9,7 +9,6 @@ use http_inspector_dash::{
     start_dash_download, start_dash_download_with_manual,
 };
 use http_inspector_exchange::Exchange;
-use http_inspector_hls::ManualCredentials;
 
 use crate::Wake;
 use crate::storage::Storage;
@@ -85,14 +84,9 @@ pub fn start_download_with_manual(
     auth: ManualAuth,
 ) -> Result<DashDownload, DashStartError> {
     let eligible = plan.manual_credentials_origin().map(|_| &plan.manifest_url);
-    let credentials = ManualCredentials::for_url_origin(
-        eligible,
-        &auth.displayed_origin,
-        &auth.cookie,
-        &auth.authorization,
-    )
-    .map_err(DashStartError::Credentials)?;
-    drop(auth);
+    let credentials = auth
+        .into_credentials(eligible)
+        .map_err(DashStartError::Credentials)?;
     let config = download_config(plan, directory, proxy_addr, storage);
     start_dash_download_with_manual(config, credentials, move || wake())
         .map(|handle| DashDownload { handle })

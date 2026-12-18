@@ -84,6 +84,11 @@ pub struct MediaPlaylist {
 }
 
 impl MediaPlaylist {
+    /// Resources in download order, including the optional initialization segment.
+    pub fn resources(&self) -> impl Iterator<Item = &MediaSegment> {
+        self.init_map.as_deref().into_iter().chain(&self.segments)
+    }
+
     /// Total duration of all listed segments in seconds.
     #[must_use]
     pub fn total_duration_secs(&self) -> f64 {

@@ -253,13 +253,8 @@ fn publish_output(
             )));
         }
     };
-    let total_segments: usize = config.plan.tracks().map(|track| track.segments.len()).sum();
-    let reused_segments = config
-        .plan
-        .tracks()
-        .flat_map(|track| &track.segments)
-        .filter(|seg| seg.is_cached())
-        .count();
+    let total_segments: usize = config.plan.segments().count();
+    let reused_segments = config.plan.segments().filter(|seg| seg.is_cached()).count();
     DashDownloadOutcome::Completed(DashDownloadSummary {
         path,
         total_bytes,
