@@ -4,7 +4,6 @@
 use std::fs::File;
 use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::Ordering;
 
 use http_inspector_encoding::{EmptyTokens, Encodings};
 use http_inspector_exchange::{BodySide, Outcome};
@@ -228,7 +227,7 @@ pub(super) fn merge_segments_in_order(
     {
         let mut writer = io::BufWriter::new(temp_output.as_file_mut());
         for seg in &config.plan.segments {
-            if !shared.pause.before_assembly(&shared.cancelled) {
+            if !shared.control.before_assembly() {
                 return HlsDownloadOutcome::Cancelled;
             }
             match write_segment_bytes(seg, config, work_dir, &mut writer, total_bytes) {
@@ -250,7 +249,7 @@ pub(super) fn merge_segments_in_order(
             "segment count mismatch during merge".to_owned(),
         ));
     }
-    if !shared.pause.before_assembly(&shared.cancelled) {
+    if !shared.control.before_assembly() {
         return HlsDownloadOutcome::Cancelled;
     }
     if let Err(error) = temp_output.as_file_mut().sync_all() {
@@ -263,7 +262,7 @@ pub(super) fn merge_segments_in_order(
         }
         shared.set_phase(super::types::HlsDownloadPhase::Converting);
         notify();
-        match super::mp4::convert(&temp_output, work_dir, &shared.cancelled) {
+        match super::mp4::convert(&temp_output, work_dir, shared.control.cancellation_flag()) {
             Ok(Some((file, size))) => {
                 temp_output = file;
                 total_bytes = size;
@@ -272,7 +271,7 @@ pub(super) fn merge_segments_in_order(
             Err(error) => return HlsDownloadOutcome::Failed(error),
         }
     }
-    if shared.cancelled.load(Ordering::Acquire) {
+    if shared.control.is_cancelled() {
         return HlsDownloadOutcome::Cancelled;
     }
     let path = match body_store::persist_unique_file(

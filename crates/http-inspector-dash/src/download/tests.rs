@@ -13,7 +13,6 @@ use http_inspector_hls::CachedSegment;
 use http_inspector_hls::media::valid_whole_fmp4;
 use http_inspector_store::BodyStore;
 use http_inspector_store::body_store::BodyRecorder;
-use tokio::sync::watch;
 
 use super::assemble::{
     AssembledTrack, CANCEL_CHUNK_BYTES, CancellableWriter, Source, copy_resource_cancellable,
@@ -373,7 +372,6 @@ fn cancelling_single_segment_cached_job_during_assembling_never_enters_muxing() 
     let out_dir = tempfile::tempdir().unwrap();
     let config = cached_config(out_dir.path());
     let shared = Arc::new(SharedProgress::from_plan(&config.plan));
-    let (cancel_tx, cancel_rx) = watch::channel(false);
     let phases: Arc<Mutex<Vec<DashDownloadPhase>>> = Arc::default();
     let notify_shared = Arc::clone(&shared);
     let notify_phases = Arc::clone(&phases);
@@ -381,11 +379,11 @@ fn cancelling_single_segment_cached_job_during_assembling_never_enters_muxing() 
         let phase = notify_shared.snapshot().phase;
         notify_phases.lock().unwrap().push(phase);
         if phase == DashDownloadPhase::Assembling {
-            notify_shared.cancelled.store(true, Ordering::Release);
+            notify_shared.control.cancel();
         }
     });
 
-    let outcome = run_job(&config, None, &shared, &cancel_tx, cancel_rx, &notify);
+    let outcome = run_job(&config, None, &shared, &notify);
     assert_eq!(outcome, DashDownloadOutcome::Cancelled);
     let observed = phases.lock().unwrap().clone();
     assert!(observed.contains(&DashDownloadPhase::Assembling));

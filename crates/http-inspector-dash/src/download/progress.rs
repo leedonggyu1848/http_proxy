@@ -1,21 +1,19 @@
 //! Progress shared between the job and its handle, read as snapshots.
 
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Mutex, PoisonError};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use http_inspector_hls::SegmentStatus;
-use http_inspector_hls::media::PauseGate;
 
 use super::types::{DashDownloadPhase, DashDownloadProgress, DashTrackProgress};
 use crate::plan::DashDownloadPlan;
-use http_inspector_hls::media::DownloadTotals;
+use http_inspector_hls::media::{DownloadControl, DownloadTotals};
 
 pub(super) struct SharedProgress {
-    pub(super) pause: PauseGate,
+    pub(super) control: Arc<DownloadControl>,
     phase: Mutex<DashDownloadPhase>,
     tracks: Mutex<Vec<DashTrackProgress>>,
     pub(super) downloaded_bytes: AtomicU64,
-    pub(super) cancelled: AtomicBool,
 }
 
 impl SharedProgress {
@@ -49,13 +47,8 @@ impl SharedProgress {
             phase: Mutex::new(DashDownloadPhase::Downloading),
             tracks: Mutex::new(tracks),
             downloaded_bytes: AtomicU64::new(0),
-            pause: PauseGate::default(),
-            cancelled: AtomicBool::new(false),
+            control: Arc::default(),
         }
-    }
-
-    pub(super) fn is_cancelled(&self) -> bool {
-        self.cancelled.load(Ordering::Acquire)
     }
 
     pub(super) fn set_phase(&self, phase: DashDownloadPhase) {
@@ -109,7 +102,7 @@ impl SharedProgress {
                 .unwrap_or_else(PoisonError::into_inner)
                 .clone(),
             downloaded_bytes: self.downloaded_bytes.load(Ordering::Acquire),
-            cancelled: self.is_cancelled(),
+            cancelled: self.control.is_cancelled(),
         }
     }
 }
