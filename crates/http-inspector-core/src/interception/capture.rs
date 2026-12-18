@@ -79,12 +79,12 @@ pub(super) struct BodySinks {
 }
 
 impl BodySinks {
-    fn observe(&mut self, data: &[u8]) {
+    fn observe(&mut self, data: &Bytes) {
         if let Some(log) = self.log.as_mut() {
             log.observe(data);
         }
         if let Some(store) = self.store.as_mut() {
-            store.observe(data);
+            store.observe_bytes(data);
         }
     }
 

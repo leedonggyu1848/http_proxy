@@ -123,6 +123,32 @@ fn in_flight_record_is_delivered_as_settled_once_it_finishes() {
 }
 
 #[test]
+fn mixed_live_and_settled_records_keep_delivery_order() {
+    let mut pipeline = AnalysisPipeline::disabled();
+    pipeline.register(Box::new(CountingAnalyzer::default()));
+    let writers = std::array::from_fn::<_, 4, _>(|_| in_flight_writer());
+    for writer in &writers {
+        pipeline.record_added(writer.exchange());
+    }
+    let [first, second, third, fourth] = writers;
+    let expected = [&second, &fourth, &first, &third].map(|writer| writer.exchange().id());
+
+    assert!(fourth.settle(Outcome::Cancelled));
+    assert!(second.settle(Outcome::Cancelled));
+    assert!(pipeline.update());
+    assert!(third.settle(Outcome::Cancelled));
+    assert!(first.settle(Outcome::Cancelled));
+    assert!(pipeline.update());
+    assert!(!pipeline.update());
+    assert_eq!(
+        pipeline
+            .analyzer::<CountingAnalyzer>()
+            .map(|counter| counter.settled.as_slice()),
+        Some(expected.as_slice())
+    );
+}
+
+#[test]
 fn eviction_releases_live_requests_and_delivers_already_settled_requests()
 -> Result<(), Box<dyn Error>> {
     let mut pipeline = AnalysisPipeline::start(Arc::new(MemoryBodySource::new()), || {});

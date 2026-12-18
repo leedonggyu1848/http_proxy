@@ -323,18 +323,19 @@ impl AnalysisPipeline {
     /// changed.
     pub fn update(&mut self) -> bool {
         let mut changed = self.url_map.sync_live();
-        let watched = std::mem::take(&mut self.watched);
-        for record in watched {
+        let mut watched = std::mem::take(&mut self.watched);
+        watched.retain(|record| {
             if record.exchange.is_live() {
-                self.watched.push(record);
-            } else {
-                self.dispatch(&CaptureEvent::RecordSettled {
-                    exchange: &record.exchange,
-                    node: record.node,
-                });
-                changed = true;
+                return true;
             }
-        }
+            self.dispatch(&CaptureEvent::RecordSettled {
+                exchange: &record.exchange,
+                node: record.node,
+            });
+            changed = true;
+            false
+        });
+        self.watched = watched;
         changed |= self.endpoints.poll();
         for analyzer in &mut self.analyzers {
             changed |= analyzer.poll();

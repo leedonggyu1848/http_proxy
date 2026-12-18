@@ -7,6 +7,22 @@ fn stored(store: &BodyStore, record: u64) -> Option<StoredBody> {
 }
 
 #[test]
+fn forwarded_frames_preserve_bytes_across_shared_and_copied_chunks() -> io::Result<()> {
+    let root = tempfile::tempdir()?;
+    let store = BodyStore::with_limits(root.path(), 8193, 0)?;
+    let mut recorder = BodyRecorder::new(store.clone(), 1, BodySide::Response);
+    let frame = bytes::Bytes::from(vec![0xab; 8193]);
+    recorder.observe_bytes(&frame.slice(..8192));
+    recorder.observe_bytes(&frame.slice(8192..));
+    drop(frame);
+    recorder.end(BodyLifecycle::Complete);
+    let mut output = Vec::new();
+    store.copy_complete_decoded_to(RecordId::new(1), BodySide::Response, &[], &mut output)?;
+    assert_eq!(output, vec![0xab; 8193]);
+    Ok(())
+}
+
+#[test]
 fn records_chunks_and_the_end_of_a_body() -> io::Result<()> {
     let root = tempfile::tempdir()?;
     let store = BodyStore::with_limits(root.path(), 1024, 0)?;
