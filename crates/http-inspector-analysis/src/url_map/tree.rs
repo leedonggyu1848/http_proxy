@@ -8,7 +8,7 @@ use std::time::{Duration, Instant, SystemTime};
 use http::Method;
 
 use super::edges::{RecordedEdge, RelationshipGraph};
-use super::stats::{MethodSet, NodeStats, StatusBucket};
+use super::stats::{MethodSet, NodeStats, STANDARD_METHODS, StatusBucket};
 use crate::url::{NormalizedUrl, OriginKey, PathSegmentPattern, classify_id_segment};
 use http_inspector_exchange::{Exchange, RecordId};
 
@@ -99,7 +99,7 @@ pub struct ObservedInput {
 
 #[derive(Clone, Debug, Default)]
 pub(super) struct StatsBookkeeping {
-    standard_methods: [u64; 8],
+    standard_methods: [u64; STANDARD_METHODS.len()],
     custom_methods: BTreeMap<String, u64>,
     tunnel_count: u64,
 }

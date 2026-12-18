@@ -18,6 +18,16 @@ pub struct ViewNodeKey {
 }
 
 impl ViewNodeKey {
+    pub(super) fn child(&self, segment: PathSegmentPattern) -> Self {
+        let mut path = Vec::with_capacity(self.path.len() + 1);
+        path.extend_from_slice(&self.path);
+        path.push(segment);
+        Self {
+            origin: self.origin.clone(),
+            path,
+        }
+    }
+
     /// Formats a human-readable URL or path pattern (e.g. `https://api.example.com/users/{id}`).
     #[must_use]
     pub fn display_url(&self) -> String {
