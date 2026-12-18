@@ -8,8 +8,10 @@ use clap::{Args, Subcommand, ValueEnum};
 
 use super::filter::{BodyArgs, FilterArgs, ListArgs, PartArg, ShowArgs, WaitArgs, WatchArgs};
 use super::{parse_duration, parse_header};
+use crate::error::CliError;
 use crate::protocol::{
     BodyRequest, ExportRequest, FilterSpec, HlsRequest, Part, RecordRef, ReplayRequest, Request,
+    StreamRequest,
 };
 
 #[derive(Debug, Subcommand)]
@@ -150,9 +152,9 @@ pub(crate) struct CurlArgs {
 }
 
 impl RecordsCommand {
-    /// The daemon request for this command.
-    pub(crate) fn request(&self) -> Request {
-        match self {
+    /// Resolve paths on the client because the daemon runs in `/`.
+    pub(crate) fn request(&self) -> Result<Request, CliError> {
+        Ok(match self {
             Self::List(args) => Request::List {
                 filter: FilterSpec::from(&args.filter),
                 since: args.since.map(RecordRef::new),
@@ -168,11 +170,11 @@ impl RecordsCommand {
                 },
             },
             Self::Body(args) => Request::Body(BodyRequest::from(args)),
-            Self::Watch(args) => Request::Watch {
+            Self::Watch(args) => Request::Stream(StreamRequest::Watch {
                 filter: FilterSpec::from(&args.filter),
                 since: args.since.map(RecordRef::new),
                 full: args.full,
-            },
+            }),
             Self::Wait(args) => Request::Wait {
                 filter: FilterSpec::from(&args.filter),
                 since: args.since.map(RecordRef::new),
@@ -185,7 +187,7 @@ impl RecordsCommand {
                 url: args.url.clone(),
                 headers: args.headers.clone(),
                 remove_headers: args.remove_headers.clone(),
-                body_file: args.body_file.clone(),
+                body_file: args.body_file.as_deref().map(crate::absolute).transpose()?,
                 yes: args.yes,
                 dry_run: args.dry_run,
                 timeout: args.timeout,
@@ -196,7 +198,7 @@ impl RecordsCommand {
             },
             Self::Export(args) => Request::Export(ExportRequest {
                 filter: FilterSpec::from(&args.filter),
-                output: args.output.clone(),
+                output: args.output.as_deref().map(crate::absolute).transpose()?,
                 include_bodies: args.include_bodies,
                 include_redacted_headers: args.include_redacted_headers,
                 redact_query: args.redact_query.clone(),
@@ -205,11 +207,13 @@ impl RecordsCommand {
                 filter: FilterSpec::from(&args.filter),
                 openapi: matches!(args.format, EndpointsFormat::Openapi),
             },
-            Self::Hls(args) => Request::Hls(HlsRequest {
-                id: RecordRef::new(args.id),
-                variant: args.variant,
-                output: args.output.clone(),
-            }),
-        }
+            Self::Hls(args) => Request::hls(
+                HlsRequest {
+                    id: RecordRef::new(args.id),
+                    variant: args.variant,
+                },
+                args.output.as_deref().map(crate::absolute).transpose()?,
+            ),
+        })
     }
 }

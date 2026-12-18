@@ -20,7 +20,7 @@ use crate::control::ControlPath;
 use crate::error::{CliError, ErrorCode};
 use crate::protocol::{
     CAPABILITY_EXPORT_REDACT_QUERY, FilterSpec, MAX_REQUEST_BYTES, RecordRef, Request,
-    StartOptions, error_line, ok_line,
+    StartOptions, StreamRequest, error_line, ok_line,
 };
 use crate::view;
 use select::{Selection, WatchState};
@@ -171,23 +171,19 @@ fn serve(shared: &Shared, stream: UnixStream) {
             return;
         }
     };
-    if let Request::Watch {
-        filter,
-        since,
-        full,
-    } = request
-    {
+    if let Request::Stream(stream) = request {
         shared.streams.fetch_add(1, Ordering::AcqRel);
-        let _gone = watch(shared, &filter, since, full, &mut writer).is_err();
-        shared.streams.fetch_sub(1, Ordering::AcqRel);
-        shared.changed.notify_all();
-        return;
-    }
-    if let Request::Hls(hls) = &request
-        && let Some(output) = &hls.output
-    {
-        shared.streams.fetch_add(1, Ordering::AcqRel);
-        let _gone = exports::download(shared, hls, output, &mut writer).is_err();
+        let _gone = match stream {
+            StreamRequest::Watch {
+                filter,
+                since,
+                full,
+            } => watch(shared, &filter, since, full, &mut writer),
+            StreamRequest::Download { hls, output } => {
+                exports::download(shared, &hls, &output, &mut writer)
+            }
+        }
+        .is_err();
         shared.streams.fetch_sub(1, Ordering::AcqRel);
         shared.changed.notify_all();
         return;
@@ -276,9 +272,9 @@ fn respond(shared: &Shared, request: Request) -> Result<Value, CliError> {
         Request::Export(request) => exports::export(shared, &request),
         Request::Endpoints { filter, openapi } => exports::endpoints(shared, &filter, openapi),
         Request::Hls(request) => exports::inspect(shared, &request),
-        Request::Watch { .. } => Err(CliError::new(
+        Request::Stream(_) => Err(CliError::new(
             ErrorCode::Usage,
-            "records.watch is a streaming command",
+            "streaming commands require an event stream",
         )),
     }
 }
