@@ -5,9 +5,7 @@ use std::fs::File;
 use http_inspector_exchange::{BodyLifecycle, BodySide, RecordId};
 
 use super::export::{read_segments_for_view, storage_encodings};
-use super::index::BodyKey;
 use super::{BodyStore, StoreGap, StoredBody};
-use crate::lock_recovering;
 
 /// Result of reading a body for display.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -65,15 +63,10 @@ impl BodyStore {
         encodings: &[String],
         max_decoded_bytes: usize,
     ) -> ViewRead {
-        if self.wait_for_writer().is_err() {
-            return ViewRead::Unavailable;
-        }
-        let key = BodyKey {
-            record: record.value(),
-            side,
-        };
-        let Some((segments, body)) = lock_recovering(&self.shared.index).segments(key) else {
-            return ViewRead::NotFound;
+        let (segments, body) = match self.written_segments(record, side) {
+            Ok(Some(entry)) => entry,
+            Ok(None) => return ViewRead::NotFound,
+            Err(_) => return ViewRead::Unavailable,
         };
         let coverage = stored_coverage(body);
         if body.stored_bytes() == 0 {

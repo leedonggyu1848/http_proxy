@@ -31,7 +31,7 @@ use std::time::Duration;
 
 use self::export::{CopyPlan, read_decoded_segments, storage_encodings};
 use self::file_name::NameSource;
-use self::index::{BodyKey, Index};
+use self::index::{BodyKey, Index, Segment};
 use self::location::SessionDirectory;
 use self::writer::Command;
 use super::lock_recovering;
@@ -44,7 +44,7 @@ pub use file_name::{preferred_extension, suggested_file_name};
 pub use index::{StoreGap, StoredBody};
 pub use ranges::{ContentRange, RangePlan};
 pub use recorder::BodyRecorder;
-pub use source::{PreviewBodies, response_range};
+pub use source::{PreviewBodies, read_captured_body, read_captured_for_view, response_range};
 pub use source::{persist_unique_file, sanitize_file_name};
 pub use view::{ViewCoverage, ViewRead};
 
@@ -262,6 +262,21 @@ impl BodyStore {
         lock_recovering(&self.shared.index).info(key)
     }
 
+    /// Take offsets and coverage from one index snapshot after pending writes.
+    /// A missing entry is distinct from a writer that failed to catch up.
+    fn written_segments(
+        &self,
+        record: RecordId,
+        side: BodySide,
+    ) -> io::Result<Option<(Vec<Segment>, StoredBody)>> {
+        self.wait_for_writer()?;
+        let key = BodyKey {
+            record: record.value(),
+            side,
+        };
+        Ok(lock_recovering(&self.shared.index).segments(key))
+    }
+
     /// Reads and decompresses a complete stored body into memory, bounded by
     /// `max_decoded_bytes`.
     ///
@@ -276,15 +291,10 @@ impl BodyStore {
         encodings: &[String],
         max_decoded_bytes: usize,
     ) -> ReadBodyOutcome {
-        if self.wait_for_writer().is_err() {
-            return ReadBodyOutcome::Unavailable;
-        }
-        let key = BodyKey {
-            record: record.value(),
-            side,
-        };
-        let Some((segments, body)) = lock_recovering(&self.shared.index).segments(key) else {
-            return ReadBodyOutcome::NotFound;
+        let (segments, body) = match self.written_segments(record, side) {
+            Ok(Some(entry)) => entry,
+            Ok(None) => return ReadBodyOutcome::NotFound,
+            Err(_) => return ReadBodyOutcome::Unavailable,
         };
         if !body.is_complete() {
             return ReadBodyOutcome::Incomplete;
@@ -315,16 +325,9 @@ impl BodyStore {
         encodings: &[String],
         output: &mut impl io::Write,
     ) -> io::Result<u64> {
-        self.wait_for_writer()?;
-        let key = BodyKey {
-            record: record.value(),
-            side,
-        };
-        let (segments, body) = lock_recovering(&self.shared.index)
-            .segments(key)
-            .ok_or_else(|| {
-                io::Error::new(io::ErrorKind::NotFound, "Stored segment body not found")
-            })?;
+        let (segments, body) = self.written_segments(record, side)?.ok_or_else(|| {
+            io::Error::new(io::ErrorKind::NotFound, "Stored segment body not found")
+        })?;
         if !body.is_complete() {
             return Err(io::Error::new(
                 io::ErrorKind::UnexpectedEof,

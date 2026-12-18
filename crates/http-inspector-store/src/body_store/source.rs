@@ -61,9 +61,8 @@ impl PreviewBodies {
             return Err(io::ErrorKind::UnexpectedEof.into());
         }
         let decode = export::storage_encodings(encodings)?;
-        let probe = limit.saturating_add(1);
-        let mut reader = decode.reader(snapshot.bytes(), probe, 64 * 1024)?;
-        let written = io::copy(&mut io::Read::take(&mut reader, probe), output)?;
+        let mut reader = decode.probe_reader(snapshot.bytes(), limit)?;
+        let written = io::copy(&mut reader, output)?;
         if written > limit {
             return Err(io::ErrorKind::InvalidData.into());
         }
@@ -122,7 +121,8 @@ impl BodySource for BodyStore {
 /// The in-memory preview is used when it kept every byte; otherwise the
 /// body is read from `store`. Reading from the store waits for its writer
 /// and reads a file, so call this only from a background thread.
-fn read_captured_body(
+#[must_use]
+pub fn read_captured_body(
     exchange: &Exchange,
     side: BodySide,
     store: Option<&BodyStore>,
@@ -139,7 +139,7 @@ fn read_captured_body(
     }
     let encodings: Vec<String> = message
         .headers()
-        .get("content-encoding")
+        .content_encoding_values()
         .map(str::to_owned)
         .collect();
     if let Some(snapshot) = preview.snapshot()
@@ -155,7 +155,10 @@ fn read_captured_body(
     })
 }
 
-fn read_captured_for_view(
+/// Returns a bounded prefix with its coverage, even for incomplete bodies.
+/// A disk fallback can block on the writer and must run off the UI thread.
+#[must_use]
+pub fn read_captured_for_view(
     exchange: &Exchange,
     side: BodySide,
     store: Option<&BodyStore>,
@@ -174,7 +177,7 @@ fn read_captured_for_view(
     let encodings: Vec<String> = match format {
         SaveFormat::Decoded => message
             .headers()
-            .get("content-encoding")
+            .content_encoding_values()
             .map(str::to_owned)
             .collect(),
         SaveFormat::AsReceived => Vec::new(),

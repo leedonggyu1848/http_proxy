@@ -216,7 +216,7 @@ fn body_text(
         return Ok(None);
     };
     let snapshot = body.snapshot().ok_or(())?;
-    let encodings: Vec<&str> = message.headers().get("content-encoding").collect();
+    let encodings: Vec<&str> = message.headers().content_encoding_values().collect();
     let text = Arc::new(searchable(
         snapshot.bytes(),
         &encodings,

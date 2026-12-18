@@ -15,7 +15,9 @@ use std::sync::Arc;
 use std::sync::mpsc::Receiver;
 
 use http_inspector_exchange::{BodySide, BodySource, Exchange, ReadBodyOutcome, RecordId};
-use http_inspector_store::body_store::response_range;
+use http_inspector_store::body_store::{
+    read_captured_body, read_captured_for_view, response_range,
+};
 use http_inspector_store::{
     BODY_STORE_LIMIT_BYTES, BODY_STORE_MIN_FREE_BYTES, BodyStore, PreviewBodies,
 };
@@ -141,10 +143,7 @@ impl Storage {
 
     #[must_use]
     pub fn read(&self, record: &Exchange, side: BodySide, max_bytes: usize) -> ReadBodyOutcome {
-        self.store.as_ref().map_or_else(
-            || PreviewBodies.read(record, side, max_bytes),
-            |store| store.read(record, side, max_bytes),
-        )
+        read_captured_body(record, side, self.store(), max_bytes)
     }
 
     /// Reads and decompresses one body for display, bounded by `max_decoded_bytes`.
@@ -186,10 +185,7 @@ impl Storage {
         format: SaveFormat,
         max_bytes: usize,
     ) -> ViewRead {
-        self.store.as_ref().map_or_else(
-            || PreviewBodies.read_for_view(record, side, format, max_bytes),
-            |store| store.read_exchange_for_view(record, side, format, max_bytes),
-        )
+        read_captured_for_view(record, side, self.store(), format, max_bytes)
     }
 
     pub fn save_body(&self, request: SaveBody) -> io::Result<Receiver<io::Result<SavedBody>>> {
