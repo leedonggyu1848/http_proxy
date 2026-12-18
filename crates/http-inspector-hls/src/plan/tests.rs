@@ -184,7 +184,7 @@ async fn pausing_holds_queued_fetches_and_keeps_completed_segments()
 -> Result<(), Box<dyn std::error::Error>> {
     use std::time::Duration;
 
-    use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+    use tokio::io::{AsyncBufReadExt as _, AsyncWriteExt as _, BufReader};
     use tokio::net::TcpListener;
     use tokio::time::timeout;
 
@@ -201,12 +201,22 @@ async fn pausing_holds_queued_fetches_and_keeps_completed_segments()
         let handle = start_hls_download(config, || {})?;
         for request in 0..2 {
             let (mut socket, _) = timeout(deadline, listener.accept()).await??;
-            socket.read_exact(&mut [0; 4]).await?;
+            // Closing a socket with unread request bytes can reset the connection
+            // before the downloader receives the last segment.
+            let mut reader = BufReader::new(&mut socket);
+            let mut line = String::new();
+            loop {
+                line.clear();
+                assert!(timeout(deadline, reader.read_line(&mut line)).await?? > 0);
+                if line == "\r\n" {
+                    break;
+                }
+            }
             if request == 0 {
                 handle.set_paused(true);
             }
             socket
-                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 188\r\n\r\n")
+                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 188\r\nConnection: close\r\n\r\n")
                 .await?;
             socket.write_all(&[0x47; 188]).await?;
             if request == 0 {
@@ -238,7 +248,7 @@ async fn pausing_holds_queued_fetches_and_keeps_completed_segments()
             assert_eq!(std::fs::read_dir(dir.path())?.count(), 0);
         } else {
             let HlsDownloadOutcome::Completed(summary) = outcome else {
-                return Err("resume did not complete".into());
+                return Err(format!("resume did not complete: {outcome:?}").into());
             };
             assert_eq!(summary.downloaded_segments, 2);
             assert_eq!(std::fs::read(summary.path)?, [0x47; 188 * 3]);
