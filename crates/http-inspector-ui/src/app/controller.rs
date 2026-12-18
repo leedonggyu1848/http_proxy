@@ -21,7 +21,7 @@ use http_inspector_app::storage::SaveFormat;
 use http_inspector_app::storage::map_export_text;
 
 use super::stacked::StackedState;
-use super::state::{DashSessionError, HlsSessionError, SessionError};
+use super::state::{MediaKind, SessionError};
 use super::{InspectorApp, MainView};
 use crate::dialogs::{
     browser_panel::BrowserAction, bulk_save::BulkAction, ca_panel, dash_dialog::DashAction,
@@ -33,18 +33,23 @@ use crate::map::{MapAction, MapExportFormat};
 const LIVE_REPAINT: Duration = Duration::from_millis(250);
 const IDLE_REPAINT: Duration = Duration::from_secs(1);
 
+pub(crate) enum Setting {
+    Port(String),
+    HttpsInspection(bool),
+    CacheDisabled(bool),
+    CredentialsShown(bool),
+    Theme(egui::ThemePreference),
+    Language(LanguagePreference),
+    BodyStorageLimit(u64),
+    CurlRedactions(RedactedHeaders),
+}
+
 pub(crate) enum AppAction {
+    Set(Setting),
     StartProxy,
     StopProxy,
-    SetPort(String),
-    SetHttpsInspection(bool),
-    SetCacheDisabled(bool),
-    SetCredentialsShown(bool),
     DismissCaNotice,
     SaveMenu(SaveMenuAction),
-    SetTheme(egui::ThemePreference),
-    SetLanguage(LanguagePreference),
-    SetBodyStorageLimit(u64),
     Browser(BrowserAction),
     Terminal(TerminalAction),
     Ca(ca_panel::Action),
@@ -65,14 +70,12 @@ pub(crate) enum AppAction {
     DetailTab(DetailTab),
     BodyMode(ViewMode),
     OpenReplay(RecordId),
-    OpenHls(RecordId),
+    OpenMedia(MediaKind, RecordId),
     Hls(HlsAction),
     Downloads(crate::dialogs::downloads::Action),
-    OpenDash(RecordId),
     Dash(DashAction),
     CopyCurl(RecordId),
     CopyText(String),
-    SetCurlRedactions(RedactedHeaders),
     DismissCurlNotice,
     DismissSaveNotice,
     DismissBodySaveNotice,
@@ -147,45 +150,17 @@ impl InspectorApp {
         }
     }
 
-    #[expect(
-        clippy::too_many_lines,
-        reason = "Dispatch keeps action handling in one match"
-    )]
     fn apply_action(&mut self, context: &egui::Context, frame: &eframe::Frame, action: AppAction) {
         match action {
             AppAction::StartProxy => self.start_proxy(),
             AppAction::StopProxy => self.stop_proxy(),
-            AppAction::SetPort(text) => {
-                self.session.capture_mut().set_port_text(text);
-            }
-            AppAction::SetHttpsInspection(enabled) => {
-                self.session.capture_mut().set_https_inspection(enabled);
-            }
-            AppAction::SetCacheDisabled(disabled) => {
-                self.session.capture_mut().set_cache_disabled(disabled);
-            }
-            AppAction::SetCredentialsShown(shown) => {
-                self.session.capture_mut().set_credentials_shown(shown);
-            }
+            AppAction::Set(setting) => self.apply_setting(context, setting),
             AppAction::DismissCaNotice => self.dialogs.ca_panel.dismiss_notice(),
-            AppAction::SaveMenu(action) => self.apply_save_menu(context, frame, action),
-            AppAction::SetTheme(preference) => {
-                self.layout.theme.set_preference(context, preference);
+            AppAction::SaveMenu(action) | AppAction::Map(MapAction::SaveMenu(action)) => {
+                self.apply_save_menu(context, frame, action);
             }
-            AppAction::SetLanguage(preference) => {
-                self.layout.language.set_preference(context, preference);
-            }
-            AppAction::SetBodyStorageLimit(limit) => self.session.body_saving.set_limit(limit),
             AppAction::Browser(action) => self.apply_browser(action),
-            AppAction::Terminal(TerminalAction::Toggle) => {
-                let target = self.shell_target();
-                self.terminal.toggle(target, context);
-            }
-            AppAction::Terminal(TerminalAction::Restart) => {
-                if let Some(target) = self.shell_target() {
-                    self.terminal.restart(target, context);
-                }
-            }
+            AppAction::Terminal(action) => self.apply_terminal(context, action),
             AppAction::Ca(action) => {
                 if let Some(directory) = self.session.capture().ca_directory() {
                     self.dialogs.ca_panel.start(action, directory, context);
@@ -227,9 +202,8 @@ impl InspectorApp {
             AppAction::DetailTab(tab) => self.detail.tab = tab,
             AppAction::BodyMode(mode) => self.detail.body_mode = mode,
             AppAction::OpenReplay(id) => self.open_replay_record(id),
-            AppAction::OpenHls(id) => self.open_hls(context, id),
+            AppAction::OpenMedia(kind, id) => self.open_media(context, kind, id),
             AppAction::Hls(action) => self.apply_hls_action(context, frame, action),
-            AppAction::OpenDash(id) => self.open_dash(context, id),
             AppAction::Dash(action) => self.apply_dash_action(context, frame, action),
             AppAction::CopyText(text) => context.copy_text(text),
             AppAction::CopyCurl(id) => {
@@ -237,7 +211,6 @@ impl InspectorApp {
                     self.detail.curl.copy(context, &record);
                 }
             }
-            AppAction::SetCurlRedactions(redactions) => self.detail.curl.set_redactions(redactions),
             AppAction::DismissCurlNotice => self.detail.curl.dismiss_notice(),
             AppAction::DismissSaveNotice => self.dialogs.save.dismiss_notice(),
             AppAction::DismissBodySaveNotice => self.session.body_saving.dismiss_notice(),
@@ -252,11 +225,41 @@ impl InspectorApp {
             }
             AppAction::PlanRanges(record) => self.start_range_plan(&record),
             AppAction::Range(action) => self.apply_range_action(action),
-            AppAction::Map(MapAction::SaveMenu(action)) => {
-                self.apply_save_menu(context, frame, action);
-            }
             AppAction::ConfirmDeleteDomains(confirmed) => self.confirm_delete_domains(confirmed),
             AppAction::Map(action) => self.handle_map_action(context, action),
+        }
+    }
+
+    fn apply_setting(&mut self, context: &egui::Context, setting: Setting) {
+        match setting {
+            Setting::Port(text) => self.session.capture_mut().set_port_text(text),
+            Setting::HttpsInspection(enabled) => {
+                self.session.capture_mut().set_https_inspection(enabled);
+            }
+            Setting::CacheDisabled(disabled) => {
+                self.session.capture_mut().set_cache_disabled(disabled);
+            }
+            Setting::CredentialsShown(shown) => {
+                self.session.capture_mut().set_credentials_shown(shown);
+            }
+            Setting::Theme(preference) => self.layout.theme.set_preference(context, preference),
+            Setting::Language(preference) => {
+                self.layout.language.set_preference(context, preference);
+            }
+            Setting::BodyStorageLimit(limit) => self.session.body_saving.set_limit(limit),
+            Setting::CurlRedactions(redactions) => self.detail.curl.set_redactions(redactions),
+        }
+    }
+
+    fn apply_terminal(&mut self, context: &egui::Context, action: TerminalAction) {
+        let target = self.shell_target();
+        match action {
+            TerminalAction::Toggle => self.terminal.toggle(target, context),
+            TerminalAction::Restart => {
+                if let Some(target) = target {
+                    self.terminal.restart(target, context);
+                }
+            }
         }
     }
 
@@ -276,23 +279,16 @@ impl InspectorApp {
         self.dialogs.browsers.apply(
             action,
             capture.proxy_addr(),
-            capture
-                .ca_directory()
-                .filter(|_| capture.https_inspection()),
+            self.session.inspection_directory(),
         );
     }
 
     /// The proxy a new inspection shell uses, while it runs.
     pub(super) fn shell_target(&self) -> Option<ShellTarget> {
         let capture = self.session.capture();
-        capture.proxy_addr().map(|address| {
-            shell_target(
-                address,
-                capture
-                    .ca_directory()
-                    .filter(|_| capture.https_inspection()),
-            )
-        })
+        capture
+            .proxy_addr()
+            .map(|address| shell_target(address, self.session.inspection_directory()))
     }
 
     fn apply_save_menu(
@@ -430,13 +426,44 @@ impl InspectorApp {
         self.map.records_removed(self.session.analysis().url_map());
     }
 
-    fn open_hls(&mut self, context: &egui::Context, id: RecordId) {
+    fn open_media(&mut self, context: &egui::Context, kind: MediaKind, id: RecordId) {
         let Some(record) = self.record(id).cloned() else {
             return;
         };
-        let records: Vec<Exchange> = self.session.records().iter().cloned().collect();
-        let store = self.session.body_saving.storage().clone();
-        self.dialogs.hls.open(record, records, store, context);
+        let records = self.session.snapshot_records();
+        let storage = self.session.body_saving.storage().clone();
+        match kind {
+            MediaKind::Hls => self.dialogs.hls.open(record, records, storage, context),
+            MediaKind::Dash => self.dialogs.dash.open(record, records, storage, context),
+        }
+    }
+
+    fn start_media_download(&mut self, context: &egui::Context, kind: MediaKind) {
+        let directory = match self.dialogs.save.directory() {
+            Ok(path) => path,
+            Err(error) => {
+                // The start attempt consumes manual input even when no job is created.
+                match kind {
+                    MediaKind::Hls => self.dialogs.hls.discard_manual(),
+                    MediaKind::Dash => self.dialogs.dash.discard_manual(),
+                }
+                self.report_error(SessionError::DownloadDirectory(kind, error));
+                return;
+            }
+        };
+        let storage = self.session.body_saving.storage();
+        let proxy = self.session.capture().proxy_addr();
+        let manager = &mut self.dialogs.downloads.manager;
+        match kind {
+            MediaKind::Hls => self
+                .dialogs
+                .hls
+                .start_download(directory, storage, proxy, context, manager),
+            MediaKind::Dash => self
+                .dialogs
+                .dash
+                .start_download(directory, storage, proxy, context, manager),
+        }
     }
 
     fn apply_hls_action(
@@ -449,26 +476,10 @@ impl InspectorApp {
             HlsAction::SelectVariant(index) => self.dialogs.hls.select_variant(index),
             HlsAction::Refresh => {
                 if let Some(id) = self.dialogs.hls.source_record_id() {
-                    self.open_hls(context, id);
+                    self.open_media(context, MediaKind::Hls, id);
                 }
             }
-            HlsAction::Download => match self.dialogs.save.directory() {
-                Ok(directory) => {
-                    let store = self.session.body_saving.storage().clone();
-                    let proxy_addr = self.session.capture().proxy_addr();
-                    self.dialogs.hls.start_download(
-                        directory,
-                        &store,
-                        proxy_addr,
-                        context,
-                        &mut self.dialogs.downloads.manager,
-                    );
-                }
-                Err(error) => {
-                    self.dialogs.hls.discard_manual();
-                    self.report_error(SessionError::HlsDownload(HlsSessionError::Directory(error)));
-                }
-            },
+            HlsAction::Download => self.start_media_download(context, MediaKind::Hls),
             HlsAction::CancelDownload => self
                 .dialogs
                 .hls
@@ -476,15 +487,6 @@ impl InspectorApp {
             HlsAction::Close => self.dialogs.hls.close(),
             HlsAction::SaveMenu(action) => self.apply_save_menu(context, frame, action),
         }
-    }
-
-    fn open_dash(&mut self, context: &egui::Context, id: RecordId) {
-        let Some(record) = self.record(id).cloned() else {
-            return;
-        };
-        let records: Vec<Exchange> = self.session.records().iter().cloned().collect();
-        let store = self.session.body_saving.storage().clone();
-        self.dialogs.dash.open(record, records, store, context);
     }
 
     fn apply_dash_action(
@@ -495,39 +497,21 @@ impl InspectorApp {
     ) {
         match action {
             DashAction::SelectPrimary(index) => {
-                let records: Vec<Exchange> = self.session.records().iter().cloned().collect();
-                let store = self.session.body_saving.storage().clone();
-                self.dialogs.dash.select_primary(index, &records, &store);
+                let records = self.session.snapshot_records();
+                let store = self.session.body_saving.storage();
+                self.dialogs.dash.select_primary(index, &records, store);
             }
             DashAction::SelectAudio(audio) => {
-                let records: Vec<Exchange> = self.session.records().iter().cloned().collect();
-                let store = self.session.body_saving.storage().clone();
-                self.dialogs.dash.select_audio(audio, &records, &store);
+                let records = self.session.snapshot_records();
+                let store = self.session.body_saving.storage();
+                self.dialogs.dash.select_audio(audio, &records, store);
             }
             DashAction::Refresh => {
                 if let Some(id) = self.dialogs.dash.source_record_id() {
-                    self.open_dash(context, id);
+                    self.open_media(context, MediaKind::Dash, id);
                 }
             }
-            DashAction::Download => match self.dialogs.save.directory() {
-                Ok(directory) => {
-                    let store = self.session.body_saving.storage().clone();
-                    let proxy_addr = self.session.capture().proxy_addr();
-                    self.dialogs.dash.start_download(
-                        directory,
-                        &store,
-                        proxy_addr,
-                        context,
-                        &mut self.dialogs.downloads.manager,
-                    );
-                }
-                Err(error) => {
-                    self.dialogs.dash.discard_manual();
-                    self.report_error(SessionError::DashDownload(DashSessionError::Directory(
-                        error,
-                    )));
-                }
-            },
+            DashAction::Download => self.start_media_download(context, MediaKind::Dash),
             DashAction::CancelDownload => self
                 .dialogs
                 .dash
@@ -620,7 +604,7 @@ impl InspectorApp {
 
     fn export_har(&mut self, context: &egui::Context, export: har_dialog::HarExport) {
         let records: Vec<Exchange> = match export.scope {
-            har_dialog::HarScope::All => self.session.records().iter().cloned().collect(),
+            har_dialog::HarScope::All => self.session.snapshot_records(),
             har_dialog::HarScope::Filtered => {
                 self.filtered_records().into_iter().cloned().collect()
             }

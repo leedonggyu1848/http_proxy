@@ -8,6 +8,7 @@ use http_inspector_app::interop::curl::{
 
 use super::result_notice::{self, ResultNotice};
 use crate::AppAction;
+use crate::app::Setting;
 use crate::i18n::{self, Language, domain};
 use crate::style::theme::Palette;
 use crate::style::tokens::Tone;
@@ -76,7 +77,7 @@ impl CurlCopy {
         } else {
             RedactedHeaders::Omit
         };
-        changed.then_some(AppAction::SetCurlRedactions(redacted))
+        changed.then_some(AppAction::Set(Setting::CurlRedactions(redacted)))
     }
 
     /// Reports whether [`Self::notice`] has anything to show.

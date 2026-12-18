@@ -1,7 +1,7 @@
 use std::io;
 
 use super::session_error_text;
-use crate::app::state::{DashSessionError, HlsSessionError, RangeMergeError, SessionError};
+use crate::app::state::{MediaKind, RangeMergeError, SessionError};
 use crate::i18n::Language;
 
 #[test]
@@ -13,7 +13,7 @@ fn session_errors_retranslate_when_language_switches() {
         )
     };
 
-    let hls = SessionError::HlsDownload(HlsSessionError::Directory(missing_dir()));
+    let hls = SessionError::DownloadDirectory(MediaKind::Hls, missing_dir());
     assert_eq!(
         session_error_text(&hls, Language::English),
         "HLS download failed: Choose an existing save directory in the Save menu"
@@ -23,7 +23,7 @@ fn session_errors_retranslate_when_language_switches() {
         "HLS 다운로드 실패: 저장 메뉴에서 존재하는 저장 폴더를 선택하세요"
     );
 
-    let dash = SessionError::DashDownload(DashSessionError::Directory(missing_dir()));
+    let dash = SessionError::DownloadDirectory(MediaKind::Dash, missing_dir());
     assert_eq!(
         session_error_text(&dash, Language::English),
         "DASH download failed: Choose an existing save directory in the Save menu"

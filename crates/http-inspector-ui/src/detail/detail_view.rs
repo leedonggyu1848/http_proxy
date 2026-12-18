@@ -3,6 +3,7 @@
 use std::collections::HashSet;
 
 use crate::AppAction;
+use crate::app::state::MediaKind;
 use crate::detail::body_render::BodyViewCache;
 use crate::detail::body_tab::{self, BodyPanel};
 use crate::detail::detail_tabs::{self, DetailTab};
@@ -389,7 +390,7 @@ fn header_actions(
             lang.detail().hls_media_compact,
             compact,
         ) {
-            actions.push(AppAction::OpenHls(record.id()));
+            actions.push(AppAction::OpenMedia(MediaKind::Hls, record.id()));
         }
     };
     let dash = |ui: &mut egui::Ui, actions: &mut Vec<AppAction>| {
@@ -402,7 +403,7 @@ fn header_actions(
             lang.detail().dash_media_compact,
             compact,
         ) {
-            actions.push(AppAction::OpenDash(record.id()));
+            actions.push(AppAction::OpenMedia(MediaKind::Dash, record.id()));
         }
     };
     if ui.layout().prefer_right_to_left() {
