@@ -4,10 +4,11 @@ use eframe::egui::{self, RichText};
 use egui_extras::{Column, TableBuilder};
 use http_inspector_app::hls::{HlsBlockedReason, HlsVariantEntry, VariantMediaState};
 
-use crate::dialogs::media::widgets::{header_col, paint_row_cell};
+use crate::dialogs::media::widgets::header_col;
 use crate::i18n::Language;
 use crate::style::theme::Palette;
 use crate::style::tokens::{Layout, Space, TypeScale};
+use crate::workbench::table_rows::paint_row_cell;
 
 const ROW_LEAD: f32 = Layout::SELECTION_BAR_WIDTH + Space::S;
 
