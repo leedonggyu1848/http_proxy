@@ -23,6 +23,60 @@ fn lex(mut text: &str) -> Vec<Piece<'_>> {
     pieces
 }
 
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum Block {
+    Rule,
+    Value,
+    Parenthesis,
+    Square,
+}
+
+/// Only rules add indentation. Inside a component value, punctuation is
+/// literal and cannot end the enclosing declaration.
+#[derive(Default)]
+struct Blocks {
+    stack: Vec<Block>,
+    depth: usize,
+}
+
+impl Blocks {
+    fn open(&mut self, block: Block) {
+        if block == Block::Rule {
+            self.depth += 1;
+        }
+        self.stack.push(block);
+    }
+
+    fn close(&mut self, expected: Block) -> bool {
+        let actual = self.stack.pop();
+        if actual == Some(Block::Rule) {
+            self.depth -= 1;
+        }
+        actual == Some(expected)
+    }
+
+    const fn protected(&self) -> bool {
+        self.depth != self.stack.len()
+    }
+}
+
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum Position {
+    Selector,
+    Property,
+    Value,
+}
+
+impl Position {
+    fn at_start(pieces: &[Piece<'_>]) -> Self {
+        if is_declaration(pieces) {
+            Self::Property
+        } else {
+            Self::Selector
+        }
+    }
+}
+
 /// Keeps lexical spelling, including escapes and unterminated tokens. Only
 /// whitespace immediately around rule/declaration boundaries is inserted.
 /// Never fails: unbalanced or invalid structure is formatted as far as it
@@ -30,77 +84,70 @@ fn lex(mut text: &str) -> Vec<Piece<'_>> {
 pub(super) fn pretty(text: &str) -> Formatted {
     let pieces = lex(text);
     let mut out = Styled::default();
-    let mut stack = Vec::new();
+    let mut blocks = Blocks::default();
     let mut line_start = true;
-    let mut value = false;
     let mut value_align: Option<String> = None;
     let mut invalid = false;
-    let mut declaration = is_declaration(&pieces);
+    let mut position = Position::at_start(&pieces);
     let mut statement = 0;
     for (index, piece) in pieces.iter().enumerate() {
         let token = &piece.token;
-        let depth = stack.iter().filter(|c| **c == '}').count();
-        let protected = stack.iter().any(|c| *c != '}');
+        let depth = blocks.depth;
+        let protected = blocks.protected();
         if line_start && matches!(token, Token::WhiteSpace(_)) {
             continue;
         }
         if !protected
-            && !declaration
+            && position == Position::Selector
             && matches!(token, Token::Semicolon | Token::CloseCurlyBracket)
         {
-            invalid |= pieces
-                .get(statement..index)
-                .unwrap_or_default()
-                .iter()
-                .find(|p| !matches!(p.token, Token::WhiteSpace(_) | Token::Comment(_)))
-                .is_some_and(|p| !matches!(p.token, Token::AtKeyword(_)));
+            invalid |= first_token(pieces.get(statement..index).unwrap_or_default())
+                .is_some_and(|token| !matches!(token, Token::AtKeyword(_)));
         }
         if matches!(token, Token::CloseCurlyBracket) && !protected {
-            if stack.pop() != Some('}') {
-                invalid = true;
-            }
+            invalid |= !blocks.close(Block::Rule);
             start_line(&mut out, depth.saturating_sub(1), &mut line_start);
         } else if line_start {
             start_line(&mut out, depth, &mut line_start);
         } else {
-            prepare_continuation_indent(&mut out, piece, value, &mut value_align, depth);
+            prepare_continuation_indent(
+                &mut out,
+                piece,
+                position == Position::Value,
+                &mut value_align,
+                depth,
+            );
         }
-        emit(
-            &mut out,
-            piece,
-            value,
-            declaration,
-            value_align.as_deref(),
-            depth,
-        );
+        emit(&mut out, piece, position, value_align.as_deref(), depth);
         invalid |= invalid_token(piece);
         match token {
-            Token::Function(_) | Token::ParenthesisBlock => stack.push(')'),
-            Token::SquareBracketBlock => stack.push(']'),
-            Token::CloseParenthesis => invalid |= stack.pop() != Some(')'),
-            Token::CloseSquareBracket => invalid |= stack.pop() != Some(']'),
-            Token::CurlyBracketBlock if protected || (value && declaration) => stack.push('v'),
-            Token::CloseCurlyBracket if protected => invalid |= stack.pop() != Some('v'),
-            Token::Colon if !protected && declaration => {
-                value = true;
+            Token::Function(_) | Token::ParenthesisBlock => blocks.open(Block::Parenthesis),
+            Token::SquareBracketBlock => blocks.open(Block::Square),
+            Token::CloseParenthesis => invalid |= !blocks.close(Block::Parenthesis),
+            Token::CloseSquareBracket => invalid |= !blocks.close(Block::Square),
+            Token::CurlyBracketBlock if protected || position == Position::Value => {
+                blocks.open(Block::Value);
+            }
+            Token::CloseCurlyBracket if protected => invalid |= !blocks.close(Block::Value),
+            Token::Colon if !protected && position != Position::Selector => {
+                position = Position::Value;
                 value_align = None;
             }
             Token::CurlyBracketBlock | Token::Semicolon | Token::CloseCurlyBracket
                 if !protected =>
             {
                 if matches!(token, Token::CurlyBracketBlock) {
-                    stack.push('}');
+                    blocks.open(Block::Rule);
                 }
-                value = false;
                 value_align = None;
                 statement = index + 1;
-                declaration = is_declaration(pieces.get(statement..).unwrap_or_default());
+                position = Position::at_start(pieces.get(statement..).unwrap_or_default());
                 line_start = true;
             }
             _ => {}
         }
     }
-    invalid |= !stack.is_empty();
+    invalid |= !blocks.stack.is_empty();
     Formatted {
         styled: out,
         notices: invalid
@@ -141,8 +188,7 @@ fn prepare_continuation_indent(
 fn emit(
     out: &mut Styled,
     piece: &Piece<'_>,
-    value: bool,
-    declaration: bool,
+    position: Position,
     value_align: Option<&str>,
     depth: usize,
 ) {
@@ -170,7 +216,7 @@ fn emit(
             }
             Token::WhiteSpace(_) => {
                 let fallback = "  ".repeat(depth);
-                let align = if value {
+                let align = if position == Position::Value {
                     value_align.unwrap_or(&fallback)
                 } else {
                     &fallback
@@ -186,7 +232,7 @@ fn emit(
             _ => {}
         }
     }
-    out.push(piece.raw, kind(&piece.token, value, declaration));
+    out.push(piece.raw, kind(&piece.token, position));
 }
 
 fn invalid_token(piece: &Piece<'_>) -> bool {
@@ -201,13 +247,16 @@ fn invalid_token(piece: &Piece<'_>) -> bool {
     }
 }
 
+fn first_token<'a, 'text>(pieces: &'a [Piece<'text>]) -> Option<&'a Token<'text>> {
+    pieces
+        .iter()
+        .map(|piece| &piece.token)
+        .find(|token| !matches!(token, Token::WhiteSpace(_) | Token::Comment(_)))
+}
+
 // Look ahead once per statement so pseudo-classes stay selector tokens.
 fn is_declaration(pieces: &[Piece<'_>]) -> bool {
-    if pieces
-        .iter()
-        .find(|p| !matches!(p.token, Token::WhiteSpace(_) | Token::Comment(_)))
-        .is_some_and(|p| matches!(&p.token, Token::Ident(name) if name.starts_with("--")))
-    {
+    if matches!(first_token(pieces), Some(Token::Ident(name)) if name.starts_with("--")) {
         return true;
     }
     let mut colon = false;
@@ -230,7 +279,8 @@ fn start_line(out: &mut Styled, depth: usize, pending: &mut bool) {
     *pending = false;
 }
 
-fn kind(token: &Token<'_>, value: bool, declaration: bool) -> TokenKind {
+fn kind(token: &Token<'_>, position: Position) -> TokenKind {
+    let value = position == Position::Value;
     match token {
         Token::Comment(_) => TokenKind::Comment,
         Token::AtKeyword(_) => TokenKind::Literal,
@@ -254,7 +304,7 @@ fn kind(token: &Token<'_>, value: bool, declaration: bool) -> TokenKind {
             TokenKind::Literal
         }
         Token::Ident(_) | Token::Function(_) if value => TokenKind::AttributeValue,
-        Token::Ident(_) if declaration => TokenKind::Key,
+        Token::Ident(_) if position == Position::Property => TokenKind::Key,
         Token::WhiteSpace(_) => TokenKind::Text,
         Token::Ident(_) | Token::IDHash(_) | Token::Hash(_) | Token::Delim('.' | '&') => {
             TokenKind::Tag

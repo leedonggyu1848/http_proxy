@@ -264,27 +264,78 @@ fn render(
     body: Option<&[u8]>,
     redacted: RedactedHeaders,
 ) -> CurlCommand {
-    // The method and URL share the first line, like a request line.
-    let mut request_line = Vec::new();
-    // `--data-binary` alone makes curl send POST; otherwise it sends GET.
+    let url = uri.to_string();
+    let mut text = String::new();
+    let data = body.map(|bytes| body_argument(&mut text, bytes));
+    // --data-binary implies POST. Without a body curl defaults to GET.
     let default_method = if body.is_some() {
         Method::POST
     } else {
         Method::GET
     };
+    text.push_str("curl ");
     if *method == Method::HEAD && body.is_none() {
-        request_line.push("--head".to_owned());
+        text.push_str("--head ");
     } else if *method != default_method {
-        request_line.push(format!("-X {}", word(method.as_str())));
+        let _infallible = write!(text, "-X {} ", word(method.as_str()));
     }
-    let url = uri.to_string();
-    request_line.push(quote(&url));
-    let mut arguments = Vec::new();
+    text.push_str(&quote(&url));
     if url.contains(['[', ']', '{', '}']) {
-        arguments.push("--globoff".to_owned());
+        argument(&mut text, "--globoff");
     }
 
-    let mut redacted_names: Vec<String> = Vec::new();
+    let redacted_names = append_headers(&mut text, headers, redacted);
+    // Suppress defaults only for headers that were absent from the capture.
+    let has = |name: &str| {
+        headers
+            .iter()
+            .any(|field| field.name.eq_ignore_ascii_case(name))
+    };
+    let body_defaults = body.is_some().then_some(["Content-Type", "Expect"]);
+    for name in ["User-Agent", "Accept"]
+        .into_iter()
+        .chain(body_defaults.into_iter().flatten())
+    {
+        if !has(name) {
+            argument(&mut text, format_args!("-H {}", quote(&format!("{name}:"))));
+        }
+    }
+    if let Some(data) = data {
+        argument(&mut text, format_args!("--data-binary {data}"));
+    }
+    if has("accept-encoding") {
+        argument(&mut text, "--compressed");
+    }
+
+    CurlCommand {
+        text,
+        redacted: redacted_names,
+        placeholders: redacted == RedactedHeaders::Placeholder,
+    }
+}
+
+fn argument(text: &mut String, value: impl std::fmt::Display) {
+    let _infallible = write!(text, "{CONTINUATION}{value}");
+}
+
+/// Keep the shell input and curl's data argument together. A leading `@`
+/// makes curl read a file, so send that case and binary data through stdin.
+fn body_argument(prefix: &mut String, body: &[u8]) -> String {
+    match std::str::from_utf8(body) {
+        Ok(text) if is_printable(text) && !text.starts_with('@') => quote(text),
+        _ => {
+            let _infallible = write!(prefix, "printf {} | ", quote(&printf_format(body)));
+            "@-".to_owned()
+        }
+    }
+}
+
+fn append_headers(
+    text: &mut String,
+    headers: &[Field<'_>],
+    redacted: RedactedHeaders,
+) -> Vec<String> {
+    let mut redacted_names = Vec::new();
     for field in headers {
         let value = if let Some(value) = field.value {
             value
@@ -298,56 +349,12 @@ fn render(
             }
             CURL_REDACTED_PLACEHOLDER
         };
-        arguments.push(format!("-H {}", quote(&header_argument(field.name, value))));
+        argument(
+            text,
+            format_args!("-H {}", quote(&header_argument(field.name, value))),
+        );
     }
-    let has = |name: &str| {
-        headers
-            .iter()
-            .any(|field| field.name.eq_ignore_ascii_case(name))
-    };
-    // curl adds these on its own; an empty value tells it not to.
-    for name in ["User-Agent", "Accept"] {
-        if !has(name) {
-            arguments.push(format!("-H {}", quote(&format!("{name}:"))));
-        }
-    }
-    if body.is_some() {
-        // curl also adds `Expect: 100-continue` to some larger bodies.
-        for name in ["Content-Type", "Expect"] {
-            if !has(name) {
-                arguments.push(format!("-H {}", quote(&format!("{name}:"))));
-            }
-        }
-    }
-
-    let mut input = None;
-    if let Some(body) = body {
-        match std::str::from_utf8(body) {
-            Ok(text) if is_printable(text) && !text.starts_with('@') => {
-                arguments.push(format!("--data-binary {}", quote(text)));
-            }
-            _ => {
-                input = Some(format!("printf {} | ", quote(&printf_format(body))));
-                arguments.push("--data-binary @-".to_owned());
-            }
-        }
-    }
-    if has("accept-encoding") {
-        arguments.push("--compressed".to_owned());
-    }
-
-    let mut text = input.unwrap_or_default();
-    text.push_str("curl ");
-    text.push_str(&request_line.join(" "));
-    for argument in arguments {
-        text.push_str(CONTINUATION);
-        text.push_str(&argument);
-    }
-    CurlCommand {
-        text,
-        redacted: redacted_names,
-        placeholders: redacted == RedactedHeaders::Placeholder,
-    }
+    redacted_names
 }
 
 /// Formats one `-H` value. curl drops a header given as `name:`, so an
