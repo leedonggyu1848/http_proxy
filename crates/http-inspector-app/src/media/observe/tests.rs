@@ -1076,7 +1076,7 @@ fn unknown_fetch_origin_automatically_uses_captured_playback() -> TestResult {
 }
 
 #[test]
-fn automatic_playback_respects_quality_cap_on_timeout_and_stop() -> TestResult {
+fn automatic_playback_respects_quality_cap_after_buffering_and_on_stop() -> TestResult {
     for dash in [false, true] {
         for stop in [false, true] {
             let mut p = Playback::new(DownloadMode::Full);

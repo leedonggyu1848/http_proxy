@@ -447,12 +447,12 @@ impl MediaManager {
                         self.finalize(recording, job, &worker.target);
                     }
                     Event::Full { playback, job } => {
-                        if worker.finishing {
+                        if worker.finishing || self.settings.mode != DownloadMode::Full {
                             if let Some(info) = playback {
                                 self.observe_recording(info, worker);
                             }
                         } else {
-                            if (self.settings.mode != DownloadMode::Full || self.at_capacity())
+                            if self.at_capacity()
                                 && let Some(info) = &playback
                             {
                                 worker.control(Control::Cancel(info.id));

@@ -305,6 +305,52 @@ fn history_discards_old_plans_without_removing_output_files() -> TestResult {
 }
 
 #[test]
+fn switching_from_full_drains_only_the_buffered_segments() -> TestResult {
+    let directory = tempfile::tempdir()?;
+    let target = target(&directory);
+    for mode in [DownloadMode::Playback, DownloadMode::Off] {
+        for complete in [false, true] {
+            let mut manager = MediaManager::new(MediaSettings {
+                mode: DownloadMode::Full,
+                min_segments: 1,
+                directory: target.directory.clone(),
+                ..MediaSettings::default()
+            });
+            let mut session = Session::detached(8);
+            session.push_record(captured(
+                "clip.m3u8",
+                b"#EXTM3U\n#EXTINF:15,\na.ts\n#EXTINF:15,\nb.ts\n#EXT-X-ENDLIST",
+            )?);
+            session.push_record(captured("a.ts", &[0x47; 564])?);
+            if complete {
+                session.push_record(captured("b.ts", &[0x47; 564])?);
+            }
+            manager.capture(
+                &session,
+                if complete { 3 } else { 2 },
+                &target.storage,
+                target.wake.clone(),
+            );
+            // Change policy before polling either the buffered or the complete VOD.
+            manager.configure(MediaSettings {
+                mode,
+                ..manager.settings.clone()
+            });
+            manager.poll_workers(true);
+            assert!(manager.workers.is_empty());
+            let [job] = manager.jobs() else {
+                return Err("expected one cached job".into());
+            };
+            assert!(job.recording.is_some());
+            assert!(job.playback.is_none());
+            assert_eq!(job.status, Status::Queued);
+            assert_eq!(job.total, if complete { 2 } else { 1 });
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn disabling_playback_flushes_the_inflight_batch_without_accepting_network_jobs() -> TestResult {
     let directory = tempfile::tempdir()?;
     let target = target(&directory);
