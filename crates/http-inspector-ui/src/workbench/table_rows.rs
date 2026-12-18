@@ -46,6 +46,52 @@ pub(crate) fn target_scroll_offset(
     }
 }
 
+/// Horizontal extent of a cell including half the column gap on each side,
+/// so that neighboring bands join. The last band reaches the right edge.
+fn cell_band(ui: &egui::Ui, last: bool) -> egui::Rect {
+    let mut band = ui
+        .max_rect()
+        .expand2(egui::vec2(0.5 * ui.spacing().item_spacing.x, 0.0));
+    if last {
+        band.max.x = band.max.x.max(ui.clip_rect().right());
+    }
+    band
+}
+
+/// Header background on the chrome surface with the structural line below.
+pub(crate) fn paint_header_cell(ui: &egui::Ui, last: bool) {
+    let tokens = ThemeTokens::for_theme(ui.ctx().theme());
+    let band = cell_band(ui, last);
+    let painter = ui.painter();
+    painter.rect_filled(band, Radius::PANE, tokens.surfaces.chrome);
+    painter.hline(
+        band.x_range(),
+        band.bottom() - StrokeWidth::STRUCTURAL / 2.0,
+        egui::Stroke::new(StrokeWidth::STRUCTURAL, tokens.borders.structural),
+    );
+}
+
+/// The subtle line under a row and, in the first cell of the selected row,
+/// the selection bar at its left edge.
+pub(crate) fn paint_row_cell(ui: &egui::Ui, selection_bar: bool, last: bool) {
+    let tokens = ThemeTokens::for_theme(ui.ctx().theme());
+    let band = cell_band(ui, last);
+    let painter = ui.painter();
+    painter.hline(
+        band.x_range(),
+        band.bottom() - StrokeWidth::STRUCTURAL / 2.0,
+        egui::Stroke::new(StrokeWidth::STRUCTURAL, tokens.borders.subtle),
+    );
+    if selection_bar {
+        let cell = ui.max_rect();
+        let bar = egui::Rect::from_min_size(
+            cell.left_top(),
+            egui::vec2(Layout::SELECTION_BAR_WIDTH, cell.height()),
+        );
+        painter.rect_filled(bar, Radius::PANE, tokens.accent.primary);
+    }
+}
+
 pub(crate) fn paint_row_background(
     ui: &egui::Ui,
     rect: egui::Rect,

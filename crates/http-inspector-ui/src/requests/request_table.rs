@@ -19,7 +19,8 @@ mod row_menu;
 
 pub(crate) use method_tone::MethodTone;
 
-use cells::{RowContext, paint_header_cell, show_cells};
+use crate::workbench::table_rows::paint_header_cell;
+use cells::{RowContext, show_cells};
 use columns::{Field, column_widths};
 use keyboard::{keyboard_selection, row_activation_opens, take_enter};
 

@@ -8,6 +8,7 @@ use http_inspector_app::media::{Job, JobId, MediaManager};
 
 use super::background_task::{BackgroundTask, TaskPoll};
 
+pub(super) mod segments;
 pub(super) mod widgets;
 
 pub(super) enum InspectFailure<E> {

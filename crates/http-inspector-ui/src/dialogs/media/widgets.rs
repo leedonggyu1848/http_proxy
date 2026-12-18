@@ -7,6 +7,7 @@ use http_inspector_app::media::Status;
 
 use crate::i18n::Language;
 use crate::style::tokens::{Layout, Radius, StrokeWidth, ThemeTokens, TypeScale};
+use crate::workbench::table_rows::paint_header_cell;
 
 pub(in crate::dialogs) const fn queue_label(status: Status, lang: Language) -> &'static str {
     match status {
@@ -70,45 +71,6 @@ pub(in crate::dialogs) fn header_col(
             ui.label(text);
         }
     });
-}
-
-fn cell_band(ui: &egui::Ui, last: bool) -> egui::Rect {
-    let mut band = ui.max_rect();
-    if last {
-        band.max.x = band.max.x.max(ui.clip_rect().right());
-    }
-    band
-}
-
-fn paint_header_cell(ui: &egui::Ui, last: bool) {
-    let tokens = ThemeTokens::for_theme(ui.ctx().theme());
-    let band = cell_band(ui, last);
-    let painter = ui.painter();
-    painter.rect_filled(band, Radius::PANE, tokens.surfaces.chrome);
-    painter.hline(
-        band.x_range(),
-        band.bottom() - 0.5,
-        egui::Stroke::new(StrokeWidth::STRUCTURAL, tokens.borders.structural),
-    );
-}
-
-pub(in crate::dialogs) fn paint_row_cell(ui: &egui::Ui, selection_bar: bool, last: bool) {
-    let tokens = ThemeTokens::for_theme(ui.ctx().theme());
-    let band = cell_band(ui, last);
-    let painter = ui.painter();
-    painter.hline(
-        band.x_range(),
-        band.bottom() - 0.5,
-        egui::Stroke::new(StrokeWidth::STRUCTURAL, tokens.borders.subtle),
-    );
-    if selection_bar {
-        let cell = ui.max_rect();
-        let bar = egui::Rect::from_min_size(
-            cell.left_top(),
-            egui::vec2(Layout::SELECTION_BAR_WIDTH, cell.height()),
-        );
-        painter.rect_filled(bar, Radius::PANE, tokens.accent.primary);
-    }
 }
 
 /// Spinner, progress bar, and one monospace detail text on a wrapping row.

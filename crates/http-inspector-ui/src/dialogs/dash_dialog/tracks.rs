@@ -6,10 +6,11 @@ use http_inspector_app::dash::{
     DashContainer, DashExcluded, DashManifest, DashRepresentation, DashTrackKind,
 };
 
-use crate::dialogs::media::widgets::{header_col, paint_row_cell};
+use crate::dialogs::media::widgets::header_col;
 use crate::i18n::{Language, domain};
 use crate::style::theme::Palette;
 use crate::style::tokens::{Layout, Space, TypeScale};
+use crate::workbench::table_rows::paint_row_cell;
 
 const ROW_LEAD: f32 = Layout::SELECTION_BAR_WIDTH + Space::S;
 
