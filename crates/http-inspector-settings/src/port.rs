@@ -3,10 +3,10 @@
 use std::ffi::OsString;
 use std::fmt;
 use std::fs;
-use std::io::{self, Write as _};
+use std::io;
 use std::path::Path;
 
-use http_inspector_file::{ExistingFile, publish};
+use crate::save_line;
 
 /// Port used when nothing else chooses one.
 pub const DEFAULT_PORT: ProxyPort = ProxyPort(8080);
@@ -148,10 +148,7 @@ fn port_argument(
 #[must_use]
 pub fn load_port(directory: &Path) -> Option<ProxyPort> {
     let text = fs::read_to_string(directory.join(SETTINGS_FILE)).ok()?;
-    text.lines()
-        .filter_map(|line| line.split_once('='))
-        .find(|(key, _)| key.trim() == PORT_KEY)
-        .and_then(|(_, value)| ProxyPort::parse(value).ok())
+    ProxyPort::parse(crate::setting_value(&text, PORT_KEY)?).ok()
 }
 
 /// Reason a user-selected port could not be remembered.
@@ -167,12 +164,7 @@ pub enum PortSaveError {
 
 /// Saves `port` so the next launch starts with it.
 pub fn save_port(directory: &Path, port: ProxyPort) -> io::Result<()> {
-    fs::create_dir_all(directory)?;
-    publish(
-        &directory.join(SETTINGS_FILE),
-        ExistingFile::Replace,
-        |file| writeln!(file, "{PORT_KEY}={port}"),
-    )
+    save_line(directory, SETTINGS_FILE, format_args!("{PORT_KEY}={port}"))
 }
 
 #[cfg(test)]

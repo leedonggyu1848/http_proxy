@@ -1,10 +1,10 @@
 //! Reading and remembering the color theme preference.
 
 use std::fs;
-use std::io::{self, Write as _};
+use std::io;
 use std::path::Path;
 
-use http_inspector_file::{ExistingFile, publish};
+use crate::save_line;
 
 const THEME_FILE: &str = "theme";
 
@@ -51,10 +51,7 @@ pub fn load_theme(directory: &Path) -> ThemePreference {
 
 /// Saves the theme in the settings `directory`, creating it when needed.
 pub fn save_theme(directory: &Path, preference: ThemePreference) -> io::Result<()> {
-    fs::create_dir_all(directory)?;
-    publish(&directory.join(THEME_FILE), ExistingFile::Replace, |file| {
-        writeln!(file, "{}", preference.storage_value())
-    })
+    save_line(directory, THEME_FILE, preference.storage_value())
 }
 
 #[cfg(test)]

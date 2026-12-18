@@ -1,10 +1,10 @@
 //! Reading and remembering the preferred save directory.
 
 use std::fs;
-use std::io::{self, Write as _};
+use std::io;
 use std::path::{Path, PathBuf};
 
-use http_inspector_file::{ExistingFile, publish};
+use crate::save_line;
 
 const SAVE_DIRECTORY_FILE: &str = "save_directory";
 
@@ -52,12 +52,7 @@ pub fn load_save_directory(directory: &Path) -> Option<PathBuf> {
 /// breaks or NUL bytes.
 pub fn save_save_directory(directory: &Path, path: &Path) -> io::Result<()> {
     let text = validate_save_directory(path)?;
-    fs::create_dir_all(directory)?;
-    publish(
-        &directory.join(SAVE_DIRECTORY_FILE),
-        ExistingFile::Replace,
-        |file| writeln!(file, "{text}"),
-    )
+    save_line(directory, SAVE_DIRECTORY_FILE, text)
 }
 
 #[cfg(test)]
