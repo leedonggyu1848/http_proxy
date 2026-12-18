@@ -2,13 +2,13 @@ use std::fs::File;
 use std::io::{self, BufWriter, Read, Write};
 use std::os::unix::fs::FileExt as _;
 use std::path::{Path, PathBuf};
-use std::slice::Chunks;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, SyncSender, TrySendError};
 use std::sync::{Arc, Mutex, TryLockError};
 use std::thread;
 use std::time::Duration;
 
+use bytes::Bytes;
 use http::{HeaderMap, Method};
 
 use super::lock_recovering;
@@ -22,11 +22,11 @@ fn full_headers(headers: &HeaderMap) -> String {
     headers
         .iter()
         .fold(String::new(), |mut text, (name, value)| {
-            let value = redacted_value(name, value).escape_ascii().to_string();
+            use std::fmt::Write as _;
+            let value = redacted_value(name, value).escape_ascii();
             text.push_str(name.as_str());
             text.push_str(": ");
-            text.push_str(&value);
-            text.push('\n');
+            let _written = writeln!(text, "{value}");
             text
         })
 }
@@ -51,7 +51,7 @@ const QUEUE_UNAVAILABLE: &str = "The session journal queue is unavailable; the l
 
 #[derive(Debug)]
 enum Event {
-    Append(Vec<u8>),
+    Append(Bytes),
     Export(PathBuf, mpsc::Sender<ExportResult>),
 }
 
@@ -126,21 +126,24 @@ impl FullLog {
         if self.error().is_some() {
             return;
         }
-        let mut chunks = text.as_bytes().chunks(EVENT_BYTES);
+        let mut bytes = Bytes::from(text);
+        let mut events = std::iter::from_fn(move || {
+            (!bytes.is_empty()).then(|| Event::Append(bytes.split_to(bytes.len().min(EVENT_BYTES))))
+        });
         // Fast path: an uncontended lock and free queue space never wait.
         // Every wait, for the lock or for queue space, goes through
         // `while_waiting` so a full queue cannot pin a runtime worker.
         let result = match self.sender.try_lock() {
-            Ok(sender) => match send_without_waiting(&sender, &mut chunks) {
+            Ok(sender) => match events.try_for_each(|event| sender.try_send(event)) {
                 Ok(()) => Ok(()),
                 Err(TrySendError::Full(event)) => {
-                    while_waiting(|| send_waiting(&sender, Some(event), chunks))
+                    while_waiting(|| send_waiting(&sender, Some(event), events))
                 }
                 Err(TrySendError::Disconnected(_)) => Err(DISCONNECTED),
             },
             Err(TryLockError::WouldBlock) => while_waiting(|| {
                 let sender = self.sender.lock().map_err(|_| QUEUE_UNAVAILABLE)?;
-                send_waiting(&sender, None, chunks)
+                send_waiting(&sender, None, events)
             }),
             Err(TryLockError::Poisoned(_)) => Err(QUEUE_UNAVAILABLE),
         };
@@ -231,10 +234,10 @@ impl FullLog {
         let allowed = self.reserve_body(bytes.len());
         let written = bytes.get(..allowed).unwrap_or_default();
         for chunk in written.chunks(BODY_CHUNK_BYTES) {
-            self.text(format!(
-                "[{id}] {side} body bytes: {}",
-                chunk.escape_ascii()
-            ));
+            use std::fmt::Write as _;
+            let mut line = String::with_capacity(chunk.len() + 48);
+            let _written = writeln!(line, "[{id}] {side} body bytes: {}", chunk.escape_ascii());
+            self.text(line);
         }
         allowed == bytes.len()
     }
@@ -307,25 +310,16 @@ impl FullLog {
     }
 }
 
-/// Sends chunks while the queue has space and returns the first one that
-/// did not fit.
-fn send_without_waiting(
-    sender: &SyncSender<Event>,
-    chunks: &mut Chunks<'_, u8>,
-) -> Result<(), TrySendError<Event>> {
-    chunks.try_for_each(|chunk| sender.try_send(Event::Append(chunk.to_vec())))
-}
-
 /// Sends `first` and the remaining chunks, waiting for queue space instead
 /// of dropping any of them.
 fn send_waiting(
     sender: &SyncSender<Event>,
     first: Option<Event>,
-    chunks: Chunks<'_, u8>,
+    events: impl Iterator<Item = Event>,
 ) -> Result<(), &'static str> {
     first
         .into_iter()
-        .chain(chunks.map(|chunk| Event::Append(chunk.to_vec())))
+        .chain(events)
         .try_for_each(|event| sender.send(event))
         .map_err(|_| DISCONNECTED)
 }

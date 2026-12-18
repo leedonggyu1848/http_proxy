@@ -1,9 +1,10 @@
-//! Forwarding-path side of the store: `BodyRecorder` copies each forwarded
+//! Forwarding-path side of the store: `BodyRecorder` queues each forwarded
 //! chunk into the bounded writer queue without waiting for the disk.
 
 use std::sync::atomic::Ordering;
 use std::sync::mpsc::TrySendError;
 
+use bytes::Bytes;
 use http_inspector_exchange::{BodyLifecycle, BodySide};
 
 use super::index::{BodyKey, Index};
@@ -35,10 +36,24 @@ impl BodyRecorder {
     }
 
     pub fn observe(&mut self, data: &[u8]) {
-        if self.stopped || data.is_empty() {
+        self.record(data.len(), || Bytes::copy_from_slice(data));
+    }
+
+    /// Share forwarded frames with the writer. Copy small slices so a short
+    /// tail does not keep an entire receive buffer alive in the queue.
+    pub fn observe_bytes(&mut self, data: &Bytes) {
+        if data.len() < 1024 {
+            self.observe(data);
+        } else {
+            self.record(data.len(), || data.clone());
+        }
+    }
+
+    fn record(&mut self, len: usize, bytes: impl FnOnce() -> Bytes) {
+        if self.stopped || len == 0 {
             return;
         }
-        if let Err(gap) = self.store.offer(self.key, data) {
+        if let Err(gap) = self.store.offer(self.key, len, bytes) {
             self.stopped = true;
             self.store.shared.mark_gap(self.key, gap);
         }
@@ -55,8 +70,13 @@ impl BodyRecorder {
 }
 
 impl BodyStore {
-    /// Queues a copy of `data` without waiting for the writer.
-    fn offer(&self, key: BodyKey, data: &[u8]) -> Result<(), StoreGap> {
+    /// Acquire the bytes only after reserving space in both budgets.
+    fn offer(
+        &self,
+        key: BodyKey,
+        len: usize,
+        bytes: impl FnOnce() -> Bytes,
+    ) -> Result<(), StoreGap> {
         let shared = &self.shared;
         if shared.closing.load(Ordering::Acquire) {
             return Err(StoreGap::StoreClosed);
@@ -67,7 +87,7 @@ impl BodyStore {
         if shared.disk_low.load(Ordering::Acquire) {
             return Err(StoreGap::LowDiskSpace);
         }
-        let length = u64::try_from(data.len()).unwrap_or(u64::MAX);
+        let length = u64::try_from(len).unwrap_or(u64::MAX);
         if !shared.reserve(length) {
             return Err(StoreGap::SessionLimit);
         }
@@ -82,7 +102,7 @@ impl BodyStore {
         }
         let command = Command::Chunk {
             key,
-            bytes: data.to_vec(),
+            bytes: bytes(),
         };
         match self.sender.try_send(command) {
             Ok(()) => Ok(()),

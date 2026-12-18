@@ -2119,6 +2119,7 @@ dependencies = [
 name = "http-inspector-store"
 version = "0.3.0"
 dependencies = [
+ "bytes",
  "flate2",
  "fs2",
  "http",

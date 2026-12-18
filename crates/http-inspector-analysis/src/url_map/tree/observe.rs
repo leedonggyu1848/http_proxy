@@ -99,17 +99,12 @@ impl UrlMap {
             return false;
         }
         let mut changed = false;
-        let mut remaining = Vec::with_capacity(self.pending.len());
-        let pending = std::mem::take(&mut self.pending);
-        for mut entry in pending {
-            if self.apply_live_progress(&mut entry) {
-                changed = true;
-            }
-            if entry.exchange.is_live() {
-                remaining.push(entry);
-            }
-        }
-        self.pending = remaining;
+        let mut pending = std::mem::take(&mut self.pending);
+        pending.retain_mut(|entry| {
+            changed |= self.apply_live_progress(entry);
+            entry.exchange.is_live()
+        });
+        self.pending = pending;
         if changed {
             self.bump_version();
         }

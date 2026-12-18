@@ -7,6 +7,8 @@ use std::sync::atomic::Ordering;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, SyncSender};
 use std::time::Duration;
 
+use bytes::Bytes;
+
 use super::Shared;
 use super::index::{BodyKey, StoreGap};
 use crate::lock_recovering;
@@ -21,8 +23,8 @@ const WRITE_BUFFER_BYTES: usize = 1024 * 1024;
 const IDLE_DISK_CHECK: Duration = Duration::from_secs(5);
 
 pub(super) enum Command {
-    /// Body bytes copied from the forwarding path.
-    Chunk { key: BodyKey, bytes: Vec<u8> },
+    /// Body bytes queued from the forwarding path.
+    Chunk { key: BodyKey, bytes: Bytes },
     /// Answered once every earlier chunk is written and indexed.
     Barrier(SyncSender<()>),
 }
