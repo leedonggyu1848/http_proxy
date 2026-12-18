@@ -21,22 +21,7 @@ mod policy;
 pub mod transport;
 mod url;
 
-/// Media checks, cached-body copying, and the `ffmpeg` runner shared with other
-/// streaming formats.
-pub mod media {
-    pub use super::download::{
-        FfmpegError, TsSyncWriter, copy_cached_segment, run_ffmpeg, valid_fmp4,
-    };
-    pub use super::pause::PauseGate;
-
-    /// Aggregate progress for a background job without its per-segment table.
-    #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-    pub struct DownloadTotals {
-        pub completed: usize,
-        pub reused: usize,
-        pub downloaded_bytes: u64,
-    }
-}
+pub mod media;
 
 pub use download::{
     HlsDownloadConfig, HlsDownloadError, HlsDownloadHandle, HlsDownloadOutcome, HlsDownloadPhase,

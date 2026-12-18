@@ -65,8 +65,8 @@ pub(super) fn download_missing_segments(
                 index: seg.segment.index,
                 name: segment_display_name(seg, config),
                 url: seg.segment.url.clone(),
-                automatic: config.policy.is_automatic(),
-                headers: if config.policy.is_automatic() {
+                automatic: config.policy().is_automatic(),
+                headers: if config.policy().is_automatic() {
                     headers.for_cross_origin_redirect()
                 } else {
                     headers.clone()
@@ -100,7 +100,7 @@ pub(super) fn download_missing_segments(
 
     let mut base_fetcher =
         SegmentFetcher::new(config.additional_upstream_root.clone(), config.proxy_addr);
-    base_fetcher.policy = config.policy.clone();
+    base_fetcher.policy = config.policy().clone();
     let ctx = FetchRunnerContext {
         concurrency: config.max_concurrency.clamp(1, MAX_ALLOWED_CONCURRENCY),
         base_fetcher,

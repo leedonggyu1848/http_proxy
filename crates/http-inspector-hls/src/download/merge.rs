@@ -2,7 +2,7 @@
 //! decoding cached bodies within a size bound.
 
 use std::fs::File;
-use std::io::{self, Read as _, Seek as _, SeekFrom, Write as _};
+use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 
@@ -15,6 +15,7 @@ use super::progress::SharedProgress;
 use super::types::{
     HlsDownloadConfig, HlsDownloadError, HlsDownloadOutcome, HlsDownloadSummary, SegmentStatus,
 };
+use crate::media::valid_fmp4;
 use http_inspector_store::{BodyStore, body_store};
 
 const BROTLI_BUFFER: usize = 64 * 1024;
@@ -127,65 +128,13 @@ impl<W: io::Write> io::Write for TsSyncWriter<'_, W> {
     }
 }
 
-/// Checks the top-level ISO BMFF boxes of `file` in `start..end`.
-///
-/// An initialization segment (`init`) needs `ftyp` then `moov`; a media segment
-/// needs complete `moof`+`mdat` pairs. Payloads are skipped by seeking, so even
-/// large `mdat` boxes need no extra buffering. Leaves the cursor at `end`.
-///
-/// # Errors
-///
-/// Returns read and seek errors from `file`.
-pub fn valid_fmp4(file: &mut File, start: u64, end: u64, init: bool) -> io::Result<bool> {
-    let mut pos = start;
-    let mut header = false;
-    let mut complete = false;
-    while pos < end {
-        if end - pos < 8 {
-            return Ok(false);
-        }
-        file.seek(SeekFrom::Start(pos))?;
-        let mut size = [0; 4];
-        let mut kind = [0; 4];
-        file.read_exact(&mut size)?;
-        file.read_exact(&mut kind)?;
-        let (length, minimum) = match u32::from_be_bytes(size) {
-            // An open-ended box would swallow subsequent segments.
-            0 => return Ok(false),
-            1 if end - pos >= 16 => {
-                let mut extended = [0; 8];
-                file.read_exact(&mut extended)?;
-                (u64::from_be_bytes(extended), 16)
-            }
-            n => (u64::from(n), 8),
-        };
-        if length < minimum || length > end - pos {
-            return Ok(false);
-        }
-        match &kind {
-            b"ftyp" if init => header = true,
-            b"moov" if init && header => complete = true,
-            b"moof" if !init && !header => header = true,
-            b"mdat" if !init && header => {
-                header = false;
-                complete = true;
-            }
-            b"ftyp" | b"moov" | b"moof" | b"mdat" => return Ok(false),
-            _ => {}
-        }
-        pos += length;
-    }
-    file.seek(SeekFrom::Start(end))?;
-    Ok(complete && (init || !header))
-}
-
 fn copy_segment(
     seg: &SegmentPlan,
     config: &HlsDownloadConfig,
     work_dir: &TempDir,
     writer: &mut impl io::Write,
 ) -> io::Result<u64> {
-    let mut checked = config.policy.writer(work_dir.path(), writer);
+    let mut checked = config.policy().writer(work_dir.path(), writer);
     match &seg.source {
         SegmentSource::Cached(cached) => {
             copy_cached_segment(cached, config.body_store.as_ref(), &mut checked)
@@ -309,7 +258,7 @@ pub(super) fn merge_segments_in_order(
     }
 
     if config.plan.convert_to_mp4 {
-        if let Err(error) = config.policy.check_space(work_dir.path(), total_bytes) {
+        if let Err(error) = config.policy().check_space(work_dir.path(), total_bytes) {
             return HlsDownloadOutcome::Failed(HlsDownloadError::Io(error.to_string()));
         }
         shared.set_phase(super::types::HlsDownloadPhase::Converting);
@@ -413,7 +362,7 @@ pub(super) fn segment_temp_path(dir: &Path, index: usize) -> PathBuf {
 }
 
 pub(super) fn segment_display_name(seg: &SegmentPlan, config: &HlsDownloadConfig) -> String {
-    if config.policy.is_automatic() {
+    if config.policy().is_automatic() {
         return format!("segment-{}", seg.segment.index + 1);
     }
     seg.segment

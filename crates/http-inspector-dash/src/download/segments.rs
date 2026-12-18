@@ -99,7 +99,7 @@ async fn run_fetches(
         ctx.config.additional_upstream_root.clone(),
         ctx.config.proxy_addr,
     )
-    .with_policy(ctx.config.policy.clone());
+    .with_policy(ctx.config.policy().clone());
     let semaphore = Arc::new(Semaphore::new(
         ctx.config.max_concurrency.clamp(1, MAX_ALLOWED_CONCURRENCY),
     ));

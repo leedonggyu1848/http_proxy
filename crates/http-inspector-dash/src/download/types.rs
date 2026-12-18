@@ -1,75 +1,17 @@
 //! Public DASH download types: configuration, phase, progress, summary, error,
-//! and outcome. None of them hold URLs or credentials.
+//! and outcome. Manual credentials stay outside the download plan.
 
 use std::fmt;
-use std::net::SocketAddr;
 use std::path::PathBuf;
 
-use http_inspector_hls::Origin;
-use http_inspector_hls::transport::DownloadPolicy;
 use http_inspector_hls::{ManualCredentialsError, SegmentStatus};
-use http_inspector_store::BodyStore;
 use thiserror::Error;
 
 use crate::mpd::DashTrackKind;
 use crate::plan::{DashDownloadPlan, DashSegmentRole};
 
-const DEFAULT_MAX_CONCURRENCY: usize = 4;
-
-/// Parameters for one DASH download job.
-///
-/// Carries no credentials; manual values are passed separately to
-/// [`start_dash_download_with_manual`](super::start_dash_download_with_manual).
-#[derive(Clone, Debug)]
-pub struct DashDownloadConfig {
-    pub plan: DashDownloadPlan,
-    pub output_directory: PathBuf,
-    pub body_store: Option<BodyStore>,
-    pub additional_upstream_root: Option<PathBuf>,
-    pub proxy_addr: Option<SocketAddr>,
-    /// Parallel fetches across all tracks, clamped to `1..=8`.
-    pub max_concurrency: usize,
-    pub(super) policy: DownloadPolicy,
-}
-
-impl DashDownloadConfig {
-    #[must_use]
-    pub const fn new(
-        plan: DashDownloadPlan,
-        output_directory: PathBuf,
-        body_store: Option<BodyStore>,
-    ) -> Self {
-        Self {
-            plan,
-            output_directory,
-            body_store,
-            additional_upstream_root: None,
-            proxy_addr: None,
-            max_concurrency: DEFAULT_MAX_CONCURRENCY,
-            policy: DownloadPolicy::manual(),
-        }
-    }
-
-    /// Restricts automatic fetches and redirects to these origins and enables
-    /// the free-space reserve. An empty list permits captured bodies only.
-    #[must_use]
-    pub fn with_automatic_origins(mut self, origins: Vec<Origin>) -> Self {
-        self.policy = DownloadPolicy::automatic(origins);
-        self
-    }
-
-    #[must_use]
-    pub const fn with_proxy_addr(mut self, proxy_addr: Option<SocketAddr>) -> Self {
-        self.proxy_addr = proxy_addr;
-        self
-    }
-
-    #[must_use]
-    pub fn with_additional_upstream_root(mut self, path: Option<PathBuf>) -> Self {
-        self.additional_upstream_root = path;
-        self
-    }
-}
+/// Parameters for one DASH download. Credentials are passed separately at start.
+pub type DashDownloadConfig = http_inspector_hls::media::DownloadConfig<DashDownloadPlan>;
 
 /// Execution phase of a DASH download job.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
