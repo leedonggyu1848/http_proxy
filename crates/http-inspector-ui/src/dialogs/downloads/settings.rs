@@ -2,7 +2,8 @@
 
 use eframe::egui;
 use http_inspector_app::settings::{
-    DownloadFormat, DownloadMode, MediaQuality, MediaSettings, MediaSettingsError, Settings,
+    DownloadFormat, DownloadMode, MediaQuality, MediaSettings, MediaSettingsError, SaveError,
+    Settings,
 };
 
 use crate::dialogs::save::{BrowseSource, SaveControls};
@@ -23,8 +24,9 @@ pub(super) struct Draft {
     directory: String,
     allow: String,
     exclude: String,
-    failed: bool,
+    save_error: Option<SaveError>,
     picking: bool,
+    expanded: bool,
 }
 
 impl Draft {
@@ -52,8 +54,9 @@ impl Draft {
             directory: settings.directory.to_string_lossy().into_owned(),
             allow: settings.allow_domains.join(", "),
             exclude: settings.exclude_domains.join(", "),
-            failed: false,
+            save_error: None,
             picking: false,
+            expanded: false,
         }
     }
 
@@ -90,8 +93,8 @@ impl Draft {
         if !self.enabled {
             policy.mode = DownloadMode::Off;
         }
-        self.failed = settings.save_media_downloads(&policy).is_err();
-        (!self.failed).then_some(policy)
+        self.save_error = settings.save_media_downloads(&policy).err();
+        self.save_error.is_none().then_some(policy)
     }
 
     pub(super) fn browse(
@@ -155,7 +158,7 @@ impl Draft {
                         ui.spacing_mut().item_spacing.y = Space::XS;
                         if error == Some(MediaSettingsError::Limits) {
                             ui.colored_label(Palette::of(ui).error, text.bad_limits);
-                        } else if self.failed && error.is_none() {
+                        } else if self.save_error.is_some() && error.is_none() {
                             ui.colored_label(Palette::of(ui).error, text.save_failed);
                         }
                         if self.fields(ui, lang, save, error) {
@@ -164,6 +167,43 @@ impl Draft {
                     });
             });
         action
+    }
+
+    fn streaming(&mut self, ui: &mut egui::Ui, lang: Language) {
+        let text = lang.downloads();
+        let values = &mut self.values;
+        ui.add_enabled_ui(values.has_streams(), |ui| {
+            row(ui, text.stream_mode, |ui| {
+                ui.radio_value(&mut values.mode, DownloadMode::Full, text.full);
+                ui.radio_value(&mut values.mode, DownloadMode::Playback, text.playback);
+                ui.checkbox(&mut values.record_live, text.record_live);
+            });
+            row(ui, lang.hls().col_quality, |ui| {
+                ui.add_enabled_ui(values.mode == DownloadMode::Full, |ui| {
+                    for (quality, label) in [
+                        (MediaQuality::Current, text.current),
+                        (MediaQuality::Highest, text.highest),
+                        (MediaQuality::UpTo1080, text.up_to_1080),
+                        (MediaQuality::UpTo720, text.up_to_720),
+                    ] {
+                        ui.radio_value(&mut values.quality, quality, label);
+                    }
+                });
+            });
+            row(ui, text.minimum, |ui| {
+                number(
+                    ui,
+                    text.minimum,
+                    egui::DragValue::new(&mut values.min_duration_secs).range(0..=86_400),
+                );
+                ui.label(text.segments);
+                number(
+                    ui,
+                    text.segments,
+                    egui::DragValue::new(&mut values.min_segments).range(1..=20),
+                );
+            });
+        });
     }
 
     fn formats(&mut self, ui: &mut egui::Ui, lang: Language) {
@@ -188,8 +228,17 @@ impl Draft {
                             }
                         }
                     }
+                    if formats == DownloadFormat::STREAMS {
+                        let caption = if self.expanded { text.less } else { text.more };
+                        if ui.add(controls::menu_item(caption)).clicked() {
+                            self.expanded = !self.expanded;
+                        }
+                    }
                 });
             });
+            if formats == DownloadFormat::STREAMS && self.expanded {
+                self.streaming(ui, lang);
+            }
         }
         row(ui, text.extensions, |ui| {
             let invalid = !MediaSettings::valid_extensions(&self.values.extra_extensions);
@@ -258,38 +307,6 @@ impl Draft {
             );
             ui.checkbox(&mut values.notify, text.notify);
         });
-        ui.add_enabled_ui(values.has_streams(), |ui| {
-            row(ui, text.stream_mode, |ui| {
-                ui.radio_value(&mut values.mode, DownloadMode::Full, text.full);
-                ui.radio_value(&mut values.mode, DownloadMode::Playback, text.playback);
-                ui.checkbox(&mut values.record_live, text.record_live);
-            });
-            row(ui, lang.hls().col_quality, |ui| {
-                ui.add_enabled_ui(values.mode == DownloadMode::Full, |ui| {
-                    for (quality, label) in [
-                        (MediaQuality::Current, text.current),
-                        (MediaQuality::Highest, text.highest),
-                        (MediaQuality::UpTo1080, text.up_to_1080),
-                        (MediaQuality::UpTo720, text.up_to_720),
-                    ] {
-                        ui.radio_value(&mut values.quality, quality, label);
-                    }
-                });
-            });
-            row(ui, text.minimum, |ui| {
-                number(
-                    ui,
-                    text.minimum,
-                    egui::DragValue::new(&mut values.min_duration_secs).range(0..=86_400),
-                );
-                ui.label(text.segments);
-                number(
-                    ui,
-                    text.segments,
-                    egui::DragValue::new(&mut values.min_segments).range(1..=20),
-                );
-            });
-        });
         browse
     }
 }
@@ -355,6 +372,7 @@ mod tests {
         context.enable_accesskit();
         let lang = Language::English;
         let mut draft = Draft::new(&MediaSettings::default());
+        draft.expanded = true;
         draft.directory = "relative".into();
         draft.extensions = "epub,,log".into();
         draft.allow = "bad domain".into();

@@ -67,7 +67,7 @@ fn ready(events: Vec<Event>) -> Result<Ready, &'static str> {
     events
         .into_iter()
         .find_map(|event| match event {
-            Event::Ready { job, .. } => Some(job),
+            Event::Ready { job, .. } | Event::Full { job, .. } => Some(job),
             _ => None,
         })
         .ok_or("missing ready event")
@@ -112,6 +112,8 @@ fn only_distinct_same_session_playback_triggers_once() -> TestResult {
     assert!(
         matches!(plan.segments.last().map(|s| &s.source),Some(hls::SegmentSource::Fetch {headers}) if headers.is_empty())
     );
+    let id = p.detector.candidates.first().ok_or("missing playback")?.id;
+    p.detector.cancel(id);
     p.silent("title.m3u8?sig=2", VOD)?;
     p.silent("c.ts", "c")
 }
@@ -174,6 +176,8 @@ fn master_uses_played_variant_or_highest_captured_within_cap() -> TestResult {
         p.silent("a1.ts", "a")?;
         let job = ready(p.after_buffering("b.ts", "b")?)?;
         assert_eq!(job.quality, Some(expected));
+        let id = p.detector.candidates.first().ok_or("missing playback")?.id;
+        p.detector.cancel(id);
         p.silent("high.m3u8", &VOD.replace(".ts", "1.ts"))?;
         p.silent("b1.ts", "b")?;
     }
@@ -193,7 +197,7 @@ fn capture_requires_init_and_finishes_on_last_required_body() -> TestResult {
     p.silent("b.m4s", "b")?;
     let events = p.get("a.m4s", "a")?;
     let id = recording(&events)?;
-    assert!(matches!(events.last(),Some(Event::Ready {recording:Some(i),..}) if *i == id));
+    assert!(matches!(events.last(),Some(Event::Ready {recording:i,..}) if *i == id));
     let job = ready(events)?;
     assert!(job.origins.is_empty() && !job.partial);
     let Plan::Hls(plan) = job.plan else {
@@ -514,9 +518,7 @@ fn domain_deletion_forgets_pending_evidence_and_preserves_other_recordings() -> 
     p.detector.records_removed(&HashSet::from([deleted.id()]));
     p.silent("other/index.m3u8", VOD)?;
     p.silent("other/b.ts", "b")?;
-    assert!(
-        matches!(p.detector.stop(id), Event::Ready {recording: Some(found), ..} if found == id)
-    );
+    assert!(matches!(p.detector.stop(id), Event::Ready {recording: found, ..} if found == id));
     Ok(())
 }
 
@@ -836,6 +838,8 @@ fn full_download_claims_only_the_selected_tracks_exact_session_and_urls() -> Tes
         return Err("expected HLS".into());
     };
     assert_eq!((plan.cached_count, plan.missing_count), (2, 1));
+    let id = p.detector.candidates.first().ok_or("missing playback")?.id;
+    p.detector.cancel(id);
     assert!(p.detector.candidates.is_empty());
     p.silent("c.jpg?sig=one", "late")?;
     p.silent("c.jpg?sig=two", "distinct URL")?;
@@ -1020,5 +1024,96 @@ fn a_queue_of_only_playlist_members_still_saves_an_unrelated_image() -> TestResu
         p.detector.finish_all(&p.settings).as_slice(),
         [Event::Ready { .. }]
     ));
+    Ok(())
+}
+
+#[test]
+fn full_download_keeps_playback_until_the_last_browser_response() -> TestResult {
+    for dash in [false, true] {
+        let mut p = Playback::new(DownloadMode::Full);
+        let (second, last) = if dash {
+            p.silent("movie.mpd", &mpd("static", 1, false))?;
+            p.silent("video.mp4", "init")?;
+            p.silent("video1.m4s", "one")?;
+            ("video2.m4s", "video3.m4s")
+        } else {
+            p.silent("movie.m3u8", VOD)?;
+            p.silent("a.ts", "one")?;
+            ("b.ts", "c.ts")
+        };
+        let full = p.after_buffering(second, "two")?;
+        let [
+            Event::Full {
+                playback: Some(info),
+                job,
+            },
+        ] = full.as_slice()
+        else {
+            return Err("missing playback while fetching".into());
+        };
+        assert!(!super::super::cached(&job.plan));
+        let events = p.get(last, "three")?;
+        assert_eq!(recording(&events)?, info.id);
+        let saved = ready(events)?;
+        assert!(saved.origins.is_empty() && !saved.partial && super::super::cached(&saved.plan));
+        assert!(p.detector.finish_all(&p.settings).is_empty());
+    }
+    Ok(())
+}
+
+#[test]
+fn unknown_fetch_origin_automatically_uses_captured_playback() -> TestResult {
+    let mut p = Playback::new(DownloadMode::Full);
+    p.silent(
+        "movie.m3u8",
+        &VOD.replace("c.ts", "https://other.test/c.ts"),
+    )?;
+    p.silent("a.ts", "a")?;
+    let id = recording(&p.after_buffering("b.ts", "b")?)?;
+    let saved = ready(vec![p.detector.stop(id)])?;
+    assert!(saved.partial && saved.origins.is_empty() && super::super::cached(&saved.plan));
+    Ok(())
+}
+
+#[test]
+fn automatic_playback_respects_quality_cap_after_buffering_and_on_stop() -> TestResult {
+    for dash in [false, true] {
+        for stop in [false, true] {
+            let mut p = Playback::new(DownloadMode::Full);
+            p.settings.quality = MediaQuality::UpTo720;
+            let second = if dash {
+                p.silent("movie.mpd", &mpd("static", 1, false).replace("720", "1080"))?;
+                p.silent("video.mp4", "init")?;
+                p.silent("video1.m4s", "one")?;
+                "video2.m4s"
+            } else {
+                p.silent("master.m3u8", MASTER)?;
+                p.silent("high.m3u8", VOD)?;
+                p.silent("a.ts", "one")?;
+                "b.ts"
+            };
+            if stop {
+                p.silent(second, "two")?;
+            } else {
+                assert!(p.after_buffering(second, "two")?.is_empty());
+            }
+            assert!(p.detector.finish_all(&p.settings).is_empty());
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn capped_full_download_never_falls_back_to_higher_playback() -> TestResult {
+    let mut p = Playback::new(DownloadMode::Full);
+    p.settings.quality = MediaQuality::UpTo720;
+    p.silent("master.m3u8", MASTER)?;
+    p.silent("low.m3u8", &VOD.replace(".ts", "-low.ts"))?;
+    p.silent("high.m3u8", VOD)?;
+    p.silent("a.ts", "one")?;
+    let events = p.after_buffering("b.ts", "two")?;
+    assert!(
+        matches!(events.as_slice(), [Event::Full {playback: None, job}] if job.quality == Some(720))
+    );
     Ok(())
 }

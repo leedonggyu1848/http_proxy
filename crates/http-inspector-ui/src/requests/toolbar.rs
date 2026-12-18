@@ -82,7 +82,7 @@ impl InspectorApp {
     /// The toolbar: proxy and HTTPS state, the view switch, the
     /// request filter, the Save and Settings menus, and the Start/Stop
     /// toggle, the one Primary button. Windows narrower than [`Layout::TOOLBAR_ONE_ROW_MIN_WIDTH`]
-    /// move the cache toggle, view switch and filter to a second row.
+    /// move downloads, the view switch and filter to a second row.
     pub(crate) fn toolbar(
         &self,
         ui: &mut egui::Ui,
@@ -90,7 +90,6 @@ impl InspectorApp {
         actions: &mut Vec<AppAction>,
     ) {
         let lang = self.language();
-        let show_back = self.show_toolbar_back(ui.available_width());
         let one_row = ui.available_width() >= Layout::TOOLBAR_ONE_ROW_MIN_WIDTH;
         let rows = if one_row { 1.0 } else { 2.0 };
         let rect = chrome::allocate(ui, Layout::TOOLBAR_HEIGHT * rows);
@@ -106,9 +105,6 @@ impl InspectorApp {
         row.spacing_mut().item_spacing.x = Space::SM;
         self.proxy_indicator(&mut row, actions);
         self.https_indicator(&mut row, actions);
-        if one_row {
-            self.navigation_controls(&mut row, show_back, dialog_open, actions);
-        }
         row.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             self.proxy_toggle(ui, actions);
             chrome::separator(ui);
@@ -151,7 +147,6 @@ impl InspectorApp {
         if let Some(bottom) = bottom {
             let mut row = chrome::row(ui, bottom, chrome::Inset::BAR, "toolbar-second-row");
             row.spacing_mut().item_spacing.x = Space::SM;
-            self.navigation_controls(&mut row, show_back, dialog_open, actions);
             self.view_switch(&mut row, actions);
             self.downloads_button(&mut row, actions);
             let width = row.available_width();
@@ -175,49 +170,6 @@ impl InspectorApp {
         }
     }
 
-    fn navigation_controls(
-        &self,
-        ui: &mut egui::Ui,
-        show_back: bool,
-        dialog_open: bool,
-        actions: &mut Vec<AppAction>,
-    ) {
-        if show_back {
-            let back = controls::ghost_scope(ui, |ui| {
-                ui.add_enabled(
-                    !dialog_open,
-                    controls::ghost(
-                        self.language().toolbar().back,
-                        Layout::TOOLBAR_BUTTON_HEIGHT,
-                    ),
-                )
-            });
-            if back.on_hover_text("Alt+←").clicked() {
-                actions.push(AppAction::Back);
-            }
-        }
-        self.cache_toggle(ui, actions);
-    }
-
-    fn cache_toggle(&self, ui: &mut egui::Ui, actions: &mut Vec<AppAction>) {
-        let text = self.language().toolbar();
-        let disabled = self.session.capture().cache_disabled();
-        let toggle = controls::ghost_scope(ui, |ui| {
-            controls::ghost_toggle(
-                ui,
-                disabled,
-                text.disable_cache,
-                Layout::TOOLBAR_BUTTON_HEIGHT,
-            )
-        });
-        if toggle
-            .on_hover_text(text.tooltips.disable_cache_hint)
-            .clicked()
-        {
-            actions.push(AppAction::SetCacheDisabled(!disabled));
-        }
-    }
-
     /// Requests and Map. The counts live in the status bar (S16).
     fn view_switch(&self, ui: &mut egui::Ui, actions: &mut Vec<AppAction>) {
         let lang = self.language();
@@ -238,7 +190,7 @@ impl InspectorApp {
             controls::segmented(
                 ui,
                 lang.toolbar().view_switch,
-                (!self.dialogs.downloads.visible()).then_some(self.layout.main_view),
+                Some(self.layout.main_view),
                 &options,
             )
             .flatten()
@@ -255,9 +207,6 @@ impl InspectorApp {
         actions: &mut Vec<AppAction>,
     ) {
         let lang = self.language();
-        if self.dialogs.downloads.visible() {
-            return;
-        }
         // Each view keeps its own cursor when the toolbar moves between rows.
         let id = egui::Id::unique(match self.layout.main_view {
             MainView::Requests => "request-filter",
@@ -453,6 +402,15 @@ impl InspectorApp {
                     ui.separator();
                     chosen.extend(self.detail.curl.settings(ui, lang));
                     ui.separator();
+                    let mut disabled = self.session.capture().cache_disabled();
+                    if ui
+                        .checkbox(&mut disabled, lang.toolbar().disable_cache)
+                        .on_hover_text(lang.toolbar().tooltips.disable_cache_hint)
+                        .changed()
+                    {
+                        chosen.push(AppAction::SetCacheDisabled(disabled));
+                        ui.close();
+                    }
                     chosen.extend(self.credentials_setting(ui));
                     ui.separator();
                     if ui

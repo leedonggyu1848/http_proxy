@@ -173,6 +173,7 @@ fn mixed_queue_respects_slots_pause_cancel_and_retry() -> TestResult {
             quality: Some(720),
         },
         &target,
+        None,
     );
     manager.poll();
     let first = manager.jobs().first().ok_or("missing first")?.id;
@@ -304,6 +305,62 @@ fn history_discards_old_plans_without_removing_output_files() -> TestResult {
 }
 
 #[test]
+fn switching_from_full_drains_only_the_buffered_segments() -> TestResult {
+    let directory = tempfile::tempdir()?;
+    let target = target(&directory);
+    for mode in [DownloadMode::Playback, DownloadMode::Off] {
+        for complete in [false, true] {
+            let mut manager = MediaManager::new(MediaSettings {
+                mode: DownloadMode::Full,
+                min_segments: 1,
+                directory: target.directory.clone(),
+                ..MediaSettings::default()
+            });
+            let mut session = Session::detached(8);
+            session.push_record(captured(
+                "clip.m3u8",
+                b"#EXTM3U\n#EXTINF:15,\na.ts\n#EXTINF:15,\nb.ts\n#EXT-X-ENDLIST",
+            )?);
+            session.push_record(captured("a.ts", &[0x47; 564])?);
+            if complete {
+                session.push_record(captured("b.ts", &[0x47; 564])?);
+            }
+            let (wake, replies) = std::sync::mpsc::channel();
+            manager.capture(
+                &session,
+                if complete { 3 } else { 2 },
+                &target.storage,
+                Arc::new(move || {
+                    let _ = wake.send(());
+                }),
+            );
+            if !complete {
+                // Let the worker acknowledge the batch and enqueue Event::Full
+                // after buffering. Change mode before consuming that event.
+                manager.poll_workers(false);
+                for _ in 0..2 {
+                    replies.recv_timeout(std::time::Duration::from_secs(10))?;
+                }
+            }
+            manager.configure(MediaSettings {
+                mode,
+                ..manager.settings.clone()
+            });
+            manager.poll_workers(true);
+            assert!(manager.workers.is_empty());
+            let [job] = manager.jobs() else {
+                return Err("expected one cached job".into());
+            };
+            assert!(job.recording.is_some());
+            assert!(job.playback.is_none());
+            assert_eq!(job.status, Status::Queued);
+            assert_eq!(job.total, if complete { 2 } else { 1 });
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn disabling_playback_flushes_the_inflight_batch_without_accepting_network_jobs() -> TestResult {
     let directory = tempfile::tempdir()?;
     let target = target(&directory);
@@ -322,6 +379,7 @@ fn disabling_playback_flushes_the_inflight_batch_without_accepting_network_jobs(
             quality: None,
         },
         &target,
+        None,
     );
     assert!(manager.jobs().is_empty());
 
@@ -747,5 +805,84 @@ fn full_stream_queue_reports_incomplete_instead_of_exporting_mislabeled_jpegs() 
     let rejected = manager.jobs().last().ok_or("no status")?;
     assert_eq!(rejected.status, Status::Incomplete);
     assert_eq!(rejected.name, "film.mp4");
+    Ok(())
+}
+
+#[test]
+fn only_failed_full_downloads_fall_back_before_or_after_capture_ends() -> TestResult {
+    let directory = tempfile::tempdir()?;
+    let target = target(&directory);
+    for (finished, cancel) in [(false, false), (true, false), (false, true), (true, true)] {
+        let mut manager = MediaManager::new(MediaSettings {
+            mode: DownloadMode::Full,
+            directory: directory.path().to_owned(),
+            ..MediaSettings::default()
+        });
+        let id = RecordId::next();
+        let info = Recording {
+            id,
+            name: "clip.ts".into(),
+            live: false,
+            segments: 1,
+            bytes: 564,
+            hls: true,
+            quality: Some(720),
+        };
+        let captured = Ready {
+            plan: Plan::Hls(Box::new(hls_plan()?)),
+            origins: Vec::new(),
+            partial: true,
+            quality: Some(720),
+        };
+        let mut full = hls_plan()?;
+        let origin = full.playlist.url.origin();
+        full.suggested_file_name = "full.ts".into();
+        manager.automatic(
+            Ready {
+                plan: Plan::Hls(Box::new(full)),
+                origins: vec![origin],
+                partial: false,
+                quality: Some(1080),
+            },
+            &target,
+            Some(info),
+        );
+        let mut pending = Some(captured);
+        if finished {
+            manager.finalize(id, pending.take().ok_or("missing capture")?, &target);
+        }
+        let job = manager.recording(id).ok_or("missing row")?;
+        let row = job.id;
+        if cancel {
+            manager.cancel(row);
+            if let Some(ready) = pending {
+                manager.finalize(id, ready, &target);
+            }
+            let cancelled = manager.job_mut(row).ok_or("lost cancelled row")?;
+            assert_eq!(cancelled.status, Status::Cancelled);
+            assert!(cancelled.playback.is_none());
+            assert!(!cancelled.fall_back());
+            continue;
+        }
+        job.finish_as(if finished {
+            Status::Auth
+        } else {
+            Status::Failed
+        });
+        assert!(job.fall_back());
+        if let Some(ready) = pending {
+            assert_eq!(job.status, Status::Recording);
+            assert_eq!(job.completed, 1);
+            manager.finalize(id, ready, &target);
+        }
+        assert_eq!(manager.jobs().len(), 1);
+        let job = manager.job_mut(row).ok_or("lost row")?;
+        assert_eq!(job.status, Status::Queued);
+        assert_eq!(job.quality, Some(720));
+        assert!(job.can_flush());
+        job.finish_as(Status::Failed);
+        assert!(!job.fall_back());
+        assert_eq!(manager.settings().mode, DownloadMode::Full);
+    }
     Ok(())
 }

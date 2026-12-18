@@ -61,13 +61,12 @@ fn direct_request_returns_to_map_even_when_resized() -> TestResult {
         assert!(detail.iter().any(|item| item.text == "Headers"));
         assert!(!detail.iter().any(|item| item.text == "← Requests"));
         assert_eq!(app.requests.selected, Some(id));
-        click_label(&mut app, after, "← Back")?;
+        key(&mut app, after, Key::ArrowLeft, Modifiers::ALT);
         assert_eq!(app.layout.main_view, MainView::Map);
         assert_eq!(app.map.panel.host_query(), "fixture");
         key(&mut app, after, Key::ArrowLeft, Modifiers::ALT);
         assert_eq!(app.layout.main_view, MainView::Requests);
         assert_eq!(app.requests.selected, None);
-        assert!(!app.show_toolbar_back(after[0]));
     }
     Ok(())
 }
@@ -92,11 +91,9 @@ fn scoped_list_then_detail_returns_to_list_before_map() -> TestResult {
     );
     click_label(&mut app, size, "/first")?;
     assert_eq!(app.requests.selected, Some(id));
-    assert!(!app.show_toolbar_back(size[0]));
     key(&mut app, size, Key::Escape, Modifiers::NONE);
     assert_eq!(app.layout.main_view, MainView::Requests);
     assert_eq!(app.requests.map_path_filter, Some(scope));
-    assert!(app.show_toolbar_back(size[0]));
     for pressed in [true, false] {
         let _ = render_frame(
             &mut app,
@@ -147,12 +144,11 @@ fn back_steps_through_tabs_without_replaying_focus_or_dialog_actions() -> TestRe
     app.clear_session();
     key(&mut app, size, Key::BrowserBack, Modifiers::NONE);
     assert_eq!(app.layout.main_view, MainView::Map);
-    assert!(!app.show_toolbar_back(size[0]));
     Ok(())
 }
 
 #[test]
-fn back_fits_both_toolbar_layouts() {
+fn toolbar_omits_back_in_both_layouts() {
     for lang in [Language::English, Language::Korean] {
         let mut app = test_app(egui::Context::default());
         app.layout.language = LanguageSettings::fixed(lang);
@@ -165,7 +161,11 @@ fn back_fits_both_toolbar_layouts() {
             for view in [MainView::Map, MainView::Requests] {
                 app.switch_view(view);
                 let drawn = render_settled(&mut app, size);
-                assert!(drawn.iter().any(|item| item.text == lang.toolbar().back));
+                assert!(
+                    !drawn
+                        .iter()
+                        .any(|item| matches!(item.text.as_str(), "← Back" | "← 뒤로"))
+                );
                 assert_no_text_overlap(
                     &drawn,
                     egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(size[0], size[1])),

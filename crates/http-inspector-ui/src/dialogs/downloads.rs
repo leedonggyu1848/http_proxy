@@ -1,4 +1,4 @@
-//! The panel is transient. Its manager polls even while another view is visible.
+//! The manager keeps running when the downloads window is closed.
 
 mod settings;
 mod table;
@@ -234,7 +234,44 @@ impl Downloads {
         }
     }
 
-    pub(crate) fn show(
+    pub(crate) fn window(
+        &mut self,
+        ctx: &egui::Context,
+        lang: Language,
+        save: &super::save::SaveControls,
+    ) -> Option<Action> {
+        if !self.visible {
+            return None;
+        }
+        let id = egui::ViewportId::from_hash_of("downloads");
+        let builder = egui::ViewportBuilder::default()
+            .with_title(lang.downloads().title)
+            .with_inner_size(Layout::DOWNLOAD_WINDOW)
+            .with_min_inner_size(Layout::MIN_WINDOW);
+        ctx.show_viewport_immediate(id, builder, |ui, class| {
+            let ctx = ui.ctx().clone();
+            if class != egui::ViewportClass::EmbeddedWindow
+                && ctx.input(|i| i.viewport().close_requested())
+            {
+                self.close();
+                return None;
+            }
+            let shortcuts = !egui::Popup::is_any_open(&ctx)
+                && ctx
+                    .memory(egui::Memory::focused)
+                    .is_none_or(|id| egui::TextEdit::load_state(&ctx, id).is_none());
+            let action = self.show(ui, ui.available_height(), shortcuts, lang, save);
+            if shortcuts
+                && action.is_none()
+                && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
+            {
+                self.back();
+            }
+            action
+        })
+    }
+
+    fn show(
         &mut self,
         parent: &mut egui::Ui,
         height: f32,

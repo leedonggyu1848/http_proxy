@@ -4,7 +4,6 @@ use super::Language;
 
 define_catalog! {
     pub struct ToolbarText {
-        back,
         view_switch,
         map,
         stopped,
@@ -38,7 +37,6 @@ define_catalog! {
         domain_limit_hint,
     }
     en = {
-        back: "← Back",
         view_switch: "View",
         map: "Map",
         stopped: "Stopped",
@@ -72,7 +70,6 @@ define_catalog! {
         domain_limit_hint: "Raise the domain limit in the graph header to show more.",
     }
     ko = {
-        back: "← 뒤로",
         view_switch: "보기",
         map: "맵",
         stopped: "중지됨",

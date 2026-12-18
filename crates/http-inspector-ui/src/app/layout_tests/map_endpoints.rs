@@ -153,12 +153,7 @@ async fn arrow_keys_switch_endpoint_doc_and_show_in_requests_scopes_child() -> T
     let other = render_settled(&mut app, tall);
     assert!(other.iter().any(|item| item.text == "GET /api/v1/orders"));
     app.go_back();
-    let requests = render_settled(&mut app, tall);
-    let back = requests
-        .iter()
-        .find(|item| item.text == "← Back")
-        .ok_or("missing Back button")?;
-    click(&mut app, tall, back.rect.center());
+    app.go_back();
     assert_eq!(app.layout.main_view, MainView::Map);
     assert_eq!(app.map.panel.selected.as_ref(), Some(&api_v1));
     let restored = render_settled(&mut app, tall);

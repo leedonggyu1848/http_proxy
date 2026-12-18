@@ -213,11 +213,7 @@ fn show_in_tree_reveals_filtered_host_and_hides_in_tree_view() -> TestResult {
                 .any(|item| item.text == "https://app.example.test"),
             "selected Tree row is not visible"
         );
-        let back = tree
-            .iter()
-            .find(|item| item.text == language.toolbar().back)
-            .ok_or("missing Back")?;
-        click(&mut app, Layout::WINDOW, back.rect.center());
+        app.go_back();
         assert_eq!(app.map.panel.sub_view, super::MapSubView::Graph);
         assert_eq!(app.map.panel.filter.host_query, "api.example.test");
         assert_eq!(app.map.panel.viewport(), viewport);

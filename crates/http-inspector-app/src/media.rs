@@ -15,9 +15,9 @@ use http_inspector_hls::{
     HlsDownloadOutcome, ManualCredentialsError, ManualStartError, MediaDownloadPlan,
 };
 
-use self::job::Target;
 pub use self::job::{FileError, Job, JobId, Status};
-use self::observe::{Event, Plan, Ready};
+use self::job::{Playback, Target};
+use self::observe::{Event, Plan, Ready, Recording};
 use self::worker::{Control, Worker};
 use crate::Wake;
 use crate::exchange::{Exchange, RecordId};
@@ -153,6 +153,9 @@ impl MediaManager {
         self.workers.clear();
         self.file_history = files::FileHistory::default();
         for job in &mut self.jobs {
+            if job.playback.take().is_some() {
+                job.recording = None;
+            }
             if job.status == Status::Recording || (job.automatic && !job.running()) {
                 job.cancel();
             }
@@ -168,14 +171,15 @@ impl MediaManager {
         self.finish_capture();
         self.poll_workers(true);
         for job in &mut self.jobs {
-            if job.recording.is_none() && job.file_format.is_none() {
-                job.cancel();
-            } else {
+            if job.can_flush() {
                 job.pause(false);
+            } else {
+                job.cancel();
             }
         }
         for job in &mut self.jobs {
             job.wait();
+            job.fall_back();
         }
         for job in self
             .jobs
@@ -243,6 +247,7 @@ impl MediaManager {
     pub fn cancel(&mut self, id: JobId) {
         self.control(id, Control::Cancel);
         if let Some(job) = self.job_mut(id) {
+            job.playback = None;
             job.cancel();
         }
     }
@@ -253,7 +258,7 @@ impl MediaManager {
 
     fn control(&mut self, id: JobId, command: fn(RecordId) -> Control) {
         if let Some(job) = self.job(id)
-            && job.status == Status::Recording
+            && (job.status == Status::Recording || job.playback.is_some())
             && let Some(recording) = job.recording
             && let Some(worker) = self.workers.last_mut().filter(|worker| !worker.finishing)
         {
@@ -379,7 +384,7 @@ impl MediaManager {
             if job.duplicate() {
                 return false;
             }
-            if finished && self.settings.notify {
+            if finished && !job.fall_back() && self.settings.notify {
                 self.notice = Some(job.id);
             }
             true
@@ -398,8 +403,17 @@ impl MediaManager {
             }
             if job.running() {
                 slots -= 1;
-            } else if self.settings.notify {
+            } else if !job.fall_back() && self.settings.notify {
                 self.notice = Some(job.id);
+            }
+        }
+        for job in &mut self.jobs {
+            if !job.status.active()
+                && job.playback.take().is_some()
+                && let Some(id) = job.recording
+                && let Some(worker) = self.workers.last_mut().filter(|worker| !worker.finishing)
+            {
+                worker.control(Control::Cancel(id));
             }
         }
         self.prune();
@@ -428,33 +442,24 @@ impl MediaManager {
                         }
                         self.add(job);
                     }
-                    Event::Recording(info) => {
-                        if let Some(job) = self.recording(info.id) {
-                            if job.status == Status::Recording {
-                                job.record(info);
+                    Event::Recording(info) => self.observe_recording(info, worker),
+                    Event::Ready { recording, job } => {
+                        self.finalize(recording, job, &worker.target);
+                    }
+                    Event::Full { playback, job } => {
+                        if worker.finishing || self.settings.mode != DownloadMode::Full {
+                            if let Some(info) = playback {
+                                self.observe_recording(info, worker);
                             }
                         } else {
-                            let mut job = self.new_job(&worker.target);
-                            let id = info.id;
-                            job.record(info);
-                            if self.at_capacity() {
-                                if !worker.finishing {
-                                    worker.control(Control::Cancel(id));
-                                }
-                                job.finish_as(Status::Incomplete);
+                            if self.at_capacity()
+                                && let Some(info) = &playback
+                            {
+                                worker.control(Control::Cancel(info.id));
                             }
-                            self.add(job);
+                            self.automatic(job, &worker.target, playback);
                         }
                     }
-                    Event::Ready {
-                        recording: Some(id),
-                        job,
-                    } => self.finalize(id, job, &worker.target),
-                    Event::Ready {
-                        recording: None,
-                        job,
-                    } if !worker.finishing => self.automatic(job, &worker.target),
-                    Event::Ready { .. } => (),
                     Event::Incomplete(id) => self.incomplete(id),
                 }
             }
@@ -463,16 +468,38 @@ impl MediaManager {
         self.workers = workers;
     }
 
+    fn observe_recording(&mut self, info: Recording, worker: &mut Worker) {
+        if let Some(job) = self.recording(info.id) {
+            if job.status == Status::Recording {
+                job.record(info);
+            } else if let Some(Playback::Collecting(current)) = &mut job.playback {
+                *current = info;
+            }
+            return;
+        }
+        let mut job = self.new_job(&worker.target);
+        let id = info.id;
+        job.record(info);
+        if self.at_capacity() {
+            if !worker.finishing {
+                worker.control(Control::Cancel(id));
+            }
+            job.finish_as(Status::Incomplete);
+        }
+        self.add(job);
+    }
+
     fn recording(&mut self, id: RecordId) -> Option<&mut Job> {
         self.jobs.iter_mut().find(|job| job.recording == Some(id))
     }
 
     fn incomplete(&mut self, id: RecordId) {
         let notify = self.settings.notify;
-        if let Some(job) = self
-            .recording(id)
-            .filter(|job| job.status == Status::Recording)
-        {
+        if let Some(job) = self.recording(id) {
+            job.playback = None;
+            if job.status != Status::Recording {
+                return;
+            }
             job.finish_as(Status::Incomplete);
             if notify {
                 self.notice = Some(job.id);
@@ -488,11 +515,12 @@ impl MediaManager {
         // A recording must never issue new requests, even if a later detector
         // accidentally supplies a nonempty list of allowed download origins.
         ready.origins.clear();
-        if let Some(job) = self
-            .recording(id)
-            .filter(|job| job.status == Status::Recording)
-        {
-            job.ready(ready, target.clone());
+        if let Some(job) = self.recording(id) {
+            if job.status == Status::Recording {
+                job.ready(ready, target.clone());
+            } else if job.playback.is_some() {
+                job.playback = Some(Playback::Captured(ready, target.clone()));
+            }
         }
     }
 
@@ -504,16 +532,19 @@ impl MediaManager {
             >= AUTOMATIC_QUEUE_LIMIT
     }
 
-    fn automatic(&mut self, ready: Ready, target: &Target) {
+    fn automatic(&mut self, ready: Ready, target: &Target, playback: Option<Recording>) {
         // Only Full mode may admit plans without a tracked recording.
         if self.settings.mode != DownloadMode::Full {
             return;
         }
         let mut job = self.new_job(target);
         job.ready(ready, target.clone());
+        job.recording = playback.as_ref().map(|info| info.id);
         if self.at_capacity() {
             job.forget_request();
             job.finish_as(Status::Incomplete);
+        } else {
+            job.playback = playback.map(Playback::Collecting);
         }
         self.add(job);
     }

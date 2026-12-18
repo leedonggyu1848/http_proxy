@@ -4,7 +4,7 @@ use super::support::{
 use crate::app::{Dialogs, InspectorApp, Layout, MainView};
 use crate::i18n::{Language, LanguageSettings};
 use eframe::egui;
-use http_inspector_app::settings::{DownloadFormat, DownloadMode, Settings};
+use http_inspector_app::settings::{DownloadFormat, DownloadMode, MediaSettings, Settings};
 
 fn choose(app: &mut InspectorApp, size: [f32; 2], label: &str) -> Result<(), String> {
     let items = render_settled(app, size);
@@ -93,23 +93,29 @@ fn downloads_preserve_navigation_and_settings_fit_both_languages() -> Result<(),
                 );
             }
             choose(&mut app, size, "HLS")?;
-            if !drawn.iter().any(|item| item.text == text.minimum) {
+            assert!(!drawn.iter().any(|item| item.text == text.minimum));
+            choose(&mut app, size, text.more)?;
+            if !verify_layout(&mut app, size)
+                .iter()
+                .any(|item| item.text == text.minimum)
+            {
                 scroll_settings_to_end(&mut app, size);
             }
             let drawn = verify_layout(&mut app, size);
-            for label in [
-                text.allow,
-                text.full,
-                text.playback,
-                text.record_live,
-                text.minimum,
-            ] {
+            for label in [text.full, text.playback, text.record_live, text.minimum] {
                 assert!(
                     drawn.iter().any(|item| item.text == label),
                     "{label} at {size:?}"
                 );
             }
             choose(&mut app, size, text.playback)?;
+            choose(&mut app, size, text.less)?;
+            scroll_settings_to_end(&mut app, size);
+            assert!(
+                verify_layout(&mut app, size)
+                    .iter()
+                    .any(|item| item.text == text.allow)
+            );
             choose(&mut app, size, lang.shared().cancel)?;
             assert_eq!(
                 app.dialogs.downloads.manager.settings().mode,
@@ -133,11 +139,13 @@ fn preferences_apply_only_after_a_successful_save() -> Result<(), Box<dyn std::e
     let text = app.language().downloads();
     let temp = tempfile::tempdir()?;
     let available = Settings::at(temp.path());
+    available.save_media_downloads(&MediaSettings::default())?;
     for settings in [Settings::unavailable(), available.clone()] {
         app.dialogs = Dialogs::with_settings(settings);
         choose(&mut app, size, text.title)?;
         choose(&mut app, size, text.preferences)?;
         choose(&mut app, size, "DASH")?;
+        choose(&mut app, size, text.more)?;
         choose(&mut app, size, text.playback)?;
         choose(&mut app, size, "Save")?;
         let items = verify_layout(&mut app, size);
@@ -334,6 +342,7 @@ fn playback_menu_and_keyboard_selection_control_a_live_recording() -> TestResult
     let mut app = test_app(egui::Context::default());
     let temp = tempfile::tempdir()?;
     let settings = Settings::at(temp.path());
+    settings.save_media_downloads(&MediaSettings::default())?;
     let mut policy = settings.media_downloads();
     policy.directory = temp.path().to_owned();
     settings.save_media_downloads(&policy)?;
@@ -431,6 +440,13 @@ fn check_populated_layout(app: &mut InspectorApp) -> Result<(), String> {
     Ok(())
 }
 
+fn window_focus(app: &InspectorApp) -> Option<egui::Id> {
+    app.context.data(|data| {
+        data.get_temp::<Option<egui::Id>>(egui::Id::unique("child-focus"))
+            .flatten()
+    })
+}
+
 #[test]
 fn inline_errors_preserve_typing_and_focus_across_download_fields() -> TestResult {
     use super::support::render_frame;
@@ -438,6 +454,7 @@ fn inline_errors_preserve_typing_and_focus_across_download_fields() -> TestResul
     let mut app = test_app(egui::Context::default());
     let temp = tempfile::tempdir()?;
     let settings = Settings::at(temp.path());
+    settings.save_media_downloads(&MediaSettings::default())?;
     let mut policy = settings.media_downloads();
     policy.directory = temp.path().to_owned();
     settings.save_media_downloads(&policy)?;
@@ -484,7 +501,7 @@ fn inline_errors_preserve_typing_and_focus_across_download_fields() -> TestResul
         ),
     ] {
         choose(&mut app, size, label)?;
-        let focused = app.context.memory(egui::Memory::focused);
+        let focused = window_focus(&app);
         assert!(focused.is_some());
         assert_ne!(focused, previous);
         previous = focused;
@@ -494,13 +511,13 @@ fn inline_errors_preserve_typing_and_focus_across_download_fields() -> TestResul
         }
         let drawn = render_settled(&mut app, size);
         assert!(drawn.iter().any(|item| item.text == error));
-        assert_eq!(app.context.memory(egui::Memory::focused), focused);
+        assert_eq!(window_focus(&app), focused);
         assert!(drawn.iter().any(|item| item.text == invalid));
         let _ = render_frame(&mut app, size, vec![select_all.clone()]);
         let _ = render_frame(&mut app, size, vec![egui::Event::Text(valid.to_owned())]);
         let drawn = render_settled(&mut app, size);
         assert!(!drawn.iter().any(|item| item.text == error));
-        assert_eq!(app.context.memory(egui::Memory::focused), focused);
+        assert_eq!(window_focus(&app), focused);
         let _ = render_frame(&mut app, size, vec![egui::Event::Text(suffix.to_owned())]);
     }
     choose(&mut app, size, "Save")?;
@@ -521,6 +538,7 @@ fn format_checkboxes_save_only_the_selected_types_across_reopens() -> TestResult
     let mut app = test_app(egui::Context::default());
     let temp = tempfile::tempdir()?;
     let settings = Settings::at(temp.path());
+    settings.save_media_downloads(&MediaSettings::default())?;
     let size = Layout::WINDOW;
     let text = app.language().downloads();
     let formats = [Jpeg, Html, Hls, Dash];
@@ -560,6 +578,7 @@ fn quick_off_stops_files_and_preserves_selection() -> TestResult {
     let mut app = test_app(egui::Context::default());
     let temp = tempfile::tempdir()?;
     let settings = Settings::at(temp.path());
+    settings.save_media_downloads(&MediaSettings::default())?;
     app.dialogs = Dialogs::with_settings(settings.clone());
     for label in ["Downloads", "Download settings", "JPEG", "HTML", "Save"] {
         choose(&mut app, size, label)?;
@@ -585,12 +604,14 @@ fn resuming_files_only_preserves_playback_when_streams_return() -> TestResult {
     let mut app = test_app(egui::Context::default());
     let temp = tempfile::tempdir()?;
     let settings = Settings::at(temp.path());
+    settings.save_media_downloads(&MediaSettings::default())?;
     app.dialogs = Dialogs::with_settings(settings.clone());
     for label in [
         "Downloads",
         "Download settings",
         "HLS",
         "JPEG",
+        "More",
         "Playback only",
         "Save",
     ] {
@@ -626,6 +647,7 @@ fn every_format_can_be_selected_with_stream_playback() -> TestResult {
     let mut app = test_app(egui::Context::default());
     let temp = tempfile::tempdir()?;
     let settings = Settings::at(temp.path());
+    settings.save_media_downloads(&MediaSettings::default())?;
     app.dialogs = Dialogs::with_settings(settings.clone());
     let text = app.language().downloads();
     choose(&mut app, size, text.title)?;
@@ -633,6 +655,7 @@ fn every_format_can_be_selected_with_stream_playback() -> TestResult {
     for format in all_formats() {
         choose(&mut app, size, format.label())?;
     }
+    choose(&mut app, size, text.more)?;
     choose(&mut app, size, text.playback)?;
     choose(&mut app, size, "Save")?;
     let saved = settings.media_downloads();
@@ -662,6 +685,7 @@ fn re_enabling_auto_save_restores_playback_for_both_streams() -> TestResult {
     let mut app = test_app(egui::Context::default());
     let temp = tempfile::tempdir()?;
     let settings = Settings::at(temp.path());
+    settings.save_media_downloads(&MediaSettings::default())?;
     app.dialogs = Dialogs::with_settings(settings.clone());
     for label in ["Downloads", "Auto-save · Off ▼", "Playback only"] {
         choose(&mut app, size, label)?;
@@ -731,6 +755,7 @@ fn captured_files_show_format_size_folder_and_decode_failure() -> TestResult {
     let mut app = test_app(egui::Context::default());
     let temp = tempfile::tempdir()?;
     let settings = Settings::at(temp.path());
+    settings.save_media_downloads(&MediaSettings::default())?;
     let mut policy = settings.media_downloads();
     policy.directory = temp.path().to_owned();
     settings.save_media_downloads(&policy)?;

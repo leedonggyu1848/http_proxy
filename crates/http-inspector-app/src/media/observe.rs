@@ -61,8 +61,12 @@ pub(super) struct Recording {
 pub(super) enum Event {
     File(Box<FilePlan>),
     Recording(Recording),
+    Full {
+        playback: Option<Recording>,
+        job: Ready,
+    },
     Ready {
-        recording: Option<RecordId>,
+        recording: RecordId,
         job: Ready,
     },
     Incomplete(RecordId),
@@ -194,13 +198,8 @@ impl Detector {
                 candidate.plan_pending = None;
                 continue;
             }
-            let Some(selection) = candidate.select(settings, false) else {
-                candidate.plan_pending = None;
-                continue;
-            };
-            // Route fully captured VOD through the recording path too. It is
-            // safe to assemble even when the worker is already shutting down.
-            if candidate.complete(selection) {
+            let full = candidate.select(settings, false);
+            if let Some(selection) = full.filter(|&s| candidate.complete(s)) {
                 events.push(candidate.record(selection));
                 self.finish(index, events);
                 continue;
@@ -209,18 +208,30 @@ impl Detector {
                 continue;
             }
             candidate.plan_pending = None;
-            if let Some(job) = candidate.job(selection, false)
-                && job
-                    .origins
+            let playback = candidate.select(settings, true);
+            let plan = full.and_then(|selection| {
+                let job = candidate.job(selection, false)?;
+                job.origins
                     .iter()
-                    .all(|origin| settings.allows_host(origin.host()))
-            {
+                    .all(|o| settings.allows_host(o.host()))
+                    .then_some((selection, job))
+            });
+            if let Some((selection, job)) = plan {
                 self.overlap.claim(candidate, selection);
-                events.push(Event::Ready {
-                    recording: None,
-                    job,
-                });
-                self.remove(index);
+                // Keep observing the played rendition until the network job
+                // succeeds. Its quality may differ from the requested one.
+                let playback = playback.map(|s| candidate.begin(s));
+                let untracked = playback.is_none();
+                events.push(Event::Full { playback, job });
+                if untracked {
+                    self.remove(index);
+                }
+            } else if let Some(selection) = playback {
+                // The additional origins may not be authorized for fetching.
+                events.push(candidate.record(selection));
+                if candidate.complete(selection) {
+                    self.finish(index, events);
+                }
             }
         }
         self.overlap.resolve(&self.candidates, events, false);
@@ -300,7 +311,10 @@ impl Detector {
         if candidate.seen.len() < settings.min_segments {
             return;
         }
-        if candidate.timeline == Timeline::Vod && settings.mode == DownloadMode::Full {
+        if candidate.timeline == Timeline::Vod
+            && settings.mode == DownloadMode::Full
+            && candidate.recording.is_none()
+        {
             candidate.plan_pending.get_or_insert_with(Instant::now);
             return;
         }
@@ -470,8 +484,12 @@ impl Candidate {
     }
 
     fn record(&mut self, selection: Selection) -> Event {
+        Event::Recording(self.begin(selection))
+    }
+
+    fn begin(&mut self, selection: Selection) -> Recording {
         self.recording = Some(selection);
-        Event::Recording(Recording {
+        Recording {
             id: self.id,
             name: self.name(),
             live: self.timeline != Timeline::Vod,
@@ -479,7 +497,7 @@ impl Candidate {
             segments: self.cached.len(),
             bytes: self.bytes,
             quality: selection.height,
-        })
+        }
     }
 
     fn save(&self, selection: Selection) -> Event {
@@ -487,7 +505,7 @@ impl Candidate {
             return Event::Incomplete(self.id);
         };
         Event::Ready {
-            recording: Some(self.id),
+            recording: self.id,
             job,
         }
     }

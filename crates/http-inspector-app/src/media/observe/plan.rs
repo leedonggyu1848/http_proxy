@@ -11,7 +11,7 @@ use http_inspector_hls::{
 use http_inspector_store::body_store::sanitize_file_name;
 
 use super::{Candidate, Manifest, Plan, Ready, Timeline};
-use crate::settings::{MediaQuality, MediaSettings};
+use crate::settings::{DownloadMode, MediaQuality, MediaSettings};
 
 #[derive(Clone, Copy)]
 pub(super) struct Selection {
@@ -32,17 +32,25 @@ impl Candidate {
     }
 
     pub(super) fn select(&self, settings: &MediaSettings, capture: bool) -> Option<Selection> {
-        let quality = if capture {
-            MediaQuality::Current
-        } else {
-            settings.quality
-        };
+        // Fallback uses only the played rendition and still honors the
+        // full VOD quality cap. Explicit playback and live ignore that cap.
+        let quality =
+            if capture && (settings.mode != DownloadMode::Full || self.timeline != Timeline::Vod) {
+                MediaQuality::Current
+            } else {
+                settings.quality
+            };
         let current = self.recording.map_or(self.current, |s| Some(s.primary))?;
-        let eligible = |index, height: Option<u32>| match quality {
-            MediaQuality::Current => index == current,
-            MediaQuality::Highest => true,
-            MediaQuality::UpTo1080 => height.is_some_and(|h| h <= 1080),
-            MediaQuality::UpTo720 => height.is_some_and(|h| h <= 720),
+        let eligible = |index, height: Option<u32>| {
+            if capture && index != current {
+                return false;
+            }
+            match quality {
+                MediaQuality::Current => index == current,
+                MediaQuality::Highest => true,
+                MediaQuality::UpTo1080 => height.is_some_and(|h| h <= 1080),
+                MediaQuality::UpTo720 => height.is_some_and(|h| h <= 720),
+            }
         };
         let min_secs = settings.min_duration_secs;
         match &self.manifest {

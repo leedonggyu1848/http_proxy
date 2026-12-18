@@ -97,6 +97,13 @@ pub enum FileError {
     Write,
 }
 
+// Both states belong to the same row as the full download. Only the
+// detector can produce the cache-only plan, including on proxy shutdown.
+pub(super) enum Playback {
+    Collecting(Recording),
+    Captured(Ready, Target),
+}
+
 /// A read-only view for the panel and the originating dialog.
 pub struct Job {
     pub id: JobId,
@@ -117,6 +124,7 @@ pub struct Job {
     pub directory: PathBuf,
     pub origin: Option<String>,
     pub(super) recording: Option<RecordId>,
+    pub(super) playback: Option<Playback>,
     pub(super) finished_order: Option<u64>,
     success: Status,
     request: Option<Request>,
@@ -146,6 +154,7 @@ impl Job {
             directory,
             origin: None,
             recording: None,
+            playback: None,
             finished_order: None,
             success: Status::Completed,
             request: None,
@@ -153,6 +162,38 @@ impl Job {
             progress: None,
             outcome: None,
         }
+    }
+
+    pub(super) fn can_flush(&self) -> bool {
+        if self.file_format.is_some() {
+            return true;
+        }
+        let Some(Request {
+            source: Source::Stream(plan),
+            ..
+        }) = &self.request
+        else {
+            return false;
+        };
+        self.recording.is_some() && super::cached(plan)
+    }
+
+    pub(super) fn fall_back(&mut self) -> bool {
+        if !matches!(self.status, Status::Failed | Status::Auth) {
+            return false;
+        }
+        let Some(playback) = self.playback.take() else {
+            return false;
+        };
+        self.forget_request();
+        self.retry();
+        self.total = 0;
+        self.duration_secs = None;
+        match playback {
+            Playback::Collecting(info) => self.record(info),
+            Playback::Captured(ready, target) => self.ready(ready, target),
+        }
+        true
     }
 
     pub(super) fn record(&mut self, recording: Recording) {
