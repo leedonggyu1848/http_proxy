@@ -7,7 +7,7 @@ use std::sync::mpsc::{self, SyncSender};
 use std::time::Duration;
 
 use tempfile::TempDir;
-use tokio::process::Command;
+use tokio::process::{Child, Command};
 use tokio::sync::oneshot;
 
 use super::{Browser, BrowserEvent, BrowserLaunchError, BrowserSession, Kind, RegisterBrowser};
@@ -62,27 +62,32 @@ async fn run(
     };
     let mut child = command(browser, proxy, profile.path()).spawn()?;
     let _registration = register(child.id(), proxy);
-    // A missing package or sandbox failure should appear as an error, not "open".
+    tokio::select! {
+        result = monitor(&mut child, browser.name, events) => result,
+        _ = stop => {
+            child.kill().await?;
+            Ok(())
+        }
+    }
+}
+
+/// A missing package or sandbox failure should surface before the opened
+/// event. The owner can cancel either phase with the same shutdown path.
+async fn monitor(
+    child: &mut Child,
+    browser: &'static str,
+    events: &SyncSender<BrowserEvent>,
+) -> Result<(), BrowserLaunchError> {
     tokio::select! {
         status = child.wait() => {
-            return Err(BrowserLaunchError::ExitedBeforeOpen {
-                browser: browser.name,
-                status: status?,
-            });
+            return Err(BrowserLaunchError::ExitedBeforeOpen { browser, status: status? });
         }
         () = tokio::time::sleep(Duration::from_millis(700)) => {},
-        _ = &mut stop => { child.kill().await?; return Ok(()); },
     }
     let _closed = events.send(BrowserEvent::Opened).is_err();
-    let status = tokio::select! {
-        result = child.wait() => result?,
-        _ = &mut stop => { child.kill().await?; return Ok(()); },
-    };
+    let status = child.wait().await?;
     if !status.success() {
-        return Err(BrowserLaunchError::ExitedWithStatus {
-            browser: browser.name,
-            status,
-        });
+        return Err(BrowserLaunchError::ExitedWithStatus { browser, status });
     }
     Ok(())
 }
@@ -92,7 +97,7 @@ async fn prepare(
     proxy: SocketAddr,
     ca_directory: Option<&Path>,
 ) -> Result<TempDir, BrowserLaunchError> {
-    if !proxy.ip().is_loopback() || proxy.port() == 0 {
+    if !crate::is_local_proxy(proxy) {
         return Err(BrowserLaunchError::InvalidProxyAddress);
     }
     let profile = profile_directory(browser.kind)?;

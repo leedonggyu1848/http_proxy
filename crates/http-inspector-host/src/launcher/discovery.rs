@@ -46,31 +46,27 @@ fn discover(paths: &[PathBuf]) -> Vec<Browser> {
         .filter_map(|&(command, name, kind)| {
             let executable = find_executable(paths, command)?;
             let canonical = fs::canonicalize(&executable).ok()?;
-            if !seen.insert(canonical.clone()) {
+            let snap_target = canonical.starts_with("/snap");
+            if !seen.insert(canonical) {
                 return None;
             }
-            let snap = executable.starts_with("/snap/bin")
-                || canonical.starts_with("/snap")
-                || is_snap_wrapper(&executable);
-            // Chromium Snap uses a separate shared NSS store, which is not supported.
-            if snap && kind == Kind::Chrome {
-                return None;
+            let snap =
+                executable.starts_with("/snap/bin") || snap_target || is_snap_wrapper(&executable);
+            if !snap {
+                return Some(Browser {
+                    name,
+                    executable,
+                    kind,
+                });
             }
-            if snap && !std::path::Path::new("/snap/firefox/current").exists() {
+            // Only Firefox Snap supports the per-profile NSS store used here.
+            if kind == Kind::Chrome || !std::path::Path::new("/snap/firefox/current").exists() {
                 return None;
             }
             Some(Browser {
-                name: if snap { "Firefox (Snap)" } else { name },
-                executable: if snap {
-                    PathBuf::from("/snap/bin/firefox")
-                } else {
-                    executable
-                },
-                kind: if snap {
-                    Kind::Firefox { snap: true }
-                } else {
-                    kind
-                },
+                name: "Firefox (Snap)",
+                executable: PathBuf::from("/snap/bin/firefox"),
+                kind: Kind::Firefox { snap: true },
             })
         })
         .collect()
