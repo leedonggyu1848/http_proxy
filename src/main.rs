@@ -2,13 +2,17 @@
 
 use std::process::ExitCode;
 
-/// Runs a command when the first argument names one, such as
-/// `http-proxy proxy start`; otherwise opens the desktop app.
+/// Both builds accept the same commands. GUI flags such as `--port`
+/// leave startup to the build-specific entry point.
+fn run_command() -> Option<ExitCode> {
+    let args: Vec<_> = std::env::args_os().collect();
+    http_inspector_cli::is_cli_invocation(&args).then(|| http_inspector_cli::run(args))
+}
+
 #[cfg(feature = "gui")]
 fn main() -> Result<ExitCode, http_inspector_ui::Error> {
-    let args: Vec<_> = std::env::args_os().collect();
-    if http_inspector_cli::is_cli_invocation(&args) {
-        return Ok(http_inspector_cli::run(args));
+    if let Some(status) = run_command() {
+        return Ok(status);
     }
     http_inspector_ui::run().map(|()| ExitCode::SUCCESS)
 }
@@ -17,9 +21,8 @@ fn main() -> Result<ExitCode, http_inspector_ui::Error> {
 fn main() -> ExitCode {
     use std::io::Write;
 
-    let args: Vec<_> = std::env::args_os().collect();
-    if http_inspector_cli::is_cli_invocation(&args) {
-        return http_inspector_cli::run(args);
+    if let Some(status) = run_command() {
+        return status;
     }
     let _write_failed = std::io::stderr()
         .write_all(b"This build does not include the GUI. Build with --features gui (the default), or run a command (http-proxy --help).\n")
