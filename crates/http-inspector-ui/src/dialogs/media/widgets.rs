@@ -2,6 +2,7 @@
 
 use eframe::egui::{self, RichText};
 
+use http_inspector_app::exchange::ByteSize;
 use http_inspector_app::media::Status;
 
 use crate::i18n::Language;
@@ -111,7 +112,28 @@ pub(in crate::dialogs) fn paint_row_cell(ui: &egui::Ui, selection_bar: bool, las
 }
 
 /// Spinner, progress bar, and one monospace detail text on a wrapping row.
-pub(in crate::dialogs) fn progress_row(ui: &mut egui::Ui, fraction: f32, detail: String) {
+pub(in crate::dialogs) fn progress_row(
+    ui: &mut egui::Ui,
+    phase: &str,
+    completed: usize,
+    total: usize,
+    downloaded: u64,
+) {
+    let fraction = if total == 0 {
+        0.0
+    } else {
+        #[expect(
+            clippy::cast_precision_loss,
+            reason = "a segment ratio only determines the visual width of the progress bar"
+        )]
+        {
+            (completed as f32 / total as f32).clamp(0.0, 1.0)
+        }
+    };
+    let detail = format!(
+        "{phase} {completed}/{total} · {}",
+        ByteSize::new(downloaded)
+    );
     let tokens = ThemeTokens::for_theme(ui.ctx().theme());
     ui.horizontal_wrapped(|ui| {
         ui.spinner();

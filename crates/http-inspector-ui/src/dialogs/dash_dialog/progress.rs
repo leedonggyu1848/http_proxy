@@ -4,9 +4,8 @@ use eframe::egui::{self, RichText};
 use http_inspector_app::dash::{
     DashDownloadError, DashDownloadOutcome, DashDownloadPhase, DashDownloadProgress,
 };
-use http_inspector_app::exchange::ByteSize;
 
-use super::super::hls_dialog::widgets::progress_row;
+use crate::dialogs::media::widgets::progress_row;
 use crate::i18n::{self, Language, domain};
 use crate::style::theme::Palette;
 
@@ -17,17 +16,6 @@ pub(super) fn render_progress_row(
 ) {
     let total: usize = progress.tracks.iter().map(|track| track.total).sum();
     let completed: usize = progress.tracks.iter().map(|track| track.completed).sum();
-    let fraction = if total == 0 {
-        0.0
-    } else {
-        #[expect(
-            clippy::cast_precision_loss,
-            reason = "segment counts in a single DASH download fit comfortably in f32 precision"
-        )]
-        {
-            (completed as f32 / total as f32).clamp(0.0, 1.0)
-        }
-    };
     let dash = lang.dash();
     let phase_label = match progress.phase {
         DashDownloadPhase::Downloading => dash.phase_downloading,
@@ -35,11 +23,7 @@ pub(super) fn render_progress_row(
         DashDownloadPhase::Muxing => dash.phase_muxing,
         DashDownloadPhase::Finished => dash.phase_finishing,
     };
-    let detail = format!(
-        "{phase_label} {completed}/{total} · {}",
-        ByteSize::new(progress.downloaded_bytes),
-    );
-    progress_row(ui, fraction, detail);
+    progress_row(ui, phase_label, completed, total, progress.downloaded_bytes);
 }
 
 pub(super) fn render_outcome_line(

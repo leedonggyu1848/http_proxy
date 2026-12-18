@@ -355,7 +355,7 @@ fn rejected_cookie_survives_the_next_render() -> TestResult {
         .set_values("synthetic\r\nX-Injected: 1", SECRET_AUTH);
     start(&mut dialog, &ctx, &out, &mut manager);
     assert!(!dialog.is_downloading());
-    assert!(dialog.last_result.is_none());
+    assert!(!matches!(dialog.download, Download::Finished(_)));
     assert!(
         is_empty(&dialog),
         "both values leave the dialog on a start attempt"
@@ -399,14 +399,14 @@ fn valid_start_moves_values_out_and_a_second_start_is_refused() -> TestResult {
     start(&mut dialog, &ctx, &out, &mut manager);
     assert!(is_empty(&dialog));
     assert_eq!(manager.jobs().len(), 1);
-    let id = dialog.download.as_ref().ok_or("missing job")?.id;
+    let id = dialog.download.active_id().ok_or("missing job")?;
     assert!(
         dialog
             .segment_statuses_for_selected(manager.job(id))
             .is_some()
     );
     dialog.close();
-    assert!(dialog.download.is_none());
+    assert!(matches!(dialog.download, Download::Idle));
     let job = manager.job(id).ok_or("close removed job")?;
     assert_eq!(job.status, Status::Running);
     assert_eq!(job.quality, Some(720));
@@ -428,7 +428,7 @@ fn queued_and_paused_jobs_remain_locked_until_explicit_cancel() -> TestResult {
     let mut queued = loopback.dialog()?;
     frame(&ctx, &mut queued, at(0.0, Vec::new()));
     start(&mut queued, &ctx, &out, &mut manager);
-    let id = queued.download.as_ref().ok_or("missing queued job")?.id;
+    let id = queued.download.active_id().ok_or("missing queued job")?;
     for (time, paused, expected) in [(0.1, false, "Queued"), (0.2, true, "Paused")] {
         manager.pause(id, paused);
         queued.poll(&ctx, &manager);
@@ -448,7 +448,10 @@ fn queued_and_paused_jobs_remain_locked_until_explicit_cancel() -> TestResult {
     queued.poll(&ctx, &manager);
     assert!(!queued.is_downloading());
     assert!(matches!(
-        queued.last_result.and_then(|result| result.outcome),
+        queued
+            .download
+            .finished_for(Some(queued.selected_variant))
+            .and_then(|result| result.outcome.as_ref()),
         Some(HlsDownloadOutcome::Cancelled)
     ));
     assert_eq!(manager.active_count(), 1);
@@ -499,7 +502,7 @@ fn stale_displayed_origin_fails_closed_without_a_job() -> TestResult {
     fill(&mut dialog);
     start(&mut dialog, &ctx, &out, &mut manager);
     assert!(!dialog.is_downloading(), "no job for a stale origin");
-    assert!(dialog.last_result.is_none());
+    assert!(!matches!(dialog.download, Download::Finished(_)));
     assert!(is_empty(&dialog));
     assert!(dialog.manual.is_unavailable());
 

@@ -1,12 +1,11 @@
 //! Download progress row and final outcome line.
 
 use eframe::egui::{self, RichText};
-use http_inspector_app::exchange::ByteSize;
 use http_inspector_app::hls::{
     HlsDownloadError, HlsDownloadOutcome, HlsDownloadPhase, HlsDownloadProgress,
 };
 
-use super::widgets::progress_row;
+use crate::dialogs::media::widgets::progress_row;
 use crate::i18n::{self, Language, domain};
 use crate::style::theme::Palette;
 
@@ -15,17 +14,6 @@ pub(super) fn render_progress_row(
     progress: &HlsDownloadProgress,
     lang: Language,
 ) {
-    let fraction = if progress.total_segments == 0 {
-        0.0
-    } else {
-        #[expect(
-            clippy::cast_precision_loss,
-            reason = "segment counts in a single HLS playlist fit comfortably in f32 precision"
-        )]
-        {
-            (progress.completed_segments as f32 / progress.total_segments as f32).clamp(0.0, 1.0)
-        }
-    };
     let hls = lang.hls();
     let phase_label = match progress.phase {
         HlsDownloadPhase::Downloading => hls.phase_downloading,
@@ -33,13 +21,13 @@ pub(super) fn render_progress_row(
         HlsDownloadPhase::Converting => hls.phase_converting,
         HlsDownloadPhase::Finished => hls.phase_finishing,
     };
-    let detail = format!(
-        "{phase_label} {}/{} · {}",
+    progress_row(
+        ui,
+        phase_label,
         progress.completed_segments,
         progress.total_segments,
-        ByteSize::new(progress.downloaded_bytes),
+        progress.downloaded_bytes,
     );
-    progress_row(ui, fraction, detail);
 }
 
 pub(super) fn render_outcome_line(ui: &mut egui::Ui, outcome: &HlsDownloadOutcome, lang: Language) {

@@ -47,8 +47,7 @@ fn make_dialog_with_plan(
         plan: Some(plan),
         inspect_error: None,
         selected_variant: default_variant,
-        download: None,
-        last_result: None,
+        download: Download::Idle,
         manual: ManualInput::default(),
     })
 }
@@ -107,8 +106,8 @@ fn renders_blocked_ready_failed_and_cancelled_states_without_panicking()
     );
     run_frame(&ctx, &mut ready);
 
-    ready.last_result = Some(FinishedDownload {
-        variant_index: 0,
+    ready.download = Download::Finished(FinishedDownload {
+        selection: 0,
         outcome: Some(HlsDownloadOutcome::Failed(HlsDownloadError::HttpStatus {
             segment_index: 1,
             segment_number: 2,
@@ -117,7 +116,7 @@ fn renders_blocked_ready_failed_and_cancelled_states_without_panicking()
             status: 403,
             reason: "Forbidden".to_owned(),
         })),
-        segment_statuses: vec![
+        statuses: vec![
             SegmentStatus::Cached,
             SegmentStatus::Failed {
                 status: Some(403),
@@ -127,15 +126,15 @@ fn renders_blocked_ready_failed_and_cancelled_states_without_panicking()
     });
     run_frame(&ctx, &mut ready);
 
-    ready.last_result = Some(FinishedDownload {
-        variant_index: 0,
+    ready.download = Download::Finished(FinishedDownload {
+        selection: 0,
         outcome: Some(HlsDownloadOutcome::Cancelled),
-        segment_statuses: vec![SegmentStatus::Cached, SegmentStatus::Cancelled],
+        statuses: vec![SegmentStatus::Cached, SegmentStatus::Cancelled],
     });
     run_frame(&ctx, &mut ready);
 
-    ready.last_result = Some(FinishedDownload {
-        variant_index: 0,
+    ready.download = Download::Finished(FinishedDownload {
+        selection: 0,
         outcome: Some(HlsDownloadOutcome::Completed(HlsDownloadSummary {
             path: PathBuf::from("/tmp/master-720p.mp4"),
             total_bytes: 12_345,
@@ -143,7 +142,7 @@ fn renders_blocked_ready_failed_and_cancelled_states_without_panicking()
             reused_segments: 1,
             downloaded_segments: 1,
         })),
-        segment_statuses: vec![SegmentStatus::Cached, SegmentStatus::Done],
+        statuses: vec![SegmentStatus::Cached, SegmentStatus::Done],
     });
     run_frame(&ctx, &mut ready);
     Ok(())
@@ -213,8 +212,8 @@ fn refresh_clears_previous_download_result() -> Result<(), Box<dyn std::error::E
     )?;
 
     let mut dialog = make_dialog_with_plan(&[media.clone(), seg0.clone()], &media)?;
-    dialog.last_result = Some(FinishedDownload {
-        variant_index: 0,
+    dialog.download = Download::Finished(FinishedDownload {
+        selection: 0,
         outcome: Some(HlsDownloadOutcome::Failed(HlsDownloadError::HttpStatus {
             segment_index: 1,
             segment_number: 2,
@@ -223,7 +222,7 @@ fn refresh_clears_previous_download_result() -> Result<(), Box<dyn std::error::E
             status: 403,
             reason: "Forbidden".to_owned(),
         })),
-        segment_statuses: vec![
+        statuses: vec![
             SegmentStatus::Cached,
             SegmentStatus::Failed {
                 status: Some(403),
@@ -242,12 +241,12 @@ fn refresh_clears_previous_download_result() -> Result<(), Box<dyn std::error::E
         &ctx,
     );
     assert!(
-        dialog.last_result.is_none(),
+        !matches!(dialog.download, Download::Finished(_)),
         "Refresh must immediately clear stale download results"
     );
     assert!(dialog.segment_statuses_for_selected(None).is_none());
 
-    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
     while dialog.inspecting.is_some() {
         assert!(
             std::time::Instant::now() < deadline,
@@ -257,7 +256,7 @@ fn refresh_clears_previous_download_result() -> Result<(), Box<dyn std::error::E
         std::thread::yield_now();
     }
 
-    assert!(dialog.last_result.is_none());
+    assert!(!matches!(dialog.download, Download::Finished(_)));
     assert!(dialog.segment_statuses_for_selected(None).is_none());
     dialog
         .selected_entry()

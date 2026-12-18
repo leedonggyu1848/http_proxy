@@ -1,10 +1,8 @@
 //! Modal dialog for inspecting a captured static MPEG-DASH MPD and downloading
 //! selected video and audio representations into a local MP4 file.
 
-use std::io;
 use std::net::SocketAddr;
 use std::path::PathBuf;
-use std::time::Duration;
 
 use eframe::egui::{self, Key, RichText};
 use http_inspector_app::dash::{
@@ -12,18 +10,17 @@ use http_inspector_app::dash::{
     DashSelectionError, DashSessionPlan, DashStartError, DashTrackKind, SegmentStatus,
 };
 use http_inspector_app::exchange::{Exchange, RecordId};
-use http_inspector_app::media::{Job, JobId, MediaManager, Status};
+use http_inspector_app::media::{Job, MediaManager, Status};
 use http_inspector_app::storage::Storage;
 
-use super::background_task::{BackgroundTask, TaskPoll};
-use super::hls_dialog::widgets::{auth_prompt, primary_button, queue_label};
+use super::background_task::BackgroundTask;
 use super::manual_auth::{ManualInput, ManualScope};
+use super::media::widgets::{auth_prompt, primary_button, queue_label};
+use super::media::{Download, FinishedDownload, InspectFailure, poll_inspection};
 use super::save::{SaveControls, SaveMenuAction};
 use crate::i18n::{Language, domain};
 use crate::style::theme::Palette;
 use crate::style::tokens::{Layout, Space, TypeScale};
-
-const POLL_INTERVAL: Duration = Duration::from_millis(100);
 
 mod progress;
 mod segments;
@@ -52,11 +49,7 @@ pub(crate) enum DashAction {
     SaveMenu(SaveMenuAction),
 }
 
-enum DashInspectFailure {
-    Inspect(DashInspectError),
-    WorkerDisconnected,
-    Io(io::Error),
-}
+type DashInspectFailure = InspectFailure<DashInspectError>;
 
 impl DashInspectFailure {
     fn localized(&self, lang: Language) -> String {
@@ -74,18 +67,6 @@ struct InspectedDash {
     plan: Result<DashDownloadPlan, DashSelectionError>,
 }
 
-struct ActiveDownload {
-    selection: DashSelection,
-    id: JobId,
-}
-
-struct FinishedDownload {
-    selection: DashSelection,
-    // Busy jobs with manual credentials need a fresh submission in Downloads.
-    outcome: Option<DashDownloadOutcome>,
-    track_statuses: Vec<Vec<SegmentStatus>>,
-}
-
 #[derive(Default)]
 pub(crate) struct DashDialog {
     source_record_id: Option<RecordId>,
@@ -96,8 +77,7 @@ pub(crate) struct DashDialog {
     inspect_error: Option<DashInspectFailure>,
     selection_error: Option<DashSelectionError>,
     segment_track: SegmentTrack,
-    download: Option<ActiveDownload>,
-    last_result: Option<FinishedDownload>,
+    download: Download<DashSelection, DashDownloadOutcome, Vec<Vec<SegmentStatus>>>,
     manual: ManualInput,
 }
 
@@ -111,7 +91,7 @@ impl DashDialog {
     }
 
     pub(crate) const fn is_downloading(&self) -> bool {
-        self.download.is_some()
+        self.download.active_id().is_some()
     }
 
     /// Starts background inspection of `manifest_record` against the current session `records`.
@@ -122,22 +102,15 @@ impl DashDialog {
         storage: Storage,
         context: &egui::Context,
     ) {
-        let same_record = self.source_record_id == Some(manifest_record.id());
-        let previous_selection = if same_record { self.selection } else { None };
+        if self.source_record_id != Some(manifest_record.id()) {
+            self.close();
+        }
+        let previous_selection = self.selection;
         self.source_record_id = Some(manifest_record.id());
         self.inspect_error = None;
         self.selection_error = None;
         self.manual.clear();
-        if !same_record {
-            self.session = None;
-            self.selection = None;
-            self.plan = None;
-            self.download = None;
-            self.last_result = None;
-            self.segment_track = SegmentTrack::Primary;
-        } else if !self.is_downloading() {
-            self.last_result = None;
-        }
+        self.download.clear_finished();
         let task = BackgroundTask::start("dash-inspect", context, move || {
             let result = dash::inspect_captured(&manifest_record, &storage).map(|session| {
                 let selection = previous_selection
@@ -157,17 +130,7 @@ impl DashDialog {
 
     /// Detach the dialog. The download remains available in Downloads.
     pub(crate) fn close(&mut self) {
-        self.download = None;
-        self.source_record_id = None;
-        self.inspecting = None;
-        self.session = None;
-        self.selection = None;
-        self.plan = None;
-        self.inspect_error = None;
-        self.selection_error = None;
-        self.segment_track = SegmentTrack::Primary;
-        self.last_result = None;
-        self.manual.clear();
+        *self = Self::default();
     }
 
     /// Drops any typed credentials without changing anything else.
@@ -177,7 +140,7 @@ impl DashDialog {
 
     /// Switches the selected video/muxed representation when idle.
     pub(crate) fn select_primary(&mut self, index: usize, records: &[Exchange], storage: &Storage) {
-        if self.download.is_some() || self.inspecting.is_some() {
+        if self.is_downloading() || self.inspecting.is_some() {
             return;
         }
         let Some(session) = self.session.as_ref() else {
@@ -219,7 +182,7 @@ impl DashDialog {
         records: &[Exchange],
         storage: &Storage,
     ) {
-        if self.download.is_some() || self.inspecting.is_some() {
+        if self.is_downloading() || self.inspecting.is_some() {
             return;
         }
         let Some(session) = self.session.as_ref() else {
@@ -262,7 +225,11 @@ impl DashDialog {
         };
         self.manual.clear();
         self.selection = Some(next);
-        match dash::build_plan(session, next, records, storage) {
+        self.set_plan(dash::build_plan(session, next, records, storage));
+    }
+
+    fn set_plan(&mut self, plan: Result<DashDownloadPlan, DashSelectionError>) {
+        match plan {
             Ok(plan) => {
                 if plan.audio.is_none() {
                     self.segment_track = SegmentTrack::Primary;
@@ -278,11 +245,7 @@ impl DashDialog {
     }
 
     fn can_start(&self) -> bool {
-        !self.is_downloading()
-            && self.inspecting.is_none()
-            && !self.last_result.as_ref().is_some_and(|last| {
-                Some(last.selection) == self.selection && last.outcome.is_none()
-            })
+        self.inspecting.is_none() && self.download.can_start(self.selection)
     }
 
     /// Starts downloading the currently planned representations into `output_directory`.
@@ -320,8 +283,7 @@ impl DashDialog {
                     .and_then(|session| session.manifest.representations.get(selection.primary))
                     .and_then(|representation| representation.height);
                 manager.set_quality(id, quality);
-                self.last_result = None;
-                self.download = Some(ActiveDownload { selection, id });
+                self.download = Download::Active { selection, id };
                 self.poll_download(manager);
             }
             Err(DashStartError::Credentials(error)) => {
@@ -330,10 +292,10 @@ impl DashDialog {
                 self.manual.reject(error);
             }
             Err(DashStartError::Download(error)) => {
-                self.last_result = Some(FinishedDownload {
+                self.download = Download::Finished(FinishedDownload {
                     selection,
                     outcome: Some(DashDownloadOutcome::Failed(error)),
-                    track_statuses: Vec::new(),
+                    statuses: Vec::new(),
                 });
             }
         }
@@ -342,9 +304,7 @@ impl DashDialog {
     /// Cancels an active download without closing the dialog.
     pub(crate) fn cancel_download(&mut self, manager: &mut MediaManager) {
         self.manual.clear();
-        if let Some(active) = &self.download {
-            manager.cancel(active.id);
-        }
+        self.download.cancel(manager);
     }
 
     /// Advances background inspection and download progress.
@@ -354,89 +314,39 @@ impl DashDialog {
     }
 
     fn poll_inspection(&mut self, context: &egui::Context) {
-        let Some(task) = self.inspecting.as_ref() else {
+        let Some(result) = poll_inspection(&mut self.inspecting, context) else {
             return;
         };
-        let result = match task.poll() {
-            TaskPoll::Pending => {
-                context.request_repaint_after(POLL_INTERVAL);
-                return;
-            }
-            TaskPoll::Ready(result) => result,
-            TaskPoll::Disconnected => {
-                self.inspecting = None;
-                self.manual.clear();
-                self.inspect_error = Some(DashInspectFailure::WorkerDisconnected);
-                self.session = None;
-                self.selection = None;
-                self.plan = None;
-                return;
-            }
-        };
-        self.inspecting = None;
         self.manual.clear();
         match result {
-            Ok(Ok(inspected)) => {
+            Ok(inspected) => {
                 self.session = Some(inspected.session);
                 self.selection = Some(inspected.selection);
-                match inspected.plan {
-                    Ok(plan) => {
-                        if plan.audio.is_none() {
-                            self.segment_track = SegmentTrack::Primary;
-                        }
-                        self.plan = Some(plan);
-                        self.selection_error = None;
-                    }
-                    Err(error) => {
-                        self.plan = None;
-                        self.selection_error = Some(error);
-                    }
-                }
+                self.set_plan(inspected.plan);
                 self.inspect_error = None;
-                if !self.is_downloading() {
-                    self.last_result = None;
-                }
-            }
-            Ok(Err(error)) => {
-                self.inspect_error = Some(DashInspectFailure::Inspect(error));
-                self.session = None;
-                self.selection = None;
-                self.plan = None;
-                self.selection_error = None;
+                self.download.clear_finished();
             }
             Err(error) => {
-                self.inspect_error = Some(DashInspectFailure::Io(error));
+                self.inspect_error = Some(error);
+                self.plan = None;
                 self.session = None;
                 self.selection = None;
-                self.plan = None;
                 self.selection_error = None;
             }
         }
     }
 
     fn poll_download(&mut self, manager: &MediaManager) {
-        let Some(active) = &self.download else {
-            return;
-        };
-        let Some(job) = manager.job(active.id) else {
-            self.download = None;
-            return;
-        };
-        if job.status.active() {
-            return;
-        }
-        self.last_result = Some(FinishedDownload {
-            selection: active.selection,
-            outcome: job.dash_outcome().cloned(),
-            track_statuses: job.dash_progress().map_or_else(Vec::new, |progress| {
+        self.download.poll(manager, |job| {
+            let statuses = job.dash_progress().map_or_else(Vec::new, |progress| {
                 progress
                     .tracks
                     .iter()
                     .map(|track| track.statuses.clone())
                     .collect()
-            }),
+            });
+            (job.dash_outcome().cloned(), statuses)
         });
-        self.download = None;
     }
 
     fn segment_statuses_for_track<'a>(
@@ -448,8 +358,8 @@ impl DashDialog {
             SegmentTrack::Primary => 0,
             SegmentTrack::Audio => 1,
         };
-        if let Some(active) = &self.download
-            && self.selection == Some(active.selection)
+        if let Download::Active { selection, .. } = self.download
+            && self.selection == Some(selection)
         {
             return job?
                 .dash_progress()?
@@ -457,11 +367,9 @@ impl DashDialog {
                 .get(idx)
                 .map(|t| t.statuses.as_slice());
         }
-        if let Some(finished) = &self.last_result
-            && self.selection == Some(finished.selection)
-        {
+        if let Some(finished) = self.download.finished_for(self.selection) {
             return finished
-                .track_statuses
+                .statuses
                 .get(idx)
                 .filter(|statuses| !statuses.is_empty())
                 .map(Vec::as_slice);
@@ -516,10 +424,7 @@ impl DashDialog {
             }
 
             ui.separator();
-            let job = self
-                .download
-                .as_ref()
-                .and_then(|active| manager.job(active.id));
+            let job = self.download.active_id().and_then(|id| manager.job(id));
             actions.extend(self.render_body(ui, lang, job));
             ui.separator();
             self.render_manual(ui, lang);
@@ -547,9 +452,7 @@ impl DashDialog {
     }
 
     fn handle_keyboard(&self, context: &egui::Context) -> Option<DashAction> {
-        if self.download.is_some()
-            || self.inspecting.is_some()
-            || context.egui_wants_keyboard_input()
+        if self.is_downloading() || self.inspecting.is_some() || context.egui_wants_keyboard_input()
         {
             return None;
         }
@@ -694,9 +597,7 @@ impl DashDialog {
             }
             return;
         }
-        if let Some(finished) = &self.last_result
-            && self.selection == Some(finished.selection)
-        {
+        if let Some(finished) = self.download.finished_for(self.selection) {
             ui.add_space(Space::XS);
             if let Some(outcome) = &finished.outcome {
                 render_outcome_line(ui, outcome, lang);

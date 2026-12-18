@@ -15,7 +15,7 @@ use http_inspector_app::media::{MediaManager, Status};
 use http_inspector_app::storage::Storage;
 
 use super::segments::SegmentTrack;
-use super::{DashAction, DashDialog, DashInspectFailure, FinishedDownload};
+use super::{DashAction, DashDialog, DashInspectFailure, Download, FinishedDownload};
 use crate::dialogs::manual_auth::{ManualInput, cookie_id, input_id};
 use crate::dialogs::save::SaveControls;
 use crate::i18n::Language;
@@ -152,8 +152,7 @@ fn make_dialog(
         inspect_error: None,
         selection_error: None,
         segment_track: SegmentTrack::Primary,
-        download: None,
-        last_result: None,
+        download: Download::Idle,
         manual: ManualInput::default(),
     })
 }
@@ -423,10 +422,10 @@ fn renders_metadata_duration_excluded_and_both_languages() -> TestResult {
             status: 403,
         }),
     ] {
-        dialog.last_result = Some(FinishedDownload {
+        dialog.download = Download::Finished(FinishedDownload {
             selection: sel,
             outcome: Some(outcome),
-            track_statuses: vec![vec![
+            statuses: vec![vec![
                 SegmentStatus::Cached,
                 SegmentStatus::Done,
                 SegmentStatus::Failed {
@@ -780,7 +779,7 @@ fn valid_start_moves_values_out_hides_inputs_and_locks_selection() -> TestResult
     assert!(dialog.manual.values_empty());
 
     assert_eq!(manager.jobs().len(), 1);
-    let id = dialog.download.as_ref().ok_or("missing job")?.id;
+    let id = dialog.download.active_id().ok_or("missing job")?;
     let job = manager.job(id).ok_or("missing job")?;
     assert_eq!(job.quality, Some(1080));
     assert!(
@@ -815,7 +814,7 @@ fn closing_keeps_the_job_and_busy_credentials_require_auth_in_downloads() -> Tes
     });
     let (_, _, mut first) = loopback.dialog()?;
     start(&mut first, &ctx, &out, &mut manager);
-    let id = first.download.as_ref().ok_or("missing job")?.id;
+    let id = first.download.active_id().ok_or("missing job")?;
     first.close();
     assert_eq!(manager.job(id).map(|job| job.status), Some(Status::Running));
     let (records, _, mut waiting) = loopback.dialog()?;

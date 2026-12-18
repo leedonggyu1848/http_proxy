@@ -6,7 +6,7 @@ use http_inspector_app::dash::{
     DashContainer, DashExcluded, DashManifest, DashRepresentation, DashTrackKind,
 };
 
-use super::super::hls_dialog::widgets::{header_col, paint_row_cell};
+use crate::dialogs::media::widgets::{header_col, paint_row_cell};
 use crate::i18n::{Language, domain};
 use crate::style::theme::Palette;
 use crate::style::tokens::{Layout, Space, TypeScale};

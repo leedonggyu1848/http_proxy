@@ -4,7 +4,7 @@ use eframe::egui::{self, RichText};
 use egui_extras::{Column, TableBuilder};
 use http_inspector_app::hls::{MediaDownloadPlan, SegmentPlan, SegmentStatus};
 
-use super::widgets::{header_col, paint_row_cell};
+use crate::dialogs::media::widgets::{header_col, paint_row_cell};
 use crate::i18n::{self, Language, domain};
 use crate::style::theme::Palette;
 use crate::style::tokens::{Layout, Space, TypeScale};
@@ -27,31 +27,9 @@ pub(super) fn segments_summary_text(
         ));
     };
 
-    let mut cached = 0usize;
-    let mut fetched = 0usize;
-    let mut failed = 0usize;
-    let mut cancelled = 0usize;
-    let mut pending = 0usize;
-    for status in statuses {
-        match status {
-            SegmentStatus::Cached => cached += 1,
-            SegmentStatus::Done => fetched += 1,
-            SegmentStatus::Failed { .. } => failed += 1,
-            SegmentStatus::Cancelled => cancelled += 1,
-            SegmentStatus::Queued | SegmentStatus::Downloading => pending += 1,
-        }
-    }
-
     Some(i18n::dialogs::hls::live_segments_summary(
         lang,
-        i18n::dialogs::hls::LiveSegmentCounts {
-            total: statuses.len(),
-            cached,
-            fetched,
-            failed,
-            cancelled,
-            pending,
-        },
+        statuses.into(),
     ))
 }
 

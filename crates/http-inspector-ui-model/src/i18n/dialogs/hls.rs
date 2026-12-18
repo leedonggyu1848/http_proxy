@@ -1,6 +1,7 @@
 //! HLS playlist inspection and MPEG-TS segment download dialog UI text catalog.
 
 use http_inspector_app::exchange::ByteSize;
+use http_inspector_app::hls::SegmentStatus;
 
 use crate::i18n::Language;
 
@@ -129,8 +130,8 @@ pub fn planned_segments_summary(
     }
 }
 
-/// Segment counts used to format the live or finished HLS segment summary.
-#[derive(Clone, Copy, Debug)]
+/// Segment counts used to format the live or finished HLS and DASH segment summaries.
+#[derive(Clone, Copy, Debug, Default)]
 pub struct LiveSegmentCounts {
     pub total: usize,
     pub cached: usize,
@@ -138,6 +139,25 @@ pub struct LiveSegmentCounts {
     pub failed: usize,
     pub cancelled: usize,
     pub pending: usize,
+}
+
+impl From<&[SegmentStatus]> for LiveSegmentCounts {
+    fn from(statuses: &[SegmentStatus]) -> Self {
+        let mut counts = Self {
+            total: statuses.len(),
+            ..Self::default()
+        };
+        for status in statuses {
+            match status {
+                SegmentStatus::Cached => counts.cached += 1,
+                SegmentStatus::Done => counts.fetched += 1,
+                SegmentStatus::Failed { .. } => counts.failed += 1,
+                SegmentStatus::Cancelled => counts.cancelled += 1,
+                SegmentStatus::Queued | SegmentStatus::Downloading => counts.pending += 1,
+            }
+        }
+        counts
+    }
 }
 
 /// Live or finished summary of segment counts during/after download.
