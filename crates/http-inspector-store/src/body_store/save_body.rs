@@ -41,7 +41,10 @@ impl SaveBody {
             status,
             disposition: headers.get("content-disposition").next().map(str::to_owned),
             media_type: message.media_type().cloned(),
-            encodings: headers.get("content-encoding").map(str::to_owned).collect(),
+            encodings: headers
+                .content_encoding_values()
+                .map(str::to_owned)
+                .collect(),
             content_range: (side == BodySide::Response && status == Some(206))
                 .then(|| {
                     headers

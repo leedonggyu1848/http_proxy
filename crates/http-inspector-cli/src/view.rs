@@ -166,7 +166,7 @@ pub(crate) fn body_summary(
         "lifecycle": lifecycle_name(body.lifecycle()),
         "capture": snapshot.as_ref().map(|snapshot| BodyCapture::of(snapshot).name()),
         "media_type": media_type.map(MediaType::essence),
-        "content_encoding": headers.get("content-encoding").collect::<Vec<_>>(),
+        "content_encoding": headers.content_encoding_values().collect::<Vec<_>>(),
     })
 }
 

@@ -130,7 +130,7 @@ impl<'a> Body<'a> {
         media_type: Option<&'a MediaType>,
     ) -> Self {
         let snapshot = body.snapshot();
-        let encodings: Vec<&str> = headers.get("content-encoding").collect();
+        let encodings: Vec<&str> = headers.content_encoding_values().collect();
         let image = media_type.and_then(ImageFormat::from_media_type);
         // Only responses get the player: one panel serves the selected record.
         let audio = side == BodySide::Response && media_type.is_some_and(audio::is_audio);

@@ -8,11 +8,9 @@ use std::collections::{HashMap, HashSet};
 use std::fmt;
 
 use http::{Method, StatusCode};
-use http_inspector_exchange::{
-    BodySide, BodySource, Exchange, Outcome, ReadBodyOutcome, RecordId, SessionId,
-};
+use http_inspector_exchange::{BodySide, Exchange, Outcome, ReadBodyOutcome, RecordId, SessionId};
 use http_inspector_hls::{CachedSegment, HlsUrl, HttpScheme};
-use http_inspector_store::{BodyStore, PreviewBodies, body_store};
+use http_inspector_store::{BodyStore, body_store};
 use thiserror::Error;
 
 use super::mpd::{
@@ -122,10 +120,8 @@ fn read_manifest(
     if response.status() != StatusCode::OK {
         return Err(DashInspectError::IncompleteManifest);
     }
-    let outcome = body_store.map_or_else(
-        || PreviewBodies.read(record, BodySide::Response, MAX_MPD_BYTES),
-        |store| store.read(record, BodySide::Response, MAX_MPD_BYTES),
-    );
+    let outcome =
+        body_store::read_captured_body(record, BodySide::Response, body_store, MAX_MPD_BYTES);
     match outcome {
         ReadBodyOutcome::Complete(bytes) => Ok(bytes),
         ReadBodyOutcome::TooLarge => Err(DashInspectError::ManifestTooLarge),

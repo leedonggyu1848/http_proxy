@@ -14,11 +14,9 @@ use super::progress::SharedProgress;
 use super::types::{
     HlsDownloadConfig, HlsDownloadError, HlsDownloadOutcome, HlsDownloadSummary, SegmentStatus,
 };
+use crate::fetch::MAX_DECODED_SEGMENT_BYTES;
 use crate::media::valid_fmp4;
 use http_inspector_store::{BodyStore, body_store};
-
-const BROTLI_BUFFER: usize = 64 * 1024;
-const MAX_DECODED_CACHED_BYTES: u64 = 512 * 1024 * 1024;
 
 /// MPEG-TS packet size in bytes.
 const TS_PACKET: usize = 188;
@@ -332,17 +330,15 @@ fn write_decoded_bytes(
     encodings: &[String],
     output: &mut impl io::Write,
 ) -> io::Result<u64> {
-    use std::io::Read as _;
     let decode = Encodings::parse(encodings.iter().map(String::as_str), EmptyTokens::Skip)
         .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error.to_string()))?;
     if decode.is_empty() {
         output.write_all(bytes)?;
         return Ok(u64::try_from(bytes.len()).unwrap_or(u64::MAX));
     }
-    let probe = MAX_DECODED_CACHED_BYTES.saturating_add(1);
-    let mut reader = decode.reader(bytes, probe, BROTLI_BUFFER)?.take(probe);
+    let mut reader = decode.probe_reader(bytes, MAX_DECODED_SEGMENT_BYTES)?;
     let written = io::copy(&mut reader, output)?;
-    if written > MAX_DECODED_CACHED_BYTES {
+    if written > MAX_DECODED_SEGMENT_BYTES {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
             "decoded cached segment exceeded maximum size",

@@ -72,7 +72,7 @@ impl FileHistory {
             body: response.body().clone(),
             encodings: response
                 .headers()
-                .get("content-encoding")
+                .content_encoding_values()
                 .map(str::to_owned)
                 .collect(),
         })

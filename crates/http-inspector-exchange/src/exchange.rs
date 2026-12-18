@@ -125,6 +125,12 @@ impl HeaderPreview {
             .map(CapturedHeader::value)
     }
 
+    /// Raw Content-Encoding field values in capture order. A field can hold
+    /// several codings, and an unknown coding still matters for raw views.
+    pub fn content_encoding_values(&self) -> impl Iterator<Item = &str> {
+        self.get("content-encoding")
+    }
+
     /// Reports whether fields were omitted because the limit was reached.
     #[must_use]
     pub const fn omitted(&self) -> bool {

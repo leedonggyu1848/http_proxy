@@ -7,13 +7,13 @@ use std::collections::{HashMap, HashSet};
 use http::{Method, StatusCode};
 use http_inspector_encoding::{EmptyTokens, Encodings};
 use http_inspector_exchange::{
-    BodyLifecycle, BodySide, BodySource, Exchange, MediaType, Outcome, ReadBodyOutcome,
+    BodyLifecycle, BodySide, Exchange, MediaType, Outcome, ReadBodyOutcome,
 };
 
 use super::headers::{SafeRequestHeaders, is_chrome_request};
 use super::playlist::{MAX_PLAYLIST_BYTES, MediaPlaylist, Playlist, VariantStream, parse_playlist};
 use super::url::{HlsUrl, Origin};
-use http_inspector_store::{BodyStore, PreviewBodies, body_store};
+use http_inspector_store::{BodyStore, body_store};
 
 pub use model::{
     CachedSegment, HlsBlockedReason, HlsInspectError, HlsSessionPlan, HlsVariantEntry,
@@ -391,7 +391,7 @@ impl CachedSegment {
         }
         let encodings: Vec<String> = response
             .headers()
-            .get("content-encoding")
+            .content_encoding_values()
             .map(str::to_owned)
             .collect();
         if Encodings::parse(encodings.iter().map(String::as_str), EmptyTokens::Skip).is_err() {
@@ -430,10 +430,8 @@ fn read_playlist_text(
     if response.status() != StatusCode::OK {
         return Err(HlsInspectError::IncompletePlaylist);
     }
-    let outcome = body_store.map_or_else(
-        || PreviewBodies.read(record, BodySide::Response, MAX_PLAYLIST_BYTES),
-        |store| store.read(record, BodySide::Response, MAX_PLAYLIST_BYTES),
-    );
+    let outcome =
+        body_store::read_captured_body(record, BodySide::Response, body_store, MAX_PLAYLIST_BYTES);
     match outcome {
         ReadBodyOutcome::Complete(bytes) => {
             String::from_utf8(bytes).map_err(|_| HlsInspectError::InvalidUtf8)

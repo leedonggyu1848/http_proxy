@@ -55,7 +55,7 @@ pub(crate) fn render(record: &Exchange, request: &BodyRequest) -> Result<Value, 
         )
         .with_hint("save the full session log with `http-proxy log save`"));
     }
-    let encodings: Vec<&str> = selected.headers.get("content-encoding").collect();
+    let encodings: Vec<&str> = selected.headers.content_encoding_values().collect();
     let view = if request.path.is_some() {
         BodyView::Tree
     } else {

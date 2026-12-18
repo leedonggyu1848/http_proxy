@@ -15,7 +15,6 @@ use super::{ViewCoverage, ViewRead};
 use http_inspector_encoding::{EmptyTokens, Encodings, ParseError};
 use http_inspector_exchange::ReadBodyOutcome;
 
-const BROTLI_BUFFER: usize = 64 * 1024;
 /// Decoded output is always allowed up to this size.
 const DECODED_FLOOR_BYTES: u64 = 256 * 1024 * 1024;
 /// Decoded output may otherwise be this many times the encoded size.
@@ -252,10 +251,9 @@ pub(super) fn write_body(copy: CopyPlan, output: &mut impl Write) -> io::Result<
     let limit = DECODED_FLOOR_BYTES
         .max(stored_bytes.saturating_mul(DECODED_RATIO))
         .min(DECODED_CEILING_BYTES);
-    let probe = limit.saturating_add(1);
-    let reader = decode.reader(io::BufReader::new(raw), probe, BROTLI_BUFFER)?;
+    let mut reader = decode.probe_reader(io::BufReader::new(raw), limit)?;
     let mut output = io::BufWriter::new(output);
-    let copied = copy_decoded(&mut reader.take(probe), &mut output, incomplete);
+    let copied = copy_decoded(&mut reader, &mut output, incomplete);
     output.flush()?;
     let written = copied?;
     if written > limit {
@@ -332,12 +330,10 @@ fn read_decoded_bounded(
     max_decoded_bytes: usize,
 ) -> ReadBodyOutcome {
     let limit = u64::try_from(max_decoded_bytes).unwrap_or(u64::MAX);
-    let probe = limit.saturating_add(1);
-    let Ok(reader) = decode.reader(reader, probe, BROTLI_BUFFER) else {
+    let Ok(mut bounded) = decode.probe_reader(reader, limit) else {
         return ReadBodyOutcome::DecodeFailed;
     };
     let mut out = Vec::new();
-    let mut bounded = reader.take(probe);
     if bounded.read_to_end(&mut out).is_err() {
         return if decode.is_empty() {
             ReadBodyOutcome::Unavailable
@@ -397,33 +393,25 @@ fn read_for_view_bounded(
     max_bytes: usize,
 ) -> ViewRead {
     let limit = u64::try_from(max_bytes).unwrap_or(u64::MAX);
-    let probe = limit.saturating_add(1);
-    let incomplete = coverage != ViewCoverage::Whole;
-    let Ok(decoder) = decode.reader(reader, probe, BROTLI_BUFFER) else {
+    let Ok(mut bounded) = decode.probe_reader(reader, limit) else {
         return ViewRead::DecodeFailed;
     };
-    let mut bounded = decoder.take(probe);
     let mut out = Vec::new();
-    let mut buffer = vec![0_u8; 64 * 1024];
-    loop {
-        match bounded.read(&mut buffer) {
-            Ok(0) => break,
-            Ok(read) => {
-                out.extend_from_slice(buffer.get(..read).unwrap_or_default());
-                if out.len() > max_bytes {
-                    out.truncate(max_bytes);
-                    return ViewRead::Bytes {
-                        bytes: out,
-                        coverage: ViewCoverage::TooLarge,
-                    };
-                }
-            }
-            Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
-            Err(_) if decode.is_empty() => return ViewRead::Unavailable,
-            Err(_) if incomplete => break,
-            Err(_) => return ViewRead::DecodeFailed,
+    if bounded.read_to_end(&mut out).is_err() {
+        if decode.is_empty() {
+            return ViewRead::Unavailable;
+        }
+        // A partial capture can end in the middle of a compressed stream.
+        if coverage == ViewCoverage::Whole {
+            return ViewRead::DecodeFailed;
         }
     }
+    let coverage = if out.len() > max_bytes {
+        out.truncate(max_bytes);
+        ViewCoverage::TooLarge
+    } else {
+        coverage
+    };
     ViewRead::Bytes {
         bytes: out,
         coverage,

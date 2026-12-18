@@ -63,7 +63,8 @@ pub(super) fn response_content(
         return Value::Object(content);
     }
     let snapshot = body.snapshot();
-    match body_text(snapshot.as_ref(), &encodings(headers)) {
+    let encodings: Vec<_> = headers.content_encoding_values().collect();
+    match body_text(snapshot.as_ref(), &encodings) {
         BodyText::Text { text, base64, size } => {
             let _ = content.insert("size".into(), json!(size));
             let _ = content.insert("text".into(), json!(text));
@@ -71,9 +72,9 @@ pub(super) fn response_content(
                 let _ = content.insert("encoding".into(), json!("base64"));
             }
             let compression = body.observed_bytes().checked_sub(size).filter(|_| {
-                snapshot.as_ref().is_some_and(|snapshot| {
-                    snapshot.is_complete() && !encodings(headers).is_empty()
-                })
+                snapshot
+                    .as_ref()
+                    .is_some_and(|snapshot| snapshot.is_complete() && !encodings.is_empty())
             });
             if let Some(compression) = compression {
                 let _ = content.insert("compression".into(), json!(compression));
@@ -107,7 +108,8 @@ pub(super) fn post_data(
     }
     let mut data = Map::new();
     let _ = data.insert("mimeType".into(), json!(mime_type(headers)));
-    match body_text(snapshot.as_ref(), &encodings(headers)) {
+    let encodings: Vec<_> = headers.content_encoding_values().collect();
+    match body_text(snapshot.as_ref(), &encodings) {
         BodyText::Text {
             text,
             base64: false,
@@ -131,10 +133,6 @@ pub(super) fn post_data(
         append_comment(&mut data, &note);
     }
     Some(Value::Object(data))
-}
-
-fn encodings(headers: &HeaderPreview) -> Vec<&str> {
-    headers.get("content-encoding").collect()
 }
 
 fn is_encoded(encodings: &[&str]) -> bool {

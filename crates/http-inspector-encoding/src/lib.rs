@@ -86,6 +86,19 @@ impl Encodings {
         self.0.iter().map(|(name, _)| *name)
     }
 
+    /// Reads at most one byte past the output limit so a caller can distinguish
+    /// exact fits from oversized bodies. Apply the same bound to each layer,
+    /// including input with no encodings. Discard the extra byte on overflow.
+    pub fn probe_reader<'a>(
+        &self,
+        input: impl Read + 'a,
+        limit: u64,
+    ) -> io::Result<impl Read + 'a> {
+        const BROTLI_BUFFER: usize = 64 * 1024;
+        let probe = limit.saturating_add(1);
+        Ok(self.reader(input, probe, BROTLI_BUFFER)?.take(probe))
+    }
+
     /// Removes the outer encoding first. Each layer can supply at most
     /// `layer_limit` bytes to the next reader, including the final caller.
     pub fn reader<'a>(
@@ -137,6 +150,25 @@ mod tests {
             Encodings::parse(["gzip,br,zstd,deflate,br"], EmptyTokens::Skip),
             Err(ParseError::TooManyLayers)
         ));
+        Ok(())
+    }
+
+    #[test]
+    fn probe_reads_only_one_extra_byte_with_or_without_compression()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let plain = b"abcd".as_slice();
+        let mut gzip = Vec::new();
+        flate2::read::GzEncoder::new(plain, flate2::Compression::fast()).read_to_end(&mut gzip)?;
+        for (name, input) in [("identity", plain), ("gzip", gzip.as_slice())] {
+            let layers = Encodings::parse([name], EmptyTokens::Keep)?;
+            for (limit, expected) in [(0, "a"), (2, "abc"), (4, "abcd"), (u64::MAX, "abcd")] {
+                let mut output = Vec::new();
+                layers
+                    .probe_reader(input, limit)?
+                    .read_to_end(&mut output)?;
+                assert_eq!(output, expected.as_bytes(), "{name} limit {limit}");
+            }
+        }
         Ok(())
     }
 

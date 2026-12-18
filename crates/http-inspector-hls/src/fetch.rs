@@ -31,9 +31,8 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 const RESPONSE_TIMEOUT: Duration = Duration::from_secs(30);
 const BODY_IDLE_TIMEOUT: Duration = Duration::from_secs(30);
 const MAX_REDIRECTS: usize = 5;
-const BROTLI_BUFFER: usize = 64 * 1024;
 /// Upper bound on one decoded segment (512 MiB) to stop decompression bombs.
-const MAX_DECODED_SEGMENT_BYTES: u64 = 512 * 1024 * 1024;
+pub(crate) const MAX_DECODED_SEGMENT_BYTES: u64 = 512 * 1024 * 1024;
 
 /// Shared network configuration for fetching missing HLS segments.
 #[derive(Clone)]
@@ -409,13 +408,10 @@ fn decode_file(
     encodings: &Encodings,
     policy: &DownloadPolicy,
 ) -> Result<u64, FetchError> {
-    use std::io::Read as _;
     let input = io::BufReader::new(File::open(raw_path).map_err(FetchError::Io)?);
-    let probe = MAX_DECODED_SEGMENT_BYTES.saturating_add(1);
     let mut reader = encodings
-        .reader(input, probe, BROTLI_BUFFER)
-        .map_err(|error| FetchError::Decode(error.to_string()))?
-        .take(probe);
+        .probe_reader(input, MAX_DECODED_SEGMENT_BYTES)
+        .map_err(|error| FetchError::Decode(error.to_string()))?;
     let mut output = policy.writer(
         destination_path.parent().unwrap_or(destination_path),
         io::BufWriter::new(File::create(destination_path).map_err(FetchError::Io)?),
