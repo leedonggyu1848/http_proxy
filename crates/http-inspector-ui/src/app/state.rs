@@ -45,19 +45,16 @@ pub(crate) enum RangeMergeError {
     Io(std::io::Error),
 }
 
-pub(crate) enum HlsSessionError {
-    Directory(std::io::Error),
-}
-
-pub(crate) enum DashSessionError {
-    Directory(std::io::Error),
+#[derive(Clone, Copy)]
+pub(crate) enum MediaKind {
+    Hls,
+    Dash,
 }
 
 pub(crate) enum SessionError {
     Replay(ReplayError),
     RangeMerge(RangeMergeError),
-    HlsDownload(HlsSessionError),
-    DashDownload(DashSessionError),
+    DownloadDirectory(MediaKind, std::io::Error),
 }
 
 pub(crate) struct SessionState {
@@ -87,6 +84,18 @@ impl SessionState {
 
     pub(crate) const fn records(&self) -> &RecordList<Exchange> {
         self.service.records()
+    }
+
+    /// Freeze the set of retained records for an inspection or export.
+    pub(super) fn snapshot_records(&self) -> Vec<Exchange> {
+        self.records().iter().cloned().collect()
+    }
+
+    pub(super) fn inspection_directory(&self) -> Option<&std::path::Path> {
+        let capture = self.capture();
+        capture
+            .ca_directory()
+            .filter(|_| capture.https_inspection())
     }
 
     pub(crate) const fn analysis(&self) -> &AnalysisPipeline {

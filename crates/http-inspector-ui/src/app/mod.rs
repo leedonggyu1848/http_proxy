@@ -7,7 +7,7 @@ mod stacked;
 pub(super) mod state;
 mod status_bar;
 
-pub(super) use controller::AppAction;
+pub(super) use controller::{AppAction, Setting};
 
 use self::state::{
     DetailState, Dialogs, LayoutState, MainView, MapState, RequestsState, SessionState,

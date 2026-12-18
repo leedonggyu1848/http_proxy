@@ -1,8 +1,7 @@
 //! Toolbar controls, launch port choice, and clipboard actions.
 
-use crate::app::state::{
-    DashSessionError, HlsSessionError, MainView, RangeMergeError, SessionError,
-};
+use crate::app::Setting;
+use crate::app::state::{MainView, MediaKind, RangeMergeError, SessionError};
 use crate::dialogs::downloads::Action as DownloadsAction;
 use crate::dialogs::save::localize_directory_error;
 use crate::i18n::{Language, domain, toolbar};
@@ -63,17 +62,12 @@ fn session_error_text(error: &SessionError, lang: Language) -> String {
             };
             toolbar::range_merge_failed(lang, &detail)
         }
-        SessionError::HlsDownload(err) => {
-            let detail = match err {
-                HlsSessionError::Directory(io_err) => localize_directory_error(io_err, lang),
-            };
-            toolbar::hls_download_failed(lang, &detail)
-        }
-        SessionError::DashDownload(err) => {
-            let detail = match err {
-                DashSessionError::Directory(io_err) => localize_directory_error(io_err, lang),
-            };
-            toolbar::dash_download_failed(lang, &detail)
+        SessionError::DownloadDirectory(kind, error) => {
+            let detail = localize_directory_error(error, lang);
+            match kind {
+                MediaKind::Hls => toolbar::hls_download_failed(lang, &detail),
+                MediaKind::Dash => toolbar::dash_download_failed(lang, &detail),
+            }
         }
     }
 }
@@ -291,7 +285,7 @@ impl InspectorApp {
                 .on_hover_text(text.tooltips.port_hint)
                 .changed();
                 if edited {
-                    actions.push(AppAction::SetPort(port));
+                    actions.push(AppAction::Set(Setting::Port(port)));
                 }
             }
         });
@@ -349,7 +343,7 @@ impl InspectorApp {
             .on_disabled_hover_text(hover)
             .changed();
         if toggled {
-            actions.push(AppAction::SetHttpsInspection(enabled));
+            actions.push(AppAction::Set(Setting::HttpsInspection(enabled)));
         }
         if capture.https_inspection() {
             ui.separator();
@@ -389,15 +383,28 @@ impl InspectorApp {
             |ui| {
                 let mut chosen = Vec::new();
                 ui.with_layout(menu_layout(), |ui| {
-                    chosen.extend(self.layout.theme.menu(ui, lang).map(AppAction::SetTheme));
+                    chosen.extend(
+                        self.layout
+                            .theme
+                            .menu(ui, lang)
+                            .map(Setting::Theme)
+                            .map(AppAction::Set),
+                    );
                     ui.separator();
-                    chosen.extend(self.layout.language.menu(ui).map(AppAction::SetLanguage));
+                    chosen.extend(
+                        self.layout
+                            .language
+                            .menu(ui)
+                            .map(Setting::Language)
+                            .map(AppAction::Set),
+                    );
                     ui.separator();
                     chosen.extend(
                         self.session
                             .body_saving
                             .settings_menu(ui, lang)
-                            .map(AppAction::SetBodyStorageLimit),
+                            .map(Setting::BodyStorageLimit)
+                            .map(AppAction::Set),
                     );
                     ui.separator();
                     chosen.extend(self.detail.curl.settings(ui, lang));
@@ -408,7 +415,7 @@ impl InspectorApp {
                         .on_hover_text(lang.toolbar().tooltips.disable_cache_hint)
                         .changed()
                     {
-                        chosen.push(AppAction::SetCacheDisabled(disabled));
+                        chosen.push(AppAction::Set(Setting::CacheDisabled(disabled)));
                         ui.close();
                     }
                     chosen.extend(self.credentials_setting(ui));
@@ -435,7 +442,7 @@ impl InspectorApp {
         ui.checkbox(&mut shown, text.show_credentials)
             .on_hover_text(text.tooltips.show_credentials_hint)
             .changed()
-            .then_some(AppAction::SetCredentialsShown(shown))
+            .then_some(AppAction::Set(Setting::CredentialsShown(shown)))
     }
 
     /// The one Primary button (S9): Start while the proxy is stopped, Stop
