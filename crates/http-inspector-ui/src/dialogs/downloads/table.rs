@@ -1,5 +1,6 @@
 //! Fixed column headers and a virtualized, newest-first job list.
 
+use super::{Action, selection::Selection};
 use eframe::egui;
 use http_inspector_app::exchange::ByteSize;
 use http_inspector_app::media::{Job, JobId, Status};
@@ -49,14 +50,21 @@ impl Filter {
     }
 }
 
+#[derive(Clone, Copy)]
+pub(super) struct Input {
+    pub(super) busy: bool,
+    pub(super) shortcuts: bool,
+}
+
 pub(super) fn show(
     parent: &mut egui::Ui,
     rect: egui::Rect,
     jobs: &[&Job],
-    selected: Option<JobId>,
-    shortcuts: bool,
+    selected: &mut Selection,
+    input: Input,
     lang: Language,
-) -> Option<JobId> {
+) -> Option<Action> {
+    let Input { busy, shortcuts } = input;
     let mut child = parent.new_child(egui::UiBuilder::new().id_salt("media-rows").max_rect(rect));
     let ui = &mut child;
     ui.shrink_clip_rect(rect);
@@ -70,7 +78,7 @@ pub(super) fn show(
         return None;
     }
     let row_id = |id: JobId| egui::Id::unique(("download", id));
-    let current = jobs.iter().position(|job| Some(job.id) == selected);
+    let current = jobs.iter().position(|job| Some(job.id) == selected.anchor);
     let focused = ui.memory(egui::Memory::focused);
     let owns_keys = focused.is_none_or(|id| jobs.iter().any(|job| id == row_id(job.id)));
     let viewport = ui.available_height();
@@ -85,54 +93,49 @@ pub(super) fn show(
     } else {
         None
     };
-    let mut picked = moved.and_then(|index| jobs.get(index)).map(|job| job.id);
+    if shortcuts
+        && owns_keys
+        && ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::A))
+    {
+        selected.ids = jobs.iter().map(|j| j.id).collect();
+        selected.anchor = jobs.first().map(|j| j.id);
+    }
+    let mut action = None;
     let mut scroll = egui::ScrollArea::vertical()
         .id_salt("history")
         .auto_shrink([false, false]);
-    if let (Some(index), Some(id)) = (moved, picked) {
+    if let Some(index) = moved
+        && let Some(job) = jobs.get(index)
+    {
+        let id = job.id;
+        selected.set(Some(id));
         ui.memory_mut(|m| m.request_focus(row_id(id)));
         let id = ui.make_persistent_id("history");
         if let Some(offset) = table_rows::target_scroll_offset(ui.ctx(), id, index, viewport) {
             scroll = scroll.vertical_scroll_offset(offset).animated(false);
         }
     }
+    let mut drag_target = None;
+    let mut dragging = false;
     scroll.show_rows(ui, Layout::TABLE_ROW_HEIGHT, jobs.len(), |ui, rows| {
         for &job in jobs.get(rows).unwrap_or_default() {
             let row = chrome::allocate(ui, Layout::TABLE_ROW_HEIGHT);
-            let response = ui.interact(row, row_id(job.id), egui::Sense::click());
-            let chosen = Some(job.id) == picked.or(selected);
-            let percent = progress_hint(job);
-            response.widget_info(|| {
-                let status = super::status(job, lang);
-                let label = match (&job.file_format, &percent) {
-                    (Some(format), _) => format!(
-                        "{format} {} {status} {}",
-                        job.name,
-                        ByteSize::new(job.bytes)
-                    ),
-                    (None, Some(value)) => format!("{} {status} {value}", job.name),
-                    (None, None) => format!("{} {status}", job.name),
-                };
-                egui::WidgetInfo::selected(egui::Role::ListBoxOption, true, chosen, label)
-            });
-            table_rows::paint_row_background(ui, row, &response, chosen);
-            if response.clicked() {
-                response.request_focus();
-                picked = Some(job.id);
+            let response = ui.interact(row, row_id(job.id), egui::Sense::click_and_drag());
+            selected.interact(&response, jobs, job.id);
+            dragging |= response.dragged_by(egui::PointerButton::Primary)
+                || response.drag_stopped_by(egui::PointerButton::Primary);
+            if ui.rect_contains_pointer(row) {
+                drag_target = Some(job.id);
             }
-            let elided = columns.job(ui, row, job, lang);
-            if let Some(pos) = response.hover_pos() {
-                if let Some(hint) = percent
-                    && table_rows::cell_clip(row, columns.segments).contains(pos)
-                {
-                    response.on_hover_text(hint);
-                } else if elided && table_rows::cell_clip(row, columns.name).contains(pos) {
-                    response.on_hover_text(&job.name);
-                }
-            }
+            action = action.or_else(|| selected.menu(&response, jobs, lang, busy));
+            let chosen = selected.ids.contains(&job.id);
+            columns.paint_row(ui, response, job, chosen, lang);
         }
     });
-    picked
+    if dragging && let Some(target) = drag_target {
+        selected.range(jobs, target);
+    }
+    action
 }
 
 fn progress_hint(job: &Job) -> Option<String> {
@@ -189,6 +192,42 @@ impl Columns {
             segments,
             reused,
             size,
+        }
+    }
+
+    fn paint_row(
+        &self,
+        ui: &egui::Ui,
+        response: egui::Response,
+        job: &Job,
+        chosen: bool,
+        lang: Language,
+    ) {
+        let row = response.rect;
+        let percent = progress_hint(job);
+        response.widget_info(|| {
+            let status = super::status(job, lang);
+            let label = match (&job.file_format, &percent) {
+                (Some(format), _) => format!(
+                    "{format} {} {status} {}",
+                    job.name,
+                    ByteSize::new(job.bytes)
+                ),
+                (None, Some(value)) => format!("{} {status} {value}", job.name),
+                (None, None) => format!("{} {status}", job.name),
+            };
+            egui::WidgetInfo::selected(egui::Role::ListBoxOption, true, chosen, label)
+        });
+        table_rows::paint_row_background(ui, row, &response, chosen);
+        let elided = self.job(ui, row, job, lang);
+        if let Some(pos) = response.hover_pos() {
+            if let Some(hint) = percent
+                && table_rows::cell_clip(row, self.segments).contains(pos)
+            {
+                response.on_hover_text(hint);
+            } else if elided && table_rows::cell_clip(row, self.name).contains(pos) {
+                response.on_hover_text(&job.name);
+            }
         }
     }
 

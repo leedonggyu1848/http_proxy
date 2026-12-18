@@ -1,12 +1,15 @@
 //! The manager keeps running when the downloads window is closed.
 
+mod selection;
 mod settings;
 mod table;
+
+use std::collections::HashSet;
 
 use eframe::egui;
 use http_inspector_app::dash::DashDownloadOutcome;
 use http_inspector_app::hls::HlsDownloadOutcome;
-use http_inspector_app::media::{FileError, Job, JobId, MediaManager, Status};
+use http_inspector_app::media::{DownloadDeletion, FileError, Job, JobId, MediaManager, Status};
 use http_inspector_app::settings::{DownloadMode, Settings};
 
 use super::background_task::{BackgroundTask, TaskPoll};
@@ -17,11 +20,14 @@ use crate::style::theme::Palette;
 use crate::style::tokens::{Layout, Space, Tone};
 use crate::workbench::{chrome, controls};
 
+use selection::Selection;
 use settings::Draft;
 use table::Filter;
 
 #[derive(Clone, Copy)]
 pub(crate) enum Action {
+    RemoveHistory,
+    ConfirmDelete,
     Toggle,
     Settings,
     Browse,
@@ -43,7 +49,10 @@ pub(crate) struct Downloads {
     draft: Option<Draft>,
     visible: bool,
     filter: Filter,
-    selected: Option<JobId>,
+    selected: Selection,
+    confirmation: Option<DownloadDeletion>,
+    deleting: Option<BackgroundTask<(HashSet<JobId>, bool)>>,
+    delete_failed: bool,
     auth: ManualInput,
     notice: Option<ResultNotice<JobId>>,
     opening: Option<BackgroundTask<()>>,
@@ -58,7 +67,10 @@ impl Downloads {
             draft: None,
             visible: false,
             filter: Filter::All,
-            selected: None,
+            selected: Selection::default(),
+            confirmation: None,
+            deleting: None,
+            delete_failed: false,
             auth: ManualInput::default(),
             notice: None,
             opening: None,
@@ -78,19 +90,18 @@ impl Downloads {
 
     pub(crate) fn back(&mut self) {
         if self.draft.take().is_none() {
-            if self.selected.is_some() {
-                self.select(None);
-            } else {
+            if self.selected.ids.is_empty() {
                 self.close();
+            } else {
+                self.select(None);
             }
         }
     }
 
     fn select(&mut self, id: Option<JobId>) {
-        if id != self.selected {
-            self.selected = id;
-            self.auth.clear();
-        }
+        self.confirmation = None;
+        self.selected.set(id);
+        self.auth.clear();
     }
 
     pub(crate) fn reset(&mut self) {
@@ -101,6 +112,20 @@ impl Downloads {
 
     pub(crate) fn poll(&mut self) {
         self.manager.poll();
+        if let Some(task) = &self.deleting {
+            match task.poll() {
+                TaskPoll::Pending => (),
+                TaskPoll::Ready(Ok((removed, failed))) => {
+                    self.manager.remove_history(&removed);
+                    self.delete_failed = failed;
+                    self.deleting = None;
+                }
+                TaskPoll::Ready(Err(_)) | TaskPoll::Disconnected => {
+                    self.delete_failed = true;
+                    self.deleting = None;
+                }
+            }
+        }
         result_notice::expire(&mut self.notice);
         if let Some(id) = self.manager.take_notice()
             && let Some(job) = self.manager.job(id)
@@ -121,7 +146,7 @@ impl Downloads {
     }
 
     pub(crate) fn has_notice(&self) -> bool {
-        self.open_failed || self.notice_job().is_some()
+        self.delete_failed || self.open_failed || self.notice_job().is_some()
     }
 
     fn notice_job(&self) -> Option<(&ResultNotice<JobId>, &Job)> {
@@ -131,6 +156,10 @@ impl Downloads {
     }
 
     pub(crate) fn notice(&self, ui: &mut egui::Ui, lang: Language) -> bool {
+        if self.delete_failed {
+            ui.label(lang.downloads().delete_failed);
+            return ui.small_button(lang.shared().dismiss).clicked();
+        }
         if self.open_failed {
             ui.label(lang.downloads().open_failed);
             return ui.small_button(lang.shared().dismiss).clicked();
@@ -160,6 +189,13 @@ impl Downloads {
         save: &mut super::save::SaveControls,
     ) {
         match action {
+            Action::RemoveHistory => {
+                self.manager.remove_history(&self.selected.ids);
+                self.select(None);
+            }
+            Action::ConfirmDelete => {
+                self.confirmation = Some(self.manager.plan_deletion(&self.selected.ids));
+            }
             Action::Toggle if self.visible => self.close(),
             Action::Toggle => {
                 self.visible = true;
@@ -187,6 +223,7 @@ impl Downloads {
             Action::SaveSettings => self.save(),
             Action::DiscardSettings => self.draft = None,
             Action::Dismiss => {
+                self.delete_failed = false;
                 self.open_failed = false;
                 self.notice = None;
             }
@@ -201,7 +238,7 @@ impl Downloads {
                 self.manager.retry(id);
             }
             Action::Authenticate(id) => {
-                if self.selected == Some(id)
+                if self.selected.single() == Some(id)
                     && let Err(error) = self.manager.authenticate(id, self.auth.take_auth())
                 {
                     self.auth.reject(error);
@@ -256,11 +293,16 @@ impl Downloads {
                 self.close();
                 return None;
             }
-            let shortcuts = !egui::Popup::is_any_open(&ctx)
+            let shortcuts = self.confirmation.is_none()
+                && !egui::Popup::is_any_open(&ctx)
                 && ctx
                     .memory(egui::Memory::focused)
                     .is_none_or(|id| egui::TextEdit::load_state(&ctx, id).is_none());
             let action = self.show(ui, ui.available_height(), shortcuts, lang, save);
+            if self.confirmation.is_some() {
+                self.confirm_delete(&ctx, lang);
+                return None;
+            }
             if shortcuts
                 && action.is_none()
                 && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
@@ -269,6 +311,43 @@ impl Downloads {
             }
             action
         })
+    }
+
+    fn confirm_delete(&mut self, ctx: &egui::Context, lang: Language) {
+        let Some(files) = &self.confirmation else {
+            return;
+        };
+        let count = files.paths().len();
+        let text = lang.downloads();
+        let modal = egui::Modal::new(egui::Id::unique("delete-downloads")).show(ctx, |ui| {
+            ui.set_max_width(Layout::BODY_CONFIRM_WIDTH.fit(ctx.content_rect().width()));
+            ui.label(format!("{} ({count})", text.confirm_delete));
+            egui::ScrollArea::vertical()
+                .max_height(Layout::PANE_HEADER_HEIGHT * 5.0)
+                .show(ui, |ui| {
+                    for path in files.paths() {
+                        ui.add(egui::Label::new(path.display().to_string()).wrap());
+                    }
+                });
+            ui.horizontal(|ui| {
+                if ui.button(lang.shared().cancel).clicked() {
+                    ui.close();
+                }
+                ui.button(text.delete_files).clicked()
+            })
+            .inner
+        });
+        if modal.should_close() {
+            self.confirmation = None;
+        } else if modal.inner
+            && let Some(files) = self.confirmation.take()
+        {
+            self.deleting = Some(BackgroundTask::start("delete-downloads", ctx, move || {
+                let removed = files.delete();
+                let failed = removed.len() != count;
+                Ok((removed, failed))
+            }));
+        }
     }
 
     fn show(
@@ -304,14 +383,27 @@ impl Downloads {
             .rev()
             .filter(|job| self.filter.matches(job.status))
             .collect();
+        let previous = self.selected.single();
+        self.selected.retain_visible(&jobs);
         let selected = self
             .selected
+            .single()
             .and_then(|id| jobs.iter().copied().find(|j| j.id == id));
         let details_height = selected.map_or(0.0, details_height);
         let (body, footer) = ui
             .available_rect_before_wrap()
             .split_top_bottom_at_y(rect.bottom() - details_height);
-        let chosen = table::show(ui, body, &jobs, self.selected, shortcuts, lang);
+        let menu = table::show(
+            ui,
+            body,
+            &jobs,
+            &mut self.selected,
+            table::Input {
+                busy: self.deleting.is_some(),
+                shortcuts,
+            },
+            lang,
+        );
         let controls = selected.and_then(|job| {
             let mut child = ui.new_child(egui::UiBuilder::new().id_salt(job.id).max_rect(footer));
             child.shrink_clip_rect(footer);
@@ -333,8 +425,10 @@ impl Downloads {
             };
             actions.or_else(|| action_row(&mut child, job, self.opening.is_none(), lang))
         });
-        self.select(chosen.or_else(|| selected.map(|job| job.id)));
-        header.or(controls)
+        if previous != self.selected.single() {
+            self.auth.clear();
+        }
+        header.or(menu).or(controls)
     }
 
     fn mode_menu(&self, ui: &mut egui::Ui, lang: Language) -> Option<Action> {
