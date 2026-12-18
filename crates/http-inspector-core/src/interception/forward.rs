@@ -38,7 +38,6 @@ use super::{ProxyBody, failed_response};
 mod upgrade;
 use upgrade::finalize_upgrade;
 
-#[derive(Clone)]
 struct RequestHead {
     method: Method,
     uri: Uri,
@@ -68,8 +67,7 @@ impl RequestHead {
 
 struct ForwardContext<'a> {
     key: PoolKey,
-    path: Uri,
-    absolute: Option<Uri>,
+    target: UpstreamTarget,
     bypass_cache: bool,
     request_method: Method,
     request_version: Version,
@@ -83,10 +81,42 @@ pub(super) struct UpstreamTarget {
     pub(super) absolute: Option<Uri>,
 }
 
-enum SendOutcome {
-    Response(Response<Incoming>),
-    Stale(hyper::Error),
-    Failed(Response<ProxyBody>),
+/// Only the first attempt can own a retry, with the original downstream
+/// headers and the handle for the same observed body.
+struct RetryRequest {
+    head: RequestHead,
+    body: RetryBodyHandle<ObservedBody<ProxyBody>>,
+}
+
+enum SendFailure {
+    Timeout,
+    Response(hyper::Error),
+}
+
+impl SendFailure {
+    fn is_stale(&self) -> bool {
+        matches!(self, Self::Response(error) if is_stale_connection_error(error))
+    }
+
+    fn respond(&self, context: &ForwardContext<'_>) -> Response<ProxyBody> {
+        match self {
+            Self::Timeout => failed_response(
+                context.capture,
+                FailureStage::ResponseTimeout,
+                StatusCode::GATEWAY_TIMEOUT,
+                &format!(
+                    "no response headers within {} ms",
+                    context.engine.response_timeout.as_millis()
+                ),
+            ),
+            Self::Response(error) => failed_response(
+                context.capture,
+                FailureStage::Response,
+                StatusCode::BAD_GATEWAY,
+                &error.to_string(),
+            ),
+        }
+    }
 }
 
 pub(super) async fn forward_http(
@@ -187,50 +217,49 @@ where
     ))
 }
 
-fn prepare_upstream_head(
-    request: &mut Request<ProxyBody>,
-    path: &Uri,
-    absolute: Option<&Uri>,
-    protocol: HttpProtocol,
-) {
-    let host_authority = request
-        .headers()
-        .get(HOST)
-        .and_then(|value| value.to_str().ok())
-        .and_then(|value| value.parse::<Authority>().ok());
-    let trailers = request
-        .headers()
-        .get(TE)
-        .filter(|value| value.as_bytes().eq_ignore_ascii_case(b"trailers"))
-        .cloned();
-    remove_hop_by_hop_headers_keeping_websocket_upgrade(request.headers_mut());
-    match protocol {
-        HttpProtocol::Http1 => {
-            *request.uri_mut() = path.clone();
-            if request.version() != Version::HTTP_10 {
-                *request.version_mut() = Version::HTTP_11;
-            }
-            if !request.headers().contains_key(HOST)
-                && let Some(authority) = absolute.and_then(Uri::authority)
-                && let Ok(value) = authority.as_str().parse()
-            {
-                request.headers_mut().insert(HOST, value);
-            }
-        }
-        HttpProtocol::Http2 => {
-            if let Some(absolute) = absolute {
-                let mut parts = absolute.clone().into_parts();
-                if let Some(authority) = host_authority {
-                    parts.authority = Some(authority);
+impl UpstreamTarget {
+    /// Use the negotiated protocol for this attempt, which can change on retry.
+    fn prepare_head(&self, request: &mut Request<ProxyBody>, protocol: HttpProtocol) {
+        let absolute = self.absolute.as_ref();
+        let host_authority = request
+            .headers()
+            .get(HOST)
+            .and_then(|value| value.to_str().ok())
+            .and_then(|value| value.parse::<Authority>().ok());
+        let trailers = request
+            .headers()
+            .get(TE)
+            .filter(|value| value.as_bytes().eq_ignore_ascii_case(b"trailers"))
+            .cloned();
+        remove_hop_by_hop_headers_keeping_websocket_upgrade(request.headers_mut());
+        match protocol {
+            HttpProtocol::Http1 => {
+                *request.uri_mut() = self.path.clone();
+                if request.version() != Version::HTTP_10 {
+                    *request.version_mut() = Version::HTTP_11;
                 }
-                if let Ok(uri) = Uri::from_parts(parts) {
-                    *request.uri_mut() = uri;
+                if !request.headers().contains_key(HOST)
+                    && let Some(authority) = absolute.and_then(Uri::authority)
+                    && let Ok(value) = authority.as_str().parse()
+                {
+                    request.headers_mut().insert(HOST, value);
                 }
             }
-            *request.version_mut() = Version::HTTP_2;
-            request.headers_mut().remove(HOST);
-            if let Some(trailers) = trailers {
-                request.headers_mut().insert(TE, trailers);
+            HttpProtocol::Http2 => {
+                if let Some(absolute) = absolute {
+                    let mut parts = absolute.clone().into_parts();
+                    if let Some(authority) = host_authority {
+                        parts.authority = Some(authority);
+                    }
+                    if let Ok(uri) = Uri::from_parts(parts) {
+                        *request.uri_mut() = uri;
+                    }
+                }
+                *request.version_mut() = Version::HTTP_2;
+                request.headers_mut().remove(HOST);
+                if let Some(trailers) = trailers {
+                    request.headers_mut().insert(TE, trailers);
+                }
             }
         }
     }
@@ -286,80 +315,76 @@ where
     };
     capture.writer.record_upstream_connection(conn.metadata());
 
-    let request_version = request.version();
-    let retry_head = (!websocket && conn.is_reused() && is_idempotent_method(request.method()))
-        .then(|| RequestHead::from_request(&request));
-    let can_retry = retry_head.is_some();
-    prepare_upstream_head(
-        &mut request,
-        &target.path,
-        target.absolute.as_ref(),
-        conn.protocol(),
-    );
-
-    let request_body_writer = BodyPreviewWriter::new(BODY_PREVIEW_BYTES);
-    let request_body_preview = request_body_writer.preview();
-    capture
-        .writer
-        .attach_request_body(request_body_preview.clone());
-
-    let (parts, body) = request.into_parts();
-    let request_method = parts.method.clone();
-    let observed_body = ObservedBody::new(
-        body,
-        request_body_writer,
-        capture.body_sinks(BodySide::Request),
-    );
-    let (first_request, retry_state) = if let Some(head) = retry_head {
-        let (attempt_body, retry_handle) = replayable_body(observed_body, MAX_RETRY_BODY_BYTES);
-        (
-            Request::from_parts(parts, attempt_body.boxed()),
-            Some((head, retry_handle)),
-        )
-    } else {
-        (Request::from_parts(parts, observed_body.boxed()), None)
-    };
-
+    let request_body = BodyPreviewWriter::new(BODY_PREVIEW_BYTES);
     let context = ForwardContext {
         key,
-        path: target.path,
-        absolute: target.absolute,
+        target,
         bypass_cache,
-        request_method,
-        request_version,
+        request_method: request.method().clone(),
+        request_version: request.version(),
         engine,
         capture,
-        request_body_preview,
+        request_body_preview: request_body.preview(),
     };
+    let retry_head = (!websocket && conn.is_reused() && is_idempotent_method(request.method()))
+        .then(|| RequestHead::from_request(&request));
+    context.target.prepare_head(&mut request, conn.protocol());
 
-    match send_once(&mut conn, first_request, can_retry, &context).await {
-        SendOutcome::Response(response)
-            if websocket && response.status() == StatusCode::SWITCHING_PROTOCOLS =>
-        {
-            if let Some(client_upgrade) = client_upgrade {
-                finalize_upgrade(response, conn, client_upgrade, permit, &context)
+    // Attaching the preview starts the send timer, after header preparation
+    // and before an empty body can report completion.
+    capture
+        .writer
+        .attach_request_body(context.request_body_preview.clone());
+    let (request, retry) = observe_request(request, request_body, capture, retry_head);
+
+    match send_once(&mut conn, request, &context).await {
+        Ok(response) => {
+            if response.status() == StatusCode::SWITCHING_PROTOCOLS
+                && let Some(upgrade) = client_upgrade
+            {
+                finalize_upgrade(response, conn, upgrade, permit, &context)
             } else {
                 finalize_response(response, conn, context)
             }
         }
-        SendOutcome::Response(response) => finalize_response(response, conn, context),
-        SendOutcome::Failed(response) => {
-            conn.close();
-            response
-        }
-        SendOutcome::Stale(error) => {
+        Err(error) => {
+            let Some(retry) = retry.filter(|_| error.is_stale()) else {
+                let response = error.respond(&context);
+                conn.close();
+                return response;
+            };
             engine
                 .upstream_pool
                 .invalidate_shared(&context.key, conn.id());
             conn.close();
-            retry_on_fresh_connection(retry_state, error, context, dial).await
+            retry_on_fresh_connection(retry, error, context, dial).await
         }
     }
 }
 
+/// Observe each downstream byte once, including any unread tail on retry.
+fn observe_request(
+    request: Request<ProxyBody>,
+    writer: BodyPreviewWriter,
+    capture: &CaptureContext,
+    retry_head: Option<RequestHead>,
+) -> (Request<ProxyBody>, Option<RetryRequest>) {
+    let observed =
+        request.map(|body| ObservedBody::new(body, writer, capture.body_sinks(BodySide::Request)));
+    let Some(head) = retry_head else {
+        return (observed.map(BodyExt::boxed), None);
+    };
+    let (parts, body) = observed.into_parts();
+    let (attempt, body) = replayable_body(body, MAX_RETRY_BODY_BYTES);
+    (
+        Request::from_parts(parts, attempt.boxed()),
+        Some(RetryRequest { head, body }),
+    )
+}
+
 async fn retry_on_fresh_connection<F, Fut>(
-    retry_state: Option<(RequestHead, RetryBodyHandle<ObservedBody<ProxyBody>>)>,
-    original_error: hyper::Error,
+    retry: RetryRequest,
+    original_error: SendFailure,
     context: ForwardContext<'_>,
     mut dial: F,
 ) -> Response<ProxyBody>
@@ -367,21 +392,8 @@ where
     F: FnMut() -> Fut,
     Fut: Future<Output = Result<(PooledConnection, Duration), UpstreamFailure>>,
 {
-    let Some((head, handle)) = retry_state else {
-        return failed_response(
-            context.capture,
-            FailureStage::Response,
-            StatusCode::BAD_GATEWAY,
-            &original_error.to_string(),
-        );
-    };
-    let Some(retry_body) = handle.take_retry_body() else {
-        return failed_response(
-            context.capture,
-            FailureStage::Response,
-            StatusCode::BAD_GATEWAY,
-            &original_error.to_string(),
-        );
+    let Some(retry_body) = retry.body.take_retry_body() else {
+        return original_error.respond(&context);
     };
 
     let connect_started = Instant::now();
@@ -404,27 +416,14 @@ where
 
     let send_complete = context.capture.writer.restart_send();
     let retry_body = retry_body.with_on_end(send_complete);
-    let mut retry_request = head.into_request(retry_body.boxed());
-    prepare_upstream_head(
-        &mut retry_request,
-        &context.path,
-        context.absolute.as_ref(),
-        fresh.protocol(),
-    );
-    match send_once(&mut fresh, retry_request, false, &context).await {
-        SendOutcome::Response(response) => finalize_response(response, fresh, context),
-        SendOutcome::Failed(response) => {
+    let mut request = retry.head.into_request(retry_body.boxed());
+    context.target.prepare_head(&mut request, fresh.protocol());
+    match send_once(&mut fresh, request, &context).await {
+        Ok(response) => finalize_response(response, fresh, context),
+        Err(error) => {
+            let response = error.respond(&context);
             fresh.close();
             response
-        }
-        SendOutcome::Stale(error) => {
-            fresh.close();
-            failed_response(
-                context.capture,
-                FailureStage::Response,
-                StatusCode::BAD_GATEWAY,
-                &error.to_string(),
-            )
         }
     }
 }
@@ -432,11 +431,8 @@ where
 async fn send_once(
     conn: &mut PooledConnection,
     mut request: Request<ProxyBody>,
-    allow_stale_retry: bool,
     context: &ForwardContext<'_>,
-) -> SendOutcome {
-    let engine = context.engine;
-    let capture = context.capture;
+) -> Result<Response<Incoming>, SendFailure> {
     if context.bypass_cache {
         let headers = request.headers_mut();
         headers.remove(IF_NONE_MATCH);
@@ -447,43 +443,20 @@ async fn send_once(
         );
         headers.insert(PRAGMA, HeaderValue::from_static("no-cache"));
     }
-    let Ok(response) = timeout(
-        engine.response_timeout,
+    match timeout(
+        context.engine.response_timeout,
         conn.sender_mut().send_request(request),
     )
     .await
-    else {
-        if capture.is_stopped() {
-            return std::future::pending().await;
-        }
-        return SendOutcome::Failed(failed_response(
-            capture,
-            FailureStage::ResponseTimeout,
-            StatusCode::GATEWAY_TIMEOUT,
-            &format!(
-                "no response headers within {} ms",
-                engine.response_timeout.as_millis()
-            ),
-        ));
-    };
-    match response {
-        Ok(response) => SendOutcome::Response(response),
-        Err(_) if capture.is_stopped() => {
-            // `drop(runtime)` cancels the spawned upstream connection driver
-            // independently of this task; wait to be cancelled so
-            // `CaptureContext::drop` records `Outcome::Incomplete` without
-            // sending a synthetic error response to the client.
+    {
+        Ok(Ok(response)) => Ok(response),
+        _ if context.capture.is_stopped() => {
+            // Shutdown cancels the upstream driver independently. Let capture
+            // drop record an incomplete exchange without a synthetic response.
             std::future::pending().await
         }
-        Err(error) if allow_stale_retry && is_stale_connection_error(&error) => {
-            SendOutcome::Stale(error)
-        }
-        Err(error) => SendOutcome::Failed(failed_response(
-            capture,
-            FailureStage::Response,
-            StatusCode::BAD_GATEWAY,
-            &error.to_string(),
-        )),
+        Ok(Err(error)) => Err(SendFailure::Response(error)),
+        Err(_) => Err(SendFailure::Timeout),
     }
 }
 
@@ -499,12 +472,7 @@ fn finalize_response(
         response.version(),
         response.headers(),
     );
-    if let Some(log) = context.capture.log.as_ref() {
-        log.response_head(context.capture.id(), response.headers());
-    }
-    context
-        .capture
-        .record_response_credentials(response.headers());
+    context.capture.record_response_head(response.headers());
     let response_body = response_body_preview(response.headers());
     context.capture.settle(Outcome::Response(captured_response(
         &response,

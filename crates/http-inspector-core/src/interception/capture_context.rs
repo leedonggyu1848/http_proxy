@@ -51,7 +51,7 @@ impl EventSink {
 /// before the exchange settles records why the request never finished.
 pub(super) struct CaptureContext {
     pub(super) writer: ExchangeWriter,
-    pub(super) log: Option<FullLog>,
+    log: Option<FullLog>,
     body_store: Option<BodyStore>,
     credentials: CredentialVault,
     stopped: Arc<AtomicBool>,
@@ -149,9 +149,12 @@ impl CaptureContext {
         }
     }
 
-    /// Keeps the original credential values of the response head while the
-    /// credential vault is enabled.
-    pub(super) fn record_response_credentials(&self, headers: &http::HeaderMap) {
+    /// Record the original fields before either HTTP forwarding or WebSocket
+    /// upgrade strips connection-specific headers.
+    pub(super) fn record_response_head(&self, headers: &http::HeaderMap) {
+        if let Some(log) = self.log.as_ref() {
+            log.response_head(self.id(), headers);
+        }
         self.credentials.record(
             self.writer.exchange().id(),
             CredentialSide::Response,
