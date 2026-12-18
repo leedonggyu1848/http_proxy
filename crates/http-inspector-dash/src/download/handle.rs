@@ -68,10 +68,12 @@ impl DashDownloadHandle {
         }
     }
 
-    /// Blocks until the job finishes.
+    /// Blocks until the job finishes, after its last notification.
     #[must_use]
     pub fn wait(self) -> DashDownloadOutcome {
-        self.done.recv().unwrap_or_else(|_| worker_stopped())
+        // The worker sends one result, then closes the channel after notifying.
+        // Iterating to disconnect also waits for that final callback to return.
+        self.done.iter().last().unwrap_or_else(worker_stopped)
     }
 }
 
@@ -159,8 +161,10 @@ fn start_job(
                 &notify,
             );
             worker_shared.set_phase(DashDownloadPhase::Finished);
+            // A UI awakened by the callback must be able to poll the result.
             let _ = done_tx.send(outcome);
             notify();
+            drop(done_tx);
         })
         .map_err(|error| {
             DashDownloadError::Io(format!("failed to start download thread: {error}"))
