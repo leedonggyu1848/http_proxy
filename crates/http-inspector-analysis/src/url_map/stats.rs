@@ -151,24 +151,9 @@ pub struct MethodSet {
     custom: BTreeSet<String>,
 }
 
-const BIT_GET: u8 = 1 << 0;
-const BIT_POST: u8 = 1 << 1;
-const BIT_PUT: u8 = 1 << 2;
-const BIT_PATCH: u8 = 1 << 3;
-const BIT_DELETE: u8 = 1 << 4;
-const BIT_HEAD: u8 = 1 << 5;
-const BIT_OPTIONS: u8 = 1 << 6;
-const BIT_CONNECT: u8 = 1 << 7;
-
-const STANDARD_METHODS: [(u8, &str); 8] = [
-    (BIT_GET, "GET"),
-    (BIT_POST, "POST"),
-    (BIT_PUT, "PUT"),
-    (BIT_PATCH, "PATCH"),
-    (BIT_DELETE, "DELETE"),
-    (BIT_HEAD, "HEAD"),
-    (BIT_OPTIONS, "OPTIONS"),
-    (BIT_CONNECT, "CONNECT"),
+// Bit positions, occurrence counters and display order must agree.
+pub(super) const STANDARD_METHODS: [&str; 8] = [
+    "GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS", "CONNECT",
 ];
 
 impl MethodSet {
@@ -179,53 +164,24 @@ impl MethodSet {
 
     /// Adds a method name to the set.
     pub fn insert_str(&mut self, method: &str) {
-        match method {
-            "GET" => self.bits |= BIT_GET,
-            "POST" => self.bits |= BIT_POST,
-            "PUT" => self.bits |= BIT_PUT,
-            "PATCH" => self.bits |= BIT_PATCH,
-            "DELETE" => self.bits |= BIT_DELETE,
-            "HEAD" => self.bits |= BIT_HEAD,
-            "OPTIONS" => self.bits |= BIT_OPTIONS,
-            "CONNECT" => self.bits |= BIT_CONNECT,
-            other => {
-                if self.custom.len() < MAX_CUSTOM_METHODS_PER_NODE {
-                    let _ = self.custom.insert(other.to_owned());
-                }
-            }
+        if let Some(index) = Self::standard_index(method) {
+            self.bits |= 1 << index;
+        } else if self.custom.len() < MAX_CUSTOM_METHODS_PER_NODE {
+            let _ = self.custom.insert(method.to_owned());
         }
     }
 
     /// Removes a method name from the set.
     pub(crate) fn remove_str(&mut self, method: &str) {
-        match method {
-            "GET" => self.bits &= !BIT_GET,
-            "POST" => self.bits &= !BIT_POST,
-            "PUT" => self.bits &= !BIT_PUT,
-            "PATCH" => self.bits &= !BIT_PATCH,
-            "DELETE" => self.bits &= !BIT_DELETE,
-            "HEAD" => self.bits &= !BIT_HEAD,
-            "OPTIONS" => self.bits &= !BIT_OPTIONS,
-            "CONNECT" => self.bits &= !BIT_CONNECT,
-            other => {
-                let _ = self.custom.remove(other);
-            }
+        if let Some(index) = Self::standard_index(method) {
+            self.bits &= !(1 << index);
+        } else {
+            let _ = self.custom.remove(method);
         }
     }
 
-    /// Returns the index into `STANDARD_METHODS` if `method` is a standard method.
-    pub(crate) fn standard_index(method: &str) -> Option<usize> {
-        match method {
-            "GET" => Some(0),
-            "POST" => Some(1),
-            "PUT" => Some(2),
-            "PATCH" => Some(3),
-            "DELETE" => Some(4),
-            "HEAD" => Some(5),
-            "OPTIONS" => Some(6),
-            "CONNECT" => Some(7),
-            _ => None,
-        }
+    pub(super) fn standard_index(method: &str) -> Option<usize> {
+        STANDARD_METHODS.iter().position(|&name| name == method)
     }
 
     /// Merges another method set into `self`.
@@ -243,14 +199,12 @@ impl MethodSet {
     #[must_use]
     pub fn names(&self) -> Vec<&str> {
         let mut out = Vec::new();
-        for (bit, name) in STANDARD_METHODS {
-            if self.bits & bit != 0 {
+        for (index, name) in STANDARD_METHODS.into_iter().enumerate() {
+            if self.bits & (1 << index) != 0 {
                 out.push(name);
             }
         }
-        for name in &self.custom {
-            out.push(name.as_str());
-        }
+        out.extend(self.custom.iter().map(String::as_str));
         out
     }
 
@@ -300,6 +254,24 @@ pub struct NodeStats {
     pub observed_id_kinds: BTreeSet<IdKind>,
 }
 
+/// A full map still accepts observations for previously seen keys.
+fn add_count(counts: &mut BTreeMap<String, u64>, key: &str, amount: u64, limit: usize) {
+    if let Some(count) = counts.get_mut(key) {
+        *count = count.saturating_add(amount);
+    } else if counts.len() < limit {
+        let _ = counts.insert(key.to_owned(), amount);
+    }
+}
+
+fn remove_observation(counts: &mut BTreeMap<String, u64>, key: &str) {
+    if let Some(count) = counts.get_mut(key) {
+        *count = count.saturating_sub(1);
+        if *count == 0 {
+            let _ = counts.remove(key);
+        }
+    }
+}
+
 impl NodeStats {
     /// Records the arrival of a request on this node.
     pub fn record_request(
@@ -325,11 +297,7 @@ impl NodeStats {
     /// Records query parameter names (never values).
     pub fn record_query_params(&mut self, names: &[String]) {
         for name in names {
-            if let Some(count) = self.query_params.get_mut(name) {
-                *count = count.saturating_add(1);
-            } else if self.query_params.len() < MAX_QUERY_PARAMS_PER_NODE {
-                let _ = self.query_params.insert(name.clone(), 1);
-            }
+            add_count(&mut self.query_params, name, 1, MAX_QUERY_PARAMS_PER_NODE);
         }
     }
 
@@ -347,11 +315,12 @@ impl NodeStats {
         if essence.is_empty() {
             return;
         }
-        if let Some(count) = self.content_types.get_mut(essence) {
-            *count = count.saturating_add(1);
-        } else if self.content_types.len() < MAX_CONTENT_TYPES_PER_NODE {
-            let _ = self.content_types.insert(essence.to_owned(), 1);
-        }
+        add_count(
+            &mut self.content_types,
+            essence,
+            1,
+            MAX_CONTENT_TYPES_PER_NODE,
+        );
     }
 
     /// Adds newly observed transferred bytes.
@@ -404,27 +373,15 @@ impl NodeStats {
     /// Reverses previously recorded query parameter names, removing entries at zero.
     pub(crate) fn unrecord_query_params(&mut self, names: &[Arc<str>]) {
         for name in names {
-            let key: &str = name.as_ref();
-            if let Some(count) = self.query_params.get_mut(key) {
-                *count = count.saturating_sub(1);
-                if *count == 0 {
-                    let _ = self.query_params.remove(key);
-                }
-            }
+            remove_observation(&mut self.query_params, name);
         }
     }
 
     /// Reverses one previously recorded response `Content-Type` essence.
     pub(crate) fn unrecord_content_type(&mut self, essence: &str) {
-        if let Some(count) = self.content_types.get_mut(essence) {
-            *count = count.saturating_sub(1);
-            if *count == 0 {
-                let _ = self.content_types.remove(essence);
-            }
-        }
+        remove_observation(&mut self.content_types, essence);
     }
 
-    /// Subtracts previously recorded transferred bytes.
     pub(crate) const fn subtract_bytes(&mut self, delta: u64) {
         self.total_bytes = self.total_bytes.saturating_sub(delta);
     }
@@ -528,11 +485,12 @@ impl NodeStats {
         self.methods.merge(&other.methods);
         self.status.merge(other.status);
         for (ct, &count) in &other.content_types {
-            if let Some(existing) = self.content_types.get_mut(ct) {
-                *existing = existing.saturating_add(count);
-            } else if self.content_types.len() < MAX_CONTENT_TYPES_PER_NODE {
-                let _ = self.content_types.insert(ct.clone(), count);
-            }
+            add_count(
+                &mut self.content_types,
+                ct,
+                count,
+                MAX_CONTENT_TYPES_PER_NODE,
+            );
         }
         self.total_bytes = self.total_bytes.saturating_add(other.total_bytes);
         self.duration_sum_micros = self
@@ -548,11 +506,12 @@ impl NodeStats {
         }
         self.third_party_hits = self.third_party_hits.saturating_add(other.third_party_hits);
         for (name, &count) in &other.query_params {
-            if let Some(existing) = self.query_params.get_mut(name) {
-                *existing = existing.saturating_add(count);
-            } else if self.query_params.len() < MAX_QUERY_PARAMS_PER_NODE {
-                let _ = self.query_params.insert(name.clone(), count);
-            }
+            add_count(
+                &mut self.query_params,
+                name,
+                count,
+                MAX_QUERY_PARAMS_PER_NODE,
+            );
         }
         self.has_tunnel |= other.has_tunnel;
         self.overflow_merged = self.overflow_merged.saturating_add(other.overflow_merged);
@@ -569,6 +528,27 @@ impl NodeStats {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn method_bits_keep_canonical_order_and_custom_names_remain_case_sensitive() {
+        let mut methods = MethodSet::default();
+        for name in [
+            "get", "TRACE", "CONNECT", "HEAD", "GET", "PUT", "POST", "DELETE", "OPTIONS", "PATCH",
+        ] {
+            methods.insert_str(name);
+        }
+        assert_eq!(
+            methods.names(),
+            [
+                "GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS", "CONNECT", "TRACE",
+                "get"
+            ]
+        );
+        for method in STANDARD_METHODS {
+            methods.remove_str(method);
+        }
+        assert_eq!(methods.names(), ["TRACE", "get"]);
+    }
 
     #[test]
     fn merges_stats_timings_and_primary_content_type() {

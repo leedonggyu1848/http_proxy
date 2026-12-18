@@ -156,7 +156,7 @@ impl StatusFilter {
         }
     }
 
-    pub(super) const fn matches(self, stats: &NodeStats) -> bool {
+    const fn matches(self, stats: &NodeStats) -> bool {
         match self {
             Self::All => true,
             Self::S2xx => stats.status.s2xx > 0,
@@ -215,7 +215,7 @@ impl ContentTypeFilter {
         }
     }
 
-    pub(super) fn matches(self, stats: &NodeStats) -> bool {
+    fn matches(self, stats: &NodeStats) -> bool {
         if self == Self::All {
             return true;
         }
@@ -268,7 +268,7 @@ impl PartyFilter {
         }
     }
 
-    pub(super) const fn matches(self, stats: &NodeStats) -> bool {
+    const fn matches(self, stats: &NodeStats) -> bool {
         match self {
             Self::All => true,
             Self::FirstParty => stats.has_first_party(),
@@ -290,6 +290,18 @@ pub struct TreeFilter {
     pub party: PartyFilter,
     /// Whether sibling ID-like path segments are folded into `{id}`.
     pub fold_ids: bool,
+}
+
+impl TreeFilter {
+    pub(super) fn matches(&self, stats: &NodeStats) -> bool {
+        self.status.matches(stats) && self.content_type.matches(stats) && self.party.matches(stats)
+    }
+
+    pub(super) fn filters_stats(&self) -> bool {
+        self.status != StatusFilter::All
+            || self.content_type != ContentTypeFilter::All
+            || self.party != PartyFilter::All
+    }
 }
 
 impl Default for TreeFilter {
