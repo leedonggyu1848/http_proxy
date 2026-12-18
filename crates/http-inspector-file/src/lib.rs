@@ -1,6 +1,6 @@
 //! File publication shared by exports and settings.
 
-use std::fs::File;
+use std::fs::{self, File};
 use std::io;
 use std::path::Path;
 
@@ -15,6 +15,22 @@ pub enum ExistingFile {
     Preserve,
     /// Replace the destination if it already exists.
     Replace,
+}
+
+/// Replaces a file after creating its parent directories if needed.
+/// Settings can create their own directory. User-selected exports use
+/// [`publish`] directly to require an existing destination directory.
+pub fn replace_with_parents(
+    path: &Path,
+    write: impl FnOnce(&mut File) -> io::Result<()>,
+) -> io::Result<()> {
+    fs::create_dir_all(parent_directory(path)?)?;
+    publish(path, ExistingFile::Replace, write)
+}
+
+fn parent_directory(path: &Path) -> io::Result<&Path> {
+    path.parent()
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "Save path has no directory"))
 }
 
 /// Writes to a temporary file beside the destination and publishes it only
@@ -36,10 +52,7 @@ pub fn publish(
     } else {
         path
     };
-    let directory = path
-        .parent()
-        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "Save path has no directory"))?;
-    let mut temporary = NamedTempFile::new_in(directory)?;
+    let mut temporary = NamedTempFile::new_in(parent_directory(path)?)?;
     write(temporary.as_file_mut())?;
     match existing {
         ExistingFile::Preserve => temporary.persist_noclobber(path),

@@ -9,7 +9,7 @@ use std::fs;
 use std::io;
 use std::path::PathBuf;
 
-use http_inspector_file::{ExistingFile, publish};
+use http_inspector_file::replace_with_parents;
 use http_inspector_settings::paths;
 use serde::{Deserialize, Serialize};
 
@@ -92,6 +92,18 @@ pub enum MediaSettingsError {
 }
 
 impl MediaSettings {
+    /// These additional formats and automatic downloads apply only on first use.
+    fn first_use() -> Self {
+        let mut policy = Self {
+            mode: DownloadMode::Full,
+            ..Self::default()
+        };
+        policy
+            .formats
+            .extend([DownloadFormat::Jpeg, DownloadFormat::Png]);
+        policy
+    }
+
     pub fn validate(&self) -> Result<(), MediaSettingsError> {
         if !self.directory.is_absolute()
             || self
@@ -174,44 +186,34 @@ impl Settings {
             return MediaSettings::default();
         };
         let path = directory.join(FILE);
-        match fs::read(&path) {
-            Ok(bytes) => serde_json::from_slice::<MediaSettings>(&bytes)
-                .ok()
-                .filter(|policy| policy.validate().is_ok())
-                .unwrap_or_default(),
+        let policy = match fs::read(&path) {
+            Ok(bytes) => serde_json::from_slice::<MediaSettings>(&bytes).ok(),
+            // A dangling symlink also returns NotFound. Only a missing entry
+            // permits the first-use policy.
             Err(error)
                 if error.kind() == io::ErrorKind::NotFound
                     && path
                         .symlink_metadata()
                         .is_err_and(|e| e.kind() == io::ErrorKind::NotFound) =>
             {
-                let mut policy = MediaSettings {
-                    mode: DownloadMode::Full,
-                    ..MediaSettings::default()
-                };
-                policy
-                    .formats
-                    .extend([DownloadFormat::Jpeg, DownloadFormat::Png]);
-                if policy.validate().is_ok() {
-                    policy
-                } else {
-                    MediaSettings::default()
-                }
+                Some(MediaSettings::first_use())
             }
-            Err(_) => MediaSettings::default(),
-        }
+            Err(_) => None,
+        };
+        policy
+            .filter(|policy| policy.validate().is_ok())
+            .unwrap_or_default()
     }
 
     pub fn save_media_downloads(&self, policy: &MediaSettings) -> Result<(), SaveError> {
-        let directory = self.directory().ok_or(SaveError::DirectoryUnavailable)?;
-        policy.validate().map_err(|error| {
-            SaveError::Write(io::Error::new(io::ErrorKind::InvalidInput, error))
-        })?;
-        fs::create_dir_all(directory).map_err(SaveError::Write)?;
-        publish(&directory.join(FILE), ExistingFile::Replace, |file| {
-            serde_json::to_writer_pretty(file, policy).map_err(io::Error::other)
+        self.write(|directory| {
+            policy
+                .validate()
+                .map_err(|error| io::Error::new(io::ErrorKind::InvalidInput, error))?;
+            replace_with_parents(&directory.join(FILE), |file| {
+                serde_json::to_writer_pretty(file, policy).map_err(io::Error::other)
+            })
         })
-        .map_err(SaveError::Write)
     }
 }
 
@@ -243,6 +245,16 @@ mod tests {
         fs::write(temp.path().join(FILE), serde_json::to_vec(&policy)?)?;
         assert_eq!(settings.media_downloads().mode, DownloadMode::Off);
         fs::write(temp.path().join(FILE), r#"{"mode":"full"}"#)?;
+        assert_eq!(settings.media_downloads().mode, DownloadMode::Off);
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn dangling_policy_link_never_enables_first_use_downloads() -> io::Result<()> {
+        let temp = tempfile::tempdir()?;
+        let settings = Settings::at(temp.path());
+        std::os::unix::fs::symlink("missing-policy", temp.path().join(FILE))?;
         assert_eq!(settings.media_downloads().mode, DownloadMode::Off);
         Ok(())
     }

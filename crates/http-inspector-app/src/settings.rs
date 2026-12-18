@@ -62,6 +62,11 @@ impl Settings {
         self.directory.as_deref()
     }
 
+    fn write(&self, save: impl FnOnce(&Path) -> io::Result<()>) -> Result<(), SaveError> {
+        let directory = self.directory().ok_or(SaveError::DirectoryUnavailable)?;
+        save(directory).map_err(SaveError::Write)
+    }
+
     /// Selects the port from launch arguments, the environment and saved settings.
     #[must_use]
     pub fn launch_port(&self, args: impl IntoIterator<Item = OsString>) -> LaunchPort {
@@ -88,8 +93,7 @@ impl Settings {
     /// # Errors
     /// Fails without a settings directory or when the file cannot be written.
     pub fn save_theme(&self, preference: ThemePreference) -> Result<(), SaveError> {
-        let directory = self.directory().ok_or(SaveError::DirectoryUnavailable)?;
-        theme::save_theme(directory, preference).map_err(SaveError::Write)
+        self.write(|directory| theme::save_theme(directory, preference))
     }
 
     /// The saved language, or `System` when none is stored.
@@ -104,8 +108,7 @@ impl Settings {
     /// # Errors
     /// Fails without a settings directory or when the file cannot be written.
     pub fn save_language(&self, setting: LanguageSetting) -> Result<(), SaveError> {
-        let directory = self.directory().ok_or(SaveError::DirectoryUnavailable)?;
-        language::save_language(directory, setting).map_err(SaveError::Write)
+        self.write(|directory| language::save_language(directory, setting))
     }
 
     /// The saved body store limit in MiB, when one is stored.
@@ -119,8 +122,7 @@ impl Settings {
     /// # Errors
     /// Fails without a settings directory or when the file cannot be written.
     pub fn save_body_store_limit_mib(&self, limit_mib: u64) -> Result<(), SaveError> {
-        let directory = self.directory().ok_or(SaveError::DirectoryUnavailable)?;
-        body_store::save_limit_mib(directory, limit_mib).map_err(SaveError::Write)
+        self.write(|directory| body_store::save_limit_mib(directory, limit_mib))
     }
 
     /// The saved output directory, when one is stored.
@@ -136,8 +138,7 @@ impl Settings {
     /// Fails without a settings directory, when `path` is not a valid absolute
     /// single-line UTF-8 path, or when the file cannot be written.
     pub fn save_save_directory(&self, path: &Path) -> Result<(), SaveError> {
-        let directory = self.directory().ok_or(SaveError::DirectoryUnavailable)?;
-        save_directory::save_save_directory(directory, path).map_err(SaveError::Write)
+        self.write(|directory| save_directory::save_save_directory(directory, path))
     }
 }
 

@@ -1,10 +1,10 @@
 //! Reading and remembering the interface language preference.
 
 use std::fs;
-use std::io::{self, Write as _};
+use std::io;
 use std::path::Path;
 
-use http_inspector_file::{ExistingFile, publish};
+use crate::save_line;
 
 const LANGUAGE_FILE: &str = "language";
 
@@ -56,12 +56,7 @@ pub fn load_language(directory: &Path) -> LanguageSetting {
 
 /// Saves the language in the settings `directory`, creating it when needed.
 pub fn save_language(directory: &Path, setting: LanguageSetting) -> io::Result<()> {
-    fs::create_dir_all(directory)?;
-    publish(
-        &directory.join(LANGUAGE_FILE),
-        ExistingFile::Replace,
-        |file| writeln!(file, "{}", setting.storage_value()),
-    )
+    save_line(directory, LANGUAGE_FILE, setting.storage_value())
 }
 
 #[cfg(test)]
