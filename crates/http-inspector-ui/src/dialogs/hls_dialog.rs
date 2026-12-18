@@ -1,9 +1,7 @@
 //! Modal dialog for inspecting a captured HLS playlist and downloading MPEG-TS and fMP4 segments.
 
-use std::io;
 use std::net::SocketAddr;
 use std::path::PathBuf;
-use std::time::Duration;
 
 use eframe::egui::{self, Key, RichText};
 use http_inspector_app::exchange::{Exchange, RecordId};
@@ -11,27 +9,25 @@ use http_inspector_app::hls::{
     self, HlsDownloadOutcome, HlsInspectError, HlsSessionPlan, HlsVariantEntry, ManualStartError,
     SegmentStatus,
 };
-use http_inspector_app::media::{Job, JobId, MediaManager, Status};
+use http_inspector_app::media::{Job, MediaManager, Status};
 use http_inspector_app::storage::Storage;
 
-use super::background_task::{BackgroundTask, TaskPoll};
+use super::background_task::BackgroundTask;
+use super::media::{Download, FinishedDownload, InspectFailure, poll_inspection};
 use super::save::{SaveControls, SaveMenuAction};
 use crate::i18n::{Language, domain};
 use crate::style::theme::Palette;
 use crate::style::tokens::{Layout, Space, TypeScale};
 
-const POLL_INTERVAL: Duration = Duration::from_millis(100);
-
 mod progress;
 mod segments;
 mod variants;
-pub(super) mod widgets;
 
 use super::manual_auth::{ManualInput, ManualScope};
+use super::media::widgets::{auth_prompt, primary_button, queue_label};
 use progress::{render_outcome_line, render_progress_row};
 use segments::render_segments_section;
 use variants::render_variants_table;
-use widgets::{auth_prompt, primary_button, queue_label};
 
 const fn manual_scope(lang: Language) -> ManualScope {
     ManualScope {
@@ -51,11 +47,7 @@ pub(crate) enum HlsAction {
     SaveMenu(SaveMenuAction),
 }
 
-enum HlsInspectFailure {
-    Inspect(HlsInspectError),
-    WorkerDisconnected,
-    Io(io::Error),
-}
+type HlsInspectFailure = InspectFailure<HlsInspectError>;
 
 impl HlsInspectFailure {
     fn localized(&self, lang: Language) -> String {
@@ -74,21 +66,8 @@ pub(crate) struct HlsDialog {
     plan: Option<HlsSessionPlan>,
     inspect_error: Option<HlsInspectFailure>,
     selected_variant: usize,
-    download: Option<ActiveDownload>,
-    last_result: Option<FinishedDownload>,
+    download: Download<usize, HlsDownloadOutcome, Vec<SegmentStatus>>,
     manual: ManualInput,
-}
-
-struct ActiveDownload {
-    variant_index: usize,
-    id: JobId,
-}
-
-struct FinishedDownload {
-    variant_index: usize,
-    // Busy jobs with manual credentials need a fresh submission in Downloads.
-    outcome: Option<HlsDownloadOutcome>,
-    segment_statuses: Vec<SegmentStatus>,
 }
 
 impl HlsDialog {
@@ -101,7 +80,7 @@ impl HlsDialog {
     }
 
     pub(crate) const fn is_downloading(&self) -> bool {
-        self.download.is_some()
+        self.download.active_id().is_some()
     }
 
     /// Starts background inspection of `playlist_record` against the current session `records`.
@@ -112,38 +91,22 @@ impl HlsDialog {
         storage: Storage,
         context: &egui::Context,
     ) {
-        let same_record = self.source_record_id == Some(playlist_record.id());
-        let previous_variant = same_record.then_some(self.selected_variant);
+        if self.source_record_id != Some(playlist_record.id()) {
+            self.close();
+        }
         self.source_record_id = Some(playlist_record.id());
         self.inspect_error = None;
         self.manual.clear();
-        if !same_record {
-            self.plan = None;
-            self.download = None;
-            self.last_result = None;
-            self.selected_variant = 0;
-        } else if !self.is_downloading() {
-            self.last_result = None;
-        }
+        self.download.clear_finished();
         let task = BackgroundTask::start("hls-inspect", context, move || {
             Ok(hls::inspect_captured(&playlist_record, &records, &storage))
         });
         self.inspecting = Some(task);
-        if let Some(index) = previous_variant {
-            self.selected_variant = index;
-        }
     }
 
     /// Detach the dialog. The download remains available in Downloads.
     pub(crate) fn close(&mut self) {
-        self.download = None;
-        self.source_record_id = None;
-        self.inspecting = None;
-        self.plan = None;
-        self.inspect_error = None;
-        self.last_result = None;
-        self.selected_variant = 0;
-        self.manual.clear();
+        *self = Self::default();
     }
 
     /// Drops any typed credentials without changing anything else.
@@ -153,7 +116,7 @@ impl HlsDialog {
 
     /// Switches the selected quality variant when no download is active.
     pub(crate) fn select_variant(&mut self, index: usize) {
-        if self.download.is_some() {
+        if self.is_downloading() {
             return;
         }
         if let Some(plan) = &self.plan
@@ -167,11 +130,7 @@ impl HlsDialog {
     }
 
     fn can_start(&self) -> bool {
-        !self.is_downloading()
-            && self.inspecting.is_none()
-            && !self.last_result.as_ref().is_some_and(|last| {
-                last.variant_index == self.selected_variant && last.outcome.is_none()
-            })
+        self.inspecting.is_none() && self.download.can_start(Some(self.selected_variant))
     }
 
     /// Starts downloading the currently selected variant into `output_directory`.
@@ -214,11 +173,10 @@ impl HlsDialog {
                     .and_then(|resolution| resolution.split_once(['x', 'X']))
                     .and_then(|(_, height)| height.parse().ok());
                 manager.set_quality(id, quality);
-                self.last_result = None;
-                self.download = Some(ActiveDownload {
-                    variant_index: self.selected_variant,
+                self.download = Download::Active {
+                    selection: self.selected_variant,
                     id,
-                });
+                };
                 self.poll_download(manager);
             }
             Err(ManualStartError::Credentials(error)) => {
@@ -229,10 +187,10 @@ impl HlsDialog {
                 self.manual.reject(error);
             }
             Err(ManualStartError::Download(error)) => {
-                self.last_result = Some(FinishedDownload {
-                    variant_index: self.selected_variant,
+                self.download = Download::Finished(FinishedDownload {
+                    selection: self.selected_variant,
                     outcome: Some(HlsDownloadOutcome::Failed(error)),
-                    segment_statuses: Vec::new(),
+                    statuses: Vec::new(),
                 });
             }
         }
@@ -241,9 +199,7 @@ impl HlsDialog {
     /// Cancels an active download without closing the dialog.
     pub(crate) fn cancel_download(&mut self, manager: &mut MediaManager) {
         self.manual.clear();
-        if let Some(active) = &self.download {
-            manager.cancel(active.id);
-        }
+        self.download.cancel(manager);
     }
 
     /// Advances background inspection and download progress.
@@ -253,27 +209,12 @@ impl HlsDialog {
     }
 
     fn poll_inspection(&mut self, context: &egui::Context) {
-        let Some(task) = self.inspecting.as_ref() else {
+        let Some(result) = poll_inspection(&mut self.inspecting, context) else {
             return;
         };
-        let result = match task.poll() {
-            TaskPoll::Pending => {
-                context.request_repaint_after(POLL_INTERVAL);
-                return;
-            }
-            TaskPoll::Ready(result) => result,
-            TaskPoll::Disconnected => {
-                self.inspecting = None;
-                self.manual.clear();
-                self.inspect_error = Some(HlsInspectFailure::WorkerDisconnected);
-                self.plan = None;
-                return;
-            }
-        };
-        self.inspecting = None;
         self.manual.clear();
         match result {
-            Ok(Ok(plan)) => {
+            Ok(plan) => {
                 let keep_selection =
                     self.plan.is_some() && self.selected_variant < plan.variants.len();
                 if !keep_selection {
@@ -281,40 +222,22 @@ impl HlsDialog {
                 }
                 self.plan = Some(plan);
                 self.inspect_error = None;
-                if !self.is_downloading() {
-                    self.last_result = None;
-                }
-            }
-            Ok(Err(error)) => {
-                self.inspect_error = Some(HlsInspectFailure::Inspect(error));
-                self.plan = None;
+                self.download.clear_finished();
             }
             Err(error) => {
-                self.inspect_error = Some(HlsInspectFailure::Io(error));
+                self.inspect_error = Some(error);
                 self.plan = None;
             }
         }
     }
 
     fn poll_download(&mut self, manager: &MediaManager) {
-        let Some(active) = &self.download else {
-            return;
-        };
-        let Some(job) = manager.job(active.id) else {
-            self.download = None;
-            return;
-        };
-        if job.status.active() {
-            return;
-        }
-        self.last_result = Some(FinishedDownload {
-            variant_index: active.variant_index,
-            outcome: job.hls_outcome().cloned(),
-            segment_statuses: job
+        self.download.poll(manager, |job| {
+            let statuses = job
                 .hls_progress()
-                .map_or_else(Vec::new, |progress| progress.segment_statuses.clone()),
+                .map_or_else(Vec::new, |progress| progress.segment_statuses.clone());
+            (job.hls_outcome().cloned(), statuses)
         });
-        self.download = None;
     }
 
     fn selected_entry(&self) -> Option<&HlsVariantEntry> {
@@ -327,18 +250,17 @@ impl HlsDialog {
         &'a self,
         job: Option<&'a Job>,
     ) -> Option<&'a [SegmentStatus]> {
-        if let Some(active) = &self.download
-            && active.variant_index == self.selected_variant
+        if let Download::Active { selection, .. } = self.download
+            && selection == self.selected_variant
         {
             return job?
                 .hls_progress()
                 .map(|progress| progress.segment_statuses.as_slice());
         }
-        if let Some(finished) = &self.last_result
-            && finished.variant_index == self.selected_variant
-            && !finished.segment_statuses.is_empty()
+        if let Some(finished) = self.download.finished_for(Some(self.selected_variant))
+            && !finished.statuses.is_empty()
         {
-            return Some(&finished.segment_statuses);
+            return Some(&finished.statuses);
         }
         None
     }
@@ -385,10 +307,7 @@ impl HlsDialog {
             }
 
             ui.separator();
-            let job = self
-                .download
-                .as_ref()
-                .and_then(|active| manager.job(active.id));
+            let job = self.download.active_id().and_then(|id| manager.job(id));
             actions.extend(self.render_body(ui, lang, job));
             ui.separator();
             self.render_manual(ui, lang);
@@ -416,7 +335,7 @@ impl HlsDialog {
     }
 
     fn handle_keyboard(&self, context: &egui::Context) -> Option<HlsAction> {
-        if self.download.is_some() || context.egui_wants_keyboard_input() {
+        if self.is_downloading() || context.egui_wants_keyboard_input() {
             return None;
         }
         let plan = self.plan.as_ref()?;
@@ -540,9 +459,7 @@ impl HlsDialog {
             }
             return;
         }
-        if let Some(finished) = &self.last_result
-            && finished.variant_index == self.selected_variant
-        {
+        if let Some(finished) = self.download.finished_for(Some(self.selected_variant)) {
             ui.add_space(Space::XS);
             if let Some(outcome) = &finished.outcome {
                 render_outcome_line(ui, outcome, lang);

@@ -10,6 +10,7 @@ pub(super) mod downloads;
 pub(super) mod har_dialog;
 pub(super) mod hls_dialog;
 pub(super) mod manual_auth;
+mod media;
 pub(super) mod range_merge;
 pub(super) mod replay_panel;
 pub(super) mod result_notice;

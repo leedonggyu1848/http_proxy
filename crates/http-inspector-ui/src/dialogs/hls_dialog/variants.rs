@@ -4,7 +4,7 @@ use eframe::egui::{self, RichText};
 use egui_extras::{Column, TableBuilder};
 use http_inspector_app::hls::{HlsBlockedReason, HlsVariantEntry, VariantMediaState};
 
-use super::widgets::{header_col, paint_row_cell};
+use crate::dialogs::media::widgets::{header_col, paint_row_cell};
 use crate::i18n::Language;
 use crate::style::theme::Palette;
 use crate::style::tokens::{Layout, Space, TypeScale};
