@@ -7,13 +7,11 @@ use http_inspector_app::analysis::search::Query;
 use http_inspector_app::content::format::ViewMode;
 use http_inspector_app::content::view::{self, VIEW_BODY_LIMIT_BYTES, ViewBodyInput};
 use http_inspector_app::exchange::capture::BODY_PREVIEW_BYTES;
-use http_inspector_app::exchange::{
-    BodyLifecycle, BodySide, BodySnapshot, Exchange, MediaType, RecordId,
-};
+use http_inspector_app::exchange::{BodyLifecycle, BodySide, BodySnapshot, Exchange, MediaType};
 use http_inspector_app::storage::{Storage, ViewRead};
 
 use crate::detail::body_cache::{
-    BodyCoverage, CachedTree, Capture, PreparedBody, coverage_from_view, prepare_view,
+    BodyCoverage, CachedTree, Capture, PreparedBody, SnapshotKey, coverage_from_view, prepare_view,
 };
 use crate::detail::body_render::view_cache::RenderStyle;
 use crate::dialogs::background_task::{BackgroundTask, TaskPoll};
@@ -46,30 +44,10 @@ pub(super) fn needs_background_load(body: &ExchangeBody<'_>) -> bool {
     !small_complete_unencoded
 }
 
-/// Identifies one body's stored bytes and lifecycle.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(super) struct LoadKey {
-    pub(super) record: RecordId,
-    pub(super) side: BodySide,
-    pub(super) lifecycle: BodyLifecycle,
-    pub(super) observed_bytes: u64,
-}
-
-impl LoadKey {
-    fn of(body: &ExchangeBody<'_>) -> Self {
-        Self {
-            record: body.record.id(),
-            side: body.side,
-            lifecycle: body.snapshot.lifecycle(),
-            observed_bytes: body.snapshot.observed_bytes(),
-        }
-    }
-}
-
 /// Identifies one background preparation (body bytes + view mode + language).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) struct PrepareKey {
-    pub(super) load: LoadKey,
+    pub(super) load: SnapshotKey,
     pub(super) mode: ViewMode,
     pub(super) lang: Language,
 }
@@ -144,8 +122,8 @@ pub(super) enum LoaderOutcome<'a> {
 /// Manages background full-body reading and formatting for one body side.
 #[derive(Default)]
 pub(super) struct BodyLoader {
-    loaded: Option<(LoadKey, Arc<LoadedRead>)>,
-    tree: Option<(LoadKey, CachedTree)>,
+    loaded: Option<(SnapshotKey, Arc<LoadedRead>)>,
+    tree: Option<(SnapshotKey, CachedTree)>,
     state: LoaderState,
     pub(super) rendered: Option<RenderKey>,
     #[cfg(test)]
@@ -179,7 +157,7 @@ impl BodyLoader {
         mode: ViewMode,
         lang: Language,
     ) -> LoaderOutcome<'_> {
-        let load = LoadKey::of(body);
+        let load = SnapshotKey::new(body.record.id(), body.side, body.snapshot);
         let key = PrepareKey { load, mode, lang };
         #[cfg(test)]
         let limit = self.limit_override.unwrap_or(VIEW_BODY_LIMIT_BYTES);

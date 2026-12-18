@@ -1,4 +1,4 @@
-//! Prepares captured text for display and checks which body changes need a rebuild.
+//! Identifies body snapshots across viewers and prepares captured text for display.
 
 use std::sync::Arc;
 
@@ -8,9 +8,7 @@ use http_inspector_app::content::format::{
     tree::{self, TreeModel},
 };
 use http_inspector_app::content::view::{self, ViewBodyInput};
-#[cfg(test)]
-use http_inspector_app::exchange::BodySide;
-use http_inspector_app::exchange::MediaType;
+use http_inspector_app::exchange::{BodyLifecycle, BodySide, BodySnapshot, MediaType, RecordId};
 use http_inspector_app::storage::ViewCoverage;
 
 use crate::detail::body_render::virtual_text::VirtualText;
@@ -20,6 +18,27 @@ use crate::i18n::{Language, domain};
 pub(super) use http_inspector_app::content::view::BodyCapture as Capture;
 /// How much of a body a view covers, including full-body store and display-limit states.
 pub(super) use http_inspector_app::content::view::BodyCoverage;
+
+/// Shared identity for a snapshot. Each viewer still owns its decoded
+/// buffers and decides when to discard them.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) struct SnapshotKey {
+    pub(super) record: RecordId,
+    side: BodySide,
+    pub(super) lifecycle: BodyLifecycle,
+    observed_bytes: u64,
+}
+
+impl SnapshotKey {
+    pub(super) const fn new(record: RecordId, side: BodySide, snapshot: &BodySnapshot) -> Self {
+        Self {
+            record,
+            side,
+            lifecycle: snapshot.lifecycle(),
+            observed_bytes: snapshot.observed_bytes(),
+        }
+    }
+}
 
 /// Cached parsed tree or the parse error that fell back to Pretty.
 pub(super) type CachedTree = Result<Arc<TreeModel>, Arc<FormatError>>;

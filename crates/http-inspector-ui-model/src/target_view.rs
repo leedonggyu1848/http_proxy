@@ -28,43 +28,7 @@ pub fn host_fits(max_chars: usize, primary: &str, gap_chars: usize, host: &str) 
 /// cutting the end.
 #[must_use]
 pub fn middle_ellipsis(path: &str, max_chars: usize) -> Cow<'_, str> {
-    let chars: Vec<char> = path.chars().collect();
-    if chars.len() <= max_chars {
-        return Cow::Borrowed(path);
-    }
-    let Some(budget) = max_chars.checked_sub(1).filter(|&budget| budget > 0) else {
-        return Cow::Owned(if max_chars == 0 {
-            String::new()
-        } else {
-            ELLIPSIS.to_string()
-        });
-    };
-    // Keep at least a few leading characters so the path's start stays visible.
-    let min_head = budget.min(3);
-    // The last segment starts at the last `/` before the query.
-    let query_start = chars.iter().position(|&c| c == '?').unwrap_or(chars.len());
-    let tail_start = chars
-        .iter()
-        .take(query_start)
-        .rposition(|&c| c == '/')
-        .unwrap_or(0);
-    let tail = chars.get(tail_start..).unwrap_or_default();
-    if tail_start == 0 || tail.len() + min_head > budget {
-        let head: String = chars.iter().take(budget).collect();
-        return Cow::Owned(format!("{head}{ELLIPSIS}"));
-    }
-    let head = chars.get(..budget - tail.len()).unwrap_or_default();
-    // Cut the head after a `/` when one exists, so that whole segments remain.
-    let head = head
-        .iter()
-        .rposition(|&c| c == '/')
-        .filter(|&slash| slash > 0)
-        .and_then(|slash| head.get(..=slash))
-        .unwrap_or(head);
-    let mut shortened: String = head.iter().collect();
-    shortened.push(ELLIPSIS);
-    shortened.extend(tail);
-    Cow::Owned(shortened)
+    shorten(path, max_chars, PathKind::Request)
 }
 
 /// Shortens a filesystem `path` to at most `max_chars` characters by eliding
@@ -74,47 +38,68 @@ pub fn middle_ellipsis(path: &str, max_chars: usize) -> Cow<'_, str> {
 /// as in `/Users/alice/…/http-inspector-bodies-<time>/`.
 #[must_use]
 pub fn middle_ellipsis_path(path: &str, max_chars: usize) -> Cow<'_, str> {
-    let chars: Vec<char> = path.chars().collect();
-    if chars.len() <= max_chars {
+    shorten(path, max_chars, PathKind::File)
+}
+
+#[derive(Clone, Copy)]
+enum PathKind {
+    Request,
+    File,
+}
+
+impl PathKind {
+    const fn separator(self, c: char) -> bool {
+        c == '/' || (matches!(self, Self::File) && c == '\\')
+    }
+
+    fn last_segment(self, path: &str) -> Option<&str> {
+        // Slashes in a query and trailing folder separators belong to the tail.
+        let search = match self {
+            Self::Request => path.split_once('?').map_or(path, |(base, _)| base),
+            Self::File => path.trim_end_matches(['/', '\\']),
+        };
+        let start = search.rfind(|c| self.separator(c))?;
+        (start > 0).then(|| path.split_at(start).1)
+    }
+}
+
+fn shorten(path: &str, max_chars: usize, kind: PathKind) -> Cow<'_, str> {
+    let length = path.chars().count();
+    if length <= max_chars {
         return Cow::Borrowed(path);
     }
-    let Some(budget) = max_chars.checked_sub(1).filter(|&budget| budget > 0) else {
-        return Cow::Owned(if max_chars == 0 {
-            String::new()
-        } else {
-            ELLIPSIS.to_string()
-        });
+    let Some(budget) = max_chars.checked_sub(1) else {
+        return Cow::Owned(String::new());
     };
-    let is_sep = |c: &char| matches!(c, '/' | '\\');
-    // Ignore trailing separators so the last directory name stays in the tail.
-    let content_end = chars
-        .iter()
-        .rposition(|c| !is_sep(c))
-        .map_or(0, |idx| idx + 1);
-    let tail_start = chars
-        .iter()
-        .take(content_end)
-        .rposition(is_sep)
-        .unwrap_or(0);
-    let tail = chars.get(tail_start..).unwrap_or_default();
-    if tail_start == 0 || tail.len() > budget {
-        let keep = chars.len().saturating_sub(budget);
-        let suffix: String = chars.get(keep..).unwrap_or_default().iter().collect();
-        return Cow::Owned(format!("{ELLIPSIS}{suffix}"));
+    // Requests keep at least a few leading characters. File paths favor the name.
+    let min_head = match kind {
+        PathKind::Request => budget.min(3),
+        PathKind::File => 0,
+    };
+    if let Some(tail) = kind.last_segment(path)
+        && let Some(head_chars) = budget.checked_sub(tail.chars().count())
+        && head_chars >= min_head
+    {
+        let (head, _) = split_chars(path, head_chars);
+        let head = head
+            .rfind(|c| kind.separator(c))
+            .filter(|&sep| sep > 0)
+            .map_or(head, |sep| head.split_at(sep + 1).0);
+        return Cow::Owned(format!("{head}{ELLIPSIS}{tail}"));
     }
-    let head_budget = budget - tail.len();
-    let head = chars.get(..head_budget).unwrap_or_default();
-    // Cut the head after a path separator when one exists after the first char.
-    let head = head
-        .iter()
-        .rposition(is_sep)
-        .filter(|&sep| sep > 0)
-        .and_then(|sep| head.get(..=sep))
-        .unwrap_or(head);
-    let mut shortened: String = head.iter().collect();
-    shortened.push(ELLIPSIS);
-    shortened.extend(tail);
-    Cow::Owned(shortened)
+
+    Cow::Owned(match kind {
+        PathKind::Request => format!("{}{ELLIPSIS}", split_chars(path, budget).0),
+        PathKind::File => format!("{ELLIPSIS}{}", split_chars(path, length - budget).1),
+    })
+}
+
+fn split_chars(path: &str, count: usize) -> (&str, &str) {
+    let end = path
+        .char_indices()
+        .nth(count)
+        .map_or(path.len(), |(i, _)| i);
+    path.split_at(end)
 }
 
 #[cfg(test)]
