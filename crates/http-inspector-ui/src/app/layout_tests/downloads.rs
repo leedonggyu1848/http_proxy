@@ -140,7 +140,10 @@ fn preferences_apply_only_after_a_successful_save() -> Result<(), Box<dyn std::e
     let temp = tempfile::tempdir()?;
     let available = Settings::at(temp.path());
     available.save_media_downloads(&MediaSettings::default())?;
-    for settings in [Settings::unavailable(), available.clone()] {
+    for (settings, expected) in [
+        (Settings::unavailable(), DownloadMode::Off),
+        (available.clone(), DownloadMode::Playback),
+    ] {
         app.dialogs = Dialogs::with_settings(settings);
         choose(&mut app, size, text.title)?;
         choose(&mut app, size, text.preferences)?;
@@ -149,14 +152,13 @@ fn preferences_apply_only_after_a_successful_save() -> Result<(), Box<dyn std::e
         choose(&mut app, size, text.playback)?;
         choose(&mut app, size, "Save")?;
         let items = verify_layout(&mut app, size);
-        let expected = available.media_downloads().mode;
         assert_eq!(app.dialogs.downloads.manager.settings().mode, expected);
         assert_eq!(
             items.iter().any(|item| item.text == text.save_failed),
             expected == DownloadMode::Off
         );
     }
-    assert_eq!(available.media_downloads().mode, DownloadMode::Playback);
+    assert_eq!(available.media_downloads().mode, DownloadMode::Off);
     Ok(())
 }
 
@@ -346,11 +348,14 @@ fn playback_menu_and_keyboard_selection_control_a_live_recording() -> TestResult
     let mut policy = settings.media_downloads();
     policy.directory = temp.path().to_owned();
     settings.save_media_downloads(&policy)?;
-    app.dialogs = Dialogs::with_settings(settings.clone());
+    app.dialogs = Dialogs::with_settings(settings);
     choose(&mut app, size, "Downloads")?;
     choose(&mut app, size, "Auto-save · Off ▼")?;
     choose(&mut app, size, "Playback only")?;
-    assert_eq!(settings.media_downloads().mode, DownloadMode::Playback);
+    assert_eq!(
+        app.dialogs.downloads.manager.settings().mode,
+        DownloadMode::Playback
+    );
 
     let session = SessionId::next();
     for (name, body) in [
@@ -458,7 +463,7 @@ fn inline_errors_preserve_typing_and_focus_across_download_fields() -> TestResul
     let mut policy = settings.media_downloads();
     policy.directory = temp.path().to_owned();
     settings.save_media_downloads(&policy)?;
-    app.dialogs = Dialogs::with_settings(settings.clone());
+    app.dialogs = Dialogs::with_settings(settings);
     let text = app.language().downloads();
     choose(&mut app, size, text.title)?;
     choose(&mut app, size, text.preferences)?;
@@ -521,7 +526,7 @@ fn inline_errors_preserve_typing_and_focus_across_download_fields() -> TestResul
         let _ = render_frame(&mut app, size, vec![egui::Event::Text(suffix.to_owned())]);
     }
     choose(&mut app, size, "Save")?;
-    let saved = settings.media_downloads();
+    let saved = app.dialogs.downloads.manager.settings();
     assert_eq!(saved.extra_extensions, [".epub", "log"]);
     assert!(saved.enabled());
     assert!(!saved.has_streams());
@@ -544,9 +549,9 @@ fn format_checkboxes_save_only_the_selected_types_across_reopens() -> TestResult
     let formats = [Jpeg, Html, Hls, Dash];
     // Start with just JPEG and HTML, then visit all sixteen combinations.
     let mut previous = std::collections::BTreeSet::new();
+    app.dialogs = Dialogs::with_settings(settings);
+    choose(&mut app, size, text.title)?;
     for mask in (3..16).chain(0..3) {
-        app.dialogs = Dialogs::with_settings(settings.clone());
-        choose(&mut app, size, text.title)?;
         choose(&mut app, size, text.preferences)?;
         let mut selected = std::collections::BTreeSet::new();
         for (bit, format) in formats.iter().copied().enumerate() {
@@ -559,11 +564,11 @@ fn format_checkboxes_save_only_the_selected_types_across_reopens() -> TestResult
             }
         }
         choose(&mut app, size, "Save")?;
-        let saved = settings.media_downloads();
+        let saved = app.dialogs.downloads.manager.settings();
         assert_eq!(saved.formats, selected);
         previous = selected;
         assert_eq!(saved.enabled(), mask != 0);
-        assert_eq!(app.dialogs.downloads.manager.settings(), &saved);
+
         if mask == 0 {
             assert_eq!(saved.mode, DownloadMode::Off);
             assert_eq!(saved.paused_mode, None);
@@ -579,22 +584,22 @@ fn quick_off_stops_files_and_preserves_selection() -> TestResult {
     let temp = tempfile::tempdir()?;
     let settings = Settings::at(temp.path());
     settings.save_media_downloads(&MediaSettings::default())?;
-    app.dialogs = Dialogs::with_settings(settings.clone());
+    app.dialogs = Dialogs::with_settings(settings);
     for label in ["Downloads", "Download settings", "JPEG", "HTML", "Save"] {
         choose(&mut app, size, label)?;
     }
-    let initial = settings.media_downloads();
+    let initial = app.dialogs.downloads.manager.settings().clone();
     assert!(initial.enabled() && initial.has_files() && !initial.has_streams());
     verify_layout(&mut app, size);
     choose(&mut app, size, "Auto-save · Files only ▼")?;
     choose(&mut app, size, "Off")?;
-    let paused = settings.media_downloads();
+    let paused = app.dialogs.downloads.manager.settings();
     assert_eq!(paused.mode, DownloadMode::Off);
     assert_eq!(paused.formats, initial.formats);
     assert!(!app.dialogs.downloads.manager.settings().enabled());
     choose(&mut app, size, "Auto-save · Off ▼")?;
     choose(&mut app, size, "Files only")?;
-    assert_eq!(settings.media_downloads(), initial);
+    assert_eq!(app.dialogs.downloads.manager.settings(), &initial);
     Ok(())
 }
 
@@ -605,7 +610,7 @@ fn resuming_files_only_preserves_playback_when_streams_return() -> TestResult {
     let temp = tempfile::tempdir()?;
     let settings = Settings::at(temp.path());
     settings.save_media_downloads(&MediaSettings::default())?;
-    app.dialogs = Dialogs::with_settings(settings.clone());
+    app.dialogs = Dialogs::with_settings(settings);
     for label in [
         "Downloads",
         "Download settings",
@@ -617,7 +622,7 @@ fn resuming_files_only_preserves_playback_when_streams_return() -> TestResult {
     ] {
         choose(&mut app, size, label)?;
     }
-    let initial = settings.media_downloads();
+    let initial = app.dialogs.downloads.manager.settings().clone();
     assert_eq!(initial.mode, DownloadMode::Playback);
     for label in [
         "Download settings",
@@ -630,13 +635,12 @@ fn resuming_files_only_preserves_playback_when_streams_return() -> TestResult {
     ] {
         choose(&mut app, size, label)?;
     }
-    let files = settings.media_downloads();
+    let files = app.dialogs.downloads.manager.settings();
     assert!(files.enabled());
     assert_eq!(files.formats, [DownloadFormat::Jpeg].into());
     for label in ["Download settings", "HLS", "Save"] {
         choose(&mut app, size, label)?;
     }
-    assert_eq!(settings.media_downloads(), initial);
     assert_eq!(app.dialogs.downloads.manager.settings(), &initial);
     Ok(())
 }
@@ -648,7 +652,7 @@ fn every_format_can_be_selected_with_stream_playback() -> TestResult {
     let temp = tempfile::tempdir()?;
     let settings = Settings::at(temp.path());
     settings.save_media_downloads(&MediaSettings::default())?;
-    app.dialogs = Dialogs::with_settings(settings.clone());
+    app.dialogs = Dialogs::with_settings(settings);
     let text = app.language().downloads();
     choose(&mut app, size, text.title)?;
     choose(&mut app, size, text.preferences)?;
@@ -658,7 +662,7 @@ fn every_format_can_be_selected_with_stream_playback() -> TestResult {
     choose(&mut app, size, text.more)?;
     choose(&mut app, size, text.playback)?;
     choose(&mut app, size, "Save")?;
-    let saved = settings.media_downloads();
+    let saved = app.dialogs.downloads.manager.settings().clone();
     assert_eq!(saved.formats, all_formats().collect());
     assert_eq!(saved.mode, DownloadMode::Playback);
     let items = verify_layout(&mut app, Layout::MIN_WINDOW);
@@ -670,12 +674,18 @@ fn every_format_can_be_selected_with_stream_playback() -> TestResult {
     choose(&mut app, size, text.preferences)?;
     choose(&mut app, size, text.automatic)?;
     choose(&mut app, size, "Save")?;
-    assert_eq!(settings.media_downloads().mode, DownloadMode::Off);
-    assert_eq!(settings.media_downloads().formats, saved.formats);
+    assert_eq!(
+        app.dialogs.downloads.manager.settings().mode,
+        DownloadMode::Off
+    );
+    assert_eq!(
+        app.dialogs.downloads.manager.settings().formats,
+        saved.formats
+    );
     choose(&mut app, size, text.preferences)?;
     choose(&mut app, size, text.automatic)?;
     choose(&mut app, size, "Save")?;
-    assert_eq!(settings.media_downloads(), saved);
+    assert_eq!(app.dialogs.downloads.manager.settings(), &saved);
     Ok(())
 }
 
@@ -686,19 +696,18 @@ fn re_enabling_auto_save_restores_playback_for_both_streams() -> TestResult {
     let temp = tempfile::tempdir()?;
     let settings = Settings::at(temp.path());
     settings.save_media_downloads(&MediaSettings::default())?;
-    app.dialogs = Dialogs::with_settings(settings.clone());
+    app.dialogs = Dialogs::with_settings(settings);
     for label in ["Downloads", "Auto-save · Off ▼", "Playback only"] {
         choose(&mut app, size, label)?;
     }
-    let initial = settings.media_downloads();
+    let initial = app.dialogs.downloads.manager.settings().clone();
     assert_eq!(initial.mode, DownloadMode::Playback);
     assert_eq!(initial.formats, DownloadFormat::STREAMS.into());
     for expected in [DownloadMode::Off, DownloadMode::Playback] {
-        app.dialogs = Dialogs::with_settings(settings.clone());
-        for label in ["Downloads", "Download settings", "Auto-save", "Save"] {
+        for label in ["Download settings", "Auto-save", "Save"] {
             choose(&mut app, size, label)?;
         }
-        let saved = settings.media_downloads();
+        let saved = app.dialogs.downloads.manager.settings();
         assert_eq!(saved.mode, expected);
         assert_eq!(saved.formats, initial.formats);
         assert_eq!(
@@ -806,5 +815,89 @@ fn captured_files_show_format_size_folder_and_decode_failure() -> TestResult {
     let items = verify_layout(&mut app, size);
     assert!(items.iter().any(|item| item.text == text.decode_failed));
     assert!(items.iter().any(|item| item.text == text.retry));
+    Ok(())
+}
+
+fn select_downloads(app: &mut InspectorApp, size: [f32; 2]) -> TestResult {
+    use egui::{Event, Modifiers, PointerButton};
+    let items = render_settled(app, size);
+    let center = |prefix: &str| {
+        items
+            .iter()
+            .find(|i| i.text.starts_with(prefix))
+            .map(|i| i.rect.center())
+            .ok_or("missing file")
+    };
+    let start = center("JPEG · ")?;
+    let end = center("HTML · ")?;
+    let button = |pos, button, pressed| Event::PointerButton {
+        pos,
+        button,
+        pressed,
+        modifiers: Modifiers::NONE,
+    };
+    for event in [
+        Event::PointerMoved(start),
+        button(start, PointerButton::Primary, true),
+        Event::PointerMoved(end),
+        button(end, PointerButton::Primary, false),
+        button(end, PointerButton::Secondary, true),
+        button(end, PointerButton::Secondary, false),
+    ] {
+        let _ = super::support::render_frame(app, size, vec![event]);
+    }
+    Ok(())
+}
+
+#[test]
+fn drag_and_right_click_distinguish_history_from_files() -> TestResult {
+    let size = Layout::WINDOW;
+    for delete in [false, true] {
+        let mut app = test_app(egui::Context::default());
+        let temp = tempfile::tempdir()?;
+        app.dialogs.downloads.manager.configure(MediaSettings {
+            directory: temp.path().to_owned(),
+            mode: DownloadMode::Full,
+            formats: [DownloadFormat::Jpeg, DownloadFormat::Html].into(),
+            ..MediaSettings::default()
+        });
+        choose(&mut app, size, "Downloads")?;
+        capture_files(&mut app)?;
+        let paths: Vec<_> = app
+            .dialogs
+            .downloads
+            .manager
+            .jobs()
+            .iter()
+            .filter_map(|job| job.path.clone())
+            .collect();
+        assert_eq!(paths.len(), 2);
+        choose(&mut app, size, "Finished 2")?;
+        select_downloads(&mut app, size)?;
+        if delete {
+            choose(&mut app, size, "Delete files")?;
+            choose(&mut app, size, "Cancel")?;
+            assert!(paths.iter().all(|p| p.is_file()));
+            select_downloads(&mut app, size)?;
+            choose(&mut app, size, "Delete files")?;
+            choose(&mut app, size, "Delete files")?;
+        } else {
+            choose(&mut app, size, "Remove from list")?;
+        }
+        let timeout = std::time::Instant::now() + std::time::Duration::from_secs(3);
+        while app.dialogs.downloads.manager.jobs().len() > 1 {
+            assert!(std::time::Instant::now() < timeout);
+            app.update(&app.context.clone());
+        }
+        assert!(paths.iter().all(|p| p.exists() != delete));
+        assert!(
+            app.dialogs
+                .downloads
+                .manager
+                .jobs()
+                .iter()
+                .all(|j| j.path.is_none())
+        );
+    }
     Ok(())
 }

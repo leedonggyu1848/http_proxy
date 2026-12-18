@@ -28,12 +28,36 @@ use crate::storage::Storage;
 
 const HISTORY_LIMIT: usize = 100;
 // Retry plans pin cached exchanges and signed URLs, so keep far fewer of them
-// than the lightweight rows. Never persist a plan or delete a published file.
+// than the lightweight rows. Pruning never deletes a published file.
 const RETRY_LIMIT: usize = 8;
 const AUTOMATIC_QUEUE_LIMIT: usize = 32;
 // Ordinary page assets are lightweight single responses. Reserve a separate
 // backlog so a page with many images cannot use all streaming job slots.
 const FILE_QUEUE_LIMIT: usize = MAX_RECORDS;
+
+/// Snapshot the published outputs before asking for confirmation.
+pub struct DownloadDeletion(Vec<(JobId, PathBuf, u64)>);
+
+impl DownloadDeletion {
+    pub fn paths(&self) -> impl ExactSizeIterator<Item = &std::path::Path> {
+        self.0.iter().map(|(_, path, _)| path.as_path())
+    }
+
+    /// Run off the UI thread. Skip missing files, links and size mismatches.
+    #[must_use]
+    pub fn delete(self) -> HashSet<JobId> {
+        self.0
+            .into_iter()
+            .filter_map(|(id, path, bytes)| {
+                let metadata = path.symlink_metadata().ok()?;
+                if !metadata.is_file() || metadata.len() != bytes {
+                    return None;
+                }
+                std::fs::remove_file(path).ok().map(|()| id)
+            })
+            .collect()
+    }
+}
 
 #[derive(Default)]
 pub struct MediaManager {
@@ -201,6 +225,26 @@ impl MediaManager {
     #[must_use]
     pub fn job(&self, id: JobId) -> Option<&Job> {
         self.jobs.iter().find(|job| job.id == id)
+    }
+
+    #[must_use]
+    pub fn plan_deletion(&self, ids: &HashSet<JobId>) -> DownloadDeletion {
+        DownloadDeletion(
+            self.jobs
+                .iter()
+                .filter(|job| ids.contains(&job.id) && !job.status.active())
+                .filter_map(|job| Some((job.id, job.path.clone()?, job.bytes)))
+                .collect(),
+        )
+    }
+
+    /// Keep live jobs attached to their workers even for stale UI selections.
+    pub fn remove_history(&mut self, ids: &HashSet<JobId>) {
+        self.jobs
+            .retain(|job| job.status.active() || !ids.contains(&job.id));
+        if self.notice.is_some_and(|id| self.job(id).is_none()) {
+            self.notice = None;
+        }
     }
 
     fn job_mut(&mut self, id: JobId) -> Option<&mut Job> {

@@ -92,18 +92,6 @@ pub enum MediaSettingsError {
 }
 
 impl MediaSettings {
-    /// These additional formats and automatic downloads apply only on first use.
-    fn first_use() -> Self {
-        let mut policy = Self {
-            mode: DownloadMode::Full,
-            ..Self::default()
-        };
-        policy
-            .formats
-            .extend([DownloadFormat::Jpeg, DownloadFormat::Png]);
-        policy
-    }
-
     pub fn validate(&self) -> Result<(), MediaSettingsError> {
         if !self.directory.is_absolute()
             || self
@@ -177,30 +165,23 @@ fn valid_domain(raw: &str) -> bool {
         })
 }
 
+// Ignore session preferences in files written by earlier app versions.
+#[derive(Serialize, Deserialize)]
+struct DownloadFolder {
+    directory: PathBuf,
+}
+
 impl Settings {
-    /// Only first use enables the defaults. Unreadable or invalid saved
-    /// restrictions must never silently enable unrestricted downloads.
+    /// Only the output folder survives an app restart.
     #[must_use]
     pub fn media_downloads(&self) -> MediaSettings {
-        let Some(directory) = self.directory() else {
-            return MediaSettings::default();
-        };
-        let path = directory.join(FILE);
-        let policy = match fs::read(&path) {
-            Ok(bytes) => serde_json::from_slice::<MediaSettings>(&bytes).ok(),
-            // A dangling symlink also returns NotFound. Only a missing entry
-            // permits the first-use policy.
-            Err(error)
-                if error.kind() == io::ErrorKind::NotFound
-                    && path
-                        .symlink_metadata()
-                        .is_err_and(|e| e.kind() == io::ErrorKind::NotFound) =>
-            {
-                Some(MediaSettings::first_use())
-            }
-            Err(_) => None,
-        };
-        policy
+        self.directory()
+            .and_then(|dir| fs::read(dir.join(FILE)).ok())
+            .and_then(|bytes| serde_json::from_slice::<DownloadFolder>(&bytes).ok())
+            .map(|folder| MediaSettings {
+                directory: folder.directory,
+                ..MediaSettings::default()
+            })
             .filter(|policy| policy.validate().is_ok())
             .unwrap_or_default()
     }
@@ -211,7 +192,13 @@ impl Settings {
                 .validate()
                 .map_err(|error| io::Error::new(io::ErrorKind::InvalidInput, error))?;
             replace_with_parents(&directory.join(FILE), |file| {
-                serde_json::to_writer_pretty(file, policy).map_err(io::Error::other)
+                serde_json::to_writer_pretty(
+                    file,
+                    &DownloadFolder {
+                        directory: policy.directory.clone(),
+                    },
+                )
+                .map_err(io::Error::other)
             })
         })
     }
@@ -232,18 +219,21 @@ mod tests {
             allow_domains: vec!["cdn.example".into()],
             ..MediaSettings::default()
         };
-        let initial = settings.media_downloads();
-        assert_eq!(initial.mode, DownloadMode::Full);
-        assert!(initial.has_streams() && initial.has_files());
-        settings.save_media_downloads(&MediaSettings::default())?;
-        assert_eq!(settings.media_downloads().mode, DownloadMode::Off);
+        assert_eq!(settings.media_downloads(), MediaSettings::default());
+        let expected = MediaSettings {
+            directory: temp.path().to_owned(),
+            ..MediaSettings::default()
+        };
+        fs::write(temp.path().join(FILE), serde_json::to_vec(&policy)?)?;
+        assert_eq!(settings.media_downloads(), expected);
         settings.save_media_downloads(&policy)?;
-        assert_eq!(settings.media_downloads(), policy);
+        assert_eq!(settings.media_downloads(), expected);
+        assert!(!fs::read_to_string(temp.path().join(FILE))?.contains("cdn.example"));
         policy.concurrency = 0;
         assert!(settings.save_media_downloads(&policy).is_err());
-        assert_eq!(settings.media_downloads().concurrency, 2);
-        fs::write(temp.path().join(FILE), serde_json::to_vec(&policy)?)?;
-        assert_eq!(settings.media_downloads().mode, DownloadMode::Off);
+        assert_eq!(settings.media_downloads(), expected);
+        fs::write(temp.path().join(FILE), r#"{"directory":"relative"}"#)?;
+        assert_eq!(settings.media_downloads(), MediaSettings::default());
         fs::write(temp.path().join(FILE), r#"{"mode":"full"}"#)?;
         assert_eq!(settings.media_downloads().mode, DownloadMode::Off);
         Ok(())

@@ -361,7 +361,11 @@ mod tests {
         draft.allow = "allowed.example, example.net".to_owned();
         let saved = draft.save(&settings).ok_or("missing settings")?;
         assert_eq!(saved.directory, output.path());
-        assert_eq!(settings.media_downloads(), saved);
+        assert_eq!(settings.media_downloads().directory, saved.directory);
+        assert_eq!(
+            settings.media_downloads().allow_domains,
+            Vec::<String>::new()
+        );
         assert_eq!(settings.save_directory().as_deref(), Some(home.path()));
         Ok(())
     }

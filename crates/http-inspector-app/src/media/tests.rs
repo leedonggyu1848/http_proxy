@@ -886,3 +886,38 @@ fn only_failed_full_downloads_fall_back_before_or_after_capture_ends() -> TestRe
     }
     Ok(())
 }
+
+#[test]
+fn removing_downloads_keeps_live_jobs_and_failed_deletions() -> TestResult {
+    let directory = tempfile::tempdir()?;
+    let mut manager = MediaManager::default();
+    let mut selected = HashSet::new();
+    for (name, status) in [
+        ("done", Status::Completed),
+        ("active", Status::Running),
+        ("changed", Status::Partial),
+    ] {
+        let mut job = manager.new_job(&target(&directory));
+        let path = directory.path().join(name);
+        std::fs::write(&path, b"data")?;
+        job.path = Some(path);
+        job.bytes = 4;
+        job.status = status;
+        selected.insert(job.id);
+        manager.jobs.push(job);
+    }
+    let plan = manager.plan_deletion(&selected);
+    assert_eq!(plan.paths().len(), 2);
+    let changed = directory.path().join("changed");
+    std::fs::write(&changed, b"replacement")?;
+    let removed = plan.delete();
+    manager.remove_history(&removed);
+    assert_eq!(manager.jobs().len(), 2);
+    assert!(!directory.path().join("done").exists());
+    manager.remove_history(&selected);
+    assert_eq!(manager.jobs().len(), 1);
+    assert_eq!(manager.active_count(), 1);
+    assert_eq!(std::fs::read(changed)?, b"replacement");
+    assert!(directory.path().join("active").exists());
+    Ok(())
+}
