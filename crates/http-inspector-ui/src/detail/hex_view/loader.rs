@@ -12,7 +12,7 @@ use http_inspector_app::content::view::VIEW_BODY_LIMIT_BYTES;
 use http_inspector_app::exchange::{BodyLifecycle, BodySide, BodySnapshot, Exchange, RecordId};
 use http_inspector_app::storage::{Storage, ViewRead};
 
-use crate::detail::body_cache::{BodyCoverage, Capture, coverage_from_view};
+use crate::detail::body_cache::{BodyCoverage, Capture, SnapshotKey, coverage_from_view};
 use crate::dialogs::background_task::{BackgroundTask, TaskPoll};
 use crate::i18n::{Language, domain};
 
@@ -51,26 +51,6 @@ impl HexViewData<'_> {
     }
 }
 
-/// Identifies one body's stored bytes and lifecycle for Hex caching.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-struct LoadKey {
-    record: RecordId,
-    side: BodySide,
-    lifecycle: BodyLifecycle,
-    observed_bytes: u64,
-}
-
-impl LoadKey {
-    fn of(body: &HexBody<'_>) -> Self {
-        Self {
-            record: body.record.id(),
-            side: body.side,
-            lifecycle: body.snapshot.lifecycle(),
-            observed_bytes: body.snapshot.observed_bytes(),
-        }
-    }
-}
-
 struct LoadedHex {
     bytes: Vec<u8>,
     coverage: BodyCoverage,
@@ -81,20 +61,20 @@ enum LoaderState {
     #[default]
     Idle,
     Loading {
-        key: LoadKey,
+        key: SnapshotKey,
         task: BackgroundTask<ViewRead>,
     },
     Ready {
-        key: LoadKey,
+        key: SnapshotKey,
         loaded: LoadedHex,
     },
     Fallback {
-        key: LoadKey,
+        key: SnapshotKey,
     },
 }
 
 impl LoaderState {
-    const fn key(&self) -> Option<LoadKey> {
+    const fn key(&self) -> Option<SnapshotKey> {
         match self {
             Self::Idle => None,
             Self::Loading { key, .. } | Self::Ready { key, .. } | Self::Fallback { key } => {
@@ -191,7 +171,7 @@ impl HexLoader {
             return preview(body, limit, fallback_coverage(snapshot));
         }
 
-        let key = LoadKey::of(body);
+        let key = SnapshotKey::new(body.record.id(), body.side, body.snapshot);
         if self.state.key() != Some(key) {
             let exchange = body.record.clone();
             let side = body.side;

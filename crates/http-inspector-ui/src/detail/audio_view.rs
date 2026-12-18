@@ -20,6 +20,7 @@ use http_inspector_app::exchange::{
 use http_inspector_app::storage::Storage;
 
 use crate::detail::audio_player::{Playback, PlaybackError};
+use crate::detail::body_cache::SnapshotKey;
 use crate::detail::hex_view;
 use crate::dialogs::background_task::{BackgroundTask, TaskPoll};
 use crate::i18n::{self, Language};
@@ -30,24 +31,6 @@ use crate::workbench::controls;
 
 /// How often the position is redrawn while playing.
 const PLAYING_REPAINT: Duration = Duration::from_millis(200);
-
-/// Which body the loaded clip belongs to.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-struct ClipKey {
-    record: RecordId,
-    observed_bytes: u64,
-    lifecycle: BodyLifecycle,
-}
-
-impl ClipKey {
-    const fn of(record: RecordId, snapshot: &BodySnapshot) -> Self {
-        Self {
-            record,
-            observed_bytes: snapshot.observed_bytes(),
-            lifecycle: snapshot.lifecycle(),
-        }
-    }
-}
 
 /// A complete audio file that decoded without errors.
 struct Clip {
@@ -72,7 +55,7 @@ enum View {
 /// The player of the selected audio response body.
 #[derive(Default)]
 pub(crate) struct AudioPanel {
-    clip: Option<(ClipKey, ClipState)>,
+    clip: Option<(SnapshotKey, ClipState)>,
     playback: Option<Playback>,
     /// Where playback starts or resumes; follows the player while it plays.
     position: Duration,
@@ -106,7 +89,7 @@ impl AudioPanel {
         lang: Language,
     ) {
         self.shown = true;
-        let key = ClipKey::of(body.record.id(), body.snapshot);
+        let key = SnapshotKey::new(body.record.id(), BodySide::Response, body.snapshot);
         if self.clip.as_ref().is_none_or(|(cached, _)| *cached != key) {
             self.stop();
             self.clip = Some((key, load(ui.ctx(), body)));
@@ -181,9 +164,6 @@ impl AudioPanel {
         {
             self.stop();
             self.clip = None;
-            self.position = Duration::ZERO;
-            self.scrub = None;
-            self.play_error = None;
             self.shown = false;
         }
         self.hex.records_removed(removed);

@@ -538,25 +538,15 @@ fn fit_hosts(
     viewport: &mut GraphViewport,
     include: impl Fn(&GraphNode) -> bool,
 ) {
+    let radius_of = node_radius_scale(layout);
     let mut points = layout.nodes().iter().filter(|node| include(node));
     let Some(first) = points.next() else { return };
     let mut bounds = Rect::from_min_max(Pos2::new(first.x, first.y), Pos2::new(first.x, first.y));
+    let mut radius = radius_of(first);
     for node in points {
         bounds.extend_with(Pos2::new(node.x, node.y));
+        radius = radius.max(radius_of(node));
     }
-    let max_requests = layout
-        .nodes()
-        .iter()
-        .map(|node| node.request_count)
-        .max()
-        .unwrap_or(1)
-        .max(1);
-    let radius = layout
-        .nodes()
-        .iter()
-        .filter(|node| include(node))
-        .map(|node| node_radius(node, max_requests))
-        .fold(0.0, f32::max);
     viewport.fit_bounds(rect, bounds, radius + Space::MD);
 }
 
@@ -579,22 +569,11 @@ fn handle_zoom(ui: &egui::Ui, rect: Rect, response: &egui::Response, viewport: &
 }
 
 fn node_positions(layout: &ForceLayout, rect: Rect, viewport: GraphViewport) -> Vec<(Pos2, f32)> {
-    let max_requests = layout
-        .nodes()
-        .iter()
-        .map(|node| node.request_count)
-        .max()
-        .unwrap_or(1)
-        .max(1);
+    let radius_of = node_radius_scale(layout);
     layout
         .nodes()
         .iter()
-        .map(|node| {
-            (
-                viewport.to_screen(rect, node.x, node.y),
-                node_radius(node, max_requests),
-            )
-        })
+        .map(|node| (viewport.to_screen(rect, node.x, node.y), radius_of(node)))
         .collect()
 }
 
@@ -1147,14 +1126,23 @@ pub(super) fn paint_dashed_circle(
     clippy::cast_precision_loss,
     reason = "node radius scaling from request count"
 )]
-fn node_radius(node: &GraphNode, max_requests: u64) -> f32 {
-    let numerator = (node.request_count.max(1) as f32).ln_1p();
+fn node_radius_scale(layout: &ForceLayout) -> impl Fn(&GraphNode) -> f32 {
+    // Fitting a subset uses the same scale as drawing the entire graph.
+    let max_requests = layout
+        .nodes()
+        .iter()
+        .map(|node| node.request_count)
+        .max()
+        .unwrap_or(1);
     let denominator = (max_requests.max(1) as f32).ln_1p().max(1.0);
-    let t = (numerator / denominator).clamp(0.0, 1.0);
-    t.mul_add(
-        Layout::GRAPH_MAX_NODE_RADIUS - Layout::GRAPH_MIN_NODE_RADIUS,
-        Layout::GRAPH_MIN_NODE_RADIUS,
-    )
+    move |node| {
+        let numerator = (node.request_count.max(1) as f32).ln_1p();
+        let t = (numerator / denominator).clamp(0.0, 1.0);
+        t.mul_add(
+            Layout::GRAPH_MAX_NODE_RADIUS - Layout::GRAPH_MIN_NODE_RADIUS,
+            Layout::GRAPH_MIN_NODE_RADIUS,
+        )
+    }
 }
 
 fn hit_test(positions: &[(Pos2, f32)], shown: &[bool], pointer: Pos2) -> Option<usize> {

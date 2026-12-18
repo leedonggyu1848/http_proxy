@@ -6,11 +6,10 @@ use std::fmt::Write as _;
 use crate::style::tokens::{Layout, Radius};
 
 use eframe::egui::{self, TextureHandle, TextureOptions};
-use http_inspector_app::exchange::{
-    BodyLifecycle, BodySide, BodySnapshot, Exchange, ImageFormat, RecordId,
-};
+use http_inspector_app::exchange::{BodySide, BodySnapshot, Exchange, ImageFormat, RecordId};
 use http_inspector_app::storage::Storage;
 
+use crate::detail::body_cache::SnapshotKey;
 use crate::detail::hex_view;
 use crate::i18n::{self, Language, domain};
 use crate::style::theme::Palette;
@@ -55,14 +54,6 @@ struct TextureTooLargeError {
     max_side: usize,
 }
 
-/// Which body the cached decode belongs to.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-struct BodyKey {
-    record: RecordId,
-    observed_bytes: u64,
-    lifecycle: BodyLifecycle,
-}
-
 /// How the selected image body is shown.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 enum View {
@@ -96,7 +87,7 @@ struct Loaded {
 /// with the last decoded texture kept so it is not decoded again every frame.
 #[derive(Default)]
 pub(crate) struct ImagePanel {
-    cached: Option<(BodyKey, Loaded)>,
+    cached: Option<(SnapshotKey, Loaded)>,
     view: Option<(RecordId, View)>,
     hex: hex_view::HexLoader,
 }
@@ -217,16 +208,12 @@ fn initial_view(
 }
 
 fn cached_load<'a>(
-    cached: &'a mut Option<(BodyKey, Loaded)>,
+    cached: &'a mut Option<(SnapshotKey, Loaded)>,
     ctx: &egui::Context,
     body: &ImageBody<'_>,
     available: bool,
 ) -> Option<&'a Loaded> {
-    let key = BodyKey {
-        record: body.record.id(),
-        observed_bytes: body.snapshot.observed_bytes(),
-        lifecycle: body.snapshot.lifecycle(),
-    };
+    let key = SnapshotKey::new(body.record.id(), BodySide::Response, body.snapshot);
     if available && cached.as_ref().is_none_or(|(entry, _)| *entry != key) {
         let loaded = load(
             ctx,
