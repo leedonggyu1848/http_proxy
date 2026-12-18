@@ -182,56 +182,71 @@ fn build_media_plan(
     session_records: &[&Exchange],
     body_store: Option<&BodyStore>,
 ) -> MediaDownloadPlan {
-    let mut segment_urls: HashSet<HlsUrl> =
-        playlist.segments.iter().map(|s| s.url.clone()).collect();
+    let mut segment_urls: HashSet<&HlsUrl> = playlist.segments.iter().map(|s| &s.url).collect();
     let reference = find_reference_request(session_records, &segment_urls);
     // A shared init file alone cannot identify which quality Chrome played.
     if let Some(init) = &playlist.init_map {
-        segment_urls.insert(init.url.clone());
+        segment_urls.insert(&init.url);
     }
-    let cached_by_url = collect_cached_segments(session_records, &segment_urls, body_store);
+    let cached_by_url =
+        CachedSegment::collect_latest(session_records.iter().copied(), &segment_urls, body_store);
     let origin_headers = collect_same_origin_headers(session_records, &segment_urls);
 
-    let mut segments =
-        Vec::with_capacity(playlist.segments.len() + usize::from(playlist.init_map.is_some()));
-    let mut cached_count = 0usize;
-    let mut missing_count = 0usize;
+    let name = suggested_output_filename(source_url, &playlist, variant_label);
+    let mut plan = MediaDownloadPlan::with_sources(playlist, &cached_by_url, name, |url| {
+        headers_for_segment(&url.origin(), reference.as_ref(), &origin_headers)
+    });
+    plan.blocked = compute_blocked_reason(&plan.playlist, reference.as_ref());
+    plan.reference = reference;
+    plan
+}
 
-    for segment in playlist
-        .init_map
-        .as_deref()
-        .into_iter()
-        .chain(&playlist.segments)
-    {
-        let source = cached_by_url.get(&segment.url).map_or_else(
-            || {
-                missing_count += 1;
-                let headers =
-                    headers_for_segment(&segment.url.origin(), reference.as_ref(), &origin_headers);
-                SegmentSource::Fetch { headers }
-            },
-            |cached| {
-                cached_count += 1;
-                SegmentSource::Cached(cached.clone())
-            },
-        );
-        let mut segment = segment.clone();
-        segment.index = segments.len();
-        segments.push(SegmentPlan { segment, source });
+impl MediaDownloadPlan {
+    /// Plans observed playback without a browser reference or captured headers.
+    /// Callers restrict automatic requests to the origins seen during playback.
+    #[must_use]
+    pub fn for_playback(
+        playlist: MediaPlaylist,
+        cached: &HashMap<HlsUrl, CachedSegment>,
+        suggested_file_name: String,
+    ) -> Self {
+        Self::with_sources(playlist, cached, suggested_file_name, |_| {
+            SafeRequestHeaders::default()
+        })
     }
 
-    let blocked = compute_blocked_reason(&playlist, reference.as_ref());
-    let suggested_file_name = suggested_output_filename(source_url, &playlist, variant_label);
-
-    MediaDownloadPlan {
-        convert_to_mp4: playlist.init_map.is_none(),
-        playlist,
-        segments,
-        cached_count,
-        missing_count,
-        reference,
-        blocked,
-        suggested_file_name,
+    fn with_sources(
+        playlist: MediaPlaylist,
+        cached: &HashMap<HlsUrl, CachedSegment>,
+        suggested_file_name: String,
+        headers: impl Fn(&HlsUrl) -> SafeRequestHeaders,
+    ) -> Self {
+        let segments: Vec<_> = playlist
+            .resources()
+            .cloned()
+            .enumerate()
+            .map(|(index, mut segment)| {
+                segment.index = index;
+                let source = cached.get(&segment.url).cloned().map_or_else(
+                    || SegmentSource::Fetch {
+                        headers: headers(&segment.url),
+                    },
+                    SegmentSource::Cached,
+                );
+                SegmentPlan { segment, source }
+            })
+            .collect();
+        let cached_count = segments.iter().filter(|s| s.is_cached()).count();
+        Self {
+            cached_count,
+            missing_count: segments.len() - cached_count,
+            convert_to_mp4: playlist.init_map.is_none(),
+            playlist,
+            segments,
+            suggested_file_name,
+            reference: None,
+            blocked: None,
+        }
     }
 }
 
@@ -253,14 +268,11 @@ fn compute_blocked_reason(
 
 fn find_reference_request(
     session_records: &[&Exchange],
-    segment_urls: &HashSet<HlsUrl>,
+    segment_urls: &HashSet<&HlsUrl>,
 ) -> Option<ReferenceRequest> {
     let mut fallback: Option<(&Exchange, HlsUrl)> = None;
     for &record in session_records.iter().rev() {
-        if !is_matching_chrome_segment_request(record, segment_urls) {
-            continue;
-        }
-        let Ok(url) = HlsUrl::parse_absolute(record.request().target()) else {
+        let Some(url) = chrome_segment_url(record, segment_urls) else {
             continue;
         };
         if matches!(
@@ -276,17 +288,15 @@ fn find_reference_request(
     fallback.map(|(record, url)| build_reference_request(record, url))
 }
 
-fn is_matching_chrome_segment_request(record: &Exchange, segment_urls: &HashSet<HlsUrl>) -> bool {
-    if record.replay_of().is_some() || record.request().method() != Method::GET {
-        return false;
+fn chrome_segment_url(record: &Exchange, segment_urls: &HashSet<&HlsUrl>) -> Option<HlsUrl> {
+    if record.replay_of().is_some()
+        || record.request().method() != Method::GET
+        || !is_chrome_request(record)
+    {
+        return None;
     }
-    if !is_chrome_request(record) {
-        return false;
-    }
-    let Ok(url) = HlsUrl::parse_absolute(record.request().target()) else {
-        return false;
-    };
-    segment_urls.contains(&url)
+    let url = HlsUrl::parse_absolute(record.request().target()).ok()?;
+    segment_urls.contains(&url).then_some(url)
 }
 
 fn build_reference_request(record: &Exchange, url: HlsUrl) -> ReferenceRequest {
@@ -304,14 +314,11 @@ fn build_reference_request(record: &Exchange, url: HlsUrl) -> ReferenceRequest {
 /// Maps each origin to allowlisted headers from the latest captured segment request on that origin.
 fn collect_same_origin_headers(
     session_records: &[&Exchange],
-    segment_urls: &HashSet<HlsUrl>,
+    segment_urls: &HashSet<&HlsUrl>,
 ) -> HashMap<Origin, SafeRequestHeaders> {
     let mut by_origin = HashMap::new();
     for &record in session_records.iter().rev() {
-        if !is_matching_chrome_segment_request(record, segment_urls) {
-            continue;
-        }
-        let Ok(url) = HlsUrl::parse_absolute(record.request().target()) else {
+        let Some(url) = chrome_segment_url(record, segment_urls) else {
             continue;
         };
         by_origin
@@ -339,30 +346,33 @@ fn headers_for_segment(
     })
 }
 
-fn collect_cached_segments(
-    session_records: &[&Exchange],
-    segment_urls: &HashSet<HlsUrl>,
-    body_store: Option<&BodyStore>,
-) -> HashMap<HlsUrl, CachedSegment> {
-    let mut cached = HashMap::new();
-    for &record in session_records.iter().rev() {
-        if record.request().method() != Method::GET {
-            continue;
-        }
-        let Ok(url) = HlsUrl::parse_absolute(record.request().target()) else {
-            continue;
-        };
-        if !segment_urls.contains(&url) || cached.contains_key(&url) {
-            continue;
-        }
-        if let Some(segment) = as_cached_segment(record, body_store) {
-            cached.insert(url, segment);
-        }
-    }
-    cached
-}
-
 impl CachedSegment {
+    /// Picks the newest complete GET response for each exact URL. Supply the
+    /// records of one capture session in chronological order.
+    #[must_use]
+    pub fn collect_latest<'a>(
+        session_records: impl DoubleEndedIterator<Item = &'a Exchange>,
+        segment_urls: &HashSet<&HlsUrl>,
+        body_store: Option<&BodyStore>,
+    ) -> HashMap<HlsUrl, Self> {
+        let mut cached = HashMap::new();
+        for record in session_records.rev() {
+            if record.request().method() != Method::GET {
+                continue;
+            }
+            let Ok(url) = HlsUrl::parse_absolute(record.request().target()) else {
+                continue;
+            };
+            if !segment_urls.contains(&url) || cached.contains_key(&url) {
+                continue;
+            }
+            if let Some(segment) = Self::from_complete_response(record, body_store) {
+                cached.insert(url, segment);
+            }
+        }
+        cached
+    }
+
     /// Captures `record` for reuse when it is a complete `200 OK` response with
     /// a decodable body in the preview or in `body_store`.
     #[must_use]
@@ -370,48 +380,44 @@ impl CachedSegment {
         record: &Exchange,
         body_store: Option<&BodyStore>,
     ) -> Option<Self> {
-        as_cached_segment(record, body_store)
+        let Outcome::Response(response) = record.outcome() else {
+            return None;
+        };
+        if response.status() != StatusCode::OK {
+            return None;
+        }
+        if response.body().lifecycle() != BodyLifecycle::Complete {
+            return None;
+        }
+        let encodings: Vec<String> = response
+            .headers()
+            .get("content-encoding")
+            .map(str::to_owned)
+            .collect();
+        if Encodings::parse(encodings.iter().map(String::as_str), EmptyTokens::Skip).is_err() {
+            return None;
+        }
+        let preview_complete = response
+            .body()
+            .snapshot()
+            .is_some_and(|snapshot| snapshot.is_complete());
+        let store_complete = body_store
+            .and_then(|store| store.body(record.id(), BodySide::Response))
+            .is_some_and(|stored| stored.is_complete());
+        if !preview_complete && !store_complete {
+            return None;
+        }
+        Some(Self {
+            record_id: record.id(),
+            exchange: record.clone(),
+            encodings,
+            observed_bytes: response.body().observed_bytes(),
+        })
     }
-}
-
-fn as_cached_segment(record: &Exchange, body_store: Option<&BodyStore>) -> Option<CachedSegment> {
-    let Outcome::Response(response) = record.outcome() else {
-        return None;
-    };
-    if response.status() != StatusCode::OK {
-        return None;
-    }
-    if response.body().lifecycle() != BodyLifecycle::Complete {
-        return None;
-    }
-    let encodings: Vec<String> = response
-        .headers()
-        .get("content-encoding")
-        .map(str::to_owned)
-        .collect();
-    if Encodings::parse(encodings.iter().map(String::as_str), EmptyTokens::Skip).is_err() {
-        return None;
-    }
-    let preview_complete = response
-        .body()
-        .snapshot()
-        .is_some_and(|snapshot| snapshot.is_complete());
-    let store_complete = body_store
-        .and_then(|store| store.body(record.id(), BodySide::Response))
-        .is_some_and(|stored| stored.is_complete());
-    if !preview_complete && !store_complete {
-        return None;
-    }
-    Some(CachedSegment {
-        record_id: record.id(),
-        exchange: record.clone(),
-        encodings,
-        observed_bytes: response.body().observed_bytes(),
-    })
 }
 
 fn is_complete_ok_response(record: &Exchange, body_store: Option<&BodyStore>) -> bool {
-    as_cached_segment(record, body_store).is_some()
+    CachedSegment::from_complete_response(record, body_store).is_some()
 }
 
 fn read_playlist_text(

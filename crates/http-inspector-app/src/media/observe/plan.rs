@@ -5,13 +5,17 @@ use std::collections::HashMap;
 use http_inspector_dash::{
     self as dash, DashSegmentRole, DashSegmentSource, DashSelection, DashTrackKind, DashTrackPlan,
 };
-use http_inspector_hls::{
-    CachedSegment, HlsUrl, MediaDownloadPlan, MediaPlaylist, SegmentPlan, SegmentSource,
-};
+use http_inspector_hls::{CachedSegment, HlsUrl, MediaDownloadPlan, MediaPlaylist};
 use http_inspector_store::body_store::sanitize_file_name;
 
 use super::{Candidate, Manifest, Plan, Ready, Timeline};
 use crate::settings::{DownloadMode, MediaQuality, MediaSettings};
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum FetchMode {
+    FetchMissing,
+    CapturedOnly,
+}
 
 #[derive(Clone, Copy)]
 pub(super) struct Selection {
@@ -31,18 +35,19 @@ impl Candidate {
         sanitize_file_name(&format!("{stem}.mp4")).unwrap_or_else(|| "media.mp4".to_owned())
     }
 
-    pub(super) fn select(&self, settings: &MediaSettings, capture: bool) -> Option<Selection> {
+    pub(super) fn select(&self, settings: &MediaSettings, mode: FetchMode) -> Option<Selection> {
         // Fallback uses only the played rendition and still honors the
         // full VOD quality cap. Explicit playback and live ignore that cap.
-        let quality =
-            if capture && (settings.mode != DownloadMode::Full || self.timeline != Timeline::Vod) {
-                MediaQuality::Current
-            } else {
-                settings.quality
-            };
+        let quality = if mode == FetchMode::CapturedOnly
+            && (settings.mode != DownloadMode::Full || self.timeline != Timeline::Vod)
+        {
+            MediaQuality::Current
+        } else {
+            settings.quality
+        };
         let current = self.recording.map_or(self.current, |s| Some(s.primary))?;
         let eligible = |index, height: Option<u32>| {
-            if capture && index != current {
+            if mode == FetchMode::CapturedOnly && index != current {
                 return false;
             }
             match quality {
@@ -62,7 +67,7 @@ impl Candidate {
                     .filter(|(_, v)| {
                         v.playlist
                             .as_ref()
-                            .is_some_and(|p| self.eligible_hls(p, capture, min_secs))
+                            .is_some_and(|p| self.eligible_hls(p, mode, min_secs))
                     })
                     .max_by_key(|(_, v)| (v.height, v.bandwidth))?;
                 Some(Selection {
@@ -76,26 +81,7 @@ impl Candidate {
                 let (primary, rep) = manifest
                     .primary_candidates()
                     .filter(|(i, r)| eligible(*i, r.height))
-                    .filter(|(_, r)| {
-                        self.timeline != Timeline::Vod
-                            || self.recording.is_some()
-                            || min_secs == 0
-                            || manifest
-                                .duration_ms
-                                .or_else(|| {
-                                    r.segments
-                                        .iter()
-                                        .try_fold(0_u64, |sum, s| sum.checked_add(s.duration_ms?))
-                                })
-                                .is_some_and(|d| d >= u64::from(min_secs) * 1000)
-                    })
-                    .filter(|(_, r)| {
-                        capture
-                            || r.init
-                                .iter()
-                                .chain(&r.segments)
-                                .all(|s| self.reachable(&s.url, &session.source_url))
-                    })
+                    .filter(|(_, rep)| self.eligible_dash(rep, session, mode, min_secs))
                     .max_by_key(|(_, r)| (r.height, r.bandwidth))?;
                 let audio = if rep.kind == DashTrackKind::Video {
                     self.audio
@@ -118,19 +104,42 @@ impl Candidate {
         self.origins.contains(&origin) || origin == self.url.origin() || origin == manifest.origin()
     }
 
-    fn eligible_hls(&self, media: &MediaPlaylist, capture: bool, min_secs: u32) -> bool {
+    fn eligible_hls(&self, media: &MediaPlaylist, mode: FetchMode, min_secs: u32) -> bool {
         let long_enough = self.timeline != Timeline::Vod
             || (media.end_list
                 && (self.recording.is_some()
                     || media.total_duration_secs() >= f64::from(min_secs)));
         long_enough
-            && (capture
+            && (mode == FetchMode::CapturedOnly
                 || media
-                    .init_map
-                    .as_deref()
-                    .into_iter()
-                    .chain(&media.segments)
+                    .resources()
                     .all(|s| self.reachable(&s.url, &media.url)))
+    }
+
+    fn eligible_dash(
+        &self,
+        rep: &dash::DashRepresentation,
+        session: &dash::DashSessionPlan,
+        mode: FetchMode,
+        min_secs: u32,
+    ) -> bool {
+        let long_enough = self.timeline != Timeline::Vod
+            || self.recording.is_some()
+            || min_secs == 0
+            || session
+                .manifest
+                .duration_ms
+                .or_else(|| {
+                    rep.segments
+                        .iter()
+                        .try_fold(0_u64, |sum, s| sum.checked_add(s.duration_ms?))
+                })
+                .is_some_and(|d| d >= u64::from(min_secs) * 1000);
+        long_enough
+            && (mode == FetchMode::CapturedOnly
+                || rep
+                    .resources()
+                    .all(|s| self.reachable(&s.url, &session.source_url)))
     }
 
     pub(super) fn complete(&self, selection: Selection) -> bool {
@@ -140,12 +149,8 @@ impl Candidate {
                 .get(selection.primary)
                 .and_then(|v| v.playlist.as_ref())
                 .is_some_and(|p| {
-                    count >= p.segments.len() + usize::from(p.init_map.is_some())
-                        && p.init_map
-                            .as_deref()
-                            .into_iter()
-                            .chain(&p.segments)
-                            .all(|s| self.cached.contains_key(&s.url))
+                    count >= p.resources().count()
+                        && p.resources().all(|s| self.cached.contains_key(&s.url))
                 }),
             Manifest::Dash(session) => {
                 let reps = &session.manifest.representations;
@@ -154,17 +159,14 @@ impl Candidate {
                     .all(|i| {
                         reps.get(i).is_some_and(|r| {
                             count >= r.resource_count()
-                                && r.init
-                                    .iter()
-                                    .chain(&r.segments)
-                                    .all(|s| self.cached.contains_key(&s.url))
+                                && r.resources().all(|s| self.cached.contains_key(&s.url))
                         })
                     })
             }
         }
     }
 
-    pub(super) fn job(&self, selection: Selection, capture: bool) -> Option<Ready> {
+    pub(super) fn job(&self, selection: Selection, mode: FetchMode) -> Option<Ready> {
         let mut partial = self.partial || self.timeline == Timeline::Live;
         let mut origins = self.origins.clone();
         origins.insert(self.url.origin());
@@ -172,8 +174,8 @@ impl Candidate {
             Manifest::Hls(variants) => {
                 let media = variants.get(selection.primary)?.playlist.as_ref()?;
                 origins.insert(media.url.origin());
-                let plan = hls_plan(media.clone(), &self.cached, capture, self.name())?;
-                if !capture
+                let plan = hls_plan(media.clone(), &self.cached, mode, self.name())?;
+                if mode == FetchMode::FetchMissing
                     && plan
                         .segments
                         .iter()
@@ -196,32 +198,29 @@ impl Candidate {
                 )
                 .ok()?;
                 plan.suggested_file_name = self.name();
-                if !capture
-                    && plan
-                        .tracks()
-                        .flat_map(|t| &t.segments)
-                        .any(|s| !origins.contains(&s.url.origin()))
+                if mode == FetchMode::FetchMissing
+                    && plan.segments().any(|s| !origins.contains(&s.url.origin()))
                 {
                     return None;
                 }
                 let expected = plan.missing_count;
-                if capture
+                if mode == FetchMode::CapturedOnly
                     && let Some(audio) = &plan.audio
                     && !aligned(&plan.primary, audio, &self.cached, &session.manifest)
                 {
                     plan.audio = None;
                 }
-                if !populate(&mut plan.primary, &self.cached, capture) {
+                if !populate(&mut plan.primary, &self.cached, mode) {
                     return None;
                 }
                 if let Some(audio) = &mut plan.audio
-                    && !populate(audio, &self.cached, capture)
+                    && !populate(audio, &self.cached, mode)
                 {
                     plan.audio = None;
                 }
                 plan.cached_count = plan.tracks().map(|t| t.cached_count).sum();
                 plan.missing_count = plan.tracks().map(|t| t.missing_count).sum();
-                partial |= capture && plan.cached_count < expected;
+                partial |= mode == FetchMode::CapturedOnly && plan.cached_count < expected;
                 Plan::Dash(Box::new(plan))
             }
         };
@@ -229,7 +228,7 @@ impl Candidate {
             plan,
             partial,
             quality: selection.height,
-            origins: if capture {
+            origins: if mode == FetchMode::CapturedOnly {
                 Vec::new()
             } else {
                 origins.into_iter().collect()
@@ -241,10 +240,10 @@ impl Candidate {
 fn hls_plan(
     mut playlist: MediaPlaylist,
     cached: &HashMap<HlsUrl, CachedSegment>,
-    capture: bool,
+    mode: FetchMode,
     suggested_file_name: String,
 ) -> Option<MediaDownloadPlan> {
-    if capture {
+    if mode == FetchMode::CapturedOnly {
         if playlist
             .init_map
             .as_ref()
@@ -258,52 +257,26 @@ fn hls_plan(
             s.index = i;
         }
     }
-    let segments: Vec<_> = playlist
-        .init_map
-        .as_deref()
-        .into_iter()
-        .chain(&playlist.segments)
-        .cloned()
-        .enumerate()
-        .map(|(index, mut segment)| {
-            segment.index = index;
-            let source = cached.get(&segment.url).cloned().map_or_else(
-                || SegmentSource::Fetch {
-                    headers: http_inspector_hls::SafeRequestHeaders::default(),
-                },
-                SegmentSource::Cached,
-            );
-            SegmentPlan { segment, source }
-        })
-        .collect();
-    let cached_count = segments.iter().filter(|s| s.is_cached()).count();
-    // Automatic approval comes from observed playback. No browser reference,
-    // cookies or headers are required or synthesized for automatic requests.
-    Some(MediaDownloadPlan {
-        cached_count,
-        missing_count: segments.len() - cached_count,
-        convert_to_mp4: playlist.init_map.is_none(),
+    Some(MediaDownloadPlan::for_playback(
         playlist,
-        segments,
+        cached,
         suggested_file_name,
-        reference: None,
-        blocked: None,
-    })
+    ))
 }
 
 fn populate(
     track: &mut DashTrackPlan,
     cached: &HashMap<HlsUrl, CachedSegment>,
-    capture: bool,
+    mode: FetchMode,
 ) -> bool {
     for segment in &mut track.segments {
         if let Some(body) = cached.get(&segment.url) {
             segment.source = DashSegmentSource::Cached(body.clone());
-        } else if capture && segment.role == DashSegmentRole::Init {
+        } else if mode == FetchMode::CapturedOnly && segment.role == DashSegmentRole::Init {
             return false;
         }
     }
-    if capture {
+    if mode == FetchMode::CapturedOnly {
         track.segments.retain(dash::DashSegmentPlan::is_cached);
     }
     track.cached_count = track.segments.iter().filter(|s| s.is_cached()).count();
@@ -337,23 +310,13 @@ fn aligned(
             && video_rep
                 .observed_spans_ms()
                 .zip(audio_rep.observed_spans_ms())
-                .is_some_and(|(video, sound)| {
-                    video.len() == sound.len()
-                        && video.into_iter().zip(sound).all(|((v1, v2), (a1, a2))| {
-                            v1.abs_diff(a1) <= 100 && v2.abs_diff(a2) <= 100
-                        })
-                });
+                .is_some_and(|(video, sound)| spans_match(&video, &sound));
     }
     if complete(primary) && complete(audio) {
         return true;
     }
     if let (Some(video), Some(sound)) = (spans(primary, cached), spans(audio, cached)) {
-        // AAC packet boundaries need not coincide exactly with video frames.
-        return video.len() == sound.len()
-            && video
-                .into_iter()
-                .zip(sound)
-                .all(|((v1, v2), (a1, a2))| v1.abs_diff(a1) <= 100 && v2.abs_diff(a2) <= 100);
+        return spans_match(&video, &sound);
     }
     let indices = |t: &DashTrackPlan| {
         t.segments
@@ -363,6 +326,17 @@ fn aligned(
             .collect::<Vec<_>>()
     };
     indices(primary) == indices(audio)
+}
+
+fn spans_match<T: Copy + Into<i128>>(video: &[(T, T)], audio: &[(T, T)]) -> bool {
+    // AAC packet boundaries need not coincide exactly with video frames.
+    const TOLERANCE_MS: u128 = 100;
+    let close = |a: T, b: T| a.into().abs_diff(b.into()) <= TOLERANCE_MS;
+    video.len() == audio.len()
+        && video
+            .iter()
+            .zip(audio)
+            .all(|(&(v1, v2), &(a1, a2))| close(v1, a1) && close(v2, a2))
 }
 
 fn spans(

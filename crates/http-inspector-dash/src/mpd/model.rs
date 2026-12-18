@@ -82,10 +82,15 @@ pub struct DashRepresentation {
 }
 
 impl DashRepresentation {
+    /// Resources in download order, including the optional initialization segment.
+    pub fn resources(&self) -> impl Iterator<Item = &DashSegment> {
+        self.init.iter().chain(&self.segments)
+    }
+
     /// Number of resources to fetch, including the initialization segment.
     #[must_use]
     pub fn resource_count(&self) -> usize {
-        self.segments.len() + usize::from(self.init.is_some())
+        self.resources().count()
     }
 }
 

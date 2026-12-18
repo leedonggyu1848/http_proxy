@@ -284,8 +284,7 @@ impl MediaManager {
             .job_mut(id)
             .filter(|job| job.status == Status::Auth && job.can_retry())
             .ok_or(ManualCredentialsError::NotEligible)?;
-        let credentials = job.credentials(&auth)?;
-        drop(auth);
+        let credentials = job.credentials(auth)?;
         if free {
             job.start(credentials)?;
         }
@@ -356,8 +355,7 @@ impl MediaManager {
     ) -> Result<Job, ManualCredentialsError> {
         let mut job = self.new_job(&target);
         job.queue(plan, target, None);
-        let credentials = job.credentials(&auth)?;
-        drop(auth);
+        let credentials = job.credentials(auth)?;
         if self.has_slot() {
             job.start(credentials)?;
         } else if credentials.is_some() {
@@ -588,12 +586,9 @@ fn cached(plan: &Plan) -> bool {
             .segments
             .iter()
             .all(http_inspector_hls::SegmentPlan::is_cached),
-        Plan::Dash(plan) => plan.tracks().all(|track| {
-            track
-                .segments
-                .iter()
-                .all(http_inspector_dash::DashSegmentPlan::is_cached)
-        }),
+        Plan::Dash(plan) => plan
+            .segments()
+            .all(http_inspector_dash::DashSegmentPlan::is_cached),
     }
 }
 
