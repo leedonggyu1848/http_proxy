@@ -14,10 +14,24 @@ use super::store::lock_recovering;
 
 struct ReplayState<B> {
     inner: Option<B>,
-    chunks: VecDeque<Bytes>,
-    buffered_bytes: usize,
-    limit: usize,
-    overflowed: bool,
+    // None permanently disables replay without interrupting the live upload.
+    chunks: Option<VecDeque<Bytes>>,
+    available: usize,
+}
+
+impl<B> ReplayState<B> {
+    fn remember(&mut self, frame: &Frame<Bytes>) {
+        let Some(chunks) = &mut self.chunks else {
+            return;
+        };
+        // Trailers cannot be reproduced from buffered data frames.
+        let Some(data) = frame.data_ref().filter(|data| data.len() <= self.available) else {
+            self.chunks = None;
+            return;
+        };
+        self.available -= data.len();
+        chunks.push_back(data.clone());
+    }
 }
 
 /// Streaming request body wrapper for the first attempt on a reused connection.
@@ -49,12 +63,18 @@ impl<B> ReplayedBody<B> {
     /// Attaches a completion marker that fires as soon as the retried request
     /// body finishes streaming on the fresh connection.
     pub(in crate::interception) fn with_on_end(mut self, handle: SendCompleteHandle) -> Self {
-        if self.chunks.is_empty() && self.remaining.is_none() {
-            handle.finish();
-        } else {
-            self.on_end = Some(handle);
-        }
+        self.on_end = Some(handle);
+        self.finish_if_done();
         self
+    }
+
+    fn finish_if_done(&mut self) {
+        if self.chunks.is_empty()
+            && self.remaining.is_none()
+            && let Some(on_end) = self.on_end.take()
+        {
+            on_end.finish();
+        }
     }
 }
 
@@ -70,10 +90,8 @@ where
     let inner = (!body.is_end_stream()).then_some(body);
     let state = Arc::new(Mutex::new(ReplayState {
         inner,
-        chunks: VecDeque::new(),
-        buffered_bytes: 0,
-        limit,
-        overflowed: false,
+        chunks: Some(VecDeque::new()),
+        available: limit,
     }));
     (
         AttemptBody {
@@ -89,10 +107,7 @@ impl<B> RetryBodyHandle<B> {
     /// more than `limit` bytes or trailers were already sent on the dead socket.
     pub(in crate::interception) fn take_retry_body(self) -> Option<ReplayedBody<B>> {
         let mut state = lock_recovering(&self.state);
-        if state.overflowed {
-            return None;
-        }
-        let chunks = std::mem::take(&mut state.chunks);
+        let chunks = state.chunks.take()?;
         let remaining = state.inner.take();
         drop(state);
         Some(ReplayedBody {
@@ -122,21 +137,7 @@ where
         let end_stream = inner.is_end_stream();
         match &polled {
             Poll::Ready(Some(Ok(frame))) => {
-                if let Some(data) = frame.data_ref() {
-                    if !state.overflowed {
-                        if state.buffered_bytes.saturating_add(data.len()) <= state.limit {
-                            state.buffered_bytes += data.len();
-                            state.chunks.push_back(data.clone());
-                        } else {
-                            state.overflowed = true;
-                            state.chunks.clear();
-                        }
-                    }
-                } else {
-                    // Trailers are not buffered for replay.
-                    state.overflowed = true;
-                    state.chunks.clear();
-                }
+                state.remember(frame);
                 if end_stream {
                     state.inner = None;
                 }
@@ -145,8 +146,7 @@ where
                 state.inner = None;
             }
             Poll::Ready(Some(Err(_))) => {
-                state.overflowed = true;
-                state.chunks.clear();
+                state.chunks = None;
                 state.inner = None;
             }
             Poll::Pending => {}
@@ -176,27 +176,18 @@ where
     ) -> Poll<Option<Result<Frame<Self::Data>, Self::Error>>> {
         let this = self.get_mut();
         if let Some(chunk) = this.chunks.pop_front() {
-            if this.chunks.is_empty()
-                && this.remaining.is_none()
-                && let Some(on_end) = this.on_end.take()
-            {
-                on_end.finish();
-            }
+            this.finish_if_done();
             return Poll::Ready(Some(Ok(Frame::data(chunk))));
         }
         let Some(remaining) = this.remaining.as_mut() else {
-            if let Some(on_end) = this.on_end.take() {
-                on_end.finish();
-            }
+            this.finish_if_done();
             return Poll::Ready(None);
         };
         let polled = Pin::new(&mut *remaining).poll_frame(context);
         let done = matches!(polled, Poll::Ready(None | Some(Err(_)))) || remaining.is_end_stream();
         if done {
             this.remaining = None;
-            if let Some(on_end) = this.on_end.take() {
-                on_end.finish();
-            }
+            this.finish_if_done();
         }
         polled
     }

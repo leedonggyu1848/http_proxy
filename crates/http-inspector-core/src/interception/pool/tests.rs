@@ -347,6 +347,32 @@ async fn replayed_body_emits_captured_chunks_once() -> Result<(), Box<dyn std::e
 }
 
 #[tokio::test]
+async fn replay_limit_is_cumulative_and_does_not_interrupt_the_upload()
+-> Result<(), Box<dyn std::error::Error>> {
+    for limit in [4, 5] {
+        let body = ChunkedTestBody {
+            chunks: VecDeque::from([
+                Bytes::from_static(b"ab"),
+                Bytes::from_static(b"cd"),
+                Bytes::from_static(b"e"),
+            ]),
+            known_upper: false,
+        };
+        let (first, handle) = replayable_body(body, limit);
+        let sent = first.collect().await?.to_bytes();
+        assert_eq!(&sent[..], b"abcde");
+        let retry = handle.take_retry_body();
+        if limit == 4 {
+            assert!(retry.is_none());
+        } else {
+            let replayed = retry.ok_or("body at the limit should be replayable")?;
+            assert_eq!(replayed.collect().await?.to_bytes(), sent);
+        }
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn replayed_body_preserves_size_hint_across_buffered_and_remaining_frames()
 -> Result<(), Box<dyn std::error::Error>> {
     // Partially polled body with known upper bound: 3 buffered + 4 remaining = exact 7.

@@ -19,12 +19,7 @@ pub(super) fn finalize_upgrade(
     context: &ForwardContext<'_>,
 ) -> Response<ProxyBody> {
     let upstream_upgrade = hyper::upgrade::on(&mut response);
-    if let Some(log) = context.capture.log.as_ref() {
-        log.response_head(context.capture.id(), response.headers());
-    }
-    context
-        .capture
-        .record_response_credentials(response.headers());
+    context.capture.record_response_head(response.headers());
     let body = response_body_preview(response.headers());
     body.complete();
     let captured = captured_response(&response, body.preview());
