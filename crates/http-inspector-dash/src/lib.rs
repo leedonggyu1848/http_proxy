@@ -1,4 +1,8 @@
-//! Static MPEG-DASH (MPD) parsing and archive-aware download planning.
+//! MPEG-DASH (MPD) parsing and archive-aware download planning.
+//!
+//! [`inspect_playback_session`] also accepts live windows and open templates
+//! for capture-only recording. [`DashRepresentation::observed_segment`] matches
+//! one observed request at a time without estimating the current live edge.
 //!
 //! The parser never performs I/O: it reads a bounded, non-resolving XML tree,
 //! rejects DTDs, processing instructions, custom entities, `XInclude` and
@@ -24,6 +28,10 @@
 #![forbid(unsafe_code)]
 
 mod download;
+#[expect(
+    clippy::redundant_pub_crate,
+    reason = "internal parser modes must remain private outside this crate"
+)]
 mod mpd;
 mod plan;
 
@@ -41,5 +49,5 @@ pub use mpd::{
 pub use plan::{
     DashDownloadPlan, DashInspectError, DashSegmentPlan, DashSegmentRole, DashSegmentSource,
     DashSessionPlan, DashTrackPlan, build_download_plan, inspect_dash_session,
-    is_dash_manifest_record,
+    inspect_playback_session, is_dash_manifest_record,
 };

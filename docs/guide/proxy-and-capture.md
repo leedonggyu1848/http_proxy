@@ -34,7 +34,7 @@ http_proxy=http://127.0.0.1:8080 https_proxy=http://127.0.0.1:8080 curl http://e
 
 ## 캐시 끄기
 
-`304 Not Modified` 대신 본문을 받으려면 툴바의 **Disable cache**(**캐시 끄기**)를 켜고 페이지를 새로고침한다. 버튼 아래에 밑줄이 보이면 켜진 상태다. 다시 누르면 원래 동작으로 돌아간다. 다음 요청부터 적용되며 프록시를 중지했다가 시작해도 유지된다. 앱을 다시 열면 꺼진다.
+`304 Not Modified` 대신 본문을 받으려면 툴바의 **설정**에서 **Disable cache**(**캐시 끄기**)를 체크하고 페이지를 새로고침한다. 체크를 해제하면 원래 동작으로 돌아간다. 다음 요청부터 적용되며 프록시를 중지했다가 시작해도 유지된다. 앱을 다시 열면 꺼진다.
 
 프록시는 HTTP와 [복호화한 HTTPS](https.md)의 GET·HEAD 요청에서 `If-None-Match`와 `If-Modified-Since`를 빼고 `Cache-Control: no-cache, no-store`와 `Pragma: no-cache`를 보낸다. 클라이언트에는 `Cache-Control: no-store`로 응답한다. 인스펙터에는 클라이언트가 보낸 요청 헤더와 서버가 보낸 응답 헤더가 원본대로 남는다.
 

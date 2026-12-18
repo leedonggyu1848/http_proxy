@@ -107,6 +107,7 @@ impl eframe::App for InspectorApp {
     }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        self.dialogs.downloads.manager.shutdown();
         self.detail.widgets.stop_audio();
         self.terminal.close();
     }
@@ -200,6 +201,13 @@ impl InspectorApp {
                 self.status_bar(ui, shown, &mut actions);
             });
 
+        let lang = self.language();
+        actions.extend(
+            self.dialogs
+                .downloads
+                .window(ui.ctx(), lang, &self.dialogs.save)
+                .map(AppAction::Downloads),
+        );
         actions.extend(pending_map_action.map(AppAction::Map));
         // Give focused rows and the graph selection first refusal on Escape.
         if shortcuts_allowed && actions.is_empty() {

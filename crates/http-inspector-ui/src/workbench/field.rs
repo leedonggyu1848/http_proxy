@@ -133,8 +133,9 @@ pub(crate) fn single_line_with<'a>(
     );
     child.shrink_clip_rect(content);
     child.spacing_mut().item_spacing.x = Space::XS;
-    // Keep focus and cursor state when the clear button appears or disappears.
-    let edit_id = child.next_auto_id().with("filter-input");
+    // Reserve the editor's identity before optional controls or errors consume
+    // auto IDs. Callers can still override this salt or supply an explicit ID.
+    let edit_id = child.next_auto_id().with("field-input");
     let clear = field.clear_label.is_some_and(|label| {
         !text.is_empty()
             && child
@@ -161,6 +162,7 @@ pub(crate) fn single_line_with<'a>(
         fonts::control()
     };
     let mut edit = egui::TextEdit::singleline(text)
+        .id_salt(edit_id)
         .frame(egui::Frame::NONE)
         .font(font)
         .hint_text(field.hint)
@@ -168,9 +170,6 @@ pub(crate) fn single_line_with<'a>(
         .align(egui::Align2::LEFT_CENTER)
         .min_size(egui::vec2(0.0, content.height()))
         .desired_width(child.available_width());
-    if field.clear_label.is_some() {
-        edit = edit.id(edit_id);
-    }
     if let Some(layouter) = layouter {
         edit = edit.layouter(layouter);
     }

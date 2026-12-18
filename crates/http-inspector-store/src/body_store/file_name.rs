@@ -30,6 +30,21 @@ pub(super) struct NameSource<'a> {
     pub(super) partial: bool,
 }
 
+/// Sanitized disposition name or last URL path segment, before MIME correction.
+#[must_use]
+pub fn suggested_file_name(target: &str, disposition: Option<&str>) -> Option<String> {
+    disposition
+        .and_then(disposition_file_name)
+        .and_then(|name| sanitize(&name))
+        .or_else(|| url_file_name(target).and_then(|name| sanitize(&name)))
+}
+
+/// Preferred extension for a normalized MIME type, without the leading dot.
+#[must_use]
+pub fn preferred_extension(essence: &str) -> Option<&'static str> {
+    media_extensions(essence)?.0.first().copied()
+}
+
 /// Chooses the file name for a saved body.
 ///
 /// The order is `Content-Disposition` (`filename*`, then `filename`), the
@@ -38,16 +53,12 @@ pub(super) struct NameSource<'a> {
 /// content encodings add their own suffix, and incomplete bodies end in
 /// `.partial`.
 pub(super) fn file_name(source: &NameSource<'_>) -> String {
-    let from_url = || match source.side {
-        BodySide::Response => url_file_name(source.target),
-        BodySide::Request => None,
+    let target = match source.side {
+        BodySide::Response => source.target,
+        BodySide::Request => "",
     };
-    let mut name = source
-        .disposition
-        .and_then(disposition_file_name)
-        .and_then(|name| sanitize(&name))
-        .or_else(|| from_url().and_then(|name| sanitize(&name)))
-        .unwrap_or_else(|| match source.side {
+    let mut name =
+        suggested_file_name(target, source.disposition).unwrap_or_else(|| match source.side {
             BodySide::Response => format!("response-{}", source.record),
             BodySide::Request => format!("request-{}", source.record),
         });
@@ -187,6 +198,7 @@ fn extended_value(value: &str) -> Option<String> {
 
 /// Returns the decoded last path segment of an absolute or origin-form target.
 fn url_file_name(target: &str) -> Option<String> {
+    let target = target.split(['?', '#']).next()?;
     let path_start = target.find("://").map_or(Some(0), |scheme_end| {
         let authority = scheme_end + 3;
         target
@@ -195,7 +207,6 @@ fn url_file_name(target: &str) -> Option<String> {
             .map(|slash| authority + slash)
     })?;
     let path = target.get(path_start..)?;
-    let path = path.split(['?', '#']).next().unwrap_or_default();
     let segment = path.rsplit('/').next().unwrap_or_default();
     (!segment.is_empty())
         .then(|| String::from_utf8_lossy(&decode(segment, Plus::Literal)).into_owned())

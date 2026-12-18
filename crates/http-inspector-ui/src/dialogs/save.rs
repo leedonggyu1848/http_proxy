@@ -80,6 +80,7 @@ pub(crate) enum SaveMenuAction {
 pub(crate) enum BrowseSource {
     SaveDirectory,
     HarPath,
+    MediaDirectory,
 }
 
 pub(crate) struct BrowseResult {

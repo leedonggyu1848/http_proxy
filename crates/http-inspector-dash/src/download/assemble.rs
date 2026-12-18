@@ -11,7 +11,7 @@ use http_inspector_store::BodyStore;
 
 use super::progress::SharedProgress;
 use super::segments::fetched_path;
-use super::types::{DashDownloadError, DashResource};
+use super::types::{DashDownloadConfig, DashDownloadError, DashResource};
 use crate::mpd::DashContainer;
 use crate::plan::{DashSegmentRole, DashSegmentSource, DashTrackPlan};
 
@@ -63,7 +63,7 @@ pub(super) fn assemble_track(
     track_index: usize,
     track: &DashTrackPlan,
     work_dir: &Path,
-    body_store: Option<&BodyStore>,
+    config: &DashDownloadConfig,
     shared: &SharedProgress,
     total: &mut u64,
 ) -> Result<Option<AssembledTrack>, DashDownloadError> {
@@ -84,11 +84,14 @@ pub(super) fn assemble_track(
         track_index,
         track,
         work_dir,
-        body_store,
+        config,
         cancelled: &shared.cancelled,
     };
     let mut position = 0_u64;
     for (index, seg) in track.segments.iter().enumerate() {
+        if !shared.pause.before_assembly(&shared.cancelled) {
+            return Ok(None);
+        }
         let Some(written) = assembler.append_segment(&mut file, position, index, seg)? else {
             return Ok(None);
         };
@@ -120,7 +123,7 @@ struct TrackAssembler<'a> {
     track_index: usize,
     track: &'a DashTrackPlan,
     work_dir: &'a Path,
-    body_store: Option<&'a BodyStore>,
+    config: &'a DashDownloadConfig,
     cancelled: &'a AtomicBool,
 }
 
@@ -141,11 +144,15 @@ impl TrackAssembler<'_> {
             role: seg.role,
         };
         let source = seg_source(self.track_index, index, seg, self.work_dir);
-        let mut writer = BufWriter::new(&mut *file);
+        let mut writer = self
+            .config
+            .policy
+            .writer(self.work_dir, BufWriter::new(&mut *file));
+        let body_store = self.config.body_store.as_ref();
         match self.track.container {
             DashContainer::Fmp4 => {
                 let Some(written) =
-                    copy_resource_cancellable(source, self.body_store, &mut writer, self.cancelled)
+                    copy_resource_cancellable(source, body_store, &mut writer, self.cancelled)
                         .map_err(|error| read_error(resource, &seg.source, &error))?
                 else {
                     return Ok(None);
@@ -171,8 +178,7 @@ impl TrackAssembler<'_> {
             }
             DashContainer::MpegTs => {
                 let mut ts = TsSyncWriter::new(&mut writer);
-                let copied =
-                    copy_resource_cancellable(source, self.body_store, &mut ts, self.cancelled);
+                let copied = copy_resource_cancellable(source, body_store, &mut ts, self.cancelled);
                 if self.cancelled.load(Ordering::Acquire) {
                     return Ok(None);
                 }

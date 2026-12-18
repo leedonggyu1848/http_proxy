@@ -3,6 +3,7 @@
 mod addressing;
 mod duration;
 mod error;
+mod live;
 mod model;
 mod template;
 mod xml;
@@ -39,9 +40,26 @@ const AUDIO_CODECS: &[&str] = &[
 /// [`DashManifest::excluded`]. Whole-presentation blockers (live, multiple
 /// periods, DRM, remote elements) and malformed input fail the parse.
 pub fn parse_mpd(manifest_url: &HlsUrl, xml: &[u8]) -> Result<DashManifest, DashParseError> {
+    parse_manifest(manifest_url, xml, ManifestUse::Manual).map(|(manifest, _)| manifest)
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum ManifestUse {
+    Manual,
+    Playback,
+}
+
+pub(super) fn parse_manifest(
+    manifest_url: &HlsUrl,
+    xml: &[u8],
+    usage: ManifestUse,
+) -> Result<(DashManifest, bool), DashParseError> {
     let doc = xml::parse_document(xml)?;
     let root = doc.root().ok_or(DashParseError::NotXml)?;
-    check_root(&doc, root)?;
+    let live = check_root(&doc, root)?;
+    if live && matches!(usage, ManifestUse::Manual) {
+        return Err(DashUnsupported::Dynamic.into());
+    }
     let mut periods = doc.children(root, "Period");
     let period = periods.next().ok_or(DashParseError::Malformed("Period"))?;
     if periods.next().is_some() {
@@ -75,6 +93,7 @@ pub fn parse_mpd(manifest_url: &HlsUrl, xml: &[u8]) -> Result<DashManifest, Dash
             set,
             set_index,
             period_level,
+            live,
             period_base: &period_base,
             period_nanos,
         };
@@ -88,15 +107,18 @@ pub fn parse_mpd(manifest_url: &HlsUrl, xml: &[u8]) -> Result<DashManifest, Dash
             .map_or(DashUnsupported::NoVideo, |ex| ex.reason);
         return Err(reason.into());
     }
-    Ok(DashManifest {
-        duration_ms: presentation.or(period_nanos).map(nanos_to_millis),
-        representations,
-        excluded,
-    })
+    Ok((
+        DashManifest {
+            duration_ms: presentation.or(period_nanos).map(nanos_to_millis),
+            representations,
+            excluded,
+        },
+        live,
+    ))
 }
 
 /// Root element, namespace, presentation type and document-wide blockers.
-fn check_root(doc: &Document, root: &Element) -> Result<(), DashParseError> {
+fn check_root(doc: &Document, root: &Element) -> Result<bool, DashParseError> {
     if root.name != "MPD" {
         return Err(DashParseError::Malformed("MPD"));
     }
@@ -128,8 +150,8 @@ fn check_root(doc: &Document, root: &Element) -> Result<(), DashParseError> {
         }
     }
     match root.attr("type").map(str::trim) {
-        None | Some("static") => Ok(()),
-        Some("dynamic") => Err(DashUnsupported::Dynamic.into()),
+        None | Some("static") => Ok(false),
+        Some("dynamic") => Ok(true),
         Some(_) => Err(DashParseError::Malformed("MPD@type")),
     }
 }
@@ -225,6 +247,7 @@ struct SetScope<'a, 'b> {
     set: &'a Element,
     set_index: usize,
     period_level: Level<'a>,
+    live: bool,
     period_base: &'b HlsUrl,
     period_nanos: Option<u64>,
 }
@@ -315,7 +338,7 @@ impl<'a> SetScope<'a, '_> {
             has_own_base_url,
             period_nanos: self.period_nanos,
         };
-        let plan = addressing::plan(doc, &levels, target)?;
+        let plan = addressing::plan(doc, &levels, target, self.live)?;
         let single_file = plan.is_single_file();
         let dimension = |name: &'static str| -> Result<Option<u32>, DashParseError> {
             inherited(name)
@@ -349,6 +372,7 @@ impl<'a> SetScope<'a, '_> {
                 language: inherited("lang").map(|l| l.trim().to_owned()),
                 label,
                 single_file,
+                live_template: plan.live_template(target)?,
                 init: None,
                 segments: Vec::new(),
             },

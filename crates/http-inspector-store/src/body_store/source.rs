@@ -4,7 +4,9 @@
 use std::io;
 use std::path::{Path, PathBuf};
 
-use http_inspector_exchange::{BodyLifecycle, BodySide, BodySource, Exchange, ReadBodyOutcome};
+use http_inspector_exchange::{
+    BodyLifecycle, BodySide, BodySnapshot, BodySource, Exchange, ReadBodyOutcome,
+};
 
 use super::export::{self, decode_bytes_for_view, decode_complete_bytes};
 use super::file_name;
@@ -47,6 +49,27 @@ pub fn response_range(record: &Exchange) -> Option<ContentRange> {
 pub struct PreviewBodies;
 
 impl PreviewBodies {
+    /// Streams a complete preview through the same encoding stack as disk exports.
+    /// Discard the output on error, including when the decoded limit is exceeded.
+    pub fn copy_complete_decoded_to(
+        snapshot: &BodySnapshot,
+        encodings: &[String],
+        limit: u64,
+        output: &mut impl io::Write,
+    ) -> io::Result<u64> {
+        if !snapshot.is_complete() {
+            return Err(io::ErrorKind::UnexpectedEof.into());
+        }
+        let decode = export::storage_encodings(encodings)?;
+        let probe = limit.saturating_add(1);
+        let mut reader = decode.reader(snapshot.bytes(), probe, 64 * 1024)?;
+        let written = io::copy(&mut io::Read::take(&mut reader, probe), output)?;
+        if written > limit {
+            return Err(io::ErrorKind::InvalidData.into());
+        }
+        Ok(written)
+    }
+
     /// Reads one body for display from the in-memory preview only.
     #[must_use]
     pub fn read_for_view(

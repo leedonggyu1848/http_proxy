@@ -4,11 +4,14 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Mutex, PoisonError};
 
 use http_inspector_hls::SegmentStatus;
+use http_inspector_hls::media::PauseGate;
 
 use super::types::{DashDownloadPhase, DashDownloadProgress, DashTrackProgress};
 use crate::plan::DashDownloadPlan;
+use http_inspector_hls::media::DownloadTotals;
 
 pub(super) struct SharedProgress {
+    pub(super) pause: PauseGate,
     phase: Mutex<DashDownloadPhase>,
     tracks: Mutex<Vec<DashTrackProgress>>,
     pub(super) downloaded_bytes: AtomicU64,
@@ -46,6 +49,7 @@ impl SharedProgress {
             phase: Mutex::new(DashDownloadPhase::Downloading),
             tracks: Mutex::new(tracks),
             downloaded_bytes: AtomicU64::new(0),
+            pause: PauseGate::default(),
             cancelled: AtomicBool::new(false),
         }
     }
@@ -84,6 +88,15 @@ impl SharedProgress {
             if matches!(status, SegmentStatus::Queued | SegmentStatus::Downloading) {
                 *status = SegmentStatus::Cancelled;
             }
+        }
+    }
+
+    pub(super) fn totals(&self) -> DownloadTotals {
+        let tracks = self.tracks.lock().unwrap_or_else(PoisonError::into_inner);
+        DownloadTotals {
+            completed: tracks.iter().map(|track| track.completed).sum(),
+            reused: tracks.iter().map(|track| track.reused).sum(),
+            downloaded_bytes: self.downloaded_bytes.load(Ordering::Acquire),
         }
     }
 

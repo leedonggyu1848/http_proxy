@@ -8,15 +8,15 @@ use std::time::Duration;
 
 use eframe::egui::{self, Key, RichText};
 use http_inspector_app::dash::{
-    self, DashDownload, DashDownloadOutcome, DashDownloadPlan, DashDownloadProgress,
-    DashInspectError, DashSelection, DashSelectionError, DashSessionPlan, DashStartError,
-    DashTrackKind, SegmentStatus,
+    self, DashDownloadOutcome, DashDownloadPlan, DashInspectError, DashSelection,
+    DashSelectionError, DashSessionPlan, DashStartError, DashTrackKind, SegmentStatus,
 };
 use http_inspector_app::exchange::{Exchange, RecordId};
+use http_inspector_app::media::{Job, JobId, MediaManager, Status};
 use http_inspector_app::storage::Storage;
 
 use super::background_task::{BackgroundTask, TaskPoll};
-use super::hls_dialog::widgets::primary_button;
+use super::hls_dialog::widgets::{auth_prompt, primary_button, queue_label};
 use super::manual_auth::{ManualInput, ManualScope};
 use super::save::{SaveControls, SaveMenuAction};
 use crate::i18n::{Language, domain};
@@ -76,13 +76,13 @@ struct InspectedDash {
 
 struct ActiveDownload {
     selection: DashSelection,
-    handle: DashDownload,
-    progress: DashDownloadProgress,
+    id: JobId,
 }
 
 struct FinishedDownload {
     selection: DashSelection,
-    outcome: DashDownloadOutcome,
+    // Busy jobs with manual credentials need a fresh submission in Downloads.
+    outcome: Option<DashDownloadOutcome>,
     track_statuses: Vec<Vec<SegmentStatus>>,
 }
 
@@ -155,11 +155,9 @@ impl DashDialog {
         self.inspecting = Some(task);
     }
 
-    /// Closes the dialog and cancels any in-flight download.
+    /// Detach the dialog. The download remains available in Downloads.
     pub(crate) fn close(&mut self) {
-        if let Some(active) = self.download.take() {
-            active.handle.cancel();
-        }
+        self.download = None;
         self.source_record_id = None;
         self.inspecting = None;
         self.session = None;
@@ -279,6 +277,14 @@ impl DashDialog {
         }
     }
 
+    fn can_start(&self) -> bool {
+        !self.is_downloading()
+            && self.inspecting.is_none()
+            && !self.last_result.as_ref().is_some_and(|last| {
+                Some(last.selection) == self.selection && last.outcome.is_none()
+            })
+    }
+
     /// Starts downloading the currently planned representations into `output_directory`.
     pub(crate) fn start_download(
         &mut self,
@@ -286,10 +292,11 @@ impl DashDialog {
         storage: &Storage,
         proxy_addr: Option<SocketAddr>,
         context: &egui::Context,
+        manager: &mut MediaManager,
     ) {
         // Typed credentials leave the dialog first, regardless of what happens next.
         let auth = self.manual.take_auth();
-        if self.download.is_some() || self.inspecting.is_some() {
+        if !self.can_start() {
             return;
         }
         let Some(plan) = self
@@ -304,23 +311,18 @@ impl DashDialog {
             return;
         };
         let wake = super::background_task::wake(context);
-        let started = dash::start_download_with_manual(
-            plan,
-            output_directory,
-            proxy_addr,
-            storage,
-            wake,
-            auth,
-        );
+        let started = manager.start_dash(plan, output_directory, proxy_addr, storage, wake, auth);
         match started {
-            Ok(handle) => {
-                let progress = handle.progress();
+            Ok(id) => {
+                let quality = self
+                    .session
+                    .as_ref()
+                    .and_then(|session| session.manifest.representations.get(selection.primary))
+                    .and_then(|representation| representation.height);
+                manager.set_quality(id, quality);
                 self.last_result = None;
-                self.download = Some(ActiveDownload {
-                    selection,
-                    handle,
-                    progress,
-                });
+                self.download = Some(ActiveDownload { selection, id });
+                self.poll_download(manager);
             }
             Err(DashStartError::Credentials(error)) => {
                 let current = self.manual_origin();
@@ -330,7 +332,7 @@ impl DashDialog {
             Err(DashStartError::Download(error)) => {
                 self.last_result = Some(FinishedDownload {
                     selection,
-                    outcome: DashDownloadOutcome::Failed(error),
+                    outcome: Some(DashDownloadOutcome::Failed(error)),
                     track_statuses: Vec::new(),
                 });
             }
@@ -338,17 +340,17 @@ impl DashDialog {
     }
 
     /// Cancels an active download without closing the dialog.
-    pub(crate) fn cancel_download(&mut self) {
+    pub(crate) fn cancel_download(&mut self, manager: &mut MediaManager) {
         self.manual.clear();
         if let Some(active) = &self.download {
-            active.handle.cancel();
+            manager.cancel(active.id);
         }
     }
 
     /// Advances background inspection and download progress.
-    pub(crate) fn poll(&mut self, context: &egui::Context) {
+    pub(crate) fn poll(&mut self, context: &egui::Context, manager: &MediaManager) {
         self.poll_inspection(context);
-        self.poll_download(context);
+        self.poll_download(manager);
     }
 
     fn poll_inspection(&mut self, context: &egui::Context) {
@@ -412,32 +414,36 @@ impl DashDialog {
         }
     }
 
-    fn poll_download(&mut self, context: &egui::Context) {
-        let Some(active) = self.download.as_mut() else {
+    fn poll_download(&mut self, manager: &MediaManager) {
+        let Some(active) = &self.download else {
             return;
         };
-        active.progress = active.handle.progress();
-        if let Some(outcome) = active.handle.try_finish() {
-            let progress = active.handle.progress();
-            let selection = active.selection;
-            let track_statuses = progress
-                .tracks
-                .into_iter()
-                .map(|track| track.statuses)
-                .collect();
+        let Some(job) = manager.job(active.id) else {
             self.download = None;
-            self.last_result = Some(FinishedDownload {
-                selection,
-                outcome,
-                track_statuses,
-            });
-            context.request_repaint();
-        } else {
-            context.request_repaint_after(POLL_INTERVAL);
+            return;
+        };
+        if job.status.active() {
+            return;
         }
+        self.last_result = Some(FinishedDownload {
+            selection: active.selection,
+            outcome: job.dash_outcome().cloned(),
+            track_statuses: job.dash_progress().map_or_else(Vec::new, |progress| {
+                progress
+                    .tracks
+                    .iter()
+                    .map(|track| track.statuses.clone())
+                    .collect()
+            }),
+        });
+        self.download = None;
     }
 
-    fn segment_statuses_for_track(&self, track: SegmentTrack) -> Option<&[SegmentStatus]> {
+    fn segment_statuses_for_track<'a>(
+        &'a self,
+        track: SegmentTrack,
+        job: Option<&'a Job>,
+    ) -> Option<&'a [SegmentStatus]> {
         let idx = match track {
             SegmentTrack::Primary => 0,
             SegmentTrack::Audio => 1,
@@ -445,8 +451,8 @@ impl DashDialog {
         if let Some(active) = &self.download
             && self.selection == Some(active.selection)
         {
-            return active
-                .progress
+            return job?
+                .dash_progress()?
                 .tracks
                 .get(idx)
                 .map(|t| t.statuses.as_slice());
@@ -470,6 +476,7 @@ impl DashDialog {
         escape_enabled: bool,
         save: &SaveControls,
         lang: Language,
+        manager: &MediaManager,
     ) -> Vec<DashAction> {
         if !self.is_open() {
             return Vec::new();
@@ -509,7 +516,11 @@ impl DashDialog {
             }
 
             ui.separator();
-            actions.extend(self.render_body(ui, lang));
+            let job = self
+                .download
+                .as_ref()
+                .and_then(|active| manager.job(active.id));
+            actions.extend(self.render_body(ui, lang, job));
             ui.separator();
             self.render_manual(ui, lang);
             if self.is_downloading() {
@@ -575,7 +586,7 @@ impl DashDialog {
 
     /// Origin the inputs apply to: the selected manifest's HTTPS origin while idle and downloadable.
     fn manual_origin(&self) -> Option<String> {
-        if self.is_downloading() || self.inspecting.is_some() {
+        if !self.can_start() {
             return None;
         }
         self.plan
@@ -609,7 +620,12 @@ impl DashDialog {
         }
     }
 
-    fn render_body(&mut self, ui: &mut egui::Ui, lang: Language) -> Vec<DashAction> {
+    fn render_body(
+        &mut self,
+        ui: &mut egui::Ui,
+        lang: Language,
+        job: Option<&Job>,
+    ) -> Vec<DashAction> {
         if self.inspecting.is_some() && self.session.is_none() {
             ui.horizontal(|ui| {
                 ui.spinner();
@@ -654,28 +670,39 @@ impl DashDialog {
             let view = SegmentView {
                 duration_ms: session.manifest.duration_ms,
                 active_track: self.segment_track,
-                live_statuses: self.segment_statuses_for_track(self.segment_track),
+                live_statuses: self.segment_statuses_for_track(self.segment_track, job),
                 is_downloading: self.is_downloading(),
             };
             if let Some(switched) = render_segments_section(ui, plan, &view, lang) {
                 self.segment_track = switched;
             }
         }
-        self.render_status_line(ui, lang);
+        self.render_status_line(ui, lang, job);
         actions
     }
 
-    fn render_status_line(&self, ui: &mut egui::Ui, lang: Language) {
-        if let Some(active) = &self.download {
+    fn render_status_line(&self, ui: &mut egui::Ui, lang: Language, job: Option<&Job>) {
+        if let Some(job) = job {
             ui.add_space(Space::XS);
-            render_progress_row(ui, &active.progress, lang);
+            if let Some(progress) = job
+                .dash_progress()
+                .filter(|_| job.status == Status::Running)
+            {
+                render_progress_row(ui, progress, lang);
+            } else {
+                ui.label(queue_label(job.status, lang));
+            }
             return;
         }
         if let Some(finished) = &self.last_result
             && self.selection == Some(finished.selection)
         {
             ui.add_space(Space::XS);
-            render_outcome_line(ui, &finished.outcome, lang);
+            if let Some(outcome) = &finished.outcome {
+                render_outcome_line(ui, outcome, lang);
+            } else {
+                auth_prompt(ui, lang);
+            }
             return;
         }
         if let Some(error) = self.selection_error {
@@ -692,9 +719,7 @@ impl DashDialog {
 
     fn render_footer(&self, ui: &mut egui::Ui, lang: Language) -> Option<DashAction> {
         let text = lang.dash();
-        let can_download = self.plan.as_ref().is_some_and(is_plan_ready)
-            && !self.is_downloading()
-            && self.inspecting.is_none();
+        let can_download = self.plan.as_ref().is_some_and(is_plan_ready) && self.can_start();
 
         let mut action = None;
         ui.horizontal_wrapped(|ui| {

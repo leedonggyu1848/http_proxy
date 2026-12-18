@@ -7,6 +7,8 @@ use std::path::PathBuf;
 use thiserror::Error;
 
 use super::super::plan::{HlsBlockedReason, MediaDownloadPlan};
+use crate::Origin;
+use crate::transport::DownloadPolicy;
 use http_inspector_store::BodyStore;
 
 const DEFAULT_MAX_CONCURRENCY: usize = 4;
@@ -20,6 +22,7 @@ pub struct HlsDownloadConfig {
     pub additional_upstream_root: Option<PathBuf>,
     pub proxy_addr: Option<SocketAddr>,
     pub max_concurrency: usize,
+    pub(super) policy: DownloadPolicy,
 }
 
 impl HlsDownloadConfig {
@@ -36,7 +39,16 @@ impl HlsDownloadConfig {
             additional_upstream_root: None,
             proxy_addr: None,
             max_concurrency: DEFAULT_MAX_CONCURRENCY,
+            policy: DownloadPolicy::manual(),
         }
+    }
+
+    /// Restricts automatic fetches and redirects to these origins and enables
+    /// the free-space reserve. An empty list permits captured bodies only.
+    #[must_use]
+    pub fn with_automatic_origins(mut self, origins: Vec<Origin>) -> Self {
+        self.policy = DownloadPolicy::automatic(origins);
+        self
     }
 
     #[must_use]

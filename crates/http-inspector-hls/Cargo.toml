@@ -10,6 +10,7 @@ publish.workspace = true
 
 [dependencies]
 bytes.workspace = true
+fs2.workspace = true
 http.workspace = true
 http-body-util.workspace = true
 http-inspector-encoding.workspace = true

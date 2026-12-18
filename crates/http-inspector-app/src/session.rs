@@ -219,7 +219,7 @@ impl Session {
     }
 
     /// Adds `record` as if the proxy had captured it.
-    #[cfg(feature = "test-support")]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn push_record(&mut self, record: Exchange) -> SessionEvents {
         let mut events = SessionEvents::default();
         self.add(record, &mut events);

@@ -199,6 +199,43 @@ pub(super) fn assert_no_text_overlap(drawn: &[DrawnText], viewport: egui::Rect, 
     }
 }
 
+// Route test input and shape inspection to the active OS window. The
+// default headless backend would paint both windows on top of one another.
+fn render_window(app: &mut InspectorApp, mut input: egui::RawInput) -> egui::FullOutput {
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    let ctx = app.context.clone();
+    let child = Rc::new(RefCell::new(None));
+    if app.dialogs.downloads.visible() {
+        ctx.set_embed_viewports(false);
+        let target = child.clone();
+        let mut child_input = input.clone();
+        input.events.clear();
+        input.focused = false;
+        child_input.focused = true;
+        egui::Context::set_immediate_viewport_renderer(move |ctx, viewport| {
+            let mut input = child_input.clone();
+            input.viewport_id = viewport.ids.this;
+            input.viewports.entry(viewport.ids.this).or_default().parent =
+                Some(viewport.ids.parent);
+            let mut draw = viewport.viewport_ui_cb;
+            target.replace(Some(ctx.run_ui(input, |ui| {
+                draw(ui);
+                let focus = ctx.memory(egui::Memory::focused);
+                ctx.data_mut(|data| data.insert_temp(egui::Id::unique("child-focus"), focus));
+            })));
+        });
+    }
+    let parent = ctx.run_ui(input, |ui| {
+        egui::CentralPanel::default()
+            .show(ui, |ui| app.render_ui(ui, &eframe::Frame::_new_kittest()));
+    });
+    let mut output = child.take().unwrap_or(parent);
+    output.textures_delta.clear();
+    output
+}
+
 pub(super) fn render_frame(
     app: &mut InspectorApp,
     size: [f32; 2],
@@ -210,16 +247,27 @@ pub(super) fn render_frame(
         events,
         ..Default::default()
     };
-    let mut output = app.context.clone().run_ui(input, |ui| {
-        egui::CentralPanel::default()
-            .show(ui, |ui| app.render_ui(ui, &eframe::Frame::_new_kittest()));
-    });
-    output.textures_delta.clear();
+    let output = render_window(app, input);
     let repaint_delay = output
         .viewport_output
         .get(&egui::ViewportId::ROOT)
         .map_or(Duration::MAX, |viewport_out| viewport_out.repaint_delay);
     (collect_text_shapes(&output.shapes), repaint_delay)
+}
+
+pub(super) fn hover_text(
+    app: &mut InspectorApp,
+    size: [f32; 2],
+    pos: egui::Pos2,
+) -> Vec<DrawnText> {
+    let mut time = app.context.input(|input| input.time);
+    time += 0.05;
+    let _ = run_app_frame(app, size, time, vec![egui::Event::PointerMoved(pos)]);
+    time += 1.0;
+    let _ = run_app_frame(app, size, time, Vec::new());
+    time += 0.05;
+    let output = run_app_frame(app, size, time, Vec::new());
+    collect_text_shapes(&output.shapes)
 }
 
 pub(super) fn render_settled(app: &mut InspectorApp, size: [f32; 2]) -> Vec<DrawnText> {
@@ -252,12 +300,7 @@ pub(super) fn run_app_frame(
         events,
         ..Default::default()
     };
-    let mut output = app.context.clone().run_ui(input, |ui| {
-        egui::CentralPanel::default()
-            .show(ui, |ui| app.render_ui(ui, &eframe::Frame::_new_kittest()));
-    });
-    output.textures_delta.clear();
-    output
+    render_window(app, input)
 }
 
 pub(super) fn press_key(app: &mut InspectorApp, size: [f32; 2], time: &mut f64, key: egui::Key) {

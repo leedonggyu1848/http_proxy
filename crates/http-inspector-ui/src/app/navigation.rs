@@ -82,10 +82,6 @@ impl InspectorApp {
         self.layout.stacked = StackedState::FromLink;
     }
 
-    pub(crate) fn show_toolbar_back(&self, width: f32) -> bool {
-        !self.layout.history.0.is_empty() && !self.back_to_list(width)
-    }
-
     pub(super) fn back_to_list(&self, width: f32) -> bool {
         self.layout.main_view == MainView::Requests
             && layout_for(width) == MainLayout::Stacked
@@ -132,12 +128,6 @@ impl InspectorApp {
             return;
         }
         let popup = egui::Popup::is_any_open(ctx);
-        if !popup
-            && !body_dialog
-            && (self.dialogs.hls.is_downloading() || self.dialogs.dash.is_downloading())
-        {
-            return;
-        }
         ctx.input_mut(|input| input.events.retain(|event| !is_back_event(event)));
         if popup {
             egui::Popup::close_all(ctx);

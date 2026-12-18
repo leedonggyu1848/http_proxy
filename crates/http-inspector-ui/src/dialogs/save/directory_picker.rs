@@ -48,10 +48,20 @@ impl SaveControls {
         frame: &eframe::Frame,
         source: BrowseSource,
     ) -> bool {
+        self.start_browse_at(context, frame, source, self.directory().ok())
+    }
+
+    pub(crate) fn start_browse_at(
+        &mut self,
+        context: &egui::Context,
+        frame: &eframe::Frame,
+        source: BrowseSource,
+        initial: Option<PathBuf>,
+    ) -> bool {
         if !self.picker_available || self.picker.is_some() || self.pending.is_some() {
             return false;
         }
-        let start = self.directory().ok().or_else(|| {
+        let start = initial.or_else(|| {
             std::env::var_os("HOME")
                 .filter(|value| !value.is_empty())
                 .map(PathBuf::from)

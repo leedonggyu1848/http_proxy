@@ -42,7 +42,13 @@ impl InspectorApp {
             actions.extend(
                 self.dialogs
                     .hls
-                    .show(context, lower_escape, &self.dialogs.save, lang)
+                    .show(
+                        context,
+                        lower_escape,
+                        &self.dialogs.save,
+                        lang,
+                        &self.dialogs.downloads.manager,
+                    )
                     .into_iter()
                     .map(AppAction::Hls),
             );
@@ -51,7 +57,13 @@ impl InspectorApp {
             actions.extend(
                 self.dialogs
                     .dash
-                    .show(context, lower_escape, &self.dialogs.save, lang)
+                    .show(
+                        context,
+                        lower_escape,
+                        &self.dialogs.save,
+                        lang,
+                        &self.dialogs.downloads.manager,
+                    )
                     .into_iter()
                     .map(AppAction::Dash),
             );

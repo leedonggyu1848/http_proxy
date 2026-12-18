@@ -3,6 +3,7 @@
 use crate::app::state::{
     DashSessionError, HlsSessionError, MainView, RangeMergeError, SessionError,
 };
+use crate::dialogs::downloads::Action as DownloadsAction;
 use crate::dialogs::save::localize_directory_error;
 use crate::i18n::{Language, domain, toolbar};
 use crate::map::MapAction;
@@ -81,7 +82,7 @@ impl InspectorApp {
     /// The toolbar: proxy and HTTPS state, the view switch, the
     /// request filter, the Save and Settings menus, and the Start/Stop
     /// toggle, the one Primary button. Windows narrower than [`Layout::TOOLBAR_ONE_ROW_MIN_WIDTH`]
-    /// move the cache toggle, view switch and filter to a second row.
+    /// move downloads, the view switch and filter to a second row.
     pub(crate) fn toolbar(
         &self,
         ui: &mut egui::Ui,
@@ -89,7 +90,6 @@ impl InspectorApp {
         actions: &mut Vec<AppAction>,
     ) {
         let lang = self.language();
-        let show_back = self.show_toolbar_back(ui.available_width());
         let one_row = ui.available_width() >= Layout::TOOLBAR_ONE_ROW_MIN_WIDTH;
         let rows = if one_row { 1.0 } else { 2.0 };
         let rect = chrome::allocate(ui, Layout::TOOLBAR_HEIGHT * rows);
@@ -105,9 +105,6 @@ impl InspectorApp {
         row.spacing_mut().item_spacing.x = Space::SM;
         self.proxy_indicator(&mut row, actions);
         self.https_indicator(&mut row, actions);
-        if one_row {
-            self.navigation_controls(&mut row, show_back, dialog_open, actions);
-        }
         row.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             self.proxy_toggle(ui, actions);
             chrome::separator(ui);
@@ -122,6 +119,7 @@ impl InspectorApp {
                     .map(AppAction::SaveMenu),
             );
             if one_row {
+                self.downloads_button(ui, actions);
                 let switch_width = view_switch_width(ui, lang);
                 let room = 2.0f32.mul_add(-Space::LG, ui.available_width() - switch_width);
                 self.filter_input(
@@ -149,53 +147,26 @@ impl InspectorApp {
         if let Some(bottom) = bottom {
             let mut row = chrome::row(ui, bottom, chrome::Inset::BAR, "toolbar-second-row");
             row.spacing_mut().item_spacing.x = Space::SM;
-            self.navigation_controls(&mut row, show_back, dialog_open, actions);
             self.view_switch(&mut row, actions);
+            self.downloads_button(&mut row, actions);
             let width = row.available_width();
             self.filter_input(&mut row, width, dialog_open, actions);
         }
     }
 
-    fn navigation_controls(
-        &self,
-        ui: &mut egui::Ui,
-        show_back: bool,
-        dialog_open: bool,
-        actions: &mut Vec<AppAction>,
-    ) {
-        if show_back {
-            let back = controls::ghost_scope(ui, |ui| {
-                ui.add_enabled(
-                    !dialog_open,
-                    controls::ghost(
-                        self.language().toolbar().back,
-                        Layout::TOOLBAR_BUTTON_HEIGHT,
-                    ),
-                )
-            });
-            if back.on_hover_text("Alt+←").clicked() {
-                actions.push(AppAction::Back);
-            }
-        }
-        self.cache_toggle(ui, actions);
-    }
-
-    fn cache_toggle(&self, ui: &mut egui::Ui, actions: &mut Vec<AppAction>) {
-        let text = self.language().toolbar();
-        let disabled = self.session.capture().cache_disabled();
-        let toggle = controls::ghost_scope(ui, |ui| {
-            controls::ghost_toggle(
-                ui,
-                disabled,
-                text.disable_cache,
-                Layout::TOOLBAR_BUTTON_HEIGHT,
-            )
-        });
-        if toggle
-            .on_hover_text(text.tooltips.disable_cache_hint)
-            .clicked()
-        {
-            actions.push(AppAction::SetCacheDisabled(!disabled));
+    fn downloads_button(&self, ui: &mut egui::Ui, actions: &mut Vec<AppAction>) {
+        let downloads = &self.dialogs.downloads;
+        let count = downloads.manager.active_count();
+        let label = self.language().downloads().title;
+        let height = Layout::TOOLBAR_BUTTON_HEIGHT;
+        let button = if count != 0 && !downloads.visible() {
+            let text = controls::counted_label(label, count);
+            controls::ghost_toggle_text(ui, false, &format!("{label} {count}"), text, height)
+        } else {
+            controls::ghost_toggle(ui, downloads.visible(), label, height)
+        };
+        if button.clicked() {
+            actions.push(AppAction::Downloads(DownloadsAction::Toggle));
         }
     }
 
@@ -205,12 +176,12 @@ impl InspectorApp {
         let [requests_tip, map_tip] = VIEWS.map(|view| view_tooltip(ui.ctx(), view, lang));
         let options = [
             (
-                MainView::Requests,
+                Some(MainView::Requests),
                 view_label(MainView::Requests, lang),
                 requests_tip.as_str(),
             ),
             (
-                MainView::Map,
+                Some(MainView::Map),
                 view_label(MainView::Map, lang),
                 map_tip.as_str(),
             ),
@@ -219,9 +190,10 @@ impl InspectorApp {
             controls::segmented(
                 ui,
                 lang.toolbar().view_switch,
-                self.layout.main_view,
+                Some(self.layout.main_view),
                 &options,
             )
+            .flatten()
             .map(AppAction::SwitchView),
         );
     }
@@ -430,7 +402,24 @@ impl InspectorApp {
                     ui.separator();
                     chosen.extend(self.detail.curl.settings(ui, lang));
                     ui.separator();
+                    let mut disabled = self.session.capture().cache_disabled();
+                    if ui
+                        .checkbox(&mut disabled, lang.toolbar().disable_cache)
+                        .on_hover_text(lang.toolbar().tooltips.disable_cache_hint)
+                        .changed()
+                    {
+                        chosen.push(AppAction::SetCacheDisabled(disabled));
+                        ui.close();
+                    }
                     chosen.extend(self.credentials_setting(ui));
+                    ui.separator();
+                    if ui
+                        .add(controls::menu_item(lang.downloads().preferences))
+                        .clicked()
+                    {
+                        chosen.push(AppAction::Downloads(DownloadsAction::Settings));
+                        ui.close();
+                    }
                 });
                 chosen
             },
@@ -555,6 +544,13 @@ impl InspectorApp {
         if let Some(error) = self.terminal.error(lang) {
             line(ui, &mut |ui| {
                 indicator::dot_label(ui, Tone::Danger, &error);
+            });
+        }
+        if self.dialogs.downloads.has_notice() {
+            line(ui, &mut |ui| {
+                if self.dialogs.downloads.notice(ui, lang) {
+                    actions.push(AppAction::Downloads(DownloadsAction::Dismiss));
+                }
             });
         }
         if self.dialogs.save.has_notice() {

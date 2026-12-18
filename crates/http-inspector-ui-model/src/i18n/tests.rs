@@ -138,6 +138,7 @@ fn all_static_entries(lang: Language) -> Vec<(&'static str, &'static str, &'stat
     push("dialogs::replay.tooltips", lang.replay().tooltips.entries());
     push("dialogs::hls", lang.hls().entries());
     push("dialogs::dash", lang.dash().entries());
+    push("dialogs::downloads", lang.downloads().entries());
     push("websocket", lang.websocket().entries());
 
     all

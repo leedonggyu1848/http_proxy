@@ -6,8 +6,11 @@ use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 
 use super::super::plan::MediaDownloadPlan;
 use super::types::{HlsDownloadPhase, HlsDownloadProgress, SegmentStatus};
+use crate::media::DownloadTotals;
+use crate::pause::PauseGate;
 
 pub(super) struct SharedProgress {
+    pub(super) pause: PauseGate,
     phase: Mutex<HlsDownloadPhase>,
     total_segments: usize,
     reused_segments: usize,
@@ -38,6 +41,7 @@ impl SharedProgress {
             completed_segments: AtomicUsize::new(plan.cached_count),
             downloaded_segments: AtomicUsize::new(0),
             downloaded_bytes: AtomicU64::new(0),
+            pause: PauseGate::default(),
             cancelled: AtomicBool::new(false),
             segment_statuses: Mutex::new(segment_statuses),
         }
@@ -69,6 +73,14 @@ impl SharedProgress {
             if matches!(status, SegmentStatus::Queued | SegmentStatus::Downloading) {
                 *status = SegmentStatus::Cancelled;
             }
+        }
+    }
+
+    pub(super) fn totals(&self) -> DownloadTotals {
+        DownloadTotals {
+            completed: self.completed_segments.load(Ordering::Acquire),
+            reused: self.reused_segments,
+            downloaded_bytes: self.downloaded_bytes.load(Ordering::Acquire),
         }
     }
 

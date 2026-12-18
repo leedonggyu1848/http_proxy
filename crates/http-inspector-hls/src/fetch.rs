@@ -23,6 +23,7 @@ use tokio_rustls::TlsConnector;
 
 use super::headers::SafeRequestHeaders;
 use super::manual::{ManualChain, ManualCredentials};
+use super::policy::DownloadPolicy;
 use super::url::{HlsUrl, HttpScheme};
 use http_inspector_trust::{Destination, build_upstream_connector};
 
@@ -38,6 +39,7 @@ const MAX_DECODED_SEGMENT_BYTES: u64 = 512 * 1024 * 1024;
 #[derive(Clone)]
 pub(crate) struct SegmentFetcher {
     tls: Arc<OnceCell<Arc<TlsConnector>>>,
+    pub(super) policy: DownloadPolicy,
     additional_root: Option<std::path::PathBuf>,
     proxy_addr: Option<SocketAddr>,
 }
@@ -49,6 +51,7 @@ impl SegmentFetcher {
     ) -> Self {
         Self {
             tls: Arc::new(OnceCell::new()),
+            policy: DownloadPolicy::default(),
             additional_root,
             proxy_addr,
         }
@@ -107,6 +110,11 @@ pub(crate) async fn fetch_segment_to_file(
         if *cancel.borrow() {
             return Err(FetchError::Cancelled);
         }
+        if !fetcher.policy.permits(&current_url.origin()) {
+            return Err(FetchError::Network(
+                "origin not approved for automatic download".to_owned(),
+            ));
+        }
         let response = send_get_request(
             fetcher,
             &current_url,
@@ -120,7 +128,19 @@ pub(crate) async fn fetch_segment_to_file(
             if redirect_count == MAX_REDIRECTS {
                 return Err(FetchError::TooManyRedirects);
             }
-            let next_url = resolve_redirect(&current_url, &response)?;
+            let next_url = resolve_redirect(&current_url, &response).map_err(|error| {
+                if fetcher.policy.is_automatic() {
+                    FetchError::InvalidRedirect("invalid Location".to_owned())
+                } else {
+                    error
+                }
+            })?;
+            if fetcher.policy.is_automatic()
+                && current_url.scheme() == HttpScheme::Https
+                && next_url.scheme() == HttpScheme::Http
+            {
+                return Err(FetchError::InvalidRedirect("HTTPS downgrade".to_owned()));
+            }
             manual_chain.redirect(&current_url, &next_url);
             if next_url.origin() != current_url.origin() {
                 current_headers = current_headers.for_cross_origin_redirect();
@@ -135,7 +155,14 @@ pub(crate) async fn fetch_segment_to_file(
                 reason,
             });
         }
-        return write_response_body(response, destination_path, cancel, &on_bytes).await;
+        return write_response_body(
+            response,
+            destination_path,
+            cancel,
+            &on_bytes,
+            &fetcher.policy,
+        )
+        .await;
     }
 
     Err(FetchError::TooManyRedirects)
@@ -302,12 +329,17 @@ async fn write_response_body(
     destination_path: &Path,
     cancel: &mut watch::Receiver<bool>,
     on_bytes: &(impl Fn(u64) + Send + Sync),
+    policy: &DownloadPolicy,
 ) -> Result<u64, FetchError> {
     let encodings = parse_response_encodings(&response)?;
+    let dir = destination_path.parent().unwrap_or(destination_path);
     let mut body = response.into_body();
 
     if encodings.is_empty() {
-        let mut file = io::BufWriter::new(File::create(destination_path).map_err(FetchError::Io)?);
+        let mut file = policy.writer(
+            dir,
+            io::BufWriter::new(File::create(destination_path).map_err(FetchError::Io)?),
+        );
         let written = stream_body_to_writer(&mut body, &mut file, cancel, on_bytes).await?;
         file.flush().map_err(FetchError::Io)?;
         return Ok(written);
@@ -315,7 +347,10 @@ async fn write_response_body(
 
     let raw_path = destination_path.with_extension("encoded");
     let raw_result = async {
-        let mut raw_file = io::BufWriter::new(File::create(&raw_path).map_err(FetchError::Io)?);
+        let mut raw_file = policy.writer(
+            dir,
+            io::BufWriter::new(File::create(&raw_path).map_err(FetchError::Io)?),
+        );
         let written = stream_body_to_writer(&mut body, &mut raw_file, cancel, on_bytes).await?;
         raw_file.flush().map_err(FetchError::Io)?;
         Ok::<u64, FetchError>(written)
@@ -323,7 +358,7 @@ async fn write_response_body(
     .await;
 
     let decode_result =
-        raw_result.and_then(|_| decode_file(&raw_path, destination_path, &encodings));
+        raw_result.and_then(|_| decode_file(&raw_path, destination_path, &encodings, policy));
     let _ = std::fs::remove_file(&raw_path);
     decode_result
 }
@@ -372,6 +407,7 @@ fn decode_file(
     raw_path: &Path,
     destination_path: &Path,
     encodings: &Encodings,
+    policy: &DownloadPolicy,
 ) -> Result<u64, FetchError> {
     use std::io::Read as _;
     let input = io::BufReader::new(File::open(raw_path).map_err(FetchError::Io)?);
@@ -380,7 +416,10 @@ fn decode_file(
         .reader(input, probe, BROTLI_BUFFER)
         .map_err(|error| FetchError::Decode(error.to_string()))?
         .take(probe);
-    let mut output = io::BufWriter::new(File::create(destination_path).map_err(FetchError::Io)?);
+    let mut output = policy.writer(
+        destination_path.parent().unwrap_or(destination_path),
+        io::BufWriter::new(File::create(destination_path).map_err(FetchError::Io)?),
+    );
     let written = io::copy(&mut reader, &mut output)
         .map_err(|error| FetchError::Decode(error.to_string()))?;
     output.flush().map_err(FetchError::Io)?;

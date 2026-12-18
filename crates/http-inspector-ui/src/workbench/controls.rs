@@ -36,18 +36,45 @@ pub(crate) fn tab_list<R>(
 /// `text.primary` with a bar along the bottom edge; the others are
 /// `text.secondary` until hovered.
 pub(crate) fn text_tab(ui: &mut egui::Ui, selected: bool, label: &str) -> egui::Response {
-    let palette = Palette::of(ui);
     let galley = ui.painter().layout_no_wrap(
         label.to_owned(),
         fonts::control(),
         egui::Color32::PLACEHOLDER,
     );
+    tab_galley(ui, selected, galley)
+}
+
+/// Counts keep a fixed digit width as jobs enter and leave the queue.
+pub(crate) fn counted_label(label: &str, count: usize) -> egui::text::LayoutJob {
+    let format = |font| egui::TextFormat::simple(font, egui::Color32::PLACEHOLDER);
+    let mut job =
+        egui::text::LayoutJob::single_section(format!("{label} "), format(fonts::control()));
+    job.append(&count.to_string(), 0.0, format(fonts::data()));
+    job
+}
+
+pub(crate) fn counted_tab(
+    ui: &mut egui::Ui,
+    selected: bool,
+    label: &str,
+    count: usize,
+) -> egui::Response {
+    let galley = ui.painter().layout_job(counted_label(label, count));
+    tab_galley(ui, selected, galley)
+}
+
+fn tab_galley(
+    ui: &mut egui::Ui,
+    selected: bool,
+    galley: std::sync::Arc<egui::Galley>,
+) -> egui::Response {
+    let palette = Palette::of(ui);
     let height = ui.available_height().max(galley.size().y);
     let (rect, response) = ui.allocate_exact_size(
         egui::vec2(galley.size().x.max(Layout::PANE_BUTTON_HEIGHT), height),
         egui::Sense::click(),
     );
-    announce_tab(ui, &response, selected, label);
+    announce_tab(ui, &response, selected, galley.text());
     if ui.is_rect_visible(rect) {
         let color = if selected || response.hovered() {
             palette.text
@@ -232,7 +259,17 @@ pub(crate) fn ghost_toggle(
     label: &str,
     height: f32,
 ) -> egui::Response {
-    let response = ui.add(ghost(label, height).selected(on));
+    ghost_toggle_text(ui, on, label, label, height)
+}
+
+pub(crate) fn ghost_toggle_text(
+    ui: &mut egui::Ui,
+    on: bool,
+    label: &str,
+    text: impl Into<egui::WidgetText>,
+    height: f32,
+) -> egui::Response {
+    let response = ui.add(ghost(text, height).selected(on));
     ui.ctx().accesskit_node_builder(response.id, |node| {
         node.set_label(label);
         node.set_toggled(accesskit::Toggled::from(on));

@@ -14,8 +14,10 @@ mod headers;
     reason = "crate-wide items of a private module; `pub` would trip `unreachable_pub`"
 )]
 mod manual;
+mod pause;
 mod plan;
 mod playlist;
+mod policy;
 pub mod transport;
 mod url;
 
@@ -25,6 +27,15 @@ pub mod media {
     pub use super::download::{
         FfmpegError, TsSyncWriter, copy_cached_segment, run_ffmpeg, valid_fmp4,
     };
+    pub use super::pause::PauseGate;
+
+    /// Aggregate progress for a background job without its per-segment table.
+    #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+    pub struct DownloadTotals {
+        pub completed: usize,
+        pub reused: usize,
+        pub downloaded_bytes: u64,
+    }
 }
 
 pub use download::{

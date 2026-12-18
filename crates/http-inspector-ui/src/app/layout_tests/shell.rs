@@ -20,7 +20,18 @@ fn cache_toggle_works_in_both_toolbar_layouts() -> Result<(), &'static str> {
         assert!(!app.session.capture().cache_disabled());
         for (size, expected) in [(Layout::WINDOW, true), (Layout::MIN_WINDOW, false)] {
             let drawn = render_settled(&mut app, size);
-            let button = drawn
+            assert!(
+                !drawn
+                    .iter()
+                    .any(|item| item.text == lang.toolbar().disable_cache)
+            );
+            let menu = drawn
+                .iter()
+                .find(|item| item.text == lang.toolbar().settings)
+                .ok_or("missing settings")?;
+            super::support::click(&mut app, size, menu.rect.center());
+            let opened = render_settled(&mut app, size);
+            let button = opened
                 .iter()
                 .find(|item| item.text == lang.toolbar().disable_cache)
                 .ok_or("missing cache toggle")?;

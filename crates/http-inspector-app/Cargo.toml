@@ -25,14 +25,16 @@ http-inspector-file.workspace = true
 http-inspector-interop.workspace = true
 http-inspector-settings.workspace = true
 http-inspector-trust.workspace = true
+serde.workspace = true
 serde_json.workspace = true
+sha2.workspace = true
+tempfile.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
 tracing.workspace = true
 
 [dev-dependencies]
 http-inspector-exchange = { workspace = true, features = ["test-support"] }
-tempfile.workspace = true
 
 [lints]
 workspace = true

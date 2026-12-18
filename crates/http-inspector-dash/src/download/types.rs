@@ -5,6 +5,8 @@ use std::fmt;
 use std::net::SocketAddr;
 use std::path::PathBuf;
 
+use http_inspector_hls::Origin;
+use http_inspector_hls::transport::DownloadPolicy;
 use http_inspector_hls::{ManualCredentialsError, SegmentStatus};
 use http_inspector_store::BodyStore;
 use thiserror::Error;
@@ -27,6 +29,7 @@ pub struct DashDownloadConfig {
     pub proxy_addr: Option<SocketAddr>,
     /// Parallel fetches across all tracks, clamped to `1..=8`.
     pub max_concurrency: usize,
+    pub(super) policy: DownloadPolicy,
 }
 
 impl DashDownloadConfig {
@@ -43,7 +46,16 @@ impl DashDownloadConfig {
             additional_upstream_root: None,
             proxy_addr: None,
             max_concurrency: DEFAULT_MAX_CONCURRENCY,
+            policy: DownloadPolicy::manual(),
         }
+    }
+
+    /// Restricts automatic fetches and redirects to these origins and enables
+    /// the free-space reserve. An empty list permits captured bodies only.
+    #[must_use]
+    pub fn with_automatic_origins(mut self, origins: Vec<Origin>) -> Self {
+        self.policy = DownloadPolicy::automatic(origins);
+        self
     }
 
     #[must_use]
