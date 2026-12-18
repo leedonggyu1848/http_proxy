@@ -325,13 +325,23 @@ fn switching_from_full_drains_only_the_buffered_segments() -> TestResult {
             if complete {
                 session.push_record(captured("b.ts", &[0x47; 564])?);
             }
+            let (wake, replies) = std::sync::mpsc::channel();
             manager.capture(
                 &session,
                 if complete { 3 } else { 2 },
                 &target.storage,
-                target.wake.clone(),
+                Arc::new(move || {
+                    let _ = wake.send(());
+                }),
             );
-            // Change policy before polling either the buffered or the complete VOD.
+            if !complete {
+                // Let the worker acknowledge the batch and enqueue Event::Full
+                // after buffering. Change mode before consuming that event.
+                manager.poll_workers(false);
+                for _ in 0..2 {
+                    replies.recv_timeout(std::time::Duration::from_secs(10))?;
+                }
+            }
             manager.configure(MediaSettings {
                 mode,
                 ..manager.settings.clone()
