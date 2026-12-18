@@ -10,13 +10,13 @@ use http_inspector_exchange::{
     BodyLifecycle, BodySide, ExchangeBuilder, ResponseFixture, SessionId,
 };
 use http_inspector_hls::CachedSegment;
+use http_inspector_hls::media::valid_whole_fmp4;
 use http_inspector_store::BodyStore;
 use http_inspector_store::body_store::BodyRecorder;
 use tokio::sync::watch;
 
 use super::assemble::{
     AssembledTrack, CANCEL_CHUNK_BYTES, CancellableWriter, Source, copy_resource_cancellable,
-    valid_whole_fmp4,
 };
 use super::handle::run_job;
 use super::mux::{arguments, mux};

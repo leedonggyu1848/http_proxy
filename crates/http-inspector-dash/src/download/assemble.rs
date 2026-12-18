@@ -2,11 +2,11 @@
 //! and checks every resource against the declared container.
 
 use std::fs::{File, OpenOptions};
-use std::io::{self, BufWriter, Read as _, Seek as _, SeekFrom, Write as _};
+use std::io::{self, BufWriter, Write as _};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use http_inspector_hls::media::{TsSyncWriter, copy_cached_segment, valid_fmp4};
+use http_inspector_hls::media::{TsSyncWriter, copy_cached_segment, valid_fmp4, valid_whole_fmp4};
 use http_inspector_store::BodyStore;
 
 use super::progress::SharedProgress;
@@ -146,7 +146,7 @@ impl TrackAssembler<'_> {
         let source = seg_source(self.track_index, index, seg, self.work_dir);
         let mut writer = self
             .config
-            .policy
+            .policy()
             .writer(self.work_dir, BufWriter::new(&mut *file));
         let body_store = self.config.body_store.as_ref();
         match self.track.container {
@@ -196,64 +196,6 @@ impl TrackAssembler<'_> {
             }
         }
     }
-}
-
-/// Checks top-level ISO BMFF boxes for one self-contained MP4 file (`Whole`).
-///
-/// Accepts both fragmented (`ftyp`, `moov`, then `moof`+`mdat` pairs) and
-/// progressive (`ftyp`, `moov` and `mdat` in either order) single-file
-/// representations, rejecting truncated boxes, open-ended boxes, init-only
-/// files, and fragment-only files. Leaves the cursor at `end`.
-pub(super) fn valid_whole_fmp4(file: &mut File, start: u64, end: u64) -> io::Result<bool> {
-    let mut pos = start;
-    let mut saw_ftyp = false;
-    let mut saw_moov = false;
-    let mut saw_mdat = false;
-    let mut fragmented = false;
-    let mut open_fragment = false;
-    while pos < end {
-        if end - pos < 8 {
-            return Ok(false);
-        }
-        file.seek(SeekFrom::Start(pos))?;
-        let mut size = [0; 4];
-        let mut kind = [0; 4];
-        file.read_exact(&mut size)?;
-        file.read_exact(&mut kind)?;
-        let (length, minimum) = match u32::from_be_bytes(size) {
-            1 if end - pos >= 16 => {
-                let mut extended = [0; 8];
-                file.read_exact(&mut extended)?;
-                (u64::from_be_bytes(extended), 16)
-            }
-            0 | 1 => return Ok(false),
-            n => (u64::from(n), 8),
-        };
-        if length < minimum || length > end - pos {
-            return Ok(false);
-        }
-        match &kind {
-            b"ftyp" if !saw_ftyp && !saw_moov && !saw_mdat && !fragmented => saw_ftyp = true,
-            b"moov" if saw_ftyp && !saw_moov && !fragmented => saw_moov = true,
-            b"moof" if saw_ftyp && saw_moov && !open_fragment => {
-                fragmented = true;
-                open_fragment = true;
-            }
-            b"mdat" if saw_ftyp => {
-                if open_fragment {
-                    open_fragment = false;
-                } else if fragmented {
-                    return Ok(false);
-                }
-                saw_mdat = true;
-            }
-            b"ftyp" | b"moov" | b"moof" | b"mdat" => return Ok(false),
-            _ => {}
-        }
-        pos += length;
-    }
-    file.seek(SeekFrom::Start(end))?;
-    Ok(saw_ftyp && saw_moov && saw_mdat && !open_fragment)
 }
 
 pub(super) enum Source<'a> {

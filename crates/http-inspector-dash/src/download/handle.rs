@@ -191,7 +191,7 @@ pub(super) fn run_job(
     if let Err(error) = std::fs::create_dir_all(&config.output_directory) {
         return io_failed("could not create output directory", error);
     }
-    if let Err(error) = config.policy.check_space(&config.output_directory, 0) {
+    if let Err(error) = config.policy().check_space(&config.output_directory, 0) {
         return io_failed("insufficient disk space", error);
     }
     // Private (0700) job directory beside the output, removed on every exit path.
@@ -275,7 +275,7 @@ fn assemble_all_tracks(
         assembled.push(done);
     }
     config
-        .policy
+        .policy()
         .check_space(work_dir, total)
         .map_err(|error| DashDownloadError::Io(error.to_string()))?;
     Ok(Some(assembled))

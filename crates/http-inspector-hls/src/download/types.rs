@@ -1,68 +1,14 @@
 //! Public HLS download types: job configuration, phase, per-segment status,
 //! progress snapshot, summary, error, and final outcome.
 
-use std::net::SocketAddr;
 use std::path::PathBuf;
 
 use thiserror::Error;
 
 use super::super::plan::{HlsBlockedReason, MediaDownloadPlan};
-use crate::Origin;
-use crate::transport::DownloadPolicy;
-use http_inspector_store::BodyStore;
 
-const DEFAULT_MAX_CONCURRENCY: usize = 4;
-
-/// Parameters required to start an HLS media download.
-#[derive(Clone, Debug)]
-pub struct HlsDownloadConfig {
-    pub plan: MediaDownloadPlan,
-    pub output_directory: PathBuf,
-    pub body_store: Option<BodyStore>,
-    pub additional_upstream_root: Option<PathBuf>,
-    pub proxy_addr: Option<SocketAddr>,
-    pub max_concurrency: usize,
-    pub(super) policy: DownloadPolicy,
-}
-
-impl HlsDownloadConfig {
-    #[must_use]
-    pub const fn new(
-        plan: MediaDownloadPlan,
-        output_directory: PathBuf,
-        body_store: Option<BodyStore>,
-    ) -> Self {
-        Self {
-            plan,
-            output_directory,
-            body_store,
-            additional_upstream_root: None,
-            proxy_addr: None,
-            max_concurrency: DEFAULT_MAX_CONCURRENCY,
-            policy: DownloadPolicy::manual(),
-        }
-    }
-
-    /// Restricts automatic fetches and redirects to these origins and enables
-    /// the free-space reserve. An empty list permits captured bodies only.
-    #[must_use]
-    pub fn with_automatic_origins(mut self, origins: Vec<Origin>) -> Self {
-        self.policy = DownloadPolicy::automatic(origins);
-        self
-    }
-
-    #[must_use]
-    pub const fn with_proxy_addr(mut self, proxy_addr: Option<SocketAddr>) -> Self {
-        self.proxy_addr = proxy_addr;
-        self
-    }
-
-    #[must_use]
-    pub fn with_additional_upstream_root(mut self, path: Option<PathBuf>) -> Self {
-        self.additional_upstream_root = path;
-        self
-    }
-}
+/// Parameters for one HLS download. Credentials are passed separately at start.
+pub type HlsDownloadConfig = crate::media::DownloadConfig<MediaDownloadPlan>;
 
 /// High-level execution phase of an HLS download job.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
