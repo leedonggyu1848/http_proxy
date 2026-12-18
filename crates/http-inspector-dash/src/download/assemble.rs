@@ -85,11 +85,11 @@ pub(super) fn assemble_track(
         track,
         work_dir,
         config,
-        cancelled: &shared.cancelled,
+        cancelled: shared.control.cancellation_flag(),
     };
     let mut position = 0_u64;
     for (index, seg) in track.segments.iter().enumerate() {
-        if !shared.pause.before_assembly(&shared.cancelled) {
+        if !shared.control.before_assembly() {
             return Ok(None);
         }
         let Some(written) = assembler.append_segment(&mut file, position, index, seg)? else {
@@ -109,7 +109,7 @@ pub(super) fn assemble_track(
             return Err(DashDownloadError::TooLarge);
         }
     }
-    if shared.is_cancelled() {
+    if shared.control.is_cancelled() {
         return Ok(None);
     }
     file.sync_all().map_err(io_error)?;

@@ -1,29 +1,24 @@
 //! Starting a background DASH job and the handle that observes or cancels it.
 
 use std::sync::Arc;
-use std::sync::atomic::Ordering;
-use std::sync::mpsc::{self, Receiver, TryRecvError};
-use std::thread;
 
 use http_inspector_hls::{ManualCredentials, ManualCredentialsError};
 use http_inspector_store::body_store;
-use tokio::sync::watch;
 
 use super::assemble::{assemble_track, check_track};
 use super::mux::mux;
 use super::progress::SharedProgress;
-use super::segments::{FetchContext, download_missing};
+use super::segments::download_missing;
 use super::types::{
     DashDownloadConfig, DashDownloadError, DashDownloadOutcome, DashDownloadPhase,
     DashDownloadProgress, DashDownloadSummary, DashStartError,
 };
-use http_inspector_hls::media::DownloadTotals;
+use http_inspector_hls::media::{DownloadNotify, DownloadTotals, DownloadWorker};
 
 /// Handle to a running DASH download. Dropping it cancels the job.
 pub struct DashDownloadHandle {
     shared: Arc<SharedProgress>,
-    cancel_tx: watch::Sender<bool>,
-    done: Receiver<DashDownloadOutcome>,
+    worker: DownloadWorker<DashDownloadOutcome>,
 }
 
 impl std::fmt::Debug for DashDownloadHandle {
@@ -48,38 +43,24 @@ impl DashDownloadHandle {
     /// Pauses or resumes between segments. In-flight requests and an already
     /// running ffmpeg process can finish.
     pub fn set_paused(&self, paused: bool) {
-        self.shared.pause.set_paused(paused);
+        self.worker.set_paused(paused);
     }
 
     /// Stops fetches, assembly, and `ffmpeg`; temporary files are removed.
     pub fn cancel(&self) {
-        self.shared.cancelled.store(true, Ordering::Release);
-        self.set_paused(false);
-        let _ = self.cancel_tx.send(true);
+        self.worker.cancel();
     }
 
     /// Returns the outcome once the job has finished.
     #[must_use]
     pub fn try_finish(&self) -> Option<DashDownloadOutcome> {
-        match self.done.try_recv() {
-            Ok(outcome) => Some(outcome),
-            Err(TryRecvError::Empty) => None,
-            Err(TryRecvError::Disconnected) => Some(worker_stopped()),
-        }
+        self.worker.try_finish()
     }
 
     /// Blocks until the job finishes, after its last notification.
     #[must_use]
     pub fn wait(self) -> DashDownloadOutcome {
-        // The worker sends one result, then closes the channel after notifying.
-        // Iterating to disconnect also waits for that final callback to return.
-        self.done.iter().last().unwrap_or_else(worker_stopped)
-    }
-}
-
-impl Drop for DashDownloadHandle {
-    fn drop(&mut self) {
-        self.cancel();
+        self.worker.wait()
     }
 }
 
@@ -143,47 +124,27 @@ fn start_job(
         check_track(track)?;
     }
     let shared = Arc::new(SharedProgress::from_plan(&config.plan));
-    let (cancel_tx, cancel_rx) = watch::channel(false);
-    let (done_tx, done_rx) = mpsc::channel();
-    let worker_shared = Arc::clone(&shared);
-    let worker_cancel_tx = cancel_tx.clone();
-    let notify: Arc<dyn Fn() + Send + Sync> = Arc::new(notify);
-
-    thread::Builder::new()
-        .name("dash-download".to_owned())
-        .spawn(move || {
-            let outcome = run_job(
-                &config,
-                credentials,
-                &worker_shared,
-                &worker_cancel_tx,
-                cancel_rx,
-                &notify,
-            );
-            worker_shared.set_phase(DashDownloadPhase::Finished);
-            // A UI awakened by the callback must be able to poll the result.
-            let _ = done_tx.send(outcome);
-            notify();
-            drop(done_tx);
-        })
-        .map_err(|error| {
-            DashDownloadError::Io(format!("failed to start download thread: {error}"))
-        })?;
-
-    Ok(DashDownloadHandle {
-        shared,
-        cancel_tx,
-        done: done_rx,
-    })
+    let progress = Arc::clone(&shared);
+    let worker = DownloadWorker::spawn(
+        "dash-download",
+        &shared.control,
+        notify,
+        worker_stopped,
+        move |notify| {
+            let outcome = run_job(&config, credentials, &progress, notify);
+            progress.set_phase(DashDownloadPhase::Finished);
+            outcome
+        },
+    )
+    .map_err(|error| DashDownloadError::Io(format!("failed to start download thread: {error}")))?;
+    Ok(DashDownloadHandle { shared, worker })
 }
 
 pub(super) fn run_job(
     config: &DashDownloadConfig,
     credentials: Option<ManualCredentials>,
     shared: &Arc<SharedProgress>,
-    cancel_tx: &watch::Sender<bool>,
-    cancel_rx: watch::Receiver<bool>,
-    notify: &Arc<dyn Fn() + Send + Sync>,
+    notify: &DownloadNotify,
 ) -> DashDownloadOutcome {
     let io_failed = |what: &str, error: std::io::Error| {
         DashDownloadOutcome::Failed(DashDownloadError::Io(format!("{what}: {error}")))
@@ -204,22 +165,18 @@ pub(super) fn run_job(
     };
 
     let fetched = download_missing(
-        &FetchContext {
-            config,
-            manual: credentials.as_ref(),
-            work_dir: work_dir.path(),
-            shared,
-            cancel_tx,
-            notify,
-        },
-        cancel_rx,
+        config,
+        credentials.as_ref(),
+        work_dir.path(),
+        shared,
+        notify,
     );
     // No request is made after this point.
     drop(credentials);
     if let Some(outcome) = fetched {
         return outcome;
     }
-    if !shared.pause.before_assembly(&shared.cancelled) {
+    if !shared.control.before_assembly() {
         shared.mark_remaining_cancelled();
         return DashDownloadOutcome::Cancelled;
     }
@@ -231,7 +188,7 @@ pub(super) fn run_job(
         Ok(None) => return DashDownloadOutcome::Cancelled,
         Err(error) => return DashDownloadOutcome::Failed(error),
     };
-    if !shared.pause.before_assembly(&shared.cancelled) {
+    if !shared.control.before_assembly() {
         return DashDownloadOutcome::Cancelled;
     }
     let [primary, audio @ ..] = assembled.as_slice() else {
@@ -242,20 +199,20 @@ pub(super) fn run_job(
 
     shared.set_phase(DashDownloadPhase::Muxing);
     notify();
-    if shared.is_cancelled() {
+    if shared.control.is_cancelled() {
         return DashDownloadOutcome::Cancelled;
     }
     let (output, total_bytes) = match mux(
         (primary, config.plan.primary.kind),
         audio.first(),
         work_dir.path(),
-        &shared.cancelled,
+        shared.control.cancellation_flag(),
     ) {
         Ok(Some(output)) => output,
         Ok(None) => return DashDownloadOutcome::Cancelled,
         Err(error) => return DashDownloadOutcome::Failed(error),
     };
-    if shared.is_cancelled() {
+    if shared.control.is_cancelled() {
         return DashDownloadOutcome::Cancelled;
     }
     publish_output(config, output, total_bytes)

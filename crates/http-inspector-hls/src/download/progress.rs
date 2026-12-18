@@ -1,23 +1,21 @@
 //! Progress shared between the download job and its handle: atomic counters,
 //! the current phase, and per-segment status, read as snapshots.
 
-use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 
 use super::super::plan::MediaDownloadPlan;
 use super::types::{HlsDownloadPhase, HlsDownloadProgress, SegmentStatus};
-use crate::media::DownloadTotals;
-use crate::pause::PauseGate;
+use crate::media::{DownloadControl, DownloadTotals};
 
 pub(super) struct SharedProgress {
-    pub(super) pause: PauseGate,
+    pub(super) control: Arc<DownloadControl>,
     phase: Mutex<HlsDownloadPhase>,
     total_segments: usize,
     reused_segments: usize,
     pub(super) completed_segments: AtomicUsize,
     pub(super) downloaded_segments: AtomicUsize,
     pub(super) downloaded_bytes: AtomicU64,
-    pub(super) cancelled: AtomicBool,
     segment_statuses: Mutex<Vec<SegmentStatus>>,
 }
 
@@ -41,8 +39,7 @@ impl SharedProgress {
             completed_segments: AtomicUsize::new(plan.cached_count),
             downloaded_segments: AtomicUsize::new(0),
             downloaded_bytes: AtomicU64::new(0),
-            pause: PauseGate::default(),
-            cancelled: AtomicBool::new(false),
+            control: Arc::default(),
             segment_statuses: Mutex::new(segment_statuses),
         }
     }
@@ -101,7 +98,7 @@ impl SharedProgress {
             reused_segments: self.reused_segments,
             downloaded_segments: self.downloaded_segments.load(Ordering::Acquire),
             downloaded_bytes: self.downloaded_bytes.load(Ordering::Acquire),
-            cancelled: self.cancelled.load(Ordering::Acquire),
+            cancelled: self.control.is_cancelled(),
             segment_statuses,
         }
     }

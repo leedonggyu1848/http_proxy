@@ -5,18 +5,17 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
+use http_inspector_hls::media::{DownloadNotify, FetchFailure};
 use http_inspector_hls::transport::{MediaFetcher, TransportError, fetch_to_file};
 use http_inspector_hls::{HlsUrl, ManualCredentials, SegmentStatus};
-use tokio::runtime::Builder as RuntimeBuilder;
-use tokio::sync::{Semaphore, watch};
-use tokio::task::JoinSet;
+use tokio::sync::watch;
 
 use super::assemble::MAX_TOTAL_BYTES;
 use super::progress::SharedProgress;
 use super::types::{DashDownloadConfig, DashDownloadError, DashDownloadOutcome, DashResource};
 use crate::plan::DashSegmentSource;
 
-const MAX_ALLOWED_CONCURRENCY: usize = 8;
+type TaskFailure = FetchFailure<DashDownloadError>;
 
 /// Fetched bytes of track `track`, resource `index` (initialization first).
 pub(super) fn fetched_path(dir: &Path, track: usize, index: usize) -> PathBuf {
@@ -31,27 +30,15 @@ struct FetchJob {
     temp_path: PathBuf,
 }
 
-enum TaskFailure {
-    Cancelled,
-    Error(DashDownloadError),
-}
-
-pub(super) struct FetchContext<'a> {
-    pub(super) config: &'a DashDownloadConfig,
-    pub(super) manual: Option<&'a ManualCredentials>,
-    pub(super) work_dir: &'a Path,
-    pub(super) shared: &'a Arc<SharedProgress>,
-    pub(super) cancel_tx: &'a watch::Sender<bool>,
-    pub(super) notify: &'a Arc<dyn Fn() + Send + Sync>,
-}
-
-/// Fetches every `Fetch` resource; `Some` ends the job early.
+/// Fetches every missing resource. An outcome ends the job early.
 pub(super) fn download_missing(
-    ctx: &FetchContext<'_>,
-    cancel_rx: watch::Receiver<bool>,
+    config: &DashDownloadConfig,
+    manual: Option<&ManualCredentials>,
+    work_dir: &Path,
+    shared: &Arc<SharedProgress>,
+    notify: &DownloadNotify,
 ) -> Option<DashDownloadOutcome> {
-    let jobs: Vec<FetchJob> = ctx
-        .config
+    let jobs: Vec<FetchJob> = config
         .plan
         .tracks()
         .enumerate()
@@ -68,129 +55,81 @@ pub(super) fn download_missing(
                         role: seg.role,
                     },
                     url: seg.url.clone(),
-                    temp_path: fetched_path(ctx.work_dir, track, index),
+                    temp_path: fetched_path(work_dir, track, index),
                 })
         })
         .collect();
     if jobs.is_empty() {
         return None;
     }
-    let runtime = match RuntimeBuilder::new_multi_thread()
-        .worker_threads(2)
-        .enable_all()
-        .build()
-    {
-        Ok(runtime) => runtime,
-        Err(error) => {
-            return Some(DashDownloadOutcome::Failed(DashDownloadError::Io(format!(
-                "failed to create async runtime: {error}"
-            ))));
+    let fetcher = MediaFetcher::new(config.additional_upstream_root.clone(), config.proxy_addr)
+        .with_policy(config.policy().clone());
+    let result = shared.control.fetch_all(
+        jobs,
+        config.max_concurrency,
+        |job, cancel| {
+            // Only the approved origin may receive credentials. The transport
+            // also strips them permanently on any cross-origin redirect.
+            let credentials = manual.filter(|m| m.approves(&job.url)).cloned();
+            fetch_segment(
+                job,
+                fetcher.clone(),
+                credentials,
+                cancel,
+                Arc::clone(shared),
+                Arc::clone(notify),
+            )
+        },
+        || {
+            if shared.downloaded_bytes.load(Ordering::Relaxed) > MAX_TOTAL_BYTES {
+                Err(DashDownloadError::TooLarge)
+            } else {
+                Ok(())
+            }
+        },
+    );
+    if !matches!(result, Err(TaskFailure::Runtime(_))) {
+        notify();
+    }
+    let failure = result.err()?;
+    if !matches!(failure, TaskFailure::Runtime(_)) {
+        shared.mark_remaining_cancelled();
+    }
+    let error = match failure {
+        TaskFailure::Cancelled => return Some(DashDownloadOutcome::Cancelled),
+        TaskFailure::Failed(error) => error,
+        TaskFailure::Panicked(_) => DashDownloadError::Io("segment task panicked".to_owned()),
+        TaskFailure::Runtime(error) => {
+            DashDownloadError::Io(format!("failed to create async runtime: {error}"))
         }
     };
-    runtime.block_on(run_fetches(jobs, ctx, cancel_rx))
+    Some(DashDownloadOutcome::Failed(error))
 }
 
-async fn run_fetches(
-    jobs: Vec<FetchJob>,
-    ctx: &FetchContext<'_>,
-    cancel_rx: watch::Receiver<bool>,
-) -> Option<DashDownloadOutcome> {
-    let fetcher = MediaFetcher::new(
-        ctx.config.additional_upstream_root.clone(),
-        ctx.config.proxy_addr,
-    )
-    .with_policy(ctx.config.policy().clone());
-    let semaphore = Arc::new(Semaphore::new(
-        ctx.config.max_concurrency.clamp(1, MAX_ALLOWED_CONCURRENCY),
-    ));
-    let mut set = JoinSet::new();
-    for job in jobs {
-        spawn_fetch_job(&mut set, job, &fetcher, &semaphore, ctx, &cancel_rx);
-    }
-
-    let mut first_error = None;
-    let mut saw_cancel = false;
-    while let Some(joined) = set.join_next().await {
-        let error = match joined {
-            Ok(Ok(())) => {
-                if ctx.shared.downloaded_bytes.load(Ordering::Relaxed) > MAX_TOTAL_BYTES {
-                    DashDownloadError::TooLarge
-                } else {
-                    continue;
-                }
-            }
-            Ok(Err(TaskFailure::Error(error))) => error,
-            Err(join) if join.is_panic() => {
-                DashDownloadError::Io("segment task panicked".to_owned())
-            }
-            Ok(Err(TaskFailure::Cancelled)) | Err(_) => {
-                saw_cancel = true;
-                continue;
-            }
-        };
-        if first_error.is_none() {
-            first_error = Some(error);
-            let _ = ctx.cancel_tx.send(true);
-            set.abort_all();
-        }
-    }
-    (ctx.notify)();
-    if let Some(error) = first_error {
-        ctx.shared.mark_remaining_cancelled();
-        return Some(DashDownloadOutcome::Failed(error));
-    }
-    if saw_cancel || ctx.shared.is_cancelled() {
-        ctx.shared.mark_remaining_cancelled();
-        return Some(DashDownloadOutcome::Cancelled);
-    }
-    None
-}
-
-fn spawn_fetch_job(
-    set: &mut JoinSet<Result<(), TaskFailure>>,
+async fn fetch_segment(
     job: FetchJob,
-    fetcher: &MediaFetcher,
-    semaphore: &Arc<Semaphore>,
-    ctx: &FetchContext<'_>,
-    cancel_rx: &watch::Receiver<bool>,
-) {
-    let semaphore = Arc::clone(semaphore);
-    let fetcher = fetcher.clone();
-    // Attach only for resources on the approved manifest origin;
-    // `fetch_to_file` also strips them permanently on any cross-origin or
-    // downgrade redirect.
-    let manual = ctx.manual.filter(|m| m.approves(&job.url)).cloned();
-    let mut cancel = cancel_rx.clone();
-    let shared = Arc::clone(ctx.shared);
-    let notify = Arc::clone(ctx.notify);
-    set.spawn(async move {
-        let Ok(_permit) = semaphore.acquire_owned().await else {
-            return Err(TaskFailure::Cancelled);
-        };
-        if !shared.pause.before_fetch(&shared.cancelled).await || *cancel.borrow() {
-            return Err(TaskFailure::Cancelled);
-        }
-        shared.set_status(job.track, job.index, SegmentStatus::Downloading);
-        notify();
-        let bytes_shared = Arc::clone(&shared);
-        let bytes_notify = Arc::clone(&notify);
-        let result = fetch_to_file(
-            &fetcher,
-            &job.url,
-            manual.as_ref(),
-            &job.temp_path,
-            &mut cancel,
-            move |delta| {
-                bytes_shared
-                    .downloaded_bytes
-                    .fetch_add(delta, Ordering::Relaxed);
-                bytes_notify();
-            },
-        )
-        .await;
-        drop(manual);
-        record_result(&shared, &job, result).inspect(|()| notify())
-    });
+    fetcher: MediaFetcher,
+    manual: Option<ManualCredentials>,
+    mut cancel: watch::Receiver<bool>,
+    shared: Arc<SharedProgress>,
+    notify: DownloadNotify,
+) -> Result<(), TaskFailure> {
+    shared.set_status(job.track, job.index, SegmentStatus::Downloading);
+    notify();
+    let result = fetch_to_file(
+        &fetcher,
+        &job.url,
+        manual.as_ref(),
+        &job.temp_path,
+        &mut cancel,
+        |delta| {
+            shared.downloaded_bytes.fetch_add(delta, Ordering::Relaxed);
+            notify();
+        },
+    )
+    .await;
+    drop(manual);
+    record_result(&shared, &job, result).inspect(|()| notify())
 }
 
 fn record_result(
@@ -221,7 +160,7 @@ fn record_result(
             message: error.to_string(),
         },
     );
-    Err(TaskFailure::Error(error))
+    Err(TaskFailure::Failed(error))
 }
 
 fn map_error(resource: DashResource, error: TransportError) -> DashDownloadError {

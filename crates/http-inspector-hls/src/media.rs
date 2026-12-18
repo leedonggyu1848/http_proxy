@@ -9,10 +9,12 @@ use crate::Origin;
 use crate::transport::DownloadPolicy;
 
 mod boxes;
+mod worker;
 
 pub use crate::download::{FfmpegError, TsSyncWriter, copy_cached_segment, run_ffmpeg};
 pub use crate::pause::PauseGate;
 pub use boxes::{valid_fmp4, valid_whole_fmp4};
+pub use worker::{DownloadControl, DownloadNotify, DownloadWorker, FetchFailure};
 
 const DEFAULT_MAX_CONCURRENCY: usize = 4;
 
