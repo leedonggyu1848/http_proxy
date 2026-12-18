@@ -309,6 +309,54 @@ fn proxy_records_and_log_work_without_a_display() -> TestResult {
     stop(&sandbox, proxy)
 }
 
+#[tokio::test]
+async fn watch_streams_records_until_the_daemon_stops() -> TestResult {
+    use std::time::Duration;
+    use tokio::io::AsyncBufReadExt as _;
+    use tokio::time::timeout;
+
+    let sandbox = Sandbox::new()?;
+    let proxy = start(&sandbox)?;
+    let mut watch = tokio::process::Command::from(sandbox.command(&["records", "watch", "--json"]))
+        .stdout(Stdio::piped())
+        .kill_on_drop(true)
+        .spawn()?;
+    let stdout = watch.stdout.take().ok_or("missing watch stream")?;
+    let mut lines = tokio::io::BufReader::new(stdout).lines();
+    let mut next = async || -> TestResult<Value> {
+        let line = timeout(Duration::from_secs(10), lines.next_line())
+            .await??
+            .ok_or("watch ended before the final event")?;
+        let event: Value = serde_json::from_str(&line)?;
+        assert_eq!(event["schema"], 1);
+        Ok(event)
+    };
+
+    // Wait for the subscription before generating traffic.
+    assert_eq!(next().await?["event"], "started");
+    let id = capture(&sandbox, proxy)?;
+    let added = next().await?;
+    assert_eq!(added["event"], "added");
+    assert_eq!(added["record"]["id"].to_string(), id);
+
+    sandbox.json(&["records", "clear", "--json"])?;
+    // A request can reach the watcher before its response settles.
+    let mut event = next().await?;
+    while event["event"] == "updated" {
+        assert_eq!(event["record"]["id"].to_string(), id);
+        event = next().await?;
+    }
+    assert_eq!(event["event"], "cleared");
+    sandbox.json(&["proxy", "stop", "--json"])?;
+    assert_eq!(next().await?["event"], "daemon_stopped");
+    assert!(
+        timeout(Duration::from_secs(10), watch.wait())
+            .await??
+            .success()
+    );
+    Ok(())
+}
+
 /// `exec` runs one command through the daemon's proxy with a temporary CA
 /// bundle, returns its exit code, and removes the bundle afterwards.
 #[test]
