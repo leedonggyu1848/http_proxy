@@ -165,9 +165,17 @@ impl Job {
     }
 
     pub(super) fn can_flush(&self) -> bool {
-        self.file_format.is_some() || (self.recording.is_some() && self.request.as_ref().is_some_and(|request| {
-            matches!(&request.source, Source::Stream(plan) if super::cached(plan))
-        }))
+        if self.file_format.is_some() {
+            return true;
+        }
+        let Some(Request {
+            source: Source::Stream(plan),
+            ..
+        }) = &self.request
+        else {
+            return false;
+        };
+        self.recording.is_some() && super::cached(plan)
     }
 
     pub(super) fn fall_back(&mut self) -> bool {

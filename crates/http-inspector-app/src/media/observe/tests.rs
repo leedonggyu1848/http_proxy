@@ -1074,3 +1074,46 @@ fn unknown_fetch_origin_automatically_uses_captured_playback() -> TestResult {
     assert!(saved.partial && saved.origins.is_empty() && super::super::cached(&saved.plan));
     Ok(())
 }
+
+#[test]
+fn automatic_playback_respects_quality_cap_on_timeout_and_stop() -> TestResult {
+    for dash in [false, true] {
+        for stop in [false, true] {
+            let mut p = Playback::new(DownloadMode::Full);
+            p.settings.quality = MediaQuality::UpTo720;
+            let second = if dash {
+                p.silent("movie.mpd", &mpd("static", 1, false).replace("720", "1080"))?;
+                p.silent("video.mp4", "init")?;
+                p.silent("video1.m4s", "one")?;
+                "video2.m4s"
+            } else {
+                p.silent("master.m3u8", MASTER)?;
+                p.silent("high.m3u8", VOD)?;
+                p.silent("a.ts", "one")?;
+                "b.ts"
+            };
+            if stop {
+                p.silent(second, "two")?;
+            } else {
+                assert!(p.after_buffering(second, "two")?.is_empty());
+            }
+            assert!(p.detector.finish_all(&p.settings).is_empty());
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn capped_full_download_never_falls_back_to_higher_playback() -> TestResult {
+    let mut p = Playback::new(DownloadMode::Full);
+    p.settings.quality = MediaQuality::UpTo720;
+    p.silent("master.m3u8", MASTER)?;
+    p.silent("low.m3u8", &VOD.replace(".ts", "-low.ts"))?;
+    p.silent("high.m3u8", VOD)?;
+    p.silent("a.ts", "one")?;
+    let events = p.after_buffering("b.ts", "two")?;
+    assert!(
+        matches!(events.as_slice(), [Event::Full {playback: None, job}] if job.quality == Some(720))
+    );
+    Ok(())
+}

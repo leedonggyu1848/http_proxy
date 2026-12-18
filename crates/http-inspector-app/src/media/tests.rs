@@ -753,10 +753,10 @@ fn full_stream_queue_reports_incomplete_instead_of_exporting_mislabeled_jpegs() 
 }
 
 #[test]
-fn full_failure_falls_back_once_in_the_same_row_before_or_after_capture_ends() -> TestResult {
+fn only_failed_full_downloads_fall_back_before_or_after_capture_ends() -> TestResult {
     let directory = tempfile::tempdir()?;
     let target = target(&directory);
-    for finished in [false, true] {
+    for (finished, cancel) in [(false, false), (true, false), (false, true), (true, true)] {
         let mut manager = MediaManager::new(MediaSettings {
             mode: DownloadMode::Full,
             directory: directory.path().to_owned(),
@@ -797,6 +797,17 @@ fn full_failure_falls_back_once_in_the_same_row_before_or_after_capture_ends() -
         }
         let job = manager.recording(id).ok_or("missing row")?;
         let row = job.id;
+        if cancel {
+            manager.cancel(row);
+            if let Some(ready) = pending {
+                manager.finalize(id, ready, &target);
+            }
+            let cancelled = manager.job_mut(row).ok_or("lost cancelled row")?;
+            assert_eq!(cancelled.status, Status::Cancelled);
+            assert!(cancelled.playback.is_none());
+            assert!(!cancelled.fall_back());
+            continue;
+        }
         job.finish_as(if finished {
             Status::Auth
         } else {

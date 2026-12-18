@@ -452,7 +452,7 @@ impl MediaManager {
                                 self.observe_recording(info, worker);
                             }
                         } else {
-                            if self.at_capacity()
+                            if (self.settings.mode != DownloadMode::Full || self.at_capacity())
                                 && let Some(info) = &playback
                             {
                                 worker.control(Control::Cancel(info.id));
