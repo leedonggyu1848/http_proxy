@@ -140,11 +140,9 @@ pub(crate) struct ExportRequest {
     pub(crate) redact_query: Vec<String>,
 }
 
-/// `records hls`: inspect a playlist, or download one variant to `output`.
+/// Playlist selection shared by inspection and download requests.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct HlsRequest {
     pub(crate) id: RecordRef,
     pub(crate) variant: Option<usize>,
-    /// Absolute destination of the media file; `None` only inspects.
-    pub(crate) output: Option<PathBuf>,
 }

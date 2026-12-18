@@ -62,11 +62,11 @@ fn requests_survive_the_wire() -> Result<(), CliError> {
             max_bytes: Some(4096),
             path: Some(TreePath::Json("$.items[0]".to_owned())),
         }),
-        Request::Watch {
+        Request::Stream(StreamRequest::Watch {
             filter: filter.clone(),
             since: None,
             full: false,
-        },
+        }),
         Request::Wait {
             filter,
             since: None,
@@ -100,11 +100,13 @@ fn requests_survive_the_wire() -> Result<(), CliError> {
             filter: FilterSpec::default(),
             openapi: true,
         },
-        Request::Hls(HlsRequest {
-            id: RecordRef::new(9),
-            variant: Some(1),
-            output: Some(PathBuf::from("/tmp/video.ts")),
-        }),
+        Request::hls(
+            HlsRequest {
+                id: RecordRef::new(9),
+                variant: Some(1),
+            },
+            Some(PathBuf::from("/tmp/video.ts")),
+        ),
         Request::Stop,
     ]
     .into_iter()
@@ -196,6 +198,29 @@ fn legacy_schema_one_requests_keep_their_wire_shape() -> Result<(), CliError> {
         }
         assert_eq!(request.to_json(), emitted);
     }
+    Ok(())
+}
+
+#[test]
+fn hls_uses_an_event_stream_only_for_downloads() -> Result<(), CliError> {
+    let message = |output: Option<&str>| {
+        json!({
+            "schema": 1, "command": "records.hls",
+            "args": { "id": 7, "variant": null, "output": output },
+        })
+    };
+    let wire = message(None);
+    let inspect = Request::from_json(&wire)?;
+    assert!(matches!(inspect, Request::Hls(_)));
+    assert_eq!(inspect.to_json(), wire);
+
+    let wire = message(Some("/tmp/movie.mp4"));
+    let download = Request::from_json(&wire)?;
+    assert!(matches!(
+        download,
+        Request::Stream(StreamRequest::Download { .. })
+    ));
+    assert_eq!(download.to_json(), wire);
     Ok(())
 }
 

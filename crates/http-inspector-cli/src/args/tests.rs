@@ -37,7 +37,7 @@ fn parses_repeatable_redact_query_keys() -> Result<(), Box<dyn std::error::Error
     let Command::Records(command) = cli.command else {
         return Err("expected records subcommand".into());
     };
-    let crate::protocol::Request::Export(request) = command.request() else {
+    let crate::protocol::Request::Export(request) = command.request()? else {
         return Err("expected export request".into());
     };
     assert_eq!(request.redact_query, vec!["access_token", "sig"]);

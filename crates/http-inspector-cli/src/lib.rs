@@ -88,7 +88,7 @@ use std::process::ExitCode;
 
 use clap::Parser as _;
 
-use args::{CaCommand, Cli, Command, LogCommand, ProxyCommand, RecordsCommand};
+use args::{CaCommand, Cli, Command, LogCommand, ProxyCommand};
 use control::ControlPath;
 use error::{CliError, ErrorCode};
 use output::{Kind, Output};
@@ -154,16 +154,11 @@ pub fn run(args: Vec<OsString>) -> ExitCode {
 fn execute(command: &Command, control: &ControlPath, output: Output) -> Result<u8, CliError> {
     match command {
         Command::Proxy(ProxyCommand::Start(start)) => start::start(control, start, output)?,
-        Command::Proxy(ProxyCommand::Stop) => {
-            output.document(Kind::Stopped, &client::call(control, &Request::Stop)?);
-        }
-        Command::Proxy(ProxyCommand::Status) => {
-            output.document(Kind::Status, &client::call(control, &Request::Status)?);
-        }
+        Command::Proxy(ProxyCommand::Stop) => send(&Request::Stop, control, output)?,
+        Command::Proxy(ProxyCommand::Status) => send(&Request::Status, control, output)?,
         Command::Proxy(ProxyCommand::Set(set)) => {
             let enabled = matches!(set.https_inspection, args::OnOff::On);
-            let status = client::call(control, &Request::SetHttpsInspection(enabled))?;
-            output.document(Kind::Status, &status);
+            send(&Request::SetHttpsInspection(enabled), control, output)?;
         }
         Command::Proxy(ProxyCommand::Env(env)) => {
             let status = client::call(control, &Request::Status)?;
@@ -173,10 +168,9 @@ fn execute(command: &Command, control: &ControlPath, output: Output) -> Result<u
             );
         }
         Command::Ca(CaCommand::Info) => output.document(Kind::CaInfo, &local::ca_info()?),
-        Command::Records(records) => run_records(records, control, output)?,
+        Command::Records(records) => send(&records.request()?, control, output)?,
         Command::Log(LogCommand::Save { path }) => {
-            let saved = client::call(control, &Request::SaveLog(absolute(path)?))?;
-            output.document(Kind::LogSaved, &saved);
+            send(&Request::SaveLog(absolute(path)?), control, output)?;
         }
         Command::Shell(args) => return shell::shell(args, control, output),
         Command::Exec(args) => return shell::exec(args, control, output),
@@ -186,65 +180,40 @@ fn execute(command: &Command, control: &ControlPath, output: Output) -> Result<u
     Ok(0)
 }
 
-/// Runs a `records` command. Paths are made absolute here, because the
-/// daemon runs in `/`.
-fn run_records(
-    records: &RecordsCommand,
-    control: &ControlPath,
-    output: Output,
-) -> Result<(), CliError> {
-    let mut request = records.request();
-    absolutize(&mut request)?;
-    if let Request::Export(export) = &request
+/// Choose the response format from the exact request sent to the daemon.
+fn send(request: &Request, control: &ControlPath, output: Output) -> Result<(), CliError> {
+    if let Request::Export(export) = request
         && !export.redact_query.is_empty()
     {
         require_capability(control, CAPABILITY_EXPORT_REDACT_QUERY, "--redact-query")?;
     }
-    match (records, &request) {
-        (RecordsCommand::Watch(_), _) => {
-            client::stream(control, &request, |event| output.event(event))?;
+    let kind = match request {
+        Request::Stream(_) => return client::stream(control, request, |event| output.event(event)),
+        Request::Export(export) if export.output.is_none() => {
+            return print_raw(control, request, "har");
         }
-        (RecordsCommand::Hls(_), Request::Hls(hls)) if hls.output.is_some() => {
-            client::stream(control, &request, |event| output.event(event))?;
-        }
-        (RecordsCommand::Export(_), Request::Export(export)) if export.output.is_none() => {
-            let reply = client::call(control, &request)?;
-            crate::output::raw(reply.get("har").unwrap_or(&serde_json::Value::Null));
-        }
-        (RecordsCommand::Endpoints(_), Request::Endpoints { openapi: true, .. }) => {
-            let reply = client::call(control, &request)?;
-            crate::output::raw(reply.get("openapi").unwrap_or(&serde_json::Value::Null));
-        }
-        _ => {
-            let kind = match records {
-                RecordsCommand::List(_) => Kind::List,
-                RecordsCommand::Show(_) => Kind::Show,
-                RecordsCommand::Body(_) => Kind::Body,
-                RecordsCommand::Wait(_) => Kind::Wait,
-                RecordsCommand::Curl(_) => Kind::Curl,
-                RecordsCommand::Replay(_) => Kind::Replay,
-                RecordsCommand::Export(_) => Kind::Exported,
-                RecordsCommand::Endpoints(_) => Kind::Endpoints,
-                RecordsCommand::Hls(_) => Kind::Hls,
-                RecordsCommand::Watch(_) | RecordsCommand::Clear => Kind::Cleared,
-            };
-            output.document(kind, &client::call(control, &request)?);
-        }
-    }
+        Request::Endpoints { openapi: true, .. } => return print_raw(control, request, "openapi"),
+        Request::Start(_) | Request::Status | Request::SetHttpsInspection(_) => Kind::Status,
+        Request::Stop => Kind::Stopped,
+        Request::SaveLog(_) => Kind::LogSaved,
+        Request::List { .. } => Kind::List,
+        Request::Show { .. } => Kind::Show,
+        Request::Body(_) => Kind::Body,
+        Request::Wait { .. } => Kind::Wait,
+        Request::Curl { .. } => Kind::Curl,
+        Request::Replay(_) => Kind::Replay,
+        Request::Export(_) => Kind::Exported,
+        Request::Endpoints { .. } => Kind::Endpoints,
+        Request::Hls(_) => Kind::Hls,
+        Request::Clear => Kind::Cleared,
+    };
+    output.document(kind, &client::call(control, request)?);
     Ok(())
 }
 
-/// Makes the file paths of a request absolute.
-fn absolutize(request: &mut Request) -> Result<(), CliError> {
-    let path = match request {
-        Request::Replay(replay) => &mut replay.body_file,
-        Request::Export(export) => &mut export.output,
-        Request::Hls(hls) => &mut hls.output,
-        _ => return Ok(()),
-    };
-    if let Some(relative) = path.take() {
-        *path = Some(absolute(&relative)?);
-    }
+fn print_raw(control: &ControlPath, request: &Request, field: &str) -> Result<(), CliError> {
+    let reply = client::call(control, request)?;
+    output::raw(reply.get(field).unwrap_or(&serde_json::Value::Null));
     Ok(())
 }
 
@@ -338,7 +307,7 @@ mod tests {
         let Command::Records(records) = cli.command else {
             return Err("expected records command".into());
         };
-        let error = run_records(&records, &control, Output::new(true))
+        let error = send(&records.request()?, &control, Output::new(true))
             .err()
             .ok_or("expected outdated daemon error")?;
         assert_eq!(error.code, ErrorCode::DaemonUnavailable);
