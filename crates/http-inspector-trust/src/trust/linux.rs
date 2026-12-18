@@ -80,12 +80,7 @@ impl PlatformStore {
         }
         let nickname = nickname(certificate);
         let entries = self.run(&["-L"], None).await?;
-        let entries = String::from_utf8_lossy(&entries);
-        let Some(trust) = entries.lines().find_map(|line| {
-            line.strip_prefix(&nickname)
-                .filter(|suffix| suffix.starts_with(char::is_whitespace))
-                .and_then(|suffix| suffix.split_whitespace().next())
-        }) else {
+        let Some(trusted) = ssl_trust(&String::from_utf8_lossy(&entries), &nickname) else {
             return Ok(CaTrustStatus::NotInstalled);
         };
         let stored = self.run(&["-L", "-n", &nickname, "-r"], None).await?;
@@ -95,13 +90,11 @@ impl PlatformStore {
                     .to_owned(),
             ));
         }
-        Ok(
-            if trust.split(',').next().is_some_and(|ssl| ssl.contains('C')) {
-                CaTrustStatus::Trusted
-            } else {
-                CaTrustStatus::Untrusted
-            },
-        )
+        Ok(if trusted {
+            CaTrustStatus::Trusted
+        } else {
+            CaTrustStatus::Untrusted
+        })
     }
 
     pub(super) async fn install(
@@ -184,7 +177,7 @@ impl PlatformStore {
         Ok(lock)
     }
 
-    async fn run(&self, args: &[&str], input: Option<&[u8]>) -> Result<Vec<u8>, CaTrustError> {
+    fn command(&self, args: &[&str], input: bool) -> Command {
         let mut database = OsString::from("sql:");
         database.push(&self.database);
         let mut command = Command::new(certutil());
@@ -193,14 +186,15 @@ impl PlatformStore {
             .arg("-d")
             .arg(database)
             .env("LC_ALL", "C")
-            .stdin(if input.is_some() {
-                Stdio::piped()
-            } else {
-                Stdio::null()
-            })
+            .stdin(if input { Stdio::piped() } else { Stdio::null() })
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .kill_on_drop(true);
+        command
+    }
+
+    async fn run(&self, args: &[&str], input: Option<&[u8]>) -> Result<Vec<u8>, CaTrustError> {
+        let mut command = self.command(args, input.is_some());
         let operation = async {
             let mut child = command.spawn().map_err(|error| {
                 if error.kind() == std::io::ErrorKind::NotFound {
@@ -257,6 +251,17 @@ async fn lock_exclusive_within(lock: &File, wait: Duration) -> Result<(), CaTrus
             }
         }
     }
+}
+
+/// A nickname may contain spaces. Only the first comma-separated NSS
+/// column describes SSL trust. The caller still verifies the entry's DER.
+fn ssl_trust(entries: &str, nickname: &str) -> Option<bool> {
+    let flags = entries.lines().find_map(|line| {
+        line.strip_prefix(nickname)
+            .filter(|suffix| suffix.starts_with(char::is_whitespace))
+            .and_then(|suffix| suffix.split_whitespace().next())
+    })?;
+    Some(flags.split(',').next().is_some_and(|ssl| ssl.contains('C')))
 }
 
 fn nickname(certificate: &CertificateDer<'_>) -> String {

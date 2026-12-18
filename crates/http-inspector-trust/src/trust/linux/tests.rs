@@ -7,6 +7,16 @@ use crate::ca::CaInfo;
 use crate::trust::{CaTrustStore, public_certificate};
 
 #[test]
+fn trust_listing_requires_an_exact_nickname_and_ssl_authority_flag() {
+    let entries = "Inspector 121  C,,\nInspector 12   u,C,C\nInspector 1\tCT,,\n";
+    assert_eq!(super::ssl_trust(entries, "Inspector 1"), Some(true));
+    assert_eq!(super::ssl_trust(entries, "Inspector 12"), Some(false));
+    assert_eq!(super::ssl_trust(entries, "Inspector 121"), Some(true));
+    assert_eq!(super::ssl_trust(entries, "Inspector 2"), None);
+    assert_eq!(super::ssl_trust("Inspector 123 C,,", "Inspector 12"), None);
+}
+
+#[test]
 fn selects_chromium_database_with_legacy_precedence() -> Result<(), Box<dyn Error>> {
     let home = tempfile::tempdir()?;
     assert_eq!(

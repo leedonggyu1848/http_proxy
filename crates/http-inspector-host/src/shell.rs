@@ -99,7 +99,7 @@ pub struct ShellEnvironment {
 impl ShellEnvironment {
     /// Proxy variables for `proxy`, which must be a loopback listener.
     pub const fn new(proxy: SocketAddr, no_proxy: NoProxy) -> Result<Self, ShellEnvironmentError> {
-        if !proxy.ip().is_loopback() || proxy.port() == 0 {
+        if !crate::is_local_proxy(proxy) {
             return Err(ShellEnvironmentError::InvalidProxyAddress);
         }
         Ok(Self {
