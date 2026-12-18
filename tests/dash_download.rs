@@ -1872,40 +1872,51 @@ async fn cancelling_single_file_cached_download_during_assembling_skips_muxing()
     assert_eq!(plan.cached_count, 1);
     assert_eq!(plan.missing_count, 0);
 
-    // Pause the worker inside its first notify (Assembling), cancel, then resume.
-    let (notify_tx, notify_rx) = std::sync::mpsc::channel();
-    let (resume_tx, resume_rx) = std::sync::mpsc::sync_channel::<()>(1);
-    let resume_rx = Mutex::new(Some(resume_rx));
-    let out_dir = TempDir::new()?;
-    let handle = start_dash_download(
-        DashDownloadConfig::new(plan, out_dir.path().to_path_buf(), Some(store)),
-        move || {
-            let _ = notify_tx.send(());
-            let first = resume_rx
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .take();
-            if let Some(resume) = first {
-                let _ = resume.recv_timeout(TEST_TIMEOUT);
-            }
-        },
-    )?;
+    for poll in [true, false] {
+        // Pause in Assembling to cancel, then hold Finished open for the UI poll.
+        let (notify_tx, notify_rx) = std::sync::mpsc::channel();
+        let (resume_tx, resume_rx) = std::sync::mpsc::channel();
+        let resume_rx = Mutex::new(resume_rx);
+        let out_dir = TempDir::new()?;
+        let handle = start_dash_download(
+            DashDownloadConfig::new(
+                plan.clone(),
+                out_dir.path().to_path_buf(),
+                Some(store.clone()),
+            ),
+            move || {
+                let _ = notify_tx.send(());
+                let _ = resume_rx
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .recv_timeout(TEST_TIMEOUT);
+            },
+        )?;
 
-    notify_rx.recv_timeout(TEST_TIMEOUT)?;
-    assert_eq!(handle.progress().phase, DashDownloadPhase::Assembling);
-    handle.cancel();
-    let _ = resume_tx.send(());
-
-    let outcome = tokio::task::spawn_blocking(move || handle.wait()).await?;
-    assert_eq!(outcome, DashDownloadOutcome::Cancelled);
-    // The result and final callback can arrive in either order. Observe the
-    // second notification and the producer's exit to rule out a Muxing phase.
-    notify_rx.recv_timeout(TEST_TIMEOUT)?;
-    assert_eq!(
-        notify_rx.recv_timeout(TEST_TIMEOUT),
-        Err(std::sync::mpsc::RecvTimeoutError::Disconnected)
-    );
-    assert_eq!(dir_entry_count(out_dir.path())?, 0);
+        notify_rx.recv_timeout(TEST_TIMEOUT)?;
+        assert_eq!(handle.progress().phase, DashDownloadPhase::Assembling);
+        handle.cancel();
+        resume_tx.send(())?;
+        if poll {
+            notify_rx.recv_timeout(TEST_TIMEOUT)?;
+            assert_eq!(handle.progress().phase, DashDownloadPhase::Finished);
+            assert_eq!(handle.try_finish(), Some(DashDownloadOutcome::Cancelled));
+            resume_tx.send(())?;
+        } else {
+            // Let the final callback return immediately. The notification must
+            // already be available when the blocking caller gets its result.
+            resume_tx.send(())?;
+            let outcome = tokio::task::spawn_blocking(move || handle.wait()).await?;
+            assert_eq!(outcome, DashDownloadOutcome::Cancelled);
+            notify_rx.try_recv()?;
+        }
+        drop(resume_tx);
+        assert_eq!(
+            notify_rx.recv_timeout(TEST_TIMEOUT),
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected)
+        );
+        assert_eq!(dir_entry_count(out_dir.path())?, 0);
+    }
     Ok(())
 }
 

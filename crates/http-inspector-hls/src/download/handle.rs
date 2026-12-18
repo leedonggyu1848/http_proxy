@@ -67,7 +67,9 @@ impl HlsDownloadHandle {
     /// returns its final outcome.
     #[must_use]
     pub fn wait(self) -> HlsDownloadOutcome {
-        self.done.recv().unwrap_or_else(|_| {
+        // The worker sends one result, then closes the channel after notifying.
+        // Iterating to disconnect also waits for that final callback to return.
+        self.done.iter().last().unwrap_or_else(|| {
             HlsDownloadOutcome::Failed(HlsDownloadError::Io(
                 "HLS download worker stopped unexpectedly".to_owned(),
             ))
@@ -141,10 +143,10 @@ fn start_job(
                 &notify,
             );
             worker_shared.set_phase(HlsDownloadPhase::Finished);
-            // Notify before sending the outcome so that a caller returning
-            // from `wait` has already seen every notification.
-            notify();
+            // A UI awakened by the callback must be able to poll the result.
             let _ = done_tx.send(outcome);
+            notify();
+            drop(done_tx);
         })
         .map_err(|error| {
             HlsDownloadError::Io(format!("failed to start download thread: {error}"))
