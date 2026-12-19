@@ -180,7 +180,7 @@ impl MediaManager {
             if job.playback.take().is_some() {
                 job.recording = None;
             }
-            if job.status == Status::Recording || (job.automatic && !job.running()) {
+            if job.status() == Status::Recording || (job.automatic && !job.running()) {
                 job.cancel();
             }
             if job.can_retry() {
@@ -208,7 +208,7 @@ impl MediaManager {
         for job in self
             .jobs
             .iter_mut()
-            .filter(|job| job.status == Status::Queued)
+            .filter(|job| job.status() == Status::Queued)
         {
             if job.start(None).is_ok() {
                 job.wait();
@@ -232,8 +232,8 @@ impl MediaManager {
         DownloadDeletion(
             self.jobs
                 .iter()
-                .filter(|job| ids.contains(&job.id) && !job.status.active())
-                .filter_map(|job| Some((job.id, job.path.clone()?, job.bytes)))
+                .filter(|job| ids.contains(&job.id) && !job.status().active())
+                .filter_map(|job| Some((job.id, job.path()?.to_owned(), job.bytes())))
                 .collect(),
         )
     }
@@ -241,7 +241,7 @@ impl MediaManager {
     /// Keep live jobs attached to their workers even for stale UI selections.
     pub fn remove_history(&mut self, ids: &HashSet<JobId>) {
         self.jobs
-            .retain(|job| job.status.active() || !ids.contains(&job.id));
+            .retain(|job| job.status().active() || !ids.contains(&job.id));
         if self.notice.is_some_and(|id| self.job(id).is_none()) {
             self.notice = None;
         }
@@ -251,14 +251,14 @@ impl MediaManager {
         self.jobs.iter_mut().find(|job| job.id == id)
     }
 
-    fn new_job(&mut self, target: &Target) -> Job {
+    const fn next_job_id(&mut self) -> JobId {
         self.next_id += 1;
-        Job::new(JobId(self.next_id), target.directory.clone())
+        JobId(self.next_id)
     }
 
     #[must_use]
     pub fn active_count(&self) -> usize {
-        self.jobs.iter().filter(|job| job.status.active()).count()
+        self.jobs.iter().filter(|job| job.status().active()).count()
     }
 
     pub const fn take_notice(&mut self) -> Option<JobId> {
@@ -302,7 +302,7 @@ impl MediaManager {
 
     fn control(&mut self, id: JobId, command: fn(RecordId) -> Control) {
         if let Some(job) = self.job(id)
-            && (job.status == Status::Recording || job.playback.is_some())
+            && (job.status() == Status::Recording || job.playback.is_some())
             && let Some(recording) = job.recording
             && let Some(worker) = self.workers.last_mut().filter(|worker| !worker.finishing)
         {
@@ -326,7 +326,7 @@ impl MediaManager {
         let free = self.has_slot();
         let job = self
             .job_mut(id)
-            .filter(|job| job.status == Status::Auth && job.can_retry())
+            .filter(|job| job.status() == Status::Auth && job.can_retry())
             .ok_or(ManualCredentialsError::NotEligible)?;
         let credentials = job.credentials(auth)?;
         if free {
@@ -397,20 +397,19 @@ impl MediaManager {
         target: Target,
         auth: ManualAuth,
     ) -> Result<Job, ManualCredentialsError> {
-        let mut job = self.new_job(&target);
-        job.queue(plan, target, None);
+        let mut job = Job::stream(self.next_job_id(), plan, target, None);
         let credentials = job.credentials(auth)?;
         if self.has_slot() {
             job.start(credentials)?;
         } else if credentials.is_some() {
-            job.finish_as(Status::Auth);
+            job.require_auth();
         }
         Ok(job)
     }
 
     fn add(&mut self, job: Job) -> JobId {
         let id = job.id;
-        if !job.status.active() && self.settings.notify {
+        if !job.status().active() && self.settings.notify {
             self.notice = Some(id);
         }
         self.jobs.push(job);
@@ -435,13 +434,13 @@ impl MediaManager {
         for job in self
             .jobs
             .iter_mut()
-            .filter(|job| job.status == Status::Queued)
+            .filter(|job| job.status() == Status::Queued)
         {
             if slots == 0 {
                 break;
             }
             if job.start(None).is_err() {
-                job.finish_as(Status::Auth);
+                job.require_auth();
             }
             if job.running() {
                 slots -= 1;
@@ -450,7 +449,7 @@ impl MediaManager {
             }
         }
         for job in &mut self.jobs {
-            if !job.status.active()
+            if !job.status().active()
                 && job.playback.take().is_some()
                 && let Some(id) = job.recording
                 && let Some(worker) = self.workers.last_mut().filter(|worker| !worker.finishing)
@@ -466,19 +465,16 @@ impl MediaManager {
         let mut remaining = FILE_QUEUE_LIMIT.saturating_sub(
             self.jobs
                 .iter()
-                .filter(|job| job.file_format.is_some() && job.status.active())
+                .filter(|job| job.file_format().is_some() && job.status().active())
                 .count(),
         );
         for worker in &mut workers {
             for event in worker.poll(wait) {
                 match event {
                     Event::File(file) => {
-                        let mut job = self.new_job(&worker.target);
-                        job.automatic = true;
-                        job.queue_file(file, worker.target.clone());
+                        let mut job = Job::file(self.next_job_id(), file, worker.target.clone());
                         if remaining == 0 {
-                            job.forget_request();
-                            job.finish_as(Status::Incomplete);
+                            job.incomplete();
                         } else {
                             remaining -= 1;
                         }
@@ -512,21 +508,21 @@ impl MediaManager {
 
     fn observe_recording(&mut self, info: Recording, worker: &mut Worker) {
         if let Some(job) = self.recording(info.id) {
-            if job.status == Status::Recording {
+            if job.status() == Status::Recording {
                 job.record(info);
             } else if let Some(Playback::Collecting(current)) = &mut job.playback {
                 *current = info;
             }
             return;
         }
-        let mut job = self.new_job(&worker.target);
         let id = info.id;
-        job.record(info);
+        let mut job =
+            Job::from_recording(self.next_job_id(), worker.target.directory.clone(), info);
         if self.at_capacity() {
             if !worker.finishing {
                 worker.control(Control::Cancel(id));
             }
-            job.finish_as(Status::Incomplete);
+            job.incomplete();
         }
         self.add(job);
     }
@@ -539,10 +535,10 @@ impl MediaManager {
         let notify = self.settings.notify;
         if let Some(job) = self.recording(id) {
             job.playback = None;
-            if job.status != Status::Recording {
+            if job.status() != Status::Recording {
                 return;
             }
-            job.finish_as(Status::Incomplete);
+            job.incomplete();
             if notify {
                 self.notice = Some(job.id);
             }
@@ -558,7 +554,7 @@ impl MediaManager {
         // accidentally supplies a nonempty list of allowed download origins.
         ready.origins.clear();
         if let Some(job) = self.recording(id) {
-            if job.status == Status::Recording {
+            if job.status() == Status::Recording {
                 job.ready(ready, target.clone());
             } else if job.playback.is_some() {
                 job.playback = Some(Playback::Captured(ready, target.clone()));
@@ -569,7 +565,7 @@ impl MediaManager {
     fn at_capacity(&self) -> bool {
         self.jobs
             .iter()
-            .filter(|job| job.automatic && job.file_format.is_none() && job.status.active())
+            .filter(|job| job.automatic && job.file_format().is_none() && job.status().active())
             .count()
             >= AUTOMATIC_QUEUE_LIMIT
     }
@@ -579,12 +575,10 @@ impl MediaManager {
         if self.settings.mode != DownloadMode::Full {
             return;
         }
-        let mut job = self.new_job(target);
-        job.ready(ready, target.clone());
+        let mut job = Job::automatic(self.next_job_id(), ready, target.clone());
         job.recording = playback.as_ref().map(|info| info.id);
         if self.at_capacity() {
-            job.forget_request();
-            job.finish_as(Status::Incomplete);
+            job.incomplete();
         } else {
             job.playback = playback.map(Playback::Collecting);
         }
@@ -597,7 +591,7 @@ impl MediaManager {
         let newest = self
             .jobs
             .iter()
-            .filter_map(|job| job.finished_order)
+            .filter_map(Job::finished_order)
             .max()
             .unwrap_or_default();
         if newest <= self.last_pruned {
@@ -607,7 +601,7 @@ impl MediaManager {
         let mut results: Vec<_> = self
             .jobs
             .iter_mut()
-            .filter_map(|job| job.finished_order.map(|order| (order, job)))
+            .filter_map(|job| job.finished_order().map(|order| (order, job)))
             .collect();
         results.sort_unstable_by_key(|(order, _)| std::cmp::Reverse(*order));
         for (_, job) in results
@@ -619,7 +613,7 @@ impl MediaManager {
         }
         if let Some(cutoff) = results.get(HISTORY_LIMIT).map(|(order, _)| *order) {
             self.jobs
-                .retain(|job| job.finished_order.is_none_or(|order| order > cutoff));
+                .retain(|job| job.finished_order().is_none_or(|order| order > cutoff));
         }
     }
 }

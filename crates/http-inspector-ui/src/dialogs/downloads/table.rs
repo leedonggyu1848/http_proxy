@@ -40,7 +40,10 @@ impl Filter {
                 (Self::Finished, text.finished),
                 (Self::Failed, lang.shared().failed),
             ] {
-                let count = jobs.iter().filter(|job| filter.matches(job.status)).count();
+                let count = jobs
+                    .iter()
+                    .filter(|job| filter.matches(job.status()))
+                    .count();
                 if controls::counted_tab(ui, *self == filter, label, count).clicked() {
                     *self = filter;
                 }
@@ -139,13 +142,13 @@ pub(super) fn show(
 }
 
 fn progress_hint(job: &Job) -> Option<String> {
-    if job.file_format.is_some()
+    if job.file_format().is_some()
         || job.total == 0
-        || !matches!(job.status, Status::Running | Status::Paused)
+        || !matches!(job.status(), Status::Running | Status::Paused)
     {
         return None;
     }
-    let percent = job.completed.saturating_mul(100) / job.total;
+    let percent = job.completed().saturating_mul(100) / job.total;
     Some(format!("{percent}%"))
 }
 
@@ -207,11 +210,11 @@ impl Columns {
         let percent = progress_hint(job);
         response.widget_info(|| {
             let status = super::status(job, lang);
-            let label = match (&job.file_format, &percent) {
+            let label = match (job.file_format(), &percent) {
                 (Some(format), _) => format!(
                     "{format} {} {status} {}",
                     job.name,
-                    ByteSize::new(job.bytes)
+                    ByteSize::new(job.bytes())
                 ),
                 (None, Some(value)) => format!("{} {status} {value}", job.name),
                 (None, None) => format!("{} {status}", job.name),
@@ -257,18 +260,14 @@ impl Columns {
         };
         let status = CellStyle {
             font: fonts::control(),
-            color: if super::is_failure(job.status) {
+            color: if super::is_failure(job.status()) {
                 palette.error
             } else {
                 palette.text
             },
         };
-        let format = match (&job.file_format, job.hls) {
-            (Some(format), _) => format.as_str(),
-            (None, true) => "HLS",
-            (None, false) => "DASH",
-        };
-        let name = if job.live && job.file_format.is_none() {
+        let format = job.format_label();
+        let name = if job.live && job.file_format().is_none() {
             format!("{format} · {} · {}", lang.downloads().live, job.name)
         } else {
             format!("{format} · {}", job.name)
@@ -279,19 +278,19 @@ impl Columns {
             ui,
             rect,
             self.size,
-            &ByteSize::new(job.bytes).to_string(),
+            &ByteSize::new(job.bytes()).to_string(),
             &data,
         );
-        if job.file_format.is_some() {
+        if job.file_format().is_some() {
             for column in [self.quality, self.duration, self.segments, self.reused] {
                 table_rows::paint_right(ui, rect, column, lang.shared().not_observed, &data);
             }
             return elided;
         }
         let progress = if job.total == 0 {
-            job.completed.to_string()
+            job.completed().to_string()
         } else {
-            format!("{}/{}", job.completed, job.total)
+            format!("{}/{}", job.completed(), job.total)
         };
         let unknown = || lang.shared().not_observed.to_owned();
         for (column, value) in [
@@ -306,7 +305,7 @@ impl Columns {
                     .map_or_else(unknown, |s| duration_label(s.saturating_mul(1000))),
             ),
             (self.segments, progress),
-            (self.reused, job.reused.to_string()),
+            (self.reused, job.reused().to_string()),
         ] {
             table_rows::paint_right(ui, rect, column, &value, &data);
         }

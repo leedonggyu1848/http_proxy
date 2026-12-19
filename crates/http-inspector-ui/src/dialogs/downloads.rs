@@ -129,9 +129,9 @@ impl Downloads {
         result_notice::expire(&mut self.notice);
         if let Some(id) = self.manager.take_notice()
             && let Some(job) = self.manager.job(id)
-            && (!self.visible || self.draft.is_some() || !self.filter.matches(job.status))
+            && (!self.visible || self.draft.is_some() || !self.filter.matches(job.status()))
         {
-            self.notice = Some(ResultNotice::new(id, is_failure(job.status)));
+            self.notice = Some(ResultNotice::new(id, is_failure(job.status())));
         }
         if let Some(opening) = &self.opening {
             match opening.poll() {
@@ -152,7 +152,7 @@ impl Downloads {
     fn notice_job(&self) -> Option<(&ResultNotice<JobId>, &Job)> {
         let notice = self.notice.as_ref()?;
         let job = self.manager.job(*notice.body())?;
-        (!job.status.active()).then_some((notice, job))
+        (!job.status().active()).then_some((notice, job))
     }
 
     pub(crate) fn notice(&self, ui: &mut egui::Ui, lang: Language) -> bool {
@@ -169,7 +169,7 @@ impl Downloads {
             notice.show(
                 ui,
                 text,
-                is_failure(job.status).then_some(Tone::Danger),
+                is_failure(job.status()).then_some(Tone::Danger),
                 lang,
             )
         })
@@ -246,10 +246,10 @@ impl Downloads {
             }
             Action::Open(id, folder) => {
                 if let Some(job) = self.manager.job(id)
-                    && (folder || job.file_format.is_none())
-                    && let Some(path) = &job.path
+                    && (folder || job.file_format().is_none())
+                    && let Some(path) = job.path()
                 {
-                    let path = if folder { &job.directory } else { path }.clone();
+                    let path = if folder { &job.directory } else { path }.to_owned();
                     self.open_failed = false;
                     self.opening = Some(BackgroundTask::start("open-download", ctx, move || {
                         http_inspector_app::host::open_download(&path, folder)
@@ -381,7 +381,7 @@ impl Downloads {
             .jobs()
             .iter()
             .rev()
-            .filter(|job| self.filter.matches(job.status))
+            .filter(|job| self.filter.matches(job.status()))
             .collect();
         let previous = self.selected.single();
         self.selected.retain_visible(&jobs);
@@ -407,7 +407,7 @@ impl Downloads {
         let controls = selected.and_then(|job| {
             let mut child = ui.new_child(egui::UiBuilder::new().id_salt(job.id).max_rect(footer));
             child.shrink_clip_rect(footer);
-            let actions = if job.status == Status::Auth {
+            let actions = if job.status() == Status::Auth {
                 self.auth.follow(job.origin.clone());
                 auth_form(
                     &mut child,
@@ -480,7 +480,7 @@ impl Downloads {
 }
 
 fn details_height(job: &Job) -> f32 {
-    match job.status {
+    match job.status() {
         Status::Auth => Layout::PANE_HEADER_HEIGHT * 5.0,
         Status::Failed => Layout::PANE_HEADER_HEIGHT * 2.0,
         _ => Layout::PANE_HEADER_HEIGHT,
@@ -497,7 +497,7 @@ fn auth_form(
     let scope = ManualScope {
         id: "download-auth",
         invalid: lang.hls().manual_invalid,
-        unavailable: if job.hls {
+        unavailable: if job.is_hls() {
             lang.hls().manual_unavailable
         } else {
             lang.dash().manual_unavailable
@@ -539,14 +539,14 @@ fn action_row(ui: &mut egui::Ui, job: &Job, can_open: bool, lang: Language) -> O
                     action = Some(cmd);
                 }
             };
-            match job.status {
+            match job.status() {
                 Status::Queued | Status::Running => {
                     button(text.pause, Action::Pause(id, true), true);
                 }
                 Status::Paused => button(text.resume, Action::Pause(id, false), true),
                 Status::Recording => button(text.stop, Action::Stop(id), true),
                 Status::Completed | Status::Partial => {
-                    if job.file_format.is_none() {
+                    if job.file_format().is_none() {
                         button(text.open_file, Action::Open(id, false), can_open);
                     }
                     button(text.open_folder, Action::Open(id, true), can_open);
@@ -554,10 +554,10 @@ fn action_row(ui: &mut egui::Ui, job: &Job, can_open: bool, lang: Language) -> O
                 _ if job.can_retry() => button(text.retry, Action::Retry(id), true),
                 _ => (),
             }
-            if job.status == Status::Recording {
+            if job.status() == Status::Recording {
                 button(text.discard, Action::Cancel(id), true);
-            } else if job.status != Status::Cancelling
-                && (job.status.active() || job.status == Status::Auth)
+            } else if job.status() != Status::Cancelling
+                && (job.status().active() || job.status() == Status::Auth)
             {
                 button(lang.shared().cancel, Action::Cancel(id), true);
             }
@@ -567,7 +567,7 @@ fn action_row(ui: &mut egui::Ui, job: &Job, can_open: bool, lang: Language) -> O
 }
 
 fn failure(job: &Job, lang: Language) -> Option<String> {
-    if let Some(error) = job.file_error {
+    if let Some(error) = job.file_error() {
         let text = lang.downloads();
         return Some(
             match error {
@@ -594,7 +594,7 @@ const fn is_failure(status: Status) -> bool {
 
 const fn status(job: &Job, lang: Language) -> &'static str {
     let text = lang.downloads();
-    match job.status {
+    match job.status() {
         Status::Queued => lang.hls().seg_queued,
         Status::Running => lang.hls().phase_downloading,
         Status::Paused => text.paused,

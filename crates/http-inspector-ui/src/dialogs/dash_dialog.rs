@@ -589,11 +589,11 @@ impl DashDialog {
             ui.add_space(Space::XS);
             if let Some(progress) = job
                 .dash_progress()
-                .filter(|_| job.status == Status::Running)
+                .filter(|_| job.status() == Status::Running)
             {
                 render_progress_row(ui, progress, lang);
             } else {
-                ui.label(queue_label(job.status, lang));
+                ui.label(queue_label(job.status(), lang));
             }
             return;
         }

@@ -408,7 +408,7 @@ fn valid_start_moves_values_out_and_a_second_start_is_refused() -> TestResult {
     dialog.close();
     assert!(matches!(dialog.download, Download::Idle));
     let job = manager.job(id).ok_or("close removed job")?;
-    assert_eq!(job.status, Status::Running);
+    assert_eq!(job.status(), Status::Running);
     assert_eq!(job.quality, Some(720));
     manager.cancel(id);
     Ok(())
