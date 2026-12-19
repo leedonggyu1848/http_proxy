@@ -100,7 +100,7 @@ impl<S: Copy + Eq, O, P> Download<S, O, P> {
             *self = Self::Idle;
             return;
         };
-        if !job.status.active() {
+        if !job.status().active() {
             let (outcome, statuses) = snapshot(job);
             *self = Self::Finished(FinishedDownload {
                 selection,

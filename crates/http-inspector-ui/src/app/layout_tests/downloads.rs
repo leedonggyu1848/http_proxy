@@ -4,6 +4,7 @@ use super::support::{
 use crate::app::{Dialogs, InspectorApp, Layout, MainView};
 use crate::i18n::{Language, LanguageSettings};
 use eframe::egui;
+use http_inspector_app::media::Job;
 use http_inspector_app::settings::{DownloadFormat, DownloadMode, MediaSettings, Settings};
 
 fn choose(app: &mut InspectorApp, size: [f32; 2], label: &str) -> Result<(), String> {
@@ -223,7 +224,7 @@ fn hidden_download_finishes_and_busy_credentials_require_new_input() -> TestResu
         .downloads
         .manager
         .job(completed)
-        .is_some_and(|j| j.status.active())
+        .is_some_and(|j| j.status().active())
     {
         assert!(Instant::now() < end);
         app.update(&app.context.clone());
@@ -234,7 +235,7 @@ fn hidden_download_finishes_and_busy_credentials_require_new_input() -> TestResu
             .downloads
             .manager
             .job(completed)
-            .map(|j| j.status),
+            .map(Job::status),
         Some(Status::Completed)
     );
     choose(&mut app, size, "Downloads 1")?;
@@ -261,7 +262,7 @@ fn hidden_download_finishes_and_busy_credentials_require_new_input() -> TestResu
     );
     choose(&mut app, size, "Cancel")?;
     assert_eq!(
-        app.dialogs.downloads.manager.job(waiting).map(|j| j.status),
+        app.dialogs.downloads.manager.job(waiting).map(Job::status),
         Some(Status::Cancelled)
     );
     choose(&mut app, size, "Paused")?;
@@ -400,7 +401,7 @@ fn playback_menu_and_keyboard_selection_control_a_live_recording() -> TestResult
             .manager
             .jobs()
             .first()
-            .map(|j| j.status),
+            .map(Job::status),
         Some(Status::Cancelled)
     );
     Ok(())
@@ -869,7 +870,7 @@ fn drag_and_right_click_distinguish_history_from_files() -> TestResult {
             .manager
             .jobs()
             .iter()
-            .filter_map(|job| job.path.clone())
+            .filter_map(|job| job.path().map(std::path::Path::to_owned))
             .collect();
         assert_eq!(paths.len(), 2);
         choose(&mut app, size, "Finished 2")?;
@@ -896,7 +897,7 @@ fn drag_and_right_click_distinguish_history_from_files() -> TestResult {
                 .manager
                 .jobs()
                 .iter()
-                .all(|j| j.path.is_none())
+                .all(|j| j.path().is_none())
         );
     }
     Ok(())

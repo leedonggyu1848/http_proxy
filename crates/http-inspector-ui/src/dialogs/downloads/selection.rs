@@ -92,7 +92,7 @@ impl Selection {
                 .iter()
                 .copied()
                 .filter(|job| self.ids.contains(&job.id));
-            let paths: Vec<_> = selected.clone().filter_map(|j| j.path.as_deref()).collect();
+            let paths: Vec<_> = selected.clone().filter_map(Job::path).collect();
             let all_files = !paths.is_empty() && paths.len() == self.ids.len();
             if ui
                 .add_enabled(all_files, controls::menu_item(text.copy_paths))
@@ -109,7 +109,7 @@ impl Selection {
             }
             ui.separator();
             let idle =
-                !busy && !self.ids.is_empty() && selected.clone().all(|j| !j.status.active());
+                !busy && !self.ids.is_empty() && selected.clone().all(|j| !j.status().active());
             if ui
                 .add_enabled(idle, controls::menu_item(text.remove_history))
                 .clicked()

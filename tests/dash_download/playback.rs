@@ -92,7 +92,7 @@ impl Player {
                     .manager
                     .jobs()
                     .iter()
-                    .any(|job| ready(job) || !job.status.active())
+                    .any(|job| ready(job) || !job.status().active())
                 {
                     return;
                 }
@@ -154,13 +154,13 @@ async fn save_playback(hls: bool, scenario: Scenario) -> TestResult {
     player.play("ts/muxed-0.ts").await?;
     player.play("ts/muxed-1.ts").await?;
     if !full {
-        player.wait(|job| job.status == Status::Recording).await?;
+        player.wait(|job| job.status() == Status::Recording).await?;
         let job = player.manager.jobs().first().ok_or("no recording")?;
-        assert_eq!(job.status, Status::Recording);
+        assert_eq!(job.status(), Status::Recording);
         assert_eq!(job.live, live);
         player.manager.stop(job.id);
     }
-    player.wait(|job| !job.status.active()).await?;
+    player.wait(|job| !job.status().active()).await?;
     player.session.stop_proxy();
     check_saved(&player.manager, hls, full)?;
     let expected = if full { fixtures.muxed_ts.len() } else { 2 };
@@ -174,7 +174,7 @@ fn check_saved(manager: &MediaManager, hls: bool, full: bool) -> TestResult {
     assert_eq!(manager.jobs().len(), 1);
     let job = manager.jobs().first().ok_or("no automatic job")?;
     assert_eq!(
-        job.status,
+        job.status(),
         if full {
             Status::Completed
         } else {
@@ -182,9 +182,9 @@ fn check_saved(manager: &MediaManager, hls: bool, full: bool) -> TestResult {
         }
     );
     assert!(job.automatic);
-    assert_eq!(job.hls, hls);
-    assert_eq!(job.reused, 2);
-    let path = job.path.as_ref().ok_or("missing output file")?;
+    assert_eq!(job.is_hls(), hls);
+    assert_eq!(job.reused(), 2);
+    let path = job.path().ok_or("missing output file")?;
     assert!(!path.to_string_lossy().contains("hidden"));
     let streams = verify_mp4_streams(path)?;
     for kind in ["audio", "video"] {
@@ -251,12 +251,12 @@ async fn playback_waits_for_separate_audio_even_when_video_finishes_first() -> T
     {
         player.play(&format!("vod/{name}")).await?;
     }
-    player.wait(|job| !job.status.active()).await?;
+    player.wait(|job| !job.status().active()).await?;
     player.session.stop_proxy();
     let job = player.manager.jobs().first().ok_or("no automatic job")?;
-    assert_eq!(job.status, Status::Completed);
-    assert_eq!(job.reused, chunks.len() + 2);
-    let streams = verify_mp4_streams(job.path.as_ref().ok_or("missing output")?)?;
+    assert_eq!(job.status(), Status::Completed);
+    assert_eq!(job.reused(), chunks.len() + 2);
+    let streams = verify_mp4_streams(job.path().ok_or("missing output")?)?;
     assert!(streams.iter().any(|(stream, _)| stream == "audio"));
     assert!(streams.iter().any(|(stream, _)| stream == "video"));
     let server = server
@@ -299,14 +299,14 @@ async fn proxy_stop_flushes_a_rolling_hls_recording_with_its_init_section() -> T
     ] {
         player.play(path).await?;
     }
-    player.wait(|job| job.status == Status::Recording).await?;
+    player.wait(|job| job.status() == Status::Recording).await?;
     player.session.stop_proxy();
-    player.wait(|job| !job.status.active()).await?;
+    player.wait(|job| !job.status().active()).await?;
     let job = player.manager.jobs().first().ok_or("no live job")?;
     assert!(job.live);
-    assert_eq!(job.status, Status::Partial);
-    assert_eq!(job.reused, 3);
-    let path = job.path.as_ref().ok_or("missing recording")?;
+    assert_eq!(job.status(), Status::Partial);
+    assert_eq!(job.reused(), 3);
+    let path = job.path().ok_or("missing recording")?;
     assert_eq!(std::fs::read(&old)?, b"previous");
     assert_ne!(*path, old);
     let streams = verify_mp4_streams(path)?;
@@ -365,12 +365,12 @@ async fn unbounded_dash_live_preserves_frame_order_without_fetching_missing_hist
         player.play(path).await?;
     }
     player
-        .wait(|job| job.status == Status::Recording && job.completed >= 2)
+        .wait(|job| job.status() == Status::Recording && job.completed() >= 2)
         .await?;
     let job = player.manager.jobs().first().ok_or("no live job")?;
     assert!(job.live);
     player.manager.stop(job.id);
-    player.wait(|job| !job.status.active()).await?;
+    player.wait(|job| !job.status().active()).await?;
     player.session.stop_proxy();
     check_saved(&player.manager, false, false)?;
     let original = root.path().join("original.ts");
@@ -379,7 +379,7 @@ async fn unbounded_dash_live_preserves_frame_order_without_fetching_missing_hist
         .manager
         .jobs()
         .first()
-        .and_then(|job| job.path.as_ref())
+        .and_then(Job::path)
         .ok_or("missing recording")?;
     assert_eq!(video_digest(saved)?, video_digest(&original)?);
     let server = server
@@ -406,10 +406,10 @@ async fn live_flushes_retained_segments_when_the_body_store_fills() -> TestResul
     for path in ["ts/live.mpd", "ts/muxed-0.ts", "ts/muxed-1.ts"] {
         player.play(path).await?;
     }
-    player.wait(|job| job.status == Status::Recording).await?;
+    player.wait(|job| job.status() == Status::Recording).await?;
     player.storage.set_limit_mib(0);
     player.play("ts/muxed-2.ts").await?;
-    player.wait(|job| !job.status.active()).await?;
+    player.wait(|job| !job.status().active()).await?;
     assert!(player.storage.status().is_some_and(|s| s.limit_reached));
     player.session.stop_proxy();
     check_saved(&player.manager, false, false)?;

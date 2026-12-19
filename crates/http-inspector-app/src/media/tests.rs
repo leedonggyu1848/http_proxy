@@ -24,7 +24,7 @@ fn captured(path: &str, body: &[u8]) -> TestResult<Exchange> {
     )
 }
 
-fn target(directory: &tempfile::TempDir) -> Target {
+pub(super) fn target(directory: &tempfile::TempDir) -> Target {
     Target {
         directory: directory.path().to_owned(),
         storage: Storage::unavailable(),
@@ -41,7 +41,7 @@ fn auth(cookie: &str) -> ManualAuth {
     }
 }
 
-fn hls_plan() -> TestResult<MediaDownloadPlan> {
+pub(super) fn hls_plan() -> TestResult<MediaDownloadPlan> {
     let manifest = captured(
         "clip.m3u8?signature=hidden",
         b"#EXTM3U\n#EXTINF:30,\na.ts\n#EXT-X-ENDLIST\n",
@@ -194,16 +194,18 @@ fn mixed_queue_respects_slots_pause_cancel_and_retry() -> TestResult {
         target.wake,
         auth("a=b"),
     )?;
-    assert_eq!(
-        manager.job(second).map(|job| job.status),
-        Some(Status::Queued)
-    );
-    assert_eq!(manager.job(third).map(|job| job.status), Some(Status::Auth));
+    assert_eq!(manager.job(second).map(Job::status), Some(Status::Queued));
+    assert_eq!(manager.job(third).map(Job::status), Some(Status::Auth));
     manager.pause(second, true);
-    assert_eq!(
-        manager.job(second).map(|job| job.status),
-        Some(Status::Paused)
-    );
+    assert_eq!(manager.job(second).map(Job::status), Some(Status::Paused));
+    manager.pause(first, true);
+    assert_eq!(manager.job(first).map(Job::status), Some(Status::Paused));
+    assert!(!manager.has_slot());
+    manager.pause(first, false);
+    assert_eq!(manager.job(first).map(Job::status), Some(Status::Running));
+    manager.pause(second, false);
+    assert_eq!(manager.job(second).map(Job::status), Some(Status::Queued));
+    manager.pause(second, true);
     manager.cancel(first);
     assert!(!manager.has_slot());
     manager.cancel(second);
@@ -212,10 +214,11 @@ fn mixed_queue_respects_slots_pause_cancel_and_retry() -> TestResult {
         Some(DashDownloadOutcome::Cancelled)
     ));
     manager.retry(second);
-    assert_eq!(
-        manager.job(second).map(|job| job.status),
-        Some(Status::Queued)
-    );
+    let queued = manager.job(second).ok_or("missing retry")?;
+    assert!(queued.dash_outcome().is_none());
+    assert!(queued.finished_order().is_none());
+    assert!(!queued.running());
+    assert_eq!(manager.job(second).map(Job::status), Some(Status::Queued));
     manager.cancel(second);
     let mut invalid = auth("again");
     invalid.displayed_origin = "https://wrong.test".to_owned();
@@ -235,16 +238,19 @@ fn partial_recording_flushes_on_exit_and_rejects_uncached_sources() -> TestResul
     let mut manager = MediaManager::default();
     for cached in [true, false] {
         let id = RecordId::next();
-        let mut job = manager.new_job(&target);
-        job.record(observe::Recording {
-            id,
-            name: "clip.ts".into(),
-            live: true,
-            segments: 1,
-            bytes: 564,
-            hls: true,
-            quality: None,
-        });
+        let job = Job::from_recording(
+            manager.next_job_id(),
+            target.directory.clone(),
+            observe::Recording {
+                id,
+                name: "clip.ts".into(),
+                live: true,
+                segments: 1,
+                bytes: 564,
+                hls: true,
+                quality: None,
+            },
+        );
         let job_id = manager.add(job);
         let plan = if cached {
             Plan::Hls(Box::new(hls_plan()?))
@@ -263,19 +269,19 @@ fn partial_recording_flushes_on_exit_and_rejects_uncached_sources() -> TestResul
         );
         if !cached {
             assert_eq!(
-                manager.job(job_id).map(|job| job.status),
+                manager.job(job_id).map(Job::status),
                 Some(Status::Incomplete)
             );
         }
     }
     manager.shutdown();
     let first = manager.jobs().first().ok_or("missing first")?;
-    assert_eq!(first.status, Status::Partial, "{:?}", first.hls_outcome());
+    assert_eq!(first.status(), Status::Partial, "{:?}", first.hls_outcome());
     assert_eq!(first.duration_secs, Some(30));
-    assert_eq!(first.bytes, 564);
-    assert_eq!(first.reused, 1);
+    assert_eq!(first.bytes(), 564);
+    assert_eq!(first.reused(), 1);
     assert_eq!(
-        std::fs::read(first.path.as_ref().ok_or("missing published file")?)?,
+        std::fs::read(first.path().ok_or("missing published file")?)?,
         vec![0x47; 564]
     );
     assert!(!first.can_retry());
@@ -289,8 +295,12 @@ fn history_discards_old_plans_without_removing_output_files() -> TestResult {
     let mut manager = MediaManager::default();
     std::fs::write(directory.path().join("clip.ts"), b"keep")?;
     for _ in 0..=HISTORY_LIMIT {
-        let mut job = manager.new_job(&target);
-        job.queue(Plan::Hls(Box::new(hls_plan()?)), target.clone(), None);
+        let mut job = Job::stream(
+            manager.next_job_id(),
+            Plan::Hls(Box::new(hls_plan()?)),
+            target.clone(),
+            None,
+        );
         job.cancel();
         manager.add(job);
     }
@@ -353,7 +363,7 @@ fn switching_from_full_drains_only_the_buffered_segments() -> TestResult {
             };
             assert!(job.recording.is_some());
             assert!(job.playback.is_none());
-            assert_eq!(job.status, Status::Queued);
+            assert_eq!(job.status(), Status::Queued);
             assert_eq!(job.total, if complete { 2 } else { 1 });
         }
     }
@@ -395,7 +405,7 @@ fn disabling_playback_flushes_the_inflight_batch_without_accepting_network_jobs(
     manager.poll_workers(true);
     let job = manager.jobs().first().ok_or("missing recording")?;
     assert!(job.recording.is_some());
-    assert_eq!(job.status, Status::Queued);
+    assert_eq!(job.status(), Status::Queued);
     assert_eq!(job.total, 1);
     assert!(manager.workers.is_empty());
     Ok(())
@@ -429,11 +439,11 @@ fn shutdown_drains_a_page_of_images_with_identical_names_once_each() -> TestResu
     assert_eq!(manager.jobs().len(), usize::from(images));
     let mut bodies = HashSet::new();
     for job in manager.jobs() {
-        assert_eq!(job.file_format.as_deref(), Some("JPEG"));
-        assert_eq!(job.status, Status::Completed);
+        assert_eq!(job.file_format(), Some("JPEG"));
+        assert_eq!(job.status(), Status::Completed);
         assert!(!job.name.contains("hidden"));
-        assert_eq!(job.bytes, 1);
-        bodies.insert(std::fs::read(job.path.as_ref().ok_or("missing image")?)?);
+        assert_eq!(job.bytes(), 1);
+        bodies.insert(std::fs::read(job.path().ok_or("missing image")?)?);
     }
     assert_eq!(bodies, (0..images).map(|id| vec![id]).collect());
     Ok(())
@@ -468,16 +478,16 @@ fn file_jobs_can_pause_cancel_and_retry_a_post_response() -> TestResult {
     let id = manager.jobs().first().ok_or("missing post body")?.id;
     manager.pause(id, true);
     manager.poll();
-    assert_eq!(manager.job(id).map(|job| job.status), Some(Status::Paused));
+    assert_eq!(manager.job(id).map(Job::status), Some(Status::Paused));
     manager.cancel(id);
     assert!(manager.job(id).is_some_and(Job::can_retry));
     assert_eq!(std::fs::read_dir(directory.path())?.count(), 0);
     manager.retry(id);
     manager.shutdown();
     let job = manager.job(id).ok_or("missing job")?;
-    assert_eq!(job.status, Status::Completed);
+    assert_eq!(job.status(), Status::Completed);
     assert_eq!(
-        std::fs::read(job.path.as_ref().ok_or("missing file")?)?,
+        std::fs::read(job.path().ok_or("missing file")?)?,
         b"<html/>"
     );
     Ok(())
@@ -516,12 +526,12 @@ fn selecting_images_during_a_recording_keeps_stream_and_response_boundaries() ->
         .iter()
         .find(|job| job.recording.is_some())
         .ok_or("lost recording")?;
-    assert_eq!(stream.status, Status::Queued);
+    assert_eq!(stream.status(), Status::Queued);
     assert_eq!(stream.total, 2);
     let file = manager
         .jobs()
         .iter()
-        .find(|job| job.file_format.is_some())
+        .find(|job| job.file_format().is_some())
         .ok_or("missing JPEG")?;
     assert_eq!(file.name, "after.jpg");
     Ok(())
@@ -601,14 +611,20 @@ fn late_results_survive_many_more_recently_started_file_jobs() -> TestResult {
     let directory = tempfile::tempdir()?;
     let target = target(&directory);
     let mut manager = MediaManager::default();
-    let mut video = manager.new_job(&target);
-    video.queue(Plan::Hls(Box::new(hls_plan()?)), target.clone(), None);
+    let mut video = Job::stream(
+        manager.next_job_id(),
+        Plan::Hls(Box::new(hls_plan()?)),
+        target,
+        None,
+    );
     video.pause(true);
     let id = manager.add(video);
     for _ in 0..HISTORY_LIMIT {
-        let mut job = manager.new_job(&target);
-        job.file_format = Some("JPEG".into());
-        job.finish_as(Status::Completed);
+        let job = Job::test_published(
+            manager.next_job_id(),
+            directory.path().join("image.jpg"),
+            false,
+        );
         manager.add(job);
     }
     manager.poll();
@@ -617,10 +633,7 @@ fn late_results_survive_many_more_recently_started_file_jobs() -> TestResult {
     manager.job_mut(id).ok_or("lost video")?.wait();
     manager.poll();
     assert_eq!(manager.jobs().len(), HISTORY_LIMIT);
-    assert_eq!(
-        manager.job(id).map(|job| job.status),
-        Some(Status::Completed)
-    );
+    assert_eq!(manager.job(id).map(Job::status), Some(Status::Completed));
     Ok(())
 }
 
@@ -629,22 +642,27 @@ fn late_authentication_challenges_keep_their_retry_plan() -> TestResult {
     let directory = tempfile::tempdir()?;
     let target = target(&directory);
     let mut manager = MediaManager::default();
-    let mut video = manager.new_job(&target);
-    video.queue(Plan::Hls(Box::new(hls_plan()?)), target.clone(), None);
+    let mut video = Job::stream(
+        manager.next_job_id(),
+        Plan::Hls(Box::new(hls_plan()?)),
+        target.clone(),
+        None,
+    );
     video.pause(true);
     let id = manager.add(video);
     for _ in 0..RETRY_LIMIT {
-        let mut job = manager.new_job(&target);
-        job.queue(Plan::Hls(Box::new(hls_plan()?)), target.clone(), None);
+        let mut job = Job::stream(
+            manager.next_job_id(),
+            Plan::Hls(Box::new(hls_plan()?)),
+            target.clone(),
+            None,
+        );
         job.cancel();
         manager.add(job);
     }
     // No intervening frame. These eight cancellations are still older than
     // the authentication challenge for the long-running video.
-    manager
-        .job_mut(id)
-        .ok_or("lost video")?
-        .finish_as(Status::Auth);
+    manager.job_mut(id).ok_or("lost video")?.require_auth();
     manager.poll();
     assert!(manager.job(id).is_some_and(Job::can_retry));
     assert_eq!(
@@ -699,7 +717,7 @@ fn repeated_gets_publish_once_per_session_url_and_body() -> TestResult {
         manager
             .jobs()
             .iter()
-            .all(|job| job.status == Status::Completed)
+            .all(|job| job.status() == Status::Completed)
     );
     Ok(())
 }
@@ -735,7 +753,7 @@ fn ending_full_capture_during_buffering_queues_only_the_captured_video() -> Test
             return Err("expected a single recording and no loose JPEGs".into());
         };
         assert!(job.recording.is_some());
-        assert_eq!(job.status, Status::Queued);
+        assert_eq!(job.status(), Status::Queued);
         assert_eq!(job.total, received);
         assert_eq!(job.name, "clip.mp4");
     }
@@ -786,9 +804,20 @@ fn full_stream_queue_reports_incomplete_instead_of_exporting_mislabeled_jpegs() 
         ..MediaSettings::default()
     });
     for _ in 0..AUTOMATIC_QUEUE_LIMIT {
-        let mut job = manager.new_job(&target);
-        job.automatic = true;
-        job.status = Status::Recording;
+        let job = Job::from_recording(
+            manager.next_job_id(),
+            target.directory.clone(),
+            Recording {
+                id: RecordId::next(),
+                name: "clip.ts".into(),
+                live: false,
+                segments: 0,
+                bytes: 0,
+                hls: true,
+                quality: None,
+            },
+        );
+
         manager.add(job);
     }
     let mut session = Session::detached(8);
@@ -803,7 +832,7 @@ fn full_stream_queue_reports_incomplete_instead_of_exporting_mislabeled_jpegs() 
     manager.poll_workers(true);
     assert_eq!(manager.jobs().len(), AUTOMATIC_QUEUE_LIMIT + 1);
     let rejected = manager.jobs().last().ok_or("no status")?;
-    assert_eq!(rejected.status, Status::Incomplete);
+    assert_eq!(rejected.status(), Status::Incomplete);
     assert_eq!(rejected.name, "film.mp4");
     Ok(())
 }
@@ -859,28 +888,28 @@ fn only_failed_full_downloads_fall_back_before_or_after_capture_ends() -> TestRe
                 manager.finalize(id, ready, &target);
             }
             let cancelled = manager.job_mut(row).ok_or("lost cancelled row")?;
-            assert_eq!(cancelled.status, Status::Cancelled);
+            assert_eq!(cancelled.status(), Status::Cancelled);
             assert!(cancelled.playback.is_none());
             assert!(!cancelled.fall_back());
             continue;
         }
-        job.finish_as(if finished {
-            Status::Auth
+        if finished {
+            job.require_auth();
         } else {
-            Status::Failed
-        });
+            job.test_fail();
+        }
         assert!(job.fall_back());
         if let Some(ready) = pending {
-            assert_eq!(job.status, Status::Recording);
-            assert_eq!(job.completed, 1);
+            assert_eq!(job.status(), Status::Recording);
+            assert_eq!(job.completed(), 1);
             manager.finalize(id, ready, &target);
         }
         assert_eq!(manager.jobs().len(), 1);
         let job = manager.job_mut(row).ok_or("lost row")?;
-        assert_eq!(job.status, Status::Queued);
+        assert_eq!(job.status(), Status::Queued);
         assert_eq!(job.quality, Some(720));
         assert!(job.can_flush());
-        job.finish_as(Status::Failed);
+        job.test_fail();
         assert!(!job.fall_back());
         assert_eq!(manager.settings().mode, DownloadMode::Full);
     }
@@ -897,12 +926,21 @@ fn removing_downloads_keeps_live_jobs_and_failed_deletions() -> TestResult {
         ("active", Status::Running),
         ("changed", Status::Partial),
     ] {
-        let mut job = manager.new_job(&target(&directory));
+        let id = manager.next_job_id();
         let path = directory.path().join(name);
         std::fs::write(&path, b"data")?;
-        job.path = Some(path);
-        job.bytes = 4;
-        job.status = status;
+        let job = if status == Status::Running {
+            let mut job = Job::stream(
+                id,
+                Plan::Hls(Box::new(hls_plan()?)),
+                target(&directory),
+                None,
+            );
+            job.start(None)?;
+            job
+        } else {
+            Job::test_published(id, path, status == Status::Partial)
+        };
         selected.insert(job.id);
         manager.jobs.push(job);
     }

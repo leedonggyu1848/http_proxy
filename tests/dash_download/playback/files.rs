@@ -51,7 +51,7 @@ async fn wait_for_downloads(player: &mut Player, count: usize) -> TestResult {
         loop {
             player.frame();
             let jobs = player.manager.jobs();
-            if jobs.len() >= count && jobs.iter().all(|job| !job.status.active()) {
+            if jobs.len() >= count && jobs.iter().all(|job| !job.status().active()) {
                 break;
             }
             tokio::time::sleep(Duration::from_millis(10)).await;
@@ -64,11 +64,11 @@ async fn wait_for_downloads(player: &mut Player, count: usize) -> TestResult {
     assert_eq!(player.manager.jobs().len(), count);
     for job in player.manager.jobs() {
         assert_eq!(
-            job.status,
+            job.status(),
             Status::Completed,
             "failed {} {:?}",
             job.name,
-            job.file_error
+            job.file_error()
         );
         assert!(job.automatic);
         assert!(!job.name.contains("secret"));
@@ -80,10 +80,10 @@ fn assert_file(manager: &MediaManager, label: &str, expected: &[u8]) -> TestResu
     let job = manager
         .jobs()
         .iter()
-        .find(|job| job.file_format.as_deref() == Some(label))
+        .find(|job| job.file_format() == Some(label))
         .ok_or("missing file")?;
-    let contents = fs::read(job.path.as_ref().ok_or("missing path")?)?;
-    assert_eq!(job.bytes, u64::try_from(expected.len())?);
+    let contents = fs::read(job.path().ok_or("missing path")?)?;
+    assert_eq!(job.bytes(), u64::try_from(expected.len())?);
     assert!(contents == expected, "wrong decoded bytes for {label}");
     Ok(())
 }
@@ -150,20 +150,20 @@ async fn dash_and_raw_segments_and_checked_page_assets_are_saved_together() -> T
         .manager
         .jobs()
         .iter()
-        .filter(|job| job.file_format.as_deref() == Some("TS"));
+        .filter(|job| job.file_format() == Some("TS"));
     for expected in fixtures.muxed_ts.iter().take(2) {
         let job = raw.next().ok_or("missing segment")?;
-        assert!(fs::read(job.path.as_ref().ok_or("missing segment file")?)? == *expected);
+        assert!(fs::read(job.path().ok_or("missing segment file")?)? == *expected);
     }
     let movie = player
         .manager
         .jobs()
         .iter()
-        .find(|job| job.file_format.is_none())
+        .find(|job| job.file_format().is_none())
         .ok_or("no assembled movie")?;
-    assert!(!movie.hls);
-    assert_eq!(movie.reused, 2);
-    let streams = verify_mp4_streams(movie.path.as_ref().ok_or("missing MP4")?)?;
+    assert!(!movie.is_hls());
+    assert_eq!(movie.reused(), 2);
+    let streams = verify_mp4_streams(movie.path().ok_or("missing MP4")?)?;
     for kind in ["audio", "video"] {
         assert!(streams.iter().any(|(stream, _)| stream == kind));
     }

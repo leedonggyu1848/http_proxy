@@ -452,10 +452,13 @@ impl HlsDialog {
     ) {
         if let Some(job) = job {
             ui.add_space(Space::XS);
-            if let Some(progress) = job.hls_progress().filter(|_| job.status == Status::Running) {
+            if let Some(progress) = job
+                .hls_progress()
+                .filter(|_| job.status() == Status::Running)
+            {
                 render_progress_row(ui, progress, lang);
             } else {
-                ui.label(queue_label(job.status, lang));
+                ui.label(queue_label(job.status(), lang));
             }
             return;
         }

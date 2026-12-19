@@ -11,7 +11,7 @@ use http_inspector_app::dash::{
 use http_inspector_app::exchange::{
     BodyLifecycle, Exchange, ExchangeBuilder, ResponseFixture, SessionId,
 };
-use http_inspector_app::media::{MediaManager, Status};
+use http_inspector_app::media::{Job, MediaManager, Status};
 use http_inspector_app::storage::Storage;
 
 use super::segments::SegmentTrack;
@@ -793,10 +793,7 @@ fn valid_start_moves_values_out_hides_inputs_and_locks_selection() -> TestResult
             .is_some()
     );
     dialog.cancel_download(&mut manager);
-    assert_eq!(
-        manager.job(id).map(|job| job.status),
-        Some(Status::Cancelling)
-    );
+    assert_eq!(manager.job(id).map(Job::status), Some(Status::Cancelling));
     dialog.close();
     assert!(!dialog.is_open());
     assert!(!dialog.is_downloading());
@@ -816,15 +813,12 @@ fn closing_keeps_the_job_and_busy_credentials_require_auth_in_downloads() -> Tes
     start(&mut first, &ctx, &out, &mut manager);
     let id = first.download.active_id().ok_or("missing job")?;
     first.close();
-    assert_eq!(manager.job(id).map(|job| job.status), Some(Status::Running));
+    assert_eq!(manager.job(id).map(Job::status), Some(Status::Running));
     let (records, _, mut waiting) = loopback.dialog()?;
     frame(&ctx, &mut waiting, at(0.0, Vec::new()));
     waiting.manual.set_values(SECRET_COOKIE, SECRET_AUTH);
     start(&mut waiting, &ctx, &out, &mut manager);
-    assert_eq!(
-        manager.jobs().last().map(|job| job.status),
-        Some(Status::Auth)
-    );
+    assert_eq!(manager.jobs().last().map(Job::status), Some(Status::Auth));
     assert!(!waiting.is_downloading());
     assert!(waiting.manual.values_empty());
     let text = frame_text(&ctx, &mut waiting, at(0.2, Vec::new()), Language::Korean);
